@@ -2,8 +2,8 @@
 
 A belt module that asks GitHub starts `gh` and reads three things: its
 exit status, the bytes on its standard output, and its words on standard
-error. A property of such a module draws all three from here, whatever
-stands in for the process.
+error. A property of such a module draws all three from here, as the
+`Answer` that `tests/support/answering.py` gives in the process's place.
 
 - `single(bodies)` and `paged(rows)` are the bytes of an answer: one JSON
   document, and the array of pages `--paginate --slurp` prints. What a
@@ -23,23 +23,13 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import json
-from dataclasses import dataclass
 
 import pytest
 from hypothesis import find, given
 from hypothesis import strategies as st
 
 from belt import decoded
-
-
-@dataclass(frozen=True)
-class Answer:
-    """What one call gave: its status, its output and its words."""
-
-    status: int
-    out: bytes
-    err: bytes
-
+from tests.support.answering import Answer
 
 # The statuses gh documents for a call that did not succeed (`gh help
 # exit-codes`, and `gh pr checks --help` for the last): it failed, it was

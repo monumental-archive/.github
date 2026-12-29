@@ -339,7 +339,7 @@ ONE: dict[str, object] = {
     st.sampled_from([REPO, REPO, REPO, ""]),
 )
 def test_any_answer_is_filed_or_refused(
-    report: object, garbled: int, drawn: prop_gh.Answer, repo: str
+    report: object, garbled: int, drawn: answering.Answer, repo: str
 ) -> None:
     """One call's answer is anything: 0, or 2 saying nothing is saved."""
     calls = iter(range(100))

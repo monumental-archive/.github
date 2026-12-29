@@ -40,7 +40,6 @@ finding or any CANNOT_JUDGE.
 
 import argparse
 import json
-import os
 import re
 import subprocess
 from dataclasses import dataclass
@@ -174,7 +173,8 @@ def gh_fetch(endpoint: str, *, paginate: bool) -> tuple[int, object]:
         (status, body). Success is 200 with the parsed JSON (pages of a
         paginated read flattened into one list), or 204 when the body
         is empty; failure is the HTTP status gh reports, or 0 when it
-        reports none, with None for the body.
+        reports none, with None for the body. So is an endpoint holding a
+        NUL, which no process can be started with.
 
     Raises:
         UndecodableError: the body is not strict JSON, or a page of a
@@ -184,9 +184,12 @@ def gh_fetch(endpoint: str, *, paginate: bool) -> tuple[int, object]:
     args = [pinned.tool("gh"), "api", endpoint]
     if paginate:
         args += ["--paginate", "--slurp"]
-    result = subprocess.run(args, capture_output=True)
+    try:
+        result = subprocess.run(args, capture_output=True)
+    except ValueError:
+        return (0, None)
     if result.returncode != 0:
-        match = re.search(r"\(HTTP (\d{3})\)", os.fsdecode(result.stderr))
+        match = re.search(r"\(HTTP (\d{3})\)", decoded.shown_text(result.stderr))
         return (int(typed_std.required(match, 1)) if match else 0, None)
     if not result.stdout.strip():
         return (HTTP_NO_CONTENT, None)

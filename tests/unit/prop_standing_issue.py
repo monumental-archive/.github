@@ -488,11 +488,11 @@ PRINTED = prop_gh.single(SHAPE | st.lists(SHAPE, max_size=3))
 
 @given(st.lists(LEG, max_size=3), st.integers(0, 3), prop_gh.answers(PRINTED), LOG)
 # A default branch that is not UTF-8.
-@example([], 0, prop_gh.Answer(0, b"\xff", b""), GONE)
+@example([], 0, answering.Answer(0, b"\xff", b""), GONE)
 def test_any_answer_is_reported_or_refused(
     legs: list[Leg],
     garbled: int,
-    drawn: prop_gh.Answer,
+    drawn: answering.Answer,
     log: bytes,
 ) -> None:
     """One call's answer is anything: 0, or 2 saying nothing was filed."""

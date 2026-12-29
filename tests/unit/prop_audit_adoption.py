@@ -276,7 +276,7 @@ LISTED = st.lists(st.sampled_from([*STUBS, "x.yml"]), max_size=8).map(
 # Whatever stele printed and however it ended; whatever gh answered.
 @given(PRINTED, st.sampled_from([0, 0, 1, 4, 137]), prop_gh.answers(LISTED))
 def test_any_answer_is_walked_or_refused(
-    printed: bytes, status: int, listed: prop_gh.Answer
+    printed: bytes, status: int, listed: answering.Answer
 ) -> None:
     """Green only with no finding, and a stele that judged nothing is named."""
     garbled = answering.Answer(listed.status, listed.out, listed.err)

@@ -274,7 +274,7 @@ COMMIT: st.SearchStrategy[bytes] = st.one_of(
 
 
 @given(prop_gh.answers(COMMIT))
-def test_any_answer_is_an_age_or_a_refusal(answer: prop_gh.Answer) -> None:
+def test_any_answer_is_an_age_or_a_refusal(answer: answering.Answer) -> None:
     """A commit that does not read is the reader's refusal; a failure is None."""
     given_answer = answering.Answer(answer.status, answer.out, answer.err)
     with answering.answering(lambda _: given_answer):

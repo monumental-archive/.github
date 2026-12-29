@@ -300,7 +300,7 @@ NAMES = st.lists(REPO, max_size=4)
 
 # Whatever the two tools answer, torn and garbled among them.
 @given(prop_gh.answers(NAMES.map(lines)))
-def test_a_read_gives_its_answer_or_the_refusal(answer: prop_gh.Answer) -> None:
+def test_a_read_gives_its_answer_or_the_refusal(answer: answering.Answer) -> None:
     """A listing that failed is None, or no tags; one not UTF-8 is refused."""
 
     def served(_call: answering.Call) -> answering.Answer:
