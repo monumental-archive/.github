@@ -127,15 +127,20 @@ def gh(
 
     Returns:
         Its status, its standard output as gh wrote it, and the first
-        line of its standard error.
+        line of its standard error. A call that holds a NUL, as a name GitHub
+        answered with may, starts no process: a failure, with Python's words
+        in gh's place.
 
     """
     env = None if token is None else {**os.environ, "GH_TOKEN": token}
     sys.stdout.flush()
-    done = subprocess.run(
-        [pinned.tool("gh"), *args], input=stdin, capture_output=True, env=env
-    )
-    complaint = done.stderr.decode().splitlines()
+    try:
+        done = subprocess.run(
+            [pinned.tool("gh"), *args], input=stdin, capture_output=True, env=env
+        )
+    except ValueError as err:
+        return Answer(1, b"", str(err))
+    complaint = done.stderr.decode(errors="replace").splitlines()
     return Answer(done.returncode, done.stdout, complaint[0] if complaint else "")
 
 
