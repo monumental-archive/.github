@@ -21,6 +21,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import functools
 import json
 import subprocess
 import tempfile
@@ -38,6 +39,21 @@ from tests.support.prop_json import JSON
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+
+def ended[T](
+    read: Callable[[], T],
+) -> tuple[T | None, decoded.UndecodableError | None]:
+    """Call a reader, which gives a value or the belt's own refusal.
+
+    Returns:
+        The value and None, or None and the refusal.
+
+    """
+    try:
+        return read(), None
+    except decoded.UndecodableError as refused:
+        return None, refused
 
 
 @given(drawn.workflows())
@@ -73,16 +89,15 @@ def test_every_comment_is_where_it_stands(workflow: drawn.Workflow) -> None:
 def test_a_lost_comment_refuses_its_file(workflow: drawn.Workflow) -> None:
     """Every comment, or a refusal of the file that names one of its own."""
     with workflow.planted() as path:
-        try:
-            found = workflow_yaml.remarks(path)
-        except decoded.UndecodableError as refused:
-            words = str(refused)
-            assert refused.subject == str(path)
-            assert words.endswith("] only in the text, [] only in yq's")
-            texts = (remark.text.lstrip("# \t") for remark in workflow.remarks)
-            assert any(repr(text) in words for text in texts if text)
-        else:
-            assert found == workflow.remarks
+        found, refused = ended(lambda: workflow_yaml.remarks(path))
+    if refused is None:
+        assert found == workflow.remarks
+        return
+    words = str(refused)
+    assert refused.subject == str(path)
+    assert words.endswith("] only in the text, [] only in yq's")
+    texts = (remark.text.lstrip("# \t") for remark in workflow.remarks)
+    assert any(repr(text) in words for text in texts if text)
 
 
 @given(
@@ -241,10 +256,8 @@ def test_a_document_of_any_shape_is_read_or_refused(
 ) -> None:
     """What a file another party wrote can hold, in the belt's refusal or read."""
     for read in OF_A_DOCUMENT:
-        try:
-            read(document)
-        except decoded.UndecodableError as refused:
-            assert str(refused)
+        found, refused = ended(functools.partial(read, document))
+        assert refused is None or (found is None and str(refused))
 
 
 # Each reader of a file, and a record of what its expression answers, every
@@ -339,12 +352,11 @@ def test_any_answer_is_read_or_refused_by_the_file(
         path = Path(scratch) / "w.yml"
         path.write_text(text)
         with mock.patch.object(subprocess, "run", return_value=answer):
-            try:
-                READERS[name](path)
-            except decoded.UndecodableError as refused:
-                assert refused.subject == str(path)
-                if status:
-                    words = said.decode(errors="replace").strip()
-                    assert str(refused) == (words or f"yq exited {status}")
-            else:
-                assert status == 0
+            _, refused = ended(lambda: READERS[name](path))
+    if refused is None:
+        assert status == 0
+        return
+    assert refused.subject == str(path)
+    if status:
+        words = said.decode(errors="replace").strip()
+        assert str(refused) == (words or f"yq exited {status}")

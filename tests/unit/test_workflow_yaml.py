@@ -1136,7 +1136,7 @@ def test_a_uses_stands_where_its_reference_opens(
 
 
 def test_a_uses_below_a_separator_is_its_own_line(tmp_path: Path) -> None:
-    """yq counts a line there; the file's last line is not past its end."""
+    """A line is one as yq counts it; the file's last line is not past its end."""
     path = planted(tmp_path, "name: 'x\u2028y'\njobs: {j: {uses: a/b@c}}\n")
     [one] = workflow_yaml.uses(path)
     assert (one.line, one.written) == (3, "jobs: {j: {uses: a/b@c}}")
@@ -1499,7 +1499,7 @@ def test_a_yq_that_answers_nothing_is_refused(
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
     path = planted(tmp_path, "a: 1\n")
-    with pytest.raises(decoded.UndecodableError, match="^holds 0 YAML") as refused:
+    with pytest.raises(decoded.UndecodableError, match=r"^holds 0 YAML") as refused:
         workflow_yaml.document(path)
     assert refused.value.subject == str(path)
 
