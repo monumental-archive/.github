@@ -31,14 +31,13 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, finding_records, findings, launcher, typed_std
+from belt import decoded, finding_records, findings, launcher
 from belt import standing_issue as standing
-from tests.support import answering, prop_gh
+from tests.support import answering, hosting, prop_gh, prop_http
 from tests.support import shared as support
 from tests.support.prop_json import JSON
 
 if TYPE_CHECKING:
-    import urllib.request
     from collections.abc import Callable
 
 TASK = "standing-issue"
@@ -328,37 +327,35 @@ class World:
 
 
 ARGV = ["--workflow", WORKFLOW, "--run-id", "200", "--ref", "refs/heads/main"]
-LOG: st.SearchStrategy[typed_std.Answer | None] = st.none() | st.builds(
-    typed_std.Answer,
-    st.sampled_from([200, 200, 410]),
-    st.sampled_from([
-        b"",
-        b"##[group]Run x\n##[endgroup]\nout\0\xff\n##[error]no\n",
-        b"plain\n",
-    ])
-    | st.binary(max_size=20),
-    st.just("text/plain"),
+BODY: st.SearchStrategy[bytes] = st.sampled_from([
+    b"",
+    b"##[group]Run x\n##[endgroup]\nout\0\xff\n##[error]no\n",
+    b"plain\n",
+]) | st.binary(max_size=20)
+# What the log's host sends: the log, one cut short, a refusal, nothing at all.
+# A redirect is `typed_std.answered`'s to follow or refuse, and its property's
+# to draw (#3651).
+LOG: st.SearchStrategy[bytes] = st.one_of(
+    prop_http.served(BODY),
+    prop_http.short(BODY),
+    st.builds(hosting.respond, st.sampled_from([403, 410, 500]), BODY),
+    st.just(b""),
 )
+GONE = hosting.respond(410)
 
 
 def reported(
     answer: Callable[[answering.Call], answering.Answer],
-    log: typed_std.Answer | None,
+    log: bytes,
     argv: list[str],
     **env: str,
 ) -> tuple[int, str, str]:
-    """Run the report, its logs answered as told, None for no answer.
+    """Run the report, each log's host sending `log`.
 
     Returns:
         Its status, stdout and stderr.
 
     """
-
-    def answered(asked: urllib.request.Request, *, timeout: float) -> typed_std.Answer:
-        if log is None:
-            raise typed_std.NoAnswerError(asked.full_url, f"none in {timeout} s")
-        return log
-
     given_env = {
         "GH_TOKEN": support.FAKE_CREDENTIAL,
         "GITHUB_REPOSITORY": REPO,
@@ -367,9 +364,8 @@ def reported(
     } | env
     with (
         answering.answering(answer, **given_env) as tools,
-        pytest.MonkeyPatch.context() as patched,
+        hosting.hosting(lambda _: log),
     ):
-        patched.setattr(typed_std, "answered", answered)
         status = launcher.ended(lambda: standing.main(argv))
     return status, tools.out, tools.err
 
@@ -385,14 +381,14 @@ def reported(
 @example(
     [Leg("a", "a", Ending("completed", "failure"))],
     [],
-    typed_std.Answer(410, b"gone", ""),
+    GONE,
     support.FAKE_CREDENTIAL,
     "",
 )
 def test_each_job_s_issue_is_kept(
     legs: list[Leg],
     issues: list[Open],
-    log: typed_std.Answer | None,
+    log: bytes,
     token: str,
     api: str,
 ) -> None:
@@ -440,7 +436,7 @@ def test_two_open_issues_of_one_job_are_a_person_s_to_settle(
     """Red, the report stops by name with nothing written."""
     issues = [Open(job, labelled, BEFORE, 1) for labelled in labels]
     world = World([Leg(job, job, ending)], issues)
-    status, _, err = reported(world, None, [*ARGV, "--default-branch", "main"])
+    status, _, err = reported(world, GONE, [*ARGV, "--default-branch", "main"])
     if not ending.red:
         assert (status, err) == (0, "")
         return
@@ -464,7 +460,7 @@ def test_only_the_default_branch_is_reported(
         return world(call)
 
     named = [] if asked else ["--default-branch", default]
-    status, out, err = reported(answer, None, [*ARGV, *named])
+    status, out, err = reported(answer, GONE, [*ARGV, *named])
     assert (status, err) == (0, "")
     assert bool(world.opened) == (default == "main" and leg.ending.red)
     assert out.endswith("; nothing changed\n") == (default != "main")
@@ -492,12 +488,12 @@ PRINTED = prop_gh.single(SHAPE | st.lists(SHAPE, max_size=3))
 
 @given(st.lists(LEG, max_size=3), st.integers(0, 3), prop_gh.answers(PRINTED), LOG)
 # A default branch that is not UTF-8.
-@example([], 0, prop_gh.Answer(0, b"\xff", b""), None)
+@example([], 0, prop_gh.Answer(0, b"\xff", b""), GONE)
 def test_any_answer_is_reported_or_refused(
     legs: list[Leg],
     garbled: int,
     drawn: prop_gh.Answer,
-    log: typed_std.Answer | None,
+    log: bytes,
 ) -> None:
     """One call's answer is anything: 0, or 2 saying nothing was filed."""
     world = World([Leg("a", "a", Ending("completed", "cancelled")), *legs], [])
@@ -822,7 +818,7 @@ def test_the_findings_of_a_red_leg_are_listed(
                 out.write(f"{findings.record(*fields)}\n")
         flag = ["--findings", "found"] if given_dir else []
         status, _, err = reported(
-            world, None, [*ARGV, "--default-branch", "main", *flag]
+            world, GONE, [*ARGV, "--default-branch", "main", *flag]
         )
     assert (status, err) == (0, "")
     text = world.opened[f"red: a ({WORKFLOW})"]
