@@ -1,7 +1,8 @@
 """`belt certificate-issues` against a stub `gh` on PATH (#1250, #1339).
 
 The stub records every argv and answers `issue list` from the row's
-canned search result (or fails). Each row calls the helper's `main` in
+canned search result (or fails), and the listing of open issues that
+filing reads (#3563) from its own. Each row calls the helper's `main` in
 this process, the row's environment in place for the call (#1673,
 #1699), ended as the launcher ends it, and asserts what gh received and
 the message printed.
@@ -51,7 +52,8 @@ if sys.argv[1:3] == ["issue", "list"]:
     if os.environ.get("STUB_LIST_FAIL"):
         print("HTTP 502: Bad Gateway", file=sys.stderr)
         sys.exit(1)
-    print(os.environ["STUB_LIST"])
+    search = "--search" in sys.argv
+    print(os.environ["STUB_LIST"] if search else os.environ.get("STUB_OPEN", "[]"))
 if sys.argv[1:3] == ["issue", "create"] and os.environ.get("STUB_CREATE_FAIL"):
     print("HTTP 403: Resource not accessible by integration", file=sys.stderr)
     sys.exit(1)
@@ -93,6 +95,21 @@ def search(index: int) -> list[str]:
         "--json",
         "number,title",
     ]
+
+
+# The listing of open issues that filing one reads first.
+OPEN: list[str] = [
+    "issue",
+    "list",
+    "--repo",
+    REPO,
+    "--state",
+    "open",
+    "--limit",
+    "1000",
+    "--json",
+    "number,title,body,labels",
+]
 
 
 class Harness:
@@ -192,12 +209,16 @@ def test_one_issue_per_certificate(
     out, err = capfd.readouterr()
     assert status == 0, err
     calls = harness.gh_calls()
-    pairs = [["issue", "list"], ["issue", "create"]] * 2
-    heads = [c[:2] for c in calls]
-    assert heads == pairs
-    assert calls[0] == search(448199999)
-    assert calls[2] == search(448200001)
-    assert calls[1][:6] == [
+    first, second = (c for c in calls if c[:2] == ["issue", "create"])
+    assert calls == [
+        search(448199999),
+        OPEN,
+        first,
+        search(448200001),
+        OPEN,
+        second,
+    ]
+    assert first[:6] == [
         "issue",
         "create",
         "--repo",
@@ -205,8 +226,8 @@ def test_one_issue_per_certificate(
         "--title",
         f"{PREFIX} 448199999 did not reconcile (run)",
     ]
-    assert calls[3][5] == f"{PREFIX} 448200001 did not reconcile (foreign, chain)"
-    text = calls[3][7]
+    assert second[5] == f"{PREFIX} 448200001 did not reconcile (foreign, chain)"
+    text = second[7]
     assert f"- CT index: 448200001 ({LOG})\n" in text
     assert f"- Found by: {RUN}\n" in text
     assert (
@@ -236,9 +257,9 @@ def test_one_condition_twice_is_one_line(
     status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == 0, err
-    calls = harness.gh_calls()
-    assert calls[1][5] == f"{PREFIX} 448200001 did not reconcile (chain)"
-    text = calls[1][7]
+    create = harness.gh_calls()[-1]
+    assert create[5] == f"{PREFIX} 448200001 did not reconcile (chain)"
+    text = create[7]
     assert text.count("- **chain**: ") == 1
     assert "- **chain**: no candidate pins the signer (CT index" in text
     assert "; the digest is not the release's (CT index" in text
@@ -273,7 +294,7 @@ def test_a_longer_index_is_not_this_one(
     status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == 0, err
-    assert harness.gh_calls()[1][:2] == ["issue", "create"]
+    assert harness.gh_calls()[-1][:2] == ["issue", "create"]
 
 
 def test_search_failure_saves_nothing(
@@ -551,8 +572,24 @@ def test_the_issue_filed(
         f"{PREFIX} 448200001 did not reconcile (run)",
         "--body",
         body,
+        "--label",
+        "red-check",
     ]
-    assert harness.gh_calls()[1] == create
+    assert harness.gh_calls() == [search(448200001), OPEN, create]
+
+
+def test_an_open_issue_the_search_missed_is_not_filed_again(
+    harness: Harness, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The search index lags: an open issue of the title is the one filed."""
+    harness.doc["findings"] = [finding(448200001, "run", "gone")]
+    named = {"number": 7, "title": f"{PREFIX} 448200001 did not reconcile (run)"}
+    argv = harness.enter(monkeypatch, STUB_OPEN=json.dumps([named]))
+    status = launcher.ended(lambda: certificate_issues.main(argv))
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert harness.gh_calls() == [search(448200001), OPEN]
+    assert "findings: CT index 448200001: already filed as #7" in out
 
 
 def test_fields_left_out_are_empty(
@@ -565,7 +602,7 @@ def test_fields_left_out_are_empty(
     status = launcher.ended(lambda: certificate_issues.main(argv))
     err = capfd.readouterr().err
     assert status == 0, err
-    call = harness.gh_calls()[1]
+    call = harness.gh_calls()[-1]
     assert call[5] == f"{PREFIX} 5 did not reconcile ()"
     assert "\n- CT index: 5 ()\n" in call[7]
     assert "\n- ****: \n" in call[7]
@@ -585,7 +622,7 @@ def test_a_filed_certificate_does_not_stop_the_next(
     out, err = capfd.readouterr()
     assert status == 0, err
     heads = [c[:2] for c in harness.gh_calls()]
-    assert heads == [["issue", "list"], ["issue", "list"], ["issue", "create"]]
+    assert heads == [*[["issue", "list"]] * 3, ["issue", "create"]]
     assert out.splitlines() == [
         "findings: CT index 448200001: already filed as #6",
         "findings: CT index 448200002: filed (run)",

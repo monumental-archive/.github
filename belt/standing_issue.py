@@ -4,9 +4,17 @@ Two halves. The first is the one implementation of "keep exactly one
 issue", proved by the signer-identity watch (#1353) and moved here so
 there is no second copy: one listing of every open issue, with its
 title and labels, matched by exact title (never a search's ranking);
-create the issue or replace its body in place, close it with one
+open the issue or replace its body in place, close it with one
 comment. A listing that fails raises by name,
 and the caller files nothing.
+
+Every issue the belt opens is opened by `file_issue` (#3563): it refuses
+one with no label, and opens none where an open issue has the title. A
+scheduled check whose job is green when it finds something files its own
+through it, labelled `red-check` too: a release a person has to remedy
+(belt/release/security_release.py) and a certificate that did not
+reconcile (belt/rekor_monitor/certificate_issues.py). Those issues are
+theirs: the report below keeps the ones titled for a red job.
 
 The second is the `report` job every scheduled workflow ends with. It
 reads the run's own job list and keeps one issue per red job (#1966),
@@ -222,7 +230,7 @@ class UnansweredError(StandingIssueError):
 
 @dataclass(frozen=True)
 class Issue:
-    """An open issue with the standing title, as the forge lists it."""
+    """An issue, as the forge lists it."""
 
     number: int
     body: str
@@ -368,10 +376,27 @@ def labelled(item: object, at: int) -> Issue:
     return Issue(number, text, title, names)
 
 
-def create(repo: str, title: str, body: str, labels: tuple[str, ...] = ()) -> None:
-    """Open the standing issue."""
-    flags = [arg for label in labels for arg in ("--label", label)]
-    gh("issue", "create", "--repo", repo, "--title", title, "--body", body, *flags)
+def file_issue(
+    repo: str, title: str, body: str, labels: tuple[str, ...]
+) -> Issue | None:
+    """Open an issue, unless an open one has exactly its title.
+
+    Returns:
+        The open issue that has the title, as it was found, or None when
+        there was none and this opened it.
+
+    Raises:
+        StandingIssueError: no label was given: an issue nothing lists is
+            an issue nobody acts on.
+
+    """
+    if not labels:
+        raise StandingIssueError(f"no label was given for the issue {title!r}")
+    found = one(every_open(repo), title)
+    if found is None:
+        flags = [arg for label in labels for arg in ("--label", label)]
+        gh("issue", "create", "--repo", repo, "--title", title, "--body", body, *flags)
+    return found
 
 
 def replace(repo: str, number: int, body: str) -> None:
@@ -384,8 +409,8 @@ def close(repo: str, number: int, comment: str) -> None:
     gh("issue", "close", str(number), "--repo", repo, "--comment", comment)
 
 
-def one(found: list[Issue], title: str) -> Issue | None:
-    """Take the one open standing issue, if there is one.
+def one(listed: list[Issue], title: str) -> Issue | None:
+    """Take the one listed issue with exactly this title, if there is one.
 
     Returns:
         The issue, or None when none is open.
@@ -395,6 +420,7 @@ def one(found: list[Issue], title: str) -> Issue | None:
             person's call, and a third is never filed.
 
     """
+    found = [issue for issue in listed if issue.title == title]
     if len(found) > 1:
         numbers = ", ".join(f"#{i.number}" for i in found)
         raise StandingIssueError(
@@ -1237,7 +1263,8 @@ def keep_red(
     """Create each red job's issue, or replace its body in place.
 
     Every body is written before any issue is: two open issues with one
-    title raise before anything is filed.
+    title raise before anything is filed. An issue another report opened
+    since the listing has its body replaced, as one that was listed.
 
     Returns:
         What was done, for the run's log.
@@ -1251,7 +1278,7 @@ def keep_red(
     writes: list[Write] = []
     for name, legs in entries.items():
         title = red_title(name, run.workflow)
-        found = one([i for i in listed if i.title == title], title)
+        found = one(listed, title)
         since, runs = carried(found, run.url)
         red = Red(
             run.workflow, name, run.branch, run.url, since, runs, len(named[name])
@@ -1260,12 +1287,12 @@ def keep_red(
         writes.append(Write(title, found, text, runs))
     done: list[str] = []
     for write in writes:
-        if write.found is None:
-            create(run.repo, write.title, write.text, (LABEL,))
+        found = write.found or file_issue(run.repo, write.title, write.text, (LABEL,))
+        if found is None:
             done.append(f"opened {write.title!r}")
         else:
-            replace(run.repo, write.found.number, write.text)
-            done.append(f"updated #{write.found.number} ({write.runs} red runs)")
+            replace(run.repo, found.number, write.text)
+            done.append(f"updated #{found.number} ({write.runs} red runs)")
     return done
 
 
@@ -1278,7 +1305,8 @@ def keep_rest(run: Run, named: dict[str, list[Job]], listed: list[Issue]) -> lis
     last cancelled run it named, and keeps every other line.
 
     Only an open issue labelled red-check with a `red: <job>
-    (<workflow>)` title is read; any other is a person's.
+    (<workflow>)` title is read; any other is a person's, or the check's
+    that filed it.
 
     Returns:
         What was done, for the run's log.
