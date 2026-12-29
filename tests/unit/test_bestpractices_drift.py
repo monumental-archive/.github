@@ -526,7 +526,7 @@ def test_published_refuses_a_site_answer_not_a_string(key: str, named: str) -> N
     [
         pytest.param('{"a":\n"b"}\n200', 0, ("200", b'{"a":\n"b"}'), id="a body"),
         pytest.param("\n000", 7, ("000", b""), id="curl failed"),
-        pytest.param("x\n\udcff", 0, ("�", b"x"), id="a status not UTF-8"),
+        pytest.param("x\n\udcff", 0, ("\\xff", b"x"), id="a status not UTF-8"),
     ],
 )
 def test_the_fetch_splits_the_status_from_the_last_line(

@@ -65,7 +65,7 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
-from itertools import accumulate, pairwise
+from itertools import accumulate
 from pathlib import Path
 from typing import TYPE_CHECKING, override
 
@@ -274,7 +274,13 @@ def ask(agent: str, *args: str) -> Answer:
         except OSError, ValueError:
             return Answer(code="", body=b"")
         # A header field may hold any byte (RFC 9110, 5.5), each a character.
-        headers = Path(dump.name).read_bytes().decode("latin-1")
+        headers = (
+            Path(dump.name)
+            .read_bytes()
+            .decode(
+                "latin-1",  # pragma: no mutate -- a codec's name is read in any case
+            )
+        )
     body, _, status = done.stdout.rpartition(b"\n")
     code = decoded.shown_text(status)
     try:
@@ -403,11 +409,10 @@ def uncommented(body: str) -> str:
     reader.close()
     lines = [0, *accumulate(len(line) + 1 for line in body.split("\n"))]
     starts = [lines[line - 1] + column for (line, column), _ in reader.starts]
+    bounds = [*starts, len(body)]
     return "".join(
-        body[start:end]
-        for (start, end), (_, comment) in zip(
-            pairwise([*starts, len(body)]), reader.starts, strict=True
-        )
+        body[bounds[at] : bounds[at + 1]]
+        for at, (_, comment) in enumerate(reader.starts)
         if not comment
     )
 
@@ -463,13 +468,9 @@ def floors() -> dict[str, str]:
     """
     held: dict[str, str] = {}
     for line in decoded.text_file(Path(FLOORS)).splitlines():
-        match line.split():
-            case [repo, floor, *_]:
-                held.setdefault(repo, floor)
-            case [repo]:
-                held.setdefault(repo, "")
-            case _:  # pragma: no mutate -- mypy's exhaustive-match needs the arm; a blank line is passed over either way
-                pass
+        fields = line.split()
+        if fields:
+            held.setdefault(fields[0], fields[1] if len(fields) > 1 else "")
     return held
 
 

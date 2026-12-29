@@ -2489,6 +2489,16 @@ def test_an_age_that_cannot_be_read_is_a_question_unanswered(gh_read: GhRead) ->
     assert "beta: scorecard 5.0" in done.stdout
 
 
+def test_a_repository_s_floor_is_its_first_line_s(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A line that names no number is a floor of none, and is kept (#3667)."""
+    path = tmp_path / "floors.txt"
+    path.write_text("alpha 5.0 why\n\nbeta\nalpha 1.0\nbeta 2.0\n")
+    monkeypatch.setattr(audit_badges, "FLOORS", str(path))
+    assert audit_badges.floors() == {"alpha": "5.0", "beta": ""}
+
+
 def test_a_url_is_listed_as_it_is_written() -> None:
     """A `&` in a query is no character reference (#3667)."""
     url = "https://img.shields.io/badge/a-b-blue?style=flat&logo=rust"
