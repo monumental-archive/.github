@@ -35,7 +35,7 @@ class Run(NamedTuple):
     source: str  # the lines the ceiling counts: the file's, for a folded block
     shell: str  # the step's `shell:`, lowercased, or 'bash'
     name: str | None  # the step's `name:`, or None when it has none
-    alias: bool  # the value is `*name`: its anchor's, read there
+    alias: bool  # a `*name` whose script another Run gives, where it is written
 
 
 def script(text: str) -> str:
