@@ -81,7 +81,7 @@ def logged(
         ).returncode
     if status == 0:
         return True
-    lines = log.read_bytes().decode(errors="replace").splitlines()
+    lines = decoded.shown_text(log.read_bytes()).splitlines()
     for line in lines[-TAIL:]:
         print(line, file=sys.stderr)
     return False
@@ -169,21 +169,21 @@ def build_dir(tools: Toolchain) -> Path:
 
     Raises:
         findings.RefusedError: cargo's account could not be read, or
-            its target_directory is not a string, named by the reader
-            (#1676), or is empty.
+            its target_directory is no path, named by the reader (#1676),
+            or is empty.
 
     """
     document = cargo_workspace.workspace(("--manifest-path", "fuzz/Cargo.toml"))
-    named = decoded.as_str(
+    named = decoded.as_path(
         document.get("target_directory"),
         "cargo metadata's target_directory for fuzz/",
     )
-    if not named:
+    if named == Path():
         raise findings.RefusedError(
             "cargo metadata named no target_directory for fuzz/ — nowhere to build into"
         )
     digest = gate_cache_key.directory_digest(tools.verbose)
-    return Path(named) / f"coverage-{digest}"
+    return named / f"coverage-{digest}"
 
 
 def replayed(

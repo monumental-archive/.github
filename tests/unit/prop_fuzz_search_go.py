@@ -18,7 +18,6 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import contextlib
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,12 +26,22 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings, fuzz_search_go, launcher
-from tests.support import git_index
+from belt import decoded, findings, fuzz_search_go, launcher
+from tests.support import trees
 from tests.support.answering import Answer, Call, answering
 from tests.support.planted import held, plant
-from tests.support.prop_fuzz_finds import COVERS, GO, content, covered, one_at_a_time
-from tests.support.prop_log import LINE, LINES, log
+from tests.support.prop_fuzz_finds import (
+    CORPUS,
+    COVERS,
+    GO,
+    SEED,
+    Corpus,
+    content,
+    covered,
+    git,
+    kept,
+)
+from tests.support.prop_log import LINE, LINES, log, text
 
 STATUS = st.sampled_from([0, 0, 0, 0, 1])
 NAME = st.sampled_from(["Fuzz", "FuzzA", "FuzzB_c", "Fuzz1"])
@@ -51,6 +60,28 @@ class Package:
     noise: list[bytes]
     placing: int
 
+    def rel(self, module: str) -> str | None:
+        """Place the package in the repository.
+
+        Returns:
+            Its directory from the root; None where go names none, or one
+            outside its module.
+
+        """
+        directory = Path(self.directory.strip())
+        if self.placing or not directory.is_relative_to(Path(ROOT, module)):
+            return None
+        return str(directory.relative_to(ROOT))
+
+    def undecodable(self) -> bool:
+        """Say whether go's listing of its tests ends well and is no UTF-8.
+
+        Returns:
+            True where it does.
+
+        """
+        return not self.listing and "\ufffd" in text(log(self.noise))
+
 
 ROOT = "/repo"
 PACKAGES = st.dictionaries(
@@ -66,7 +97,9 @@ PACKAGES = st.dictionaries(
 )
 
 
-def packages(module: str, drawn: dict[str, tuple[str, int, list[str], list[bytes], int]]) -> list[Package]:
+def packages(
+    module: str, drawn: dict[str, tuple[str, int, list[str], list[bytes], int]]
+) -> list[Package]:
     """Name a module's packages, each in its directory but where one is drawn.
 
     Returns:
@@ -98,8 +131,11 @@ def packages(module: str, drawn: dict[str, tuple[str, int, list[str], list[bytes
     None,
     None,
 )
+@example({".": (0, {"a": ("\0", 0, ["FuzzA"], [], 0)})}, None, None)
 def test_the_targets_are_those_go_lists_and_places(
-    drawn: dict[str, tuple[int, dict[str, tuple[str, int, list[str], list[bytes], int]]]],
+    drawn: dict[
+        str, tuple[int, dict[str, tuple[str, int, list[str], list[bytes], int]]]
+    ],
     one: str | None,
     where: str | None,
 ) -> None:
@@ -123,73 +159,83 @@ def test_the_targets_are_those_go_lists_and_places(
             case _:
                 pytest.fail(f"go is asked something else: {call.argv}")
 
-    found: list[tuple[str, str, str, str]] = []
-    failed: list[str] = []
-    for at, (status, of) in modules.items():
-        for package in [] if status else of:
-            for name in [] if package.listing else package.names:
-                if one and name != one:
-                    continue
-                directory = Path(package.directory.strip())
-                if package.placing or not directory.is_relative_to(Path(ROOT, at)):
-                    failed.append(f"{package.path}.{name}(list)")
-                    continue
-                rel = str(directory.relative_to(ROOT))
-                if not where or rel == where:
-                    found.append((at, package.path, name, rel))
+    asked = [
+        (at, package, name)
+        for at, (status, of) in modules.items()
+        for package in ([] if status else of)
+        for name in ([] if package.listing else package.names)
+        if not one or name == one
+    ]
+    found = [
+        (at, package.path, name, rel)
+        for at, package, name in asked
+        if (rel := package.rel(at)) and (not where or rel == where)
+    ]
     named = {"FUZZ_TARGET": one, "FUZZ_PACKAGE": where}
     given_ = {name: value for name, value in named.items() if value is not None}
+    files = ["go.mod" if at == "." else f"{at}/go.mod" for at in modules]
+    # An answer that is none: a listing that is no UTF-8, or no path.
+    listings = [x for status, of in modules.values() if not status for x in of]
+    garbled = any(package.undecodable() for package in listings) or any(
+        "\0" in package.directory and not package.placing for _, package, _ in asked
+    )
     with answering(answer, **given_):
-        files = ["go.mod" if at == "." else f"{at}/go.mod" for at in modules]
+        if garbled:
+            with pytest.raises(decoded.UndecodableError):
+                fuzz_search_go.targets(files, Path(ROOT))
+            return
         got, unplaced = fuzz_search_go.targets(files, Path(ROOT))
     assert [(t.module, t.package, t.name, t.rel) for t in got] == found
-    assert unplaced == failed
+    assert unplaced == [
+        f"{package.path}.{name}(list)"
+        for at, package, name in asked
+        if package.rel(at) is None
+    ]
 
 
-# A tracked path on disk: a file, a link, a directory (a submodule), or gone.
+# A tracked path on disk: a file, or a link.
 ON_DISK = st.dictionaries(
     st.sampled_from(["a", "d/b", "d/e/c", "two words", "\u00e9"]),
     st.one_of(
         st.binary(max_size=5),
         st.binary(max_size=5),
         st.sampled_from(["a", "nowhere"]),
-        st.none(),
     ),
 )
 
 
-@given(ON_DISK, st.sampled_from([None, None, None, "module"]))
+@given(ON_DISK, st.sampled_from([None, None, None, b"a file"]))
 def test_a_copy_is_the_tracked_files_as_they_stand(
-    files: dict[str, bytes | str | None], submodule: str | None
+    files: dict[str, bytes | str],
+    blocked: bytes | None,
 ) -> None:
-    """A link stays one, one missing is left out, and a directory is refused."""
-    tree = [*files, *([submodule] if submodule else [])]
+    """A link stays one; a file with no place to go is refused by name."""
+    links = {name: to for name, to in files.items() if isinstance(to, str)}
+    whole = {name: x for name, x in files.items() if isinstance(x, bytes)}
     with (
-        tempfile.TemporaryDirectory() as root,
-        tempfile.TemporaryDirectory() as dest,
-        contextlib.chdir(root),
-        answering(lambda call: git_index.answer(call, tree)),
+        trees.standing(whole, untracked={"untracked": b"never copied"}) as root,
+        tempfile.TemporaryDirectory() as scratch,
     ):
-        plant(Path(), {name: x for name, x in files.items() if isinstance(x, bytes)})
-        plant(Path(), {"untracked": b"never copied"})
-        links = {name: to for name, to in files.items() if isinstance(to, str)}
         for name, to in links.items():
             Path(name).parent.mkdir(parents=True, exist_ok=True)
             Path(name).symlink_to(to)
-        if submodule:
-            Path(submodule).mkdir()
+            trees.git(root, "add", "-f", "--", name)
+        dest = Path(scratch) / "copy"
+        if blocked:
+            dest.write_bytes(blocked)
+        if blocked and files:
             with pytest.raises(findings.RefusedError) as refused:
-                fuzz_search_go.copied(Path(dest))
-            assert str(refused.value) == f"could not copy {submodule} to search it"
+                fuzz_search_go.copied(dest)
+            first = min(files, key=str.encode)
+            assert str(refused.value) == f"could not copy {first} to search it"
             return
-        fuzz_search_go.copied(Path(dest))
-        copies = [path for path in Path(dest).rglob("*") if path.is_symlink()]
+        fuzz_search_go.copied(dest)
+        copies = [path for path in dest.rglob("*") if path.is_symlink()]
         there = {str(path.relative_to(dest)): str(path.readlink()) for path in copies}
+        for path in copies:
+            path.unlink()
         assert there == links
-        whole = held(Path(dest))
-        assert {name: whole[name] for name in whole if name not in links} == {
-            name: x for name, x in files.items() if isinstance(x, bytes)
-        }
+        assert held(dest) == whole
 
 
 @dataclass(frozen=True)
@@ -219,8 +265,6 @@ class Pass:
         return Answer(self.status or bool(self.crashes), log([*self.printed, *said]))
 
 
-# The names of corpus files: a find may be the tracked seed, or proposed.
-CORPUS = st.dictionaries(st.sampled_from(["n0", "n1", "n2", "n3", "n4"]), COVERS)
 ELAPSED = st.sampled_from([
     b"fuzz: elapsed: 3s, execs: 1 (0/sec), new interesting: 1 (total: 2)",
     b"fuzz: elapsed: 1.2.3s, execs: 1 (0/sec), new interesting: 1 (total: 2)",
@@ -232,7 +276,6 @@ PASS = st.builds(
     says=st.booleans(),
     printed=st.one_of(LINES, LINES, LINES, ELAPSED.map(lambda line: [line])),
 )
-SEED = "n0"
 
 
 @dataclass(frozen=True)
@@ -240,8 +283,8 @@ class Searched:
     """One target's search: what it starts from and what it finds."""
 
     seed: set[int]
-    old: dict[str, set[int]]
-    finds: dict[str, set[int]]
+    old: Corpus
+    finds: Corpus
     plain: Pass
     race: Pass
     measuring: int
@@ -255,25 +298,27 @@ class Searched:
         """
         return sorted(self.plain.crashes | self.race.crashes)
 
-    def kept(self, linked: int) -> list[tuple[str, set[int]]]:
+    def kept(self, linked: int) -> Corpus:
         """Judge the old inputs and then the finds, as the rule says.
 
         Returns:
-            Each input kept, and the lines it covers.
+            Each input kept; none where nothing can be measured.
 
         """
         if self.measuring:
-            return []
-        turns = [
-            *((name, self.old[name]) for name in sorted(self.old) if name != SEED),
-            *(
-                (name, self.finds[name])
-                for name in sorted(self.finds)
-                if name != SEED and name not in self.old
-            ),
-        ]
-        names = one_at_a_time(turns, linked, GO, self.seed)
-        return [(name, dict(turns)[name]) for name in names]
+            return {}
+        return kept(self.seed, self.old, self.finds, linked, GO)
+
+    def staged(self, linked: int) -> dict[str, bytes]:
+        """Name what the search is to stage of the target.
+
+        Returns:
+            Each file's name to its bytes.
+
+        """
+        crashes = {f"crash-{name}": b"boom" for name in self.crashes()}
+        inputs = self.kept(linked).items()
+        return crashes | {name: content(lines) for name, lines in inputs}
 
     def failed(self) -> list[str]:
         """Name the steps that failed with nothing staged to say so.
@@ -320,31 +365,6 @@ class Run:
             path: content(lines) for path, lines in seeds.items()
         }
 
-    def git(self, call: Call) -> Answer:
-        """Answer git: the index, and each target's unmerged proposal.
-
-        Returns:
-            The answer.
-
-        """
-        match call.argv[1:]:
-            case ["show-ref", *_]:
-                proposed = any(s.old for s in self.targets.values())
-                return Answer(status=0 if proposed else 2)
-            case ["diff-tree", *_, directory]:
-                old = self.targets[Path(directory).name].old
-                fields = (
-                    f":000000 100644 0 {Path(directory).name}/{name} A"
-                    f"\0{directory}{name}\0"
-                    for name in sorted(old)
-                )
-                return Answer(out="".join(fields).encode())
-            case ["cat-file", "blob", oid]:
-                target, _, name = oid.partition("/")
-                return Answer(out=content(self.targets[target].old[name]))
-            case _:
-                return git_index.answer(call, self.files())
-
     def fuzz(self, call: Call) -> Answer:
         """Run one pass in the target's copy, never in the repository.
 
@@ -361,6 +381,20 @@ class Run:
         ran = searched.race if "-race" in call.argv else searched.plain
         return ran.answer(Path(SEEDS, name))
 
+    def measured(self, call: Call) -> Answer:
+        """Replay a target's seeds, writing their figure as the profile.
+
+        Returns:
+            How it ended.
+
+        """
+        name = call.after("-run").strip("^$")
+        corpus = list(Path(SEEDS, name).iterdir())
+        assert not [file for file in corpus if file.name in {"c1", "c2"}]
+        share = len(covered(corpus)) * 100 / self.linked
+        Path(call.after("-coverprofile")).write_text(format(share, GO))
+        return Answer(self.targets[name].measuring)
+
     def answer(self, call: Call) -> Answer:
         """Answer one command.
 
@@ -368,84 +402,95 @@ class Run:
             The answer.
 
         """
-        if call.program == "git":
-            return self.git(call)
-        match call.argv[1:]:
-            case ["list", "./..."] | ["list", "-deps", *_]:
-                return Answer(out=b"x.org/p\n")
-            case ["test", "-list", *_]:
-                return Answer(out=log(map(str.encode, self.targets)))
-            case ["list", "-f", *_]:
-                return Answer(out=f"{self.root}/p\n".encode())
-            case ["test", "-count=1", *_]:
-                name = call.after("-run").strip("^$")
-                corpus = list(Path(SEEDS, name).iterdir())
-                assert not [file for file in corpus if file.name in {"c1", "c2"}]
-                share = len(covered(corpus)) * 100 / self.linked
-                Path(call.after("-coverprofile")).write_text(format(share, GO))
-                return Answer(self.targets[name].measuring)
-            case ["tool", "cover", *_]:
-                figure = Path(call.after("-func")).read_text()
-                return Answer(out=f"total:\t(statements)\t{figure}%\n".encode())
-            case _:
+        match call.argv:
+            case ["git", *_]:
+                return git(call, {name: s.old for name, s in self.targets.items()})
+            case ["go", "test", "-count=1", *_]:
+                return self.measured(call)
+            case ["go", "test", ("-fuzz" | "-race"), *_]:
                 return self.fuzz(call)
+            case ["go", "test", "-list", *_]:
+                printed = "\n".join(self.targets)
+            case ["go", "list", "-f", *_]:
+                printed = f"{self.root}/p"
+            case ["go", "tool", "cover", *_]:
+                figure = Path(call.after("-func")).read_text()
+                printed = f"total:\t(statements)\t{figure}%"
+            case _:
+                printed = "x.org/p"
+        return Answer(out=f"{printed}\n".encode())
 
+    def ended(self, stage: Path, one: str | None) -> tuple[int, str, str]:
+        """End the search of the tree, or of the one target.
 
-@given(
-    st.dictionaries(st.sampled_from(["FuzzA", "FuzzB"]), SEARCHED, max_size=2),
-    st.sampled_from([30, 7000]),
-    st.sampled_from([None, None, None, "FuzzA"]),
-    st.sampled_from([True, True, True, False]),
-)
-def test_a_search_stages_what_the_rule_keeps_and_what_crashed(
-    targets: dict[str, Searched],
-    linked: int,
-    one: str | None,
-    module: bool,  # noqa: FBT001
-) -> None:
-    """And nothing else; the repository is untouched, and each failure named."""
-    chosen = {name: targets[name] for name in targets if module and one in {None, name}}
-    with tempfile.TemporaryDirectory() as scratch:
-        root, stage = Path(scratch).resolve() / "tree", Path(scratch) / "stage"
-        root.mkdir()
-        run = Run(targets, linked, root)
-        plant(root, run.files())
+        Returns:
+            Its status, and what it printed on the two streams.
 
-        def answer(call: Call) -> Answer:
-            return run.answer(call) if module else git_index.answer(call, [])
-
+        """
         env = {
             "MISE_TASK_NAME": "audit:go-fuzz",
             "ORG_FINDINGS": "",
             "FUZZ_SECONDS": "8",
             "ORG_FUZZ_CANDIDATES": str(stage),
         } | ({} if one is None else {"FUZZ_TARGET": one})
-        with contextlib.chdir(root), answering(answer, **env) as tools:
+        with answering(self.answer, **env) as tools:
             status = launcher.ended(lambda: fuzz_search_go.main([]))
-        staged = held(stage)
-        after = held(root)
-    assert after == run.files()
-    wanted: dict[str, bytes] = {}
-    failed: list[str] = []
+        return status, tools.out, tools.err
+
+
+def told(name: str, searched: Searched, count: int, printed: tuple[str, str]) -> None:
+    """Hold what a run printed of one target: its crashes and its summary."""
+    out, err = printed
+    crashes = [f"{SEEDS}/{name}/crash-{n}" for n in searched.crashes()]
+    assert all(f"audit:go-fuzz: {path}: {name} in" in err for path in crashes)
+    summary = f"- `{name}` in x.org/p (fuzz-p-{name[-1].lower()}): corpus "
+    lines = [line for line in out.split("\n") if line.startswith(summary)]
+    kept_ = f"{count} input(s) kept, {len(crashes)} crash(es);"
+    measured = "measure" not in searched.failed()
+    assert [kept_ in line for line in lines] == [True] * measured
+
+
+SEARCHES = st.dictionaries(st.sampled_from(["FuzzA", "FuzzB"]), SEARCHED, max_size=2)
+
+
+@given(SEARCHES, st.sampled_from([30, 7000]), st.sampled_from([None, None, "FuzzA"]))
+def test_a_search_stages_what_the_rule_keeps_and_what_crashed(
+    targets: dict[str, Searched], linked: int, one: str | None
+) -> None:
+    """And nothing else; the repository is untouched, and each failure named."""
+    chosen = {name: targets[name] for name in targets if one in {None, name}}
+    tree = Run(targets, linked, Path()).files()
+    with trees.standing(tree) as root, tempfile.TemporaryDirectory() as scratch:
+        stage = Path(scratch) / "stage"
+        status, out, err = Run(targets, linked, root).ended(stage, one)
+        staged, after = held(stage), held(root)
+    assert {x: after[x] for x in after if not x.startswith(".git/")} == tree
+    assert staged == {
+        f"{SEEDS}/{name}/{file}": written
+        for name, searched in chosen.items()
+        for file, written in searched.staged(linked).items()
+    }
     for name, searched in chosen.items():
-        kept = searched.kept(linked)
-        wanted |= {f"{SEEDS}/{name}/{n}": content(lines) for n, lines in kept}
-        crashes = [f"{SEEDS}/{name}/crash-{n}" for n in searched.crashes()]
-        wanted |= dict.fromkeys(crashes, b"boom")
-        failed += [f"x.org/p.{name}({step})" for step in searched.failed()]
-        assert all(f"audit:go-fuzz: {path}: {name} in" in tools.err for path in crashes)
-        told = f"{len(kept)} input(s) kept, {len(crashes)} crash(es);"
-        summary = f"- `{name}` in x.org/p (fuzz-p-{name[-1].lower()}): corpus "
-        measured = "measure" not in searched.failed()
-        lines = [x for x in tools.out.split("\n") if x.startswith(summary)]
-        assert [told in line for line in lines] == [True] * measured
-    assert staged == wanted
-    if not chosen:
-        assert status == (1 if one else 0)
-        assert tools.out == ("" if one else tools.out)
-        assert "is no fuzz target of this tree" in tools.err or not one
-        return
-    crashed = any(searched.crashes() for searched in chosen.values())
-    assert status == (1 if failed or crashed else 0)
-    closing = "audit:go-fuzz: failing target(s):" + "".join(f" {x}" for x in failed)
-    assert (f"{closing}\n" in tools.err) is bool(failed)
+        told(name, searched, len(searched.kept(linked)), (out, err))
+    failed = "".join(
+        f" x.org/p.{name}({step})" for name in chosen for step in chosen[name].failed()
+    )
+    red = failed or any(searched.crashes() for searched in chosen.values())
+    assert status == (1 if red or (one and not chosen) else 0)
+    closing = f"audit:go-fuzz: failing target(s):{failed}\n"
+    assert (closing in err) is bool(failed)
+    if one and not chosen:
+        assert err.startswith("audit:go-fuzz: FUZZ_TARGET 'FuzzA' is no fuzz target of")
+
+
+@given(st.sampled_from([None, "", "FuzzA"]))
+def test_a_tree_with_no_module_is_skipped_or_refuses_the_target(
+    one: str | None,
+) -> None:
+    """A target named there is red by its name; else the skip says why."""
+    with trees.standing({}) as root:
+        status, out, err = Run({}, 30, root).ended(root / "stage", one)
+    skip = "audit:go-fuzz: no go.mod tracked, skipped\n"
+    assert (status, out) == ((1, "") if one else (0, skip))
+    why = "audit:go-fuzz: FUZZ_TARGET 'FuzzA' is no fuzz target of this tree (no go.mod"
+    assert err.startswith(why) if one else err == ""

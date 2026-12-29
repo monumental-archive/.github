@@ -299,11 +299,11 @@ def locked() -> bool:
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
-        errors="replace",
     )
     if probe.returncode == 0:
         return True
-    if STALE in probe.stderr:
+    words = decoded.shown_text(probe.stderr)
+    if STALE in words:
         findings.finding(
             "",
             f"{LOCK} is stale — it would be rewritten by the build",
@@ -311,7 +311,7 @@ def locked() -> bool:
         )
     else:
         findings.finding("", "the workspace does not resolve — cargo says:")
-    said(probe.stderr)
+    said(words)
     return False
 
 
@@ -377,7 +377,6 @@ def replayed(targets: list[str], scratch: Path) -> bool:
             env=environment(),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            errors="replace",
         )
         if run.returncode:
             findings.finding(
@@ -386,7 +385,7 @@ def replayed(targets: list[str], scratch: Path) -> bool:
                 " — libFuzzer says:",
                 FIX,
             )
-            said(run.stdout)
+            said(decoded.shown_text(run.stdout))
     return findings.written() == before
 
 

@@ -5,21 +5,18 @@ over drawn logs, exports, toolchains and cargo's accounts:
 
 - Invariance (V): a step's whole output is in its log, and its last 40
   lines are printed exactly when it fails.
-- Refusal (R): any export gives llvm-cov's two totals, or is refused by
-  the first field that is wrong.
 - Refusal (R): a toolchain is the first host rustc names and the llvm-cov
   kept for it, or is refused; a build directory is under the one cargo
   names, or is refused.
 - Invariance (V): a figure is the share of lines covered, as each
-  language prints it. A step that fails, a count of no line and a total
-  that is no share are refused, never a figure; and a replay leaves
-  fuzz/coverage as it found it.
+  language prints it. A step that fails, an export or a report of another
+  shape, a count of no line and a total that is no share are refused,
+  never a figure; and a replay leaves fuzz/coverage as it found it.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import contextlib
 import json
 import re
 import subprocess
@@ -32,7 +29,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded, findings, fuzz_measure, gate_cache_key
-from tests.support import git_index
+from tests.support import trees
 from tests.support.answering import Answer, Call, answering
 from tests.support.prop_json import JSON
 from tests.support.prop_log import LINE, LINES, log, text
@@ -57,7 +54,7 @@ def test_a_failed_step_prints_its_last_lines(
         assert fuzz_measure.logged(kept, ["tool"]) is (status == 0)
         assert kept.read_bytes() == log(printed)
     tail = printed[-40:] if status else []
-    assert (tools.out, tools.err) == ("", text(log(tail)))
+    assert (tools.out, tools.err) == ("", decoded.shown_text(log(tail)))
 
 
 INTEGER = st.integers() | st.integers(0, 100)
@@ -81,9 +78,10 @@ def holding(
     )
 
 
-COUNTS: st.SearchStrategy[object] = st.fixed_dictionaries(
-    {"count": TOTAL, "covered": TOTAL}
-) | st.fixed_dictionaries({}, optional={"count": TOTAL, "covered": TOTAL})
+COUNTS: st.SearchStrategy[object] = st.fixed_dictionaries({
+    "count": TOTAL,
+    "covered": TOTAL,
+}) | st.fixed_dictionaries({}, optional={"count": TOTAL, "covered": TOTAL})
 EXPORT: st.SearchStrategy[object] = st.one_of(
     holding(
         "data",
@@ -102,7 +100,9 @@ def totals(export: object) -> tuple[int, int] | None:
 
     """
     match export:
-        case {"data": [{"totals": {"lines": {"count": count, "covered": covered}}}, *_]}:
+        case {
+            "data": [{"totals": {"lines": {"count": count, "covered": covered}}}, *_]
+        }:
             if type(count) is int and type(covered) is int:
                 return count, covered
             return None
@@ -110,19 +110,18 @@ def totals(export: object) -> tuple[int, int] | None:
             return None
 
 
-@given(EXPORT.map(lambda export: json.dumps(export).encode()) | st.binary())
-def test_an_export_gives_its_totals_or_is_refused(exported: bytes) -> None:
-    """The two integers, or the belt's refusal of the document."""
+def parsed(exported: bytes) -> object:
+    """Read an export as JSON.
+
+    Returns:
+        The document; None where it is none.
+
+    """
     try:
-        export: object = json.loads(exported)
+        document: object = json.loads(exported)
     except ValueError:
-        export = None
-    wanted = totals(export)
-    if wanted is None:
-        with pytest.raises(decoded.UndecodableError):
-            fuzz_measure._lines(exported)  # noqa: SLF001
-    else:
-        assert fuzz_measure._lines(exported) == wanted  # noqa: SLF001
+        return None
+    return document
 
 
 HOST = st.from_regex(r"[a-z0-9_]{1,6}(-[a-z0-9]{1,5}){0,3}", fullmatch=True)
@@ -160,7 +159,7 @@ def test_a_toolchain_is_its_first_host_s(
             return Answer(status=sysroot, out=f"{root}\n".encode())
 
         with answering(answer):
-            if version or host not in kept and not sysroot:
+            if version or (host not in kept and not sysroot):
                 with pytest.raises(findings.RefusedError):
                     fuzz_measure.toolchain()
             elif sysroot:
@@ -179,24 +178,25 @@ def test_a_toolchain_is_its_first_host_s(
         JSON,
     ),
     STATUS,
-    st.booleans(),
+    st.sampled_from(["release: 1.99.1\n", "rustc\n"]),
 )
 def test_a_build_directory_is_under_the_one_cargo_names(
     account: object,
     status: int,
-    released: bool,  # noqa: FBT001
+    release: str,
 ) -> None:
     """Named for the compiler; nothing cargo could not name is built into."""
-    verbose = "release: 1.99.1\n" if released else "rustc\n"
-    tools = fuzz_measure.Toolchain(verbose, "h", Path("llvm-cov"))
+    tools = fuzz_measure.Toolchain(release, "h", Path("llvm-cov"))
     named = account.get("target_directory") if decoded.is_object(account) else None
     printed = Answer(status=status, out=json.dumps(account).encode())
     with answering(lambda _: printed):
-        if status or not released or not isinstance(named, str) or not named:
+        no_path = not isinstance(named, str) or "\0" in named or Path(named) == Path()
+        if status or release == "rustc\n" or no_path:
             with pytest.raises(findings.RefusedError):
                 fuzz_measure.build_dir(tools)
         else:
-            digest = gate_cache_key.directory_digest(verbose)
+            digest = gate_cache_key.directory_digest(release)
+            assert isinstance(named, str)
             assert fuzz_measure.build_dir(tools) == Path(named, f"coverage-{digest}")
 
 
@@ -209,8 +209,8 @@ class Replay:
     before: bool
     status: int
     said: list[bytes]
-    exported: int
-    export: object
+    exporting: int
+    export: bytes
 
     def refusal(self) -> tuple[str, tuple[str, ...]] | None:
         """Say why it gives no figure.
@@ -219,7 +219,7 @@ class Replay:
             The refusal's message and its detail; None where it is one.
 
         """
-        read = totals(self.export)
+        read = totals(parsed(self.export))
         if not self.seeds:
             why = "fuzz target 't' has no committed corpus — a"
             return why, (f"{READS_NOTHING[0]} (lint:fuzz-build names the remedy)",)
@@ -237,19 +237,31 @@ class Replay:
         return None
 
 
+def exported(count: int, covered: int) -> bytes:
+    """Write an export with these totals, as llvm-cov does.
+
+    Returns:
+        The JSON.
+
+    """
+    lines = {"count": count, "covered": covered}
+    return json.dumps({"data": [{"totals": {"lines": lines}}]}).encode()
+
+
 REPLAY = st.builds(
     Replay,
     seeds=st.sampled_from([0, 1, 1, 2]),
     before=st.booleans(),
     status=STATUS,
     said=LINES,
-    exported=STATUS,
-    export=st.tuples(st.integers(0, 300), st.integers(0, 300)).map(
-        lambda pair: {
-            "data": [{"totals": {"lines": {"count": pair[0], "covered": pair[1]}}}]
-        }
-    )
-    | EXPORT,
+    exporting=STATUS,
+    export=st.one_of(
+        st.tuples(st.integers(0, 300), st.integers(0, 300)).map(
+            lambda pair: exported(*pair)
+        ),
+        EXPORT.map(lambda export: json.dumps(export).encode()),
+        st.binary(),
+    ),
 )
 
 
@@ -260,35 +272,31 @@ REPLAY = st.builds(
         before=False,
         status=0,
         said=[],
-        exported=0,
-        export={"data": [{"totals": {"lines": {"count": 1, "covered": 10**400}}}]},
+        exporting=0,
+        export=exported(1, 10**400),
     )
 )
 def test_a_rust_figure_is_the_share_covered_or_a_refusal(replay: Replay) -> None:
     """Covered over count, exact; and the tree as it was, whatever happened."""
-    tree = ["fuzz/Cargo.toml", "src/a.rs", "src/b.txt"]
+    tree = {"fuzz/fuzz_targets/t.rs": "", "src/a.rs": "", "src/b.txt": ""}
 
     def answer(call: Call) -> Answer:
         match call.argv:
-            case ["git", *_]:
-                return git_index.answer(call, tree)
             case ["cargo", "metadata", *_]:
                 return Answer(out=json.dumps({"target_directory": "/built"}).encode())
             case ["cargo", "fuzz", "coverage", *_, "t", "corpus"]:
                 Path("fuzz/coverage/t").mkdir(parents=True, exist_ok=True)
                 return Answer(status=replay.status, out=log(replay.said))
-            case ["llvm-cov", "export", *_, source]:
+            case ["llvm-cov", "export", "-summary-only", _, _, source]:
                 assert source == str(Path.cwd() / "src/a.rs")
-                printed = json.dumps(replay.export).encode()
-                return Answer(status=replay.exported, out=printed)
+                return Answer(status=replay.exporting, out=replay.export)
             case _:
                 pytest.fail(f"asked something else: {call.argv}")
 
     toolchain = fuzz_measure.Toolchain("release: 1.99.1\n", "h", Path("llvm-cov"))
     with (
-        tempfile.TemporaryDirectory() as root,
-        contextlib.chdir(root),
-        answering(answer) as tools,
+        trees.standing(tree),
+        answering(answer, real=["git"]) as tools,
         pytest.MonkeyPatch.context() as patched,
     ):
         patched.setattr(fuzz_measure, "toolchain", lambda: toolchain)
@@ -299,7 +307,7 @@ def test_a_rust_figure_is_the_share_covered_or_a_refusal(replay: Replay) -> None
             Path("fuzz/coverage/t/raw").mkdir(parents=True)
         ran = bool(replay.seeds)
         refusal = replay.refusal()
-        if ran and not replay.status and replay.exported:
+        if ran and not replay.status and replay.exporting:
             with pytest.raises(subprocess.CalledProcessError):
                 fuzz_measure.rust("leg", "t", Path("corpus"), Path("log"))
         elif refusal is not None:
@@ -309,7 +317,7 @@ def test_a_rust_figure_is_the_share_covered_or_a_refusal(replay: Replay) -> None
             assert str(refused.value).startswith(f"leg: {why}")
             assert refused.value.detail == detail
         else:
-            read = totals(replay.export)
+            read = totals(parsed(replay.export))
             assert read is not None
             figure = fuzz_measure.rust("leg", "t", Path("corpus"), Path("log"))
             assert figure == format(read[1] * 100 / read[0], ".16g")
@@ -348,7 +356,7 @@ def test_a_go_figure_is_the_profile_s_total_or_a_refusal(
     replay: tuple[int, list[bytes]],
     cover: tuple[int, list[bytes], str],
 ) -> None:
-    """go's own percent, of a report that ended well, in the target's module."""
+    """Go's own percent, of a report that ended well, in the target's module."""
     module, package = place
     rel = {("a", "a/b"): "./b", (".", "a/b"): "./a/b"}.get(place, "./.")
     imports = [path for path in deps[1] if path]
@@ -365,14 +373,14 @@ def test_a_go_figure_is_the_profile_s_total_or_a_refusal(
                 assert call.after("-run") == "^FuzzA$"
                 return Answer(status=replay[0], out=log(replay[1]))
             case _:
-                return Answer(
-                    status=cover[0], out=log([*cover[1], cover[2].encode()])
-                )
+                return Answer(status=cover[0], out=log([*cover[1], cover[2].encode()]))
 
+    garbled = "\ufffd" in text(log(cover[1])) and not cover[0]
     total = re.fullmatch(r"total:\s+\(s\w*\)\s+([0-9]+\.[0-9])%", cover[2])
     wrong = {
         "go list named no package of the module": not imports,
         "FuzzA's seed corpus failed under measurement (above)": bool(replay[0]),
+        "not UTF-8: byte": garbled,
         "could not read a total from the Go profile": bool(cover[0]) or total is None,
     }
     why = next((words for words in wrong if wrong[words]), None)

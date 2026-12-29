@@ -109,7 +109,9 @@ def test_a_target_nobody_has_is_refused_by_name(
         pytest.raises(findings.RefusedError) as refused,
     ):
         fuzz_search.unknown(target, what)
-    assert str(refused.value) == f"FUZZ_TARGET '{target}'{where} is no fuzz target {what}"
+    assert (
+        str(refused.value) == f"FUZZ_TARGET '{target}'{where} is no fuzz target {what}"
+    )
 
 
 @given(st.sampled_from([None, "", "stage", "a/b", "file", "file/below", "n" * 300]))
@@ -176,9 +178,9 @@ def test_a_run_s_output_is_its_log_line_by_line(
 # A stamped line of a Rust search, and the second of its new coverage.
 SECOND = st.integers(0, 10**6)
 RUST_LINE: st.SearchStrategy[tuple[str, int | None]] = st.one_of(
-    st.tuples(SECOND, st.integers(0, 10**9), st.sampled_from([" cov: 1", "", "\t"])).map(
-        lambda new: (f"{new[0]} #{new[1]}\tNEW{new[2]}", new[0])
-    ),
+    st.tuples(
+        SECOND, st.integers(0, 10**9), st.sampled_from([" cov: 1", "", "\t"])
+    ).map(lambda new: (f"{new[0]} #{new[1]}\tNEW{new[2]}", new[0])),
     st.tuples(SECOND, st.sampled_from(["#2\tINITED cov: 1", "#3 NEWS", "NEW #9"])).map(
         lambda other: (f"{other[0]} {other[1]}", None)
     ),
@@ -224,10 +226,13 @@ def test_a_go_duration_is_its_whole_seconds(seconds: int, fraction: str) -> None
 @example("9" * 400 + "s")
 def test_any_duration_is_read_or_refused_by_name(duration: str) -> None:
     """No text ends in another exception."""
+    said = None
     try:
-        assert fuzz_search.seconds(duration) >= 0
+        read = fuzz_search.seconds(duration)
     except findings.RefusedError as refused:
-        assert str(refused) == f"could not read the Go duration '{duration}'"
+        read, said = 0, str(refused)
+    assert read >= 0
+    assert said in {None, f"could not read the Go duration '{duration}'"}
 
 
 # A line of a Go search: how long it has run and what it has found, or what

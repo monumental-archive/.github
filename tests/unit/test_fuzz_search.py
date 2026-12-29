@@ -60,6 +60,7 @@ from belt import (
 )
 from tests.support import shared as support
 from tests.support import standins
+from tests.support.answering import Answer, Call, answering
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -259,7 +260,7 @@ case "$1 ${2:-}" in
     mkdir -p "${cache}"
     [[ -z ${STUB_FINDS:-} ]] || cp "${STUB_FINDS}"/* "${cache}/"
     echo "fuzz: elapsed: 0s, gathering baseline coverage: 0/1 completed"
-    echo "fuzz: elapsed: ${STUB_GO_ELAPSED:-3s}, execs: 100, new interesting: 1 (total: 2)"
+    echo "fuzz: elapsed: ${STUB_GO_ELAPSED:-3s}, execs: 9, new interesting: 1"
     echo "fuzz: elapsed: 6s, execs: 200 (33/sec), new interesting: 1 (total: 2)"
     if [[ -n ${STUB_GO_CRASH:-} && $2 == "${STUB_GO_CRASH_PASS:--fuzz}" &&
       " $* " == *" ^FuzzLoad$ "* ]]; then
@@ -2080,7 +2081,8 @@ def test_a_package_outside_its_module_is_not_searched(search_case: SearchCase) -
     result = search_case.run_task("audit:go-fuzz")
     assert result.returncode == 1, result.stdout
     assert (
-        "audit:go-fuzz: failing target(s): example.com/x/internal/policy.FuzzLoad(list)\n"
+        "audit:go-fuzz: failing target(s):"
+        " example.com/x/internal/policy.FuzzLoad(list)\n"
     ) in result.stderr
     assert not any(c.startswith("test -fuzz") for c in search_case.log("go"))
 
@@ -2778,7 +2780,7 @@ def test_logged_prints_a_failing_tool_s_tail_as_text(
     log = tmp_path / "step.log"
     script = "printf 'one\\nbad \\377 byte\\n' >&2; exit 3"
     assert not fuzz_measure.logged(log, ["bash", "-c", script])
-    assert capfd.readouterr() == ("", "one\nbad \ufffd byte\n")
+    assert capfd.readouterr() == ("", "one\nbad \\xff byte\n")
 
 
 class Select(SearchCase):
@@ -3348,6 +3350,59 @@ def test_a_number_past_any_clock_is_no_progress_line() -> None:
     line = "fuzz: elapsed: {}s, execs: 1, new interesting: {} (total: 1)\n"
     go = line.format(1, most) + line.format(2, past) + line.format(3, "9" * 5000)
     assert fuzz_search.last_new_go(go) == 1
+
+
+@pytest.mark.parametrize(
+    ("ask", "garbled"),
+    [
+        pytest.param(fuzz_search_rust.targets, "cargo fuzz list", id="cargo"),
+        pytest.param(fuzz_search_rust.nightly, "rustup toolchain list", id="rustup"),
+        pytest.param(
+            lambda: fuzz_search_go.targets(["go.mod"], Path("/repo")),
+            "go list ./...",
+            id="go",
+        ),
+        pytest.param(
+            lambda: fuzz_measure.go("leg", ".", "p", "FuzzA", Path(os.devnull)),
+            "go list -deps",
+            id="go-deps",
+        ),
+        pytest.param(
+            lambda: fuzz_measure.go("leg", ".", "p", "FuzzA", Path(os.devnull)),
+            "go tool cover",
+            id="go-cover",
+        ),
+    ],
+)
+def test_an_answer_that_is_no_utf_8_is_refused(
+    ask: Callable[[], object], garbled: str
+) -> None:
+    """What the search reads an answer from, never a traceback (#3664)."""
+
+    def answer(call: Call) -> Answer:
+        asked = " ".join(call.argv).startswith(garbled)
+        return Answer(out=b"\xff\n" if asked else b"x.org/p\n")
+
+    with (
+        answering(answer, FUZZ_TOOLCHAIN=NIGHTLY) as tools,
+        pytest.raises(decoded.UndecodableError) as refused,
+    ):
+        ask()
+    assert str(refused.value) == "not UTF-8: byte 0 cannot be decoded"
+    assert " ".join(tools.calls[-1].argv).startswith(garbled)
+
+
+def test_a_directory_go_names_that_is_no_path_is_refused() -> None:
+    """Named by its package, never a traceback where it is joined (#3664)."""
+    said = {"./...": b"x.org/p\n", "x.org/p": b"FuzzA\n"}
+
+    def answer(call: Call) -> Answer:
+        placing = "{{.Dir}}" in call.argv
+        return Answer(out=b"/repo/a\0b\n" if placing else said[call.argv[-1]])
+
+    with answering(answer), pytest.raises(decoded.UndecodableError) as refused:
+        fuzz_search_go.targets(["go.mod"], Path("/repo"))
+    assert str(refused.value) == "go list's directory of x.org/p is not a path"
 
 
 def test_the_rust_search_is_read_through_the_stamping_reader(

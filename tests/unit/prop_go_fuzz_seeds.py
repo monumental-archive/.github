@@ -20,8 +20,8 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import go_fuzz_seeds, launcher
-from tests.support import git_index
+from belt import decoded, go_fuzz_seeds, launcher
+from tests.support import trees
 from tests.support.answering import Answer, Call, answering
 from tests.support.prop_log import LINE, log, text
 
@@ -95,6 +95,20 @@ def test_the_packages_run_are_those_that_own_a_target(packages: list[Listed]) ->
     assert go_fuzz_seeds.owners(printed) == owning(packages)
 
 
+def undecodable(printed: bytes) -> int | None:
+    """Find the first byte that is no UTF-8.
+
+    Returns:
+        Where it is; None where every byte is.
+
+    """
+    try:
+        printed.decode()
+    except UnicodeDecodeError as err:
+        return err.start
+    return None
+
+
 @dataclass(frozen=True)
 class Module:
     """One module: what go lists in it, and how its two commands end."""
@@ -136,8 +150,11 @@ class Module:
             Its words on stderr, or None where the module is clean.
 
         """
-        listing = text(log(x for package in self.packages for x in package.lines()))
+        printed = log(x for package in self.packages for x in package.lines())
+        listing = decoded.shown_text(printed)
         owned = owning(self.packages)
+        if not self.listing and (at := undecodable(printed)) is not None:
+            return f"lint:go-fuzz-seeds: not UTF-8: byte {at} cannot be decoded\n"
         if self.listing:
             why = f"go test -list failed in {directory} — the fuzz targets cannot be"
             return f"{listing}lint:go-fuzz-seeds: {why} enumerated\n"
@@ -169,14 +186,15 @@ def test_the_first_module_that_is_red_ends_the_lint(modules: dict[str, Module]) 
     tree = {"go.mod" if at == "." else f"{at}/go.mod": at for at in modules}
 
     def answer(call: Call) -> Answer:
-        if call.program == "git":
-            return git_index.answer(call, tree)
         assert call.cwd is not None
         return modules[call.cwd].answer(call)
 
-    with answering(answer, **TASK) as tools:
+    with (
+        trees.standing(dict.fromkeys(tree, "module x.org\n")),
+        answering(answer, real=["git"], **TASK) as tools,
+    ):
         status = launcher.ended(lambda: go_fuzz_seeds.main([]))
-    in_order = [tree[path] for path in git_index.listed(tree, [])]
+    in_order = [tree[path] for path in sorted(tree)]
     red = [words for at in in_order if (words := modules[at].refusal(at))]
     total = sum(module.count() for module in modules.values())
     if not modules:

@@ -31,7 +31,9 @@ output of its own: `repo-deep-tests`'s `fuzz` job runs one runner per
 fuzz target (#1899), from `fuzz-targets`: every `[[bin]]` of a tracked
 fuzz/Cargo.toml, and every `func Fuzz…(… *testing.F)` in a tracked
 `_test.go` of any tracked Go module, the root's or a nested one's. No
-coverage floor holds them (#2090); the nightly search runs each.
+coverage floor holds them (#2090); the nightly search runs each. Two
+targets of one leg are refused, both named: a leg names its runner's
+artifacts, and one would replace the other's (#3664).
 
     belt audit-legs WORKFLOW
         prints `<job>=true|false` for each job of WORKFLOW (the file's

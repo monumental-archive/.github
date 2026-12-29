@@ -21,7 +21,6 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import contextlib
 import json
 import re
 import sys
@@ -41,10 +40,20 @@ from belt import (
     launcher,
     lazy_tools,
 )
-from tests.support import git_index
+from tests.support import trees
 from tests.support.answering import Answer, Call, answering
 from tests.support.planted import held, plant
-from tests.support.prop_fuzz_finds import COVERS, RUST, content, covered, one_at_a_time
+from tests.support.prop_fuzz_finds import (
+    CORPUS,
+    COVERS,
+    RUST,
+    SEED,
+    Corpus,
+    content,
+    covered,
+    git,
+    kept,
+)
 from tests.support.prop_log import LINE, LINES, log, text
 
 STATUS = st.sampled_from([0, 0, 0, 0, 1, 77])
@@ -84,6 +93,9 @@ def test_a_nightly_is_refused_for_the_first_thing_it_lacks(
     def there(listing: tuple[int, list[bytes]], name: str) -> bool:
         return not listing[0] and any(text(x).startswith(name) for x in listing[1])
 
+    def garbled(listing: tuple[int, list[bytes]]) -> bool:
+        return not listing[0] and "\ufffd" in text(log(listing[1]))
+
     wrong = {
         "FUZZ_TOOLCHAIN is not declared": not declared,
         f"FUZZ_TOOLCHAIN='{declared}' is declared but not installed": not there(
@@ -93,6 +105,10 @@ def test_a_nightly_is_refused_for_the_first_thing_it_lacks(
     }
     why = next((words for words in wrong if wrong[words]), None)
     env = {} if declared is None else {"FUZZ_TOOLCHAIN": declared}
+    # A listing that is no UTF-8 is refused before it is read.
+    reached = why is None or "rust-src" in why
+    if declared and (garbled(installed) or (reached and garbled(components))):
+        why = "not UTF-8: byte "
     with answering(answer, **env):
         if why is None:
             assert fuzz_search_rust.nightly() == declared
@@ -112,7 +128,7 @@ def test_the_targets_are_cargo_s_or_the_one_named(
     names: list[str], status: int, one: str | None
 ) -> None:
     """The listing in its order; a name it lacks is refused, naming it."""
-    printed = Answer(status, log([b"", *map(str.encode, names)]))
+    printed = Answer(status, out=log([b"", *map(str.encode, names)]))
     for named in {one, next(iter(names), one)}:
         env = {} if named is None else {"FUZZ_TARGET": named}
         with answering(lambda _: printed, **env):
@@ -146,8 +162,6 @@ def test_a_sanitized_build_has_the_nightly_and_its_tables(
     assert got == wanted
 
 
-SEED = "n0"
-CORPUS = st.dictionaries(st.sampled_from([SEED, "n1", "n2", "n3", "n4"]), COVERS)
 # What libFuzzer leaves in its artifacts; it calls the last two no crash.
 ARTIFACTS = st.sets(
     st.sampled_from(["crash-1", "timeout-2", "oom-3", "leak-4", "slow-unit-5"])
@@ -163,8 +177,8 @@ class Searched:
     """One target: what it starts from, and what each of its steps does."""
 
     seed: set[int]
-    old: dict[str, set[int]]
-    finds: dict[str, set[int]]
+    old: Corpus
+    finds: Corpus
     before: set[str]
     wrote: set[str]
     said: list[bytes]
@@ -196,25 +210,26 @@ class Searched:
             return "(merge)"
         return "(measure)" if self.replaying or self.exporting else None
 
-    def kept(self) -> list[tuple[str, set[int]]]:
+    def kept(self) -> Corpus:
         """Judge the old inputs and then the finds, as the rule says.
 
         Returns:
-            Each input kept, and the lines it covers.
+            Each input kept; none where a step failed.
 
         """
         if self.failed() is not None:
-            return []
-        turns = [
-            *((name, self.old[name]) for name in sorted(self.old) if name != SEED),
-            *(
-                (name, self.finds[name])
-                for name in sorted(self.finds)
-                if name != SEED and name not in self.old
-            ),
-        ]
-        names = one_at_a_time(turns, 30, RUST, self.seed)
-        return [(name, dict(turns)[name]) for name in names]
+            return {}
+        return kept(self.seed, self.old, self.finds, 30, RUST)
+
+    def staged(self) -> dict[str, bytes]:
+        """Name what the search is to stage of the target.
+
+        Returns:
+            Each file's name to its bytes.
+
+        """
+        inputs = {name: content(lines) for name, lines in self.kept().items()}
+        return inputs | dict.fromkeys(self.crashes(), b"boom")
 
 
 SEARCHED = st.builds(
@@ -252,30 +267,6 @@ class Run:
             path: content(lines) for path, lines in seeds.items()
         }
 
-    def git(self, call: Call) -> Answer:
-        """Answer git: the index, and each target's unmerged proposal.
-
-        Returns:
-            The answer.
-
-        """
-        match call.argv[1:]:
-            case ["show-ref", *_]:
-                proposed = any(s.old for s in self.targets.values())
-                return Answer(status=0 if proposed else 2)
-            case ["diff-tree", *_, directory]:
-                target = Path(directory).name
-                fields = (
-                    f":000000 100644 0 {target}/{name} A\0{directory}{name}\0"
-                    for name in sorted(self.targets[target].old)
-                )
-                return Answer(out="".join(fields).encode())
-            case ["cat-file", "blob", oid]:
-                target, _, name = oid.partition("/")
-                return Answer(out=content(self.targets[target].old[name]))
-            case _:
-                return git_index.answer(call, self.files())
-
     def fuzz(self, target: str, first: Path, second: Path, flag: str) -> Answer:
         """Search, or merge, as libFuzzer does: into the first directory.
 
@@ -294,50 +285,68 @@ class Run:
         plant(Path("fuzz/artifacts", target), dict.fromkeys(searched.wrote, b"boom"))
         return Answer(searched.searching, log(searched.said))
 
-    def answer(self, call: Call) -> Answer:
+    def exported(self, target: str) -> Answer:
+        """Count the lines the target's last replay covered, as llvm-cov does.
+
+        Returns:
+            The export.
+
+        """
+        lines = len(covered(self.replayed[target].iterdir()))
+        counts = {"lines": {"count": 30, "covered": lines}}
+        export = json.dumps({"data": [{"totals": counts}]}).encode()
+        return Answer(self.targets[target].exporting, export)
+
+    def answer(self, call: Call) -> Answer | None:
         """Answer one command.
 
         Returns:
-            The answer.
+            The answer; None for one the search has no reason to start.
 
         """
         match call.argv:
             case ["git", *_]:
-                return self.git(call)
+                return git(call, {name: s.old for name, s in self.targets.items()})
+            case ["llvm-cov", "export", _, _, binary, *_]:
+                return self.exported(Path(binary).name)
             case ["cargo", "metadata", *_]:
                 return Answer(out=json.dumps({"target_directory": "/built"}).encode())
-            case ["cargo", "fuzz", "list"]:
+            case ["cargo", "fuzz", *words]:
+                return self.cargo_fuzz(words)
+            case _:
+                return None
+
+    def cargo_fuzz(self, words: list[str]) -> Answer | None:
+        """Answer one of cargo-fuzz's commands.
+
+        Returns:
+            The answer; None for one the search has no reason to start.
+
+        """
+        match words:
+            case ["list"]:
                 return Answer(out=log(map(str.encode, self.targets)))
-            case ["cargo", "fuzz", "build", *_, target]:
+            case ["build", *_, target]:
                 return Answer(self.targets[target].searching)
-            case ["cargo", "fuzz", "coverage", *_, target, corpus]:
+            case ["coverage", *_, target, corpus]:
                 self.replayed[target] = Path(corpus)
                 return Answer(self.targets[target].replaying)
-            case ["cargo", "fuzz", "run", *_, target, first, second, "--", flag]:
+            case ["run", *_, target, first, second, "--", flag]:
                 return self.fuzz(target, Path(first), Path(second), flag)
-            case ["llvm-cov", "export", _, _, binary, *_]:
-                target = Path(binary).name
-                lines = len(covered(self.replayed[target].iterdir()))
-                counts = {"lines": {"count": 30, "covered": lines}}
-                export = json.dumps({"data": [{"totals": counts}]}).encode()
-                return Answer(self.targets[target].exporting, export)
             case _:
-                pytest.fail(f"asked something else: {call.argv}")
+                return None
 
-    def ended(
-        self, argv: list[str], stage: Path, **env: str
-    ) -> tuple[int, str, str]:
+    def ended(self, argv: list[str], stage: Path, **env: str) -> tuple[int, str, str]:
         """End the command in the crate's tree, its toolchain in order.
 
         Returns:
             Its status, and what it printed on the two streams.
 
         """
-        plant(Path(), self.files())
         for target, searched in self.targets.items():
             before = dict.fromkeys(searched.before, b"old")
             plant(Path("fuzz/artifacts", target), before)
-        kept = fuzz_measure.Toolchain("release: 1\n", "h", Path("llvm-cov"))
+        measuring = fuzz_measure.Toolchain("release: 1\n", "h", Path("llvm-cov"))
         told = {
             "MISE_TASK_NAME": "audit:fuzz",
             "ORG_FINDINGS": "",
@@ -350,12 +359,25 @@ class Run:
         ):
             patched.setattr(lazy_tools, "tool", str)
             patched.setattr(fuzz_search_rust, "nightly", lambda: "nightly-x")
-            patched.setattr(fuzz_measure, "toolchain", lambda: kept)
+            patched.setattr(fuzz_measure, "toolchain", lambda: measuring)
             status = launcher.ended(lambda: fuzz_search_rust.main(argv))
         return status, tools.out, tools.err
 
 
-TARGETS = st.dictionaries(st.sampled_from(["parse", "round_trip"]), SEARCHED, max_size=2)
+def told(name: str, searched: Searched, printed: tuple[str, str]) -> None:
+    """Hold what a run printed of one target: its crashes and its summary."""
+    out, err = printed
+    crashes = [f"fuzz/corpus/{name}/{n}" for n in searched.crashes()]
+    assert all(f"audit:fuzz: {path}: {name} crashed;" in err for path in crashes)
+    summary = f"- `{name}` (fuzz-{name.replace('_', '-')}): corpus "
+    lines = [line for line in out.split("\n") if line.startswith(summary)]
+    kept_ = f"{len(searched.kept())} input(s) kept, {len(crashes)} crash(es); "
+    assert [kept_ in line for line in lines] == [True] * (searched.failed() is None)
+
+
+TARGETS = st.dictionaries(
+    st.sampled_from(["parse", "round_trip"]), SEARCHED, max_size=2
+)
 
 
 @given(TARGETS, st.sampled_from([None, None, None, "parse"]))
@@ -366,50 +388,29 @@ def test_a_search_stages_what_the_rule_keeps_and_what_crashed(
     chosen = {name: targets[name] for name in targets if one in {None, name}}
     run = Run(targets, {})
     env = {} if one is None else {"FUZZ_TARGET": one}
-    with (
-        tempfile.TemporaryDirectory() as root,
-        tempfile.TemporaryDirectory() as stage,
-        contextlib.chdir(root),
-    ):
+    with trees.standing(run.files()), tempfile.TemporaryDirectory() as stage:
         status, out, err = run.ended([], Path(stage), **env)
-        staged = held(Path(stage))
-        after = held(Path())
-    assert {path: after[path] for path in run.files()} == run.files()
-    assert not [path for path in after if path.startswith("fuzz/coverage")]
-    assert len(held_corpus(after)) == len(targets)
-    wanted: dict[str, bytes] = {}
-    failed: list[str] = []
+        staged, after = held(Path(stage)), held(Path())
+    ignored = (".git/", "fuzz/artifacts/")
+    assert {x: after[x] for x in after if not x.startswith(ignored)} == run.files()
+    assert staged == {
+        f"fuzz/corpus/{name}/{file}": written
+        for name, searched in chosen.items()
+        for file, written in searched.staged().items()
+    }
     for name, searched in chosen.items():
-        kept = searched.kept()
-        wanted |= {f"fuzz/corpus/{name}/{n}": content(lines) for n, lines in kept}
-        crashes = [f"fuzz/corpus/{name}/{n}" for n in searched.crashes()]
-        wanted |= dict.fromkeys(crashes, b"boom")
-        step = searched.failed()
-        failed += [] if step is None else [f"{name}{step}"]
-        assert all(f"audit:fuzz: {path}: {name} crashed;" in err for path in crashes)
-        summary = f"- `{name}` (fuzz-{name.replace('_', '-')}): corpus "
-        told = f"{len(kept)} input(s) kept, {len(crashes)} crash(es); "
-        lines = [line for line in out.split("\n") if line.startswith(summary)]
-        assert [told in line for line in lines] == ([True] if step is None else [])
-    assert staged == wanted
+        told(name, searched, (out, err))
+    failed = "".join(
+        f" {name}{step}"
+        for name, searched in chosen.items()
+        if (step := searched.failed()) is not None
+    )
+    red = failed or any(searched.crashes() for searched in chosen.values())
+    assert status == (1 if red or (one and not chosen) else 0)
+    closing = f"audit:fuzz: failing target(s):{failed}\n"
+    assert (closing in err) is bool(failed)
     if one and not chosen:
-        assert (status, out) == (1, "")
         assert err.startswith(f"audit:fuzz: FUZZ_TARGET '{one}' is no fuzz target of")
-        return
-    crashed = any(searched.crashes() for searched in chosen.values())
-    assert status == (1 if failed or crashed else 0)
-    closing = "audit:fuzz: failing target(s):" + "".join(f" {x}" for x in failed)
-    assert (f"{closing}\n" in err) is bool(failed)
-
-
-def held_corpus(files: dict[str, bytes]) -> list[str]:
-    """Name the files of a tree's corpus.
-
-    Returns:
-        The paths.
-
-    """
-    return [path for path in files if path.startswith("fuzz/corpus/")]
 
 
 @given(TARGETS)
@@ -418,11 +419,7 @@ def test_a_build_measures_each_target_or_names_the_one_that_fails(
 ) -> None:
     """The first target a step fails ends it; nothing is searched or staged."""
     run = Run(targets, {})
-    with (
-        tempfile.TemporaryDirectory() as root,
-        tempfile.TemporaryDirectory() as stage,
-        contextlib.chdir(root),
-    ):
+    with trees.standing(run.files()), tempfile.TemporaryDirectory() as stage:
         status, out, err = run.ended(["build"], Path(stage))
         assert held(Path(stage)) == {}
     built: list[str] = []
@@ -451,7 +448,7 @@ def test_a_tree_with_no_fuzz_crate_is_skipped_or_refuses_the_target(
     """A target named there is red by its name; else the skip says why."""
     env = {"MISE_TASK_NAME": "audit:fuzz", "ORG_FINDINGS": ""}
     env |= {} if one is None else {"FUZZ_TARGET": one}
-    with answering(lambda call: git_index.answer(call, []), **env) as tools:
+    with trees.standing({}), answering(lambda _: None, real=["git"], **env) as tools:
         status = launcher.ended(lambda: fuzz_search_rust.main(argv))
     assert (status, tools.out) == (
         (1, "") if one else (0, "audit:fuzz: no fuzz/, skipped\n")

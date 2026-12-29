@@ -46,8 +46,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, fuzz_corpus, launcher
+from belt import decoded, findings, fuzz_corpus, launcher
 from tests.support import shared as support
+from tests.support.answering import Answer, answering
 
 if TYPE_CHECKING:
     from tests.support import standins
@@ -800,3 +801,29 @@ def test_a_git_that_cannot_answer_is_red_not_skipped(fuzz_build: FuzzBuild) -> N
         ),
         [],
     )
+
+
+def test_a_tool_s_words_that_are_no_utf_8_are_shown() -> None:
+    """A failed probe's and a failed replay's: the byte's escape (#3664)."""
+    task = {"MISE_TASK_NAME": "lint:fuzz-build", "ORG_FINDINGS": ""}
+    with answering(lambda _: Answer(101, err=b"a\xff\n"), **task) as tools:
+        assert not fuzz_corpus.locked()
+    assert tools.err == f"{UNRESOLVED_HEAD}a\\xff\n"
+    with answering(lambda _: Answer(77, b"b\xff\n"), **task) as tools:
+        assert not fuzz_corpus.replayed(["parse"], Path("scratch"))
+    assert tools.err == f"{CRASHED.format(target='parse')}{CRASHED_REMEDY}b\\xff\n"
+
+
+def test_a_target_listing_that_is_no_utf_8_is_refused(
+    fuzz_build: FuzzBuild, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lint reads its targets from it, so nothing is replayed (#3664)."""
+    fuzz_build.manifest(MANIFEST)
+    monkeypatch.setattr(fuzz_corpus, "guard", lambda: None)
+    with (
+        answering(lambda _: Answer(out=b"\xff\n"), real=["git"]) as tools,
+        pytest.raises(decoded.UndecodableError) as refused,
+    ):
+        fuzz_corpus.main([])
+    assert str(refused.value) == "not UTF-8: byte 0 cannot be decoded"
+    assert tools.calls[-1].argv == ["cargo", "fuzz", "list"]

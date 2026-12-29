@@ -24,9 +24,7 @@ if TYPE_CHECKING:
 
 # Bytes no UTF-8 text holds, a character cut short, a tab and an escape.
 ODD = st.sampled_from([b"\xff", b"\xe2\x80", b"\t", b"\x1b[0m"])
-TEXT = st.text(
-    st.characters(exclude_categories=["Cc", "Cs", "Zl", "Zp"]), max_size=8
-)
+TEXT = st.text(st.characters(exclude_categories=["Cc", "Cs", "Zl", "Zp"]), max_size=8)
 LINE: st.SearchStrategy[bytes] = st.lists(
     st.one_of(TEXT.map(str.encode), TEXT.map(str.encode), ODD), max_size=3
 ).map(b"".join)

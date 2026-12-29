@@ -73,9 +73,9 @@ def test_a_manifest_gives_its_names_or_is_refused(manifest: dict[str, object]) -
 
 
 # A directory of the tree, `.` its root; a module or a package may be at any.
-DIRECTORY = st.lists(
-    st.sampled_from(["a", "b", "vendor", "a b"]), max_size=3
-).map(lambda parts: "/".join(parts) or ".")
+DIRECTORY = st.lists(st.sampled_from(["a", "b", "vendor", "a b"]), max_size=3).map(
+    lambda parts: "/".join(parts) or "."
+)
 # What follows `Fuzz` in a name, as Go has letters and digits: of any script.
 IDENTIFIER = st.text(
     st.just("_")
@@ -144,46 +144,26 @@ def vendored(directory: str) -> bool:
     return "vendor" in directory.split("/")
 
 
-@given(
-    st.one_of(st.none(), st.lists(NAME, max_size=3), st.just("[[bin")),
-    st.sets(DIRECTORY, max_size=3),
-    TESTS,
-)
-@example(None, {"."}, {("a", "x_test.go"): [("func Fuzz(f *testing.F) {", "Fuzz")]})
-def test_a_tree_s_targets_are_the_ones_it_declares(
-    bins: list[str] | str | None,
-    modules: set[str],
-    tests: dict[tuple[str, str], list[tuple[str, str | None]] | None],
-) -> None:
-    """The matrix is each bin, then each Go target a module owns, once."""
-    tree: dict[str, bytes] = {
-        posixpath.normpath(f"{module}/go.mod"): b"module x\n" for module in modules
-    }
-    if bins is not None:
-        broken = isinstance(bins, str)
-        text = bins if broken else written({"bin": [{"name": name} for name in bins]})
-        tree["fuzz/Cargo.toml"] = text.encode()
-    expected: list[dict[str, str]] = [
-        {"kind": "rust", "target": name, "leg": audit_legs.leg_name(name)}
-        for name in (bins if isinstance(bins, list) else [])
-    ]
-    refused = "fuzz/Cargo.toml" if isinstance(bins, str) else None
-    owned = {module for module in modules if not vendored(module)}
-    by_path = {posixpath.normpath("/".join(at)): (at, tests[at]) for at in tests}
-    for path in sorted(by_path, key=str.encode):
-        (package, file), lines = by_path[path]
-        found = lines or []
-        tree[path] = (
-            b"\xff" if lines is None else "\n".join(x for x, _ in found).encode()
-        )
+type Tests = dict[tuple[str, str], list[tuple[str, str | None]] | None]
+
+
+def go_tests(tests: Tests, owned: set[str]) -> tuple[list[dict[str, str]], str | None]:
+    """Name the Go targets the tests declare in the modules, in git's order.
+
+    Returns:
+        The targets, and the first file no target can be read out of.
+
+    """
+    expected: list[dict[str, str]] = []
+    unread: str | None = None
+    for package, file in sorted(tests, key=lambda at: placed(*at).encode()):
+        lines = tests[package, file]
         module = None if vendored(package) else owner(package, owned)
         if module is None or not file.endswith("_test.go"):
             continue
         if lines is None:
-            refused = refused or path
-        for _, target in found:
-            if target is None:
-                continue
+            unread = unread or placed(package, file)
+        for target in (name for _, name in lines or [] if name):
             short = target.removeprefix("Fuzz")
             leg = short if package == "." else f"{package}-{short}"
             expected.append({
@@ -193,6 +173,52 @@ def test_a_tree_s_targets_are_the_ones_it_declares(
                 "package": package,
                 "module": module,
             })
+    return expected, unread
+
+
+def placed(directory: str, file: str) -> str:
+    """Spell a file's path as git does.
+
+    Returns:
+        The path from the root.
+
+    """
+    return posixpath.normpath(f"{directory}/{file}")
+
+
+def written_test(lines: list[tuple[str, str | None]] | None) -> bytes:
+    """Write a drawn test file.
+
+    Returns:
+        Its lines, or a byte that is no UTF-8.
+
+    """
+    return b"\xff" if lines is None else "\n".join(x for x, _ in lines).encode()
+
+
+@given(
+    st.one_of(st.none(), st.lists(NAME, max_size=3), st.just("[[bin")),
+    st.sets(DIRECTORY, max_size=3),
+    TESTS,
+)
+@example(None, {"."}, {("a", "x_test.go"): [("func Fuzz(f *testing.F) {", "Fuzz")]})
+def test_a_tree_s_targets_are_the_ones_it_declares(
+    bins: list[str] | str | None, modules: set[str], tests: Tests
+) -> None:
+    """The matrix is each bin, then each Go target a module owns, once."""
+    tree = {placed(*at): written_test(lines) for at, lines in tests.items()}
+    tree |= {placed(module, "go.mod"): b"module x\n" for module in modules}
+    named = bins if isinstance(bins, list) else []
+    if bins is not None:
+        whole = written({"bin": [{"name": name} for name in named]})
+        tree["fuzz/Cargo.toml"] = (whole if named is bins else "[[bin").encode()
+    found, unread = go_tests(tests, {at for at in modules if not vendored(at)})
+    refused = "fuzz/Cargo.toml" if isinstance(bins, str) else unread
+    rust = [
+        {"kind": "rust", "target": name, "leg": audit_legs.leg_name(name)}
+        for name in named
+    ]
+    expected = [*rust, *found]
     legs = [target["leg"] for target in expected]
     shared = next((leg for at, leg in enumerate(legs) if leg in legs[:at]), None)
     with trees.standing(tree):
@@ -204,8 +230,9 @@ def test_a_tree_s_targets_are_the_ones_it_declares(
     assert (said.value.subject, said.value.annotate) == (refused or "", True)
     if refused is None:
         both = [target["target"] for target in expected if target["leg"] == shared]
-        assert str(said.value).startswith(f"two fuzz targets share the leg {shared}: ")
-        assert f" {both[0]} in " in str(said.value)
+        assert str(said.value).startswith(
+            f"two fuzz targets share the leg {shared}: {both[0]} in "
+        )
         assert f", and {both[1]} in " in str(said.value)
 
 

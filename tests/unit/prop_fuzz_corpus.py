@@ -7,8 +7,8 @@ environments, corpora, harness manifests, workspaces and tools' answers:
   cargo's own release profile and keeps every other variable; on macOS
   alone the coverage hooks follow the caller's flags.
 - Invariance (V): a target's copy is its tracked files, byte for byte,
-  and nothing of another target's; a file that cannot be copied is
-  refused by name.
+  and nothing of another target's; one that cannot be copied is refused
+  by name.
 - Refusal (R): a harness is refused for the first thing wrong with it,
   in the order the module says, and for nothing else.
 - Refusal (R): a workspace that does not resolve is red with cargo's
@@ -20,10 +20,10 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import contextlib
 import json
+import operator
+import os
 import sys
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,11 +31,11 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings, launcher, lazy_tools
+from belt import decoded, findings, launcher, lazy_tools
 from belt import fuzz_corpus as fc
-from tests.support import git_index
+from tests.support import trees
 from tests.support.answering import Answer, Call, answering
-from tests.support.planted import held, plant
+from tests.support.planted import held
 from tests.support.prop_cargo_metadata import WORKSPACES, Workspace
 from tests.support.prop_log import LINES, log, text
 from tests.support.prop_toml import document, written
@@ -66,11 +66,11 @@ def test_a_build_takes_cargo_s_profile_and_the_caller_s_rest(
     environ = given_ | ({} if flags is None else {"RUSTFLAGS": flags})
     with (
         pytest.MonkeyPatch.context() as patched,
-        answering(lambda _: Answer(), **environ),
+        answering(lambda _: None, **environ),
     ):
         patched.setattr(sys, "platform", platform)
         got = fc.environment()
-    wanted = environ | fc.RELEASE
+        wanted = os.environ | environ | fc.RELEASE
     if platform == "darwin":
         hooks = [f"-Clink-arg=-Wl,-U,{hook}" for hook in fc.COVERAGE_HOOKS]
         wanted["RUSTFLAGS"] = " ".join([*([flags] if flags else []), *hooks])
@@ -81,42 +81,36 @@ def test_a_build_takes_cargo_s_profile_and_the_caller_s_rest(
     TARGET,
     st.dictionaries(TARGET, SEEDS, max_size=2),
     SEEDS,
-    st.sets(SEED, max_size=1),
-    st.booleans(),
+    st.sampled_from(["copied", "copied", "copied", "blocked", "no git"]),
 )
 def test_a_copy_is_the_target_s_tracked_files(
     target: str,
     others: dict[str, dict[str, bytes]],
     seeds: dict[str, bytes],
-    gone: set[str],
-    git: bool,  # noqa: FBT001
+    how: str,
 ) -> None:
-    """Every file at its path; a missing one, or no git, is refused by name."""
-    corpora = others | {target: seeds}
-    tree = [f"fuzz/corpus/{t}/{seed}" for t in corpora for seed in corpora[t]]
-
-    def answer(call: Call) -> Answer:
-        if not git:
-            raise FileNotFoundError(call.program)
-        return git_index.answer(call, tree)
-
+    """Every file at its path; one with no place, or no git, is refused by name."""
     own = f"fuzz/corpus/{target}/"
-    listed = git_index.listed(tree, [own])
-    missing = [file for file in listed if file.removeprefix(own) in gone]
-    with (
-        tempfile.TemporaryDirectory() as root,
-        contextlib.chdir(root),
-        answering(answer),
-    ):
-        for t, files in corpora.items():
-            there = files.keys() - (gone if t == target else set())
-            plant(Path("fuzz/corpus") / t, {seed: files[seed] for seed in there})
+    tree = {
+        f"fuzz/corpus/{name}/{seed}": content
+        for name, files in (others | {target: seeds}).items()
+        for seed, content in files.items()
+    }
+
+    def no_git(call: Call) -> Answer:
+        raise FileNotFoundError(call.program)
+
+    git = [] if how == "no git" else ["git"]
+    with trees.standing(tree), answering(no_git, real=git):
         dest = Path("copy")
-        if not git or missing:
+        if how == "blocked":
+            dest.touch()
+        if how == "no git" or (how == "blocked" and seeds):
             with pytest.raises(findings.RefusedError) as refused:
                 fc.copy(target, dest)
+            first = min((own + seed for seed in seeds), key=str.encode, default="")
             assert str(refused.value) == (
-                f"could not copy {missing[0]} out of the tree"
+                f"could not copy {first} out of the tree"
                 if git
                 else f"git could not list the tracked {own}"
             )
@@ -148,10 +142,13 @@ class Harness:
     package: int
 
     @property
-    def tree(self) -> list[str]:
+    def tree(self) -> dict[str, str | bytes]:
         """The files git tracks."""
+        manifest = self.manifest
         named = {fc.SECOND_LOCK: self.second_lock, fc.LOCK: self.lock}
-        return [fc.MANIFEST, *(name for name in named if named[name])]
+        return {
+            fc.MANIFEST: written(manifest) if isinstance(manifest, dict) else manifest
+        } | {name: "" for name in named if named[name]}
 
     def metadata(self) -> bytes:
         """Write cargo's account of the workspace, the harness in this tree.
@@ -161,9 +158,7 @@ class Harness:
 
         """
         said = self.workspace.document()
-        packages = [
-            package.document([]) for package in self.workspace.packages
-        ]
+        packages = [package.document([]) for package in self.workspace.packages]
         for package in packages[self.package : self.package + 1]:
             package["manifest_path"] = str(Path.cwd() / fc.MANIFEST)
         return json.dumps(said | {"packages": packages}).encode()
@@ -192,7 +187,7 @@ MOSTLY = st.sampled_from([True, True, True, False])
 HARNESS = st.builds(
     Harness,
     tool=MOSTLY,
-    second_lock=MOSTLY.map(lambda right: not right),
+    second_lock=MOSTLY.map(operator.not_),
     manifest=MANIFEST,
     lock=MOSTLY,
     workspace=WORKSPACES,
@@ -209,22 +204,12 @@ def test_a_harness_is_refused_for_the_first_thing_wrong(harness: Harness) -> Non
             raise findings.RefusedError(f"{name} missing")
         return name
 
-    def answer(call: Call) -> Answer:
-        if call.program == "git":
-            return git_index.answer(call, harness.tree)
-        return Answer(out=harness.metadata())
-
     with (
-        tempfile.TemporaryDirectory() as root,
-        contextlib.chdir(root),
-        answering(answer),
+        trees.standing(harness.tree),
+        answering(lambda _: Answer(out=harness.metadata()), real=["git"]),
         pytest.MonkeyPatch.context() as patched,
     ):
         patched.setattr(lazy_tools, "tool", tool)
-        manifest = harness.manifest
-        if isinstance(manifest, dict):
-            manifest = written(manifest).encode()
-        plant(Path(), {fc.MANIFEST: manifest})
         wanted = harness.refusal()
         if wanted is None:
             fc.guard()
@@ -255,7 +240,7 @@ def test_a_workspace_that_does_not_resolve_is_red_in_cargo_s_words(
         if stale
         else "the workspace does not resolve — cargo says:"
     )
-    words = text(log(said)).rstrip("\n")
+    words = decoded.shown_text(log(said)).rstrip("\n")
     wanted = f"lint:fuzz-build: {head}\n{words}\n" if status else ""
     assert tools.err == wanted
 
@@ -276,19 +261,20 @@ class Built:
             The answer.
 
         """
-        if call.program == "git":
-            tree = [f"fuzz/corpus/{t}/{s}" for t in self.targets for s in self.targets[t][0]]
-            return git_index.answer(call, [fc.MANIFEST, *tree])
         match call.argv[1:]:
             case ["metadata", *_]:
                 return Answer()
             case ["fuzz", "build", *_]:
                 return Answer(status=self.build)
             case ["fuzz", "list"]:
-                return Answer(status=self.listing, out=log(map(str.encode, self.targets)))
+                return Answer(
+                    status=self.listing, out=log(map(str.encode, self.targets))
+                )
             case ["fuzz", "run", "-s", "none", target, corpus, "--", "-runs=0", _]:
                 replays[target] = held(Path(corpus))
-                return Answer(status=self.targets[target][1], out=log(self.targets[target][2]))
+                return Answer(
+                    status=self.targets[target][1], out=log(self.targets[target][2])
+                )
             case _:
                 pytest.fail(f"cargo is asked something else: {call.argv}")
 
@@ -306,8 +292,10 @@ class Built:
                 line
                 for target in bare
                 for line in (
-                    f"lint:fuzz-build: fuzz target '{target}' has no committed corpus"
-                    f" (no tracked file under fuzz/corpus/{target}/)",
+                    (
+                        f"lint:fuzz-build: fuzz target '{target}' has no committed"
+                        f" corpus (no tracked file under fuzz/corpus/{target}/)"
+                    ),
                     *(f"  {remedy}" for remedy in fc.SEED),
                 )
             ]
@@ -316,10 +304,12 @@ class Built:
             for target, (_, status, said) in self.targets.items()
             if status
             for line in (
-                f"lint:fuzz-build: fuzz target '{target}' fails on its committed"
-                " corpus — libFuzzer says:",
+                (
+                    f"lint:fuzz-build: fuzz target '{target}' fails on its committed"
+                    " corpus — libFuzzer says:"
+                ),
                 *(f"  {remedy}" for remedy in fc.FIX),
-                *text(log(said)).rstrip("\n").split("\n"),
+                *decoded.shown_text(log(said)).rstrip("\n").split("\n"),
             )
         ]
 
@@ -332,27 +322,27 @@ BUILT = st.builds(
 )
 
 
-@given(st.booleans(), BUILT)
+@given(st.sampled_from([[], [fc.MANIFEST], [fc.MANIFEST]]), BUILT)
 def test_the_lint_is_red_by_the_name_of_what_failed(
-    tracked: bool,  # noqa: FBT001
-    built: Built,
+    tracked: list[str], built: Built
 ) -> None:
     """Skipped, a step's own status, or a verdict on every target."""
     replays: dict[str, dict[str, bytes]] = {}
+    tree = {
+        f"fuzz/corpus/{target}/{seed}": content
+        for target, (seeds, _, _) in built.targets.items()
+        for seed, content in seeds.items()
+    } | dict.fromkeys(tracked, b"")
     with (
-        tempfile.TemporaryDirectory() as root,
-        contextlib.chdir(root),
+        trees.standing(tree),
         answering(
-            lambda call: built.answer(call, replays) if tracked else Answer(status=1),
-            **TASK,
+            lambda call: built.answer(call, replays), real=["git"], **TASK
         ) as tools,
         pytest.MonkeyPatch.context() as patched,
     ):
         patched.setattr(fc, "guard", lambda: None)
-        for target, (seeds, _, _) in built.targets.items():
-            plant(Path("fuzz/corpus") / target, seeds)
         status = launcher.ended(lambda: fc.main([]))
-    seeds = sum(len(drawn[0]) for drawn in built.targets.values())
+    count = sum(len(drawn[0]) for drawn in built.targets.values())
     red = built.red()
     stopped = built.build or built.listing
     if not tracked:
@@ -364,7 +354,7 @@ def test_the_lint_is_red_by_the_name_of_what_failed(
     else:
         green = (
             f"lint:fuzz-build: {len(built.targets)} target(s) build, lockfile"
-            f" current, {seeds} committed seed(s) replay clean\n"
+            f" current, {count} committed seed(s) replay clean\n"
         )
         wanted = (0, green, "")
     assert (status, tools.out, tools.err) == wanted
