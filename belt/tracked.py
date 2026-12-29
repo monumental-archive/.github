@@ -23,24 +23,23 @@
   or not: an untracked file is absent, a tracked file deleted from the
   working tree present. The path is one name, never a pattern, and a
   directory is no tracked file (#3704). Raises `GitUnanswerableError`
-  on any git status but 0 and 1, so a failed git is never read as
-  absent.
+  on any git status but 0, so a failed git is never read as absent.
 - `unborn(root=None)`: whether the current branch has no commit yet
   (#2803), read from git's statuses, never its words. Raises
-  `GitUnanswerableError` as `has` does: a branch git cannot follow, or
+  `GitUnanswerableError` as `asked` does: a branch git cannot follow, or
   a directory that is no repository, is not one with no commit.
 - `ref(name, root=None)`: whether the full ref name exists (#2803), a
   path or a commit of that name being no ref. Raises
-  `GitUnanswerableError` as `has` does. `ORIGIN_MAIN` is the default
+  `GitUnanswerableError` as `asked` does. `ORIGIN_MAIN` is the default
   branch's, which the commit lints ask for.
 - `commit(revision, root=None)`: the id of the commit a revision names,
   None where it names none (#2803): an absent sha, a root commit's
   parent, a blob, a name git answers with anything but an id (`^HEAD`,
-  #3704). Raises `GitUnanswerableError` as `has` does.
+  #3704). Raises `GitUnanswerableError` as `asked` does.
 - `asked(what, question, root=None, *, no=1)`: git's standard output
   for its yes to any other question, None for its no, which it gives
-  with the status `no` (#3063): `has`, `unborn`, `ref` and `commit` are
-  built on it. Raises `GitUnanswerableError` on any status but 0 and
+  with the status `no` (#3063): `unborn`, `ref` and `commit` are built
+  on it. Raises `GitUnanswerableError` on any status but 0 and
   `no`, saying git could not say whether `what`.
 - `answer(what, command, root=None)`: git's standard output for any
   other command, as bytes, the environment as `tracked`'s. Raises
@@ -232,14 +231,14 @@ def has(path: str, root: Path | None = None) -> bool:
     git is asked for the name as it is written, and lists the files under
     it where it is a directory, so the name has to be in its answer.
 
+    A git that cannot list is `answer`'s refusal.
+
     Returns:
-        True when git lists it, False when git exits 1 or lists others;
-        any other status is `asked`'s refusal.
+        True when git lists it, False when it lists nothing, or others.
 
     """
-    question = ["--literal-pathspecs", "ls-files", "--error-unmatch", "-z", "--", path]
-    listing = asked(f"{path} is tracked", question, root)
-    return listing is not None and path in split(listing)
+    command = ["--literal-pathspecs", "ls-files", "-z", "--", path]
+    return path in split(answer(f"say whether {path} is tracked", command, root))
 
 
 def unborn(root: Path | None = None) -> bool:
@@ -289,7 +288,9 @@ def commit(revision: str, root: Path | None = None) -> str | None:
     """
     question = ["rev-parse", "--quiet", "--verify", f"{revision}^{{commit}}"]
     named = asked(f"{revision!r} is a commit", question, root)
-    said = os.fsdecode(named or b"").strip()
+    if named is None:
+        return None
+    said = os.fsdecode(named).strip()
     return said if COMMIT_ID.fullmatch(said) else None
 
 
