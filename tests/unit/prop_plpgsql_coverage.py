@@ -23,7 +23,7 @@ from pathlib import Path
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import launcher
+from belt import decoded, launcher
 from belt import plpgsql_coverage as pc
 from tests.support.answering import Answer, Call, answering
 from tests.support.prop_damaged import broken
@@ -338,7 +338,7 @@ def test_any_answer_is_a_report_or_its_failure(document: object) -> None:
         assert read.error.startswith("unreadable answer from the database: ")
     written, said = None, ""
     try:
-        written = pc.decode(json.loads(pc.encode(read)))
+        written = pc.decode(decoded.load_json(pc.encode(read).encode()))
     except pc.NotAReportError as refused:
         said = str(refused)
     # The reader refuses an id past the count, which a database never names.

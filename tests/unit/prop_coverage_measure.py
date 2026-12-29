@@ -133,17 +133,17 @@ def test_a_path_leads_to_its_value_or_to_none(
 def test_a_report_is_a_document_or_named(*, text: str, there: bool) -> None:
     """Printed or written, it reads the same, and a refusal says which it is."""
     source = text.encode()
-    said = ""
+    # One of them, or none: a document can itself be null.
+    documents: list[object] = []
     with contextlib.suppress(decoded.UndecodableError):
-        decoded.load_json(source)
-        said = "a document"
+        documents.append(decoded.load_json(source))
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch, "report")
         if there:
             path.write_bytes(source)
-        if said:
+        for document in documents:
             read = coverage_measure.report_document(source, "the report")
-            assert read == json.loads(text)
+            assert read == document
             found = coverage_measure.json_file(path, "the report")
             assert found == (read if there else None)
             return
