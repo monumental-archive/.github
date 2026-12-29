@@ -166,7 +166,7 @@ gh = "2.108.0"
 # the canon has 22 JSON files and no JavaScript, so its linter is
 # exercised first in a consumer, not in this gate (docs/tooling-verdicts.md)
 # — which is precisely how three defects rode along in it for three days.
-"github:biomejs/biome" = { version = "2.6.11", version_prefix = "@biomejs/biome@" }
+"github:biomejs/biome" = { version = "2.6.12", version_prefix = "@biomejs/biome@" }
 # uv installs every `pipx:` tool, each of which is in an environment that
 # only some work needs (`pypi`, `python`, `sql`) and none here (#3580).
 # It also builds Python's test environment (#2498): pytest, pytest-xdist
