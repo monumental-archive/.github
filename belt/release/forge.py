@@ -264,7 +264,8 @@ def commit_id(what: str, answer: str) -> str:
     """
     if not _OID.fullmatch(answer):
         message = f"could not {what}"
-        raise RefusedError(message, "", [f"gh's answer is no commit id: {answer!r}"])
+        detail = [f"gh's answer is no commit id: {answer!r}"]
+        raise RefusedError(message, answer, detail)
     return answer
 
 

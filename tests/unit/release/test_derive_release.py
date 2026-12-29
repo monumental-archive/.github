@@ -280,6 +280,16 @@ def test_the_vex_derivation_prints_as_stele_does(
     assert capfd.readouterr().out == "vex: 3 statements\n"
 
 
+def test_only_a_named_output_with_a_value_is_one(
+    capfd: pytest.CaptureFixture[str], stele: Stele
+) -> None:
+    """Another name's value is printed, and so is the name of one alone."""
+    stele.says("licence=MIT\\nfacts\\nepoch=1\\n", 0)
+    assert facts(stele) == 0
+    assert capfd.readouterr().out == "licence=MIT\nfacts\n"
+    assert stele.output.read_text() == "epoch=1\n"
+
+
 def test_only_a_newline_ends_a_line_of_the_facts(
     capfd: pytest.CaptureFixture[str], stele: Stele
 ) -> None:

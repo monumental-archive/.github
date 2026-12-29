@@ -148,7 +148,7 @@ class Held:
 
         """
         if args[0] == "pr":
-            return 0, self.pull_request(args)
+            return 0, self.pull_request(args, stdin)
         if args[1] == "graphql":
             assert isinstance(stdin, bytes)
             return self.commit(stdin)
@@ -245,8 +245,8 @@ class Held:
         self.refs[branch] = oid
         return 0, oid
 
-    def pull_request(self, args: list[str]) -> str:
-        """Open, edit or close a pull request.
+    def pull_request(self, args: list[str], stdin: bytes | str | None) -> str:
+        """Open, edit or close a pull request, its body on standard input alone.
 
         Returns:
             Its address for a new one, as `gh pr create` prints it.
@@ -255,15 +255,27 @@ class Held:
         self.wrote = True
         said = dict(itertools.pairwise(args))
         assert said["--repo"] == REPO
-        if args[1] == "create":
-            self.pulls[said["--head"]] = Pull("18", said["--title"], said["--body"])
-            return f"https://github.com/{REPO}/pull/18"
-        branch = next(b for b, pull in self.pulls.items() if pull.number == args[2])
         if args[1] == "close":
-            del self.pulls[branch]
-        else:
-            self.pulls[branch] = Pull(args[2], said["--title"], said["--body"])
+            del self.pulls[self.opened_from(args[2])]
+            return ""
+        assert said["--body-file"] == "-"
+        assert isinstance(stdin, bytes)
+        body = stdin.decode()
+        if args[1] == "create":
+            self.pulls[said["--head"]] = Pull("18", said["--title"], body)
+            return f"https://github.com/{REPO}/pull/18"
+        branch = self.opened_from(args[2])
+        self.pulls[branch] = Pull(args[2], said["--title"], body)
         return ""
+
+    def opened_from(self, number: str) -> str:
+        """Name the branch a pull request is open from.
+
+        Returns:
+            The branch.
+
+        """
+        return next(b for b, pull in self.pulls.items() if pull.number == number)
 
     def run(
         self, call: Callable[[], int | None], env: Mapping[str, str | None]
