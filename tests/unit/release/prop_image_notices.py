@@ -2,7 +2,8 @@
 
 The properties of `test_image_notices.py`'s fixed rows (#3449), over the
 trees a caller's Dockerfile can leave in a directory, and over docker's
-statuses and words, docker replaced in process:
+statuses and words, docker answered in process
+(tests/support/answering.py):
 
 - V: `holds_a_file` is true exactly when a regular file is somewhere in
   the tree, however many directories and links stand beside it and
@@ -15,17 +16,15 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
-import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import fetch_images
 from belt.release import image_notices
+from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 
 KIND = st.sampled_from(["file", "directory", "link to a file", "link to a directory"])
@@ -62,7 +61,7 @@ def test_a_tree_holds_a_file_when_one_is_in_it(entries: list[tuple[int, str]]) -
     assert held == any(kind == "file" for _, kind in entries)
 
 
-class Answer(NamedTuple):
+class Ended(NamedTuple):
     """How a docker command ended, and its words."""
 
     status: int
@@ -74,8 +73,8 @@ class Answer(NamedTuple):
         return self.words.strip() or f"docker exited {self.status}"
 
 
-ANSWER = st.builds(
-    Answer,
+ENDED = st.builds(
+    Ended,
     status=st.sampled_from([0, 0, 0, 1]) | st.integers(1, 255),
     words=st.sampled_from(["", "\n", " Error response from daemon: é\n", "no"]),
 )
@@ -85,20 +84,20 @@ REPOSITORY = st.from_regex(r"[A-Za-z0-9-]{1,6}/[A-Za-z0-9._-]{1,8}", fullmatch=T
 class Image(NamedTuple):
     """What docker answers of an image, each of its two directories apart."""
 
-    create: Answer
-    own: tuple[Answer, list[tuple[int, str]]]
-    third_party: tuple[Answer, list[tuple[int, str]]]
-    remove: Answer
+    create: Ended
+    own: tuple[Ended, list[tuple[int, str]]]
+    third_party: tuple[Ended, list[tuple[int, str]]]
+    remove: Ended
 
 
 IMAGE = st.builds(
     Image,
-    create=ANSWER,
-    own=st.tuples(ANSWER, ENTRIES),
-    third_party=st.tuples(ANSWER, ENTRIES),
-    remove=ANSWER,
+    create=ENDED,
+    own=st.tuples(ENDED, ENTRIES),
+    third_party=st.tuples(ENDED, ENTRIES),
+    remove=ENDED,
 )
-FINE = Answer(0, "")
+FINE = Ended(0, "")
 TEXTS = (FINE, [(0, "file")])
 
 
@@ -114,7 +113,7 @@ def refusal(head: str, lines: list[str]) -> str:
 
 
 @given(REPOSITORY, st.sampled_from(["", "crates/tool"]), IMAGE)
-@example("o/r", "", Image(FINE, (Answer(1, ""), []), TEXTS, FINE))
+@example("o/r", "", Image(FINE, (Ended(1, ""), []), TEXTS, FINE))
 @example("o/r", "crates/tool", Image(FINE, TEXTS, TEXTS, FINE))
 def test_an_image_passes_exactly_with_the_texts_it_owes(
     repository: str, crate: str, image: Image
@@ -124,36 +123,34 @@ def test_an_image_passes_exactly_with_the_texts_it_owes(
     directories = {f"{root}/LICENSES": image.own}
     if crate:
         directories[f"{root}/THIRD-PARTY-LICENSES"] = image.third_party
-    removed: list[str] = []
 
-    def docker(*args: str, env: None) -> subprocess.CompletedProcess[str]:
-        assert env is None
-        answer, out = image.create, "c0ffee\n"
-        if args[1] == "cp":
-            answer, entries = directories[args[2].removeprefix("c0ffee:")]
+    def docker(call: Call) -> Answer:
+        _, _, verb, *rest = call.argv
+        said, out = image.create, b"c0ffee\n"
+        if verb == "cp":
+            said, entries = directories[rest[0].removeprefix("c0ffee:")]
             for number, (depth, kind) in enumerate(entries):
-                above = Path(args[3], *(["nested"] * depth))
+                above = Path(rest[1], *(["nested"] * depth))
                 plant(above / f"{number}", kind, outside)
-        if args[1] == "rm":
-            answer = image.remove
-            removed.append(args[-1])
-        return subprocess.CompletedProcess(args, answer.status, out, answer.words)
+        if verb == "rm":
+            said = image.remove
+        return Answer(said.status, out, said.words.encode())
 
     with (
         tempfile.TemporaryDirectory() as other,
-        pytest.MonkeyPatch.context() as patched,
+        answering(
+            docker, GITHUB_REPOSITORY=repository, UNTRUSTED_BINARY_CRATE=crate
+        ) as tools,
     ):
         outside = Path(other)
         (outside / "text").write_text("")
-        patched.setattr(fetch_images, "docker", docker)
-        patched.setenv("GITHUB_REPOSITORY", repository)
-        patched.setenv("UNTRUSTED_BINARY_CRATE", crate)
         did = ended("image-notices", lambda: image_notices.main(["an-image"]))
     lacking = {
         directory: answer.why if answer.status else "it holds no file"
         for directory, (answer, entries) in directories.items()
         if answer.status or not any(kind == "file" for _, kind in entries)
     }
+    removed = [call.argv[-1] for call in tools.calls if call.argv[2] == "rm"]
     assert removed == ([] if image.create.status else ["c0ffee"])
     failed = next((a for a in (image.create, image.remove) if a.status), None)
     if failed:

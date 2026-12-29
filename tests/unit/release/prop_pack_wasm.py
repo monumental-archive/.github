@@ -3,8 +3,8 @@
 The properties of `test_pack_wasm.py`'s fixed rows (#1556), over
 generated callers, repository fields and package.json documents, and over
 what npm packs and ends with and how many crates cargo names. `npm` is
-replaced in-process, as `subprocess.run` starts it, and so is cargo's
-answer; `notices.fill` lays the licence files drawn.
+answered in process (tests/support/answering.py), and cargo's account is
+given; `notices.fill` lays the licence files drawn.
 
 - V: the repository check accepts exactly the URL forms npm provenance
   matches against the caller — `https://github.com/<caller>`, with or
@@ -25,7 +25,6 @@ the ordinary suite (`mise run test`) never imports this file.
 import hashlib
 import io
 import json
-import subprocess
 import tarfile
 import tempfile
 from pathlib import Path
@@ -35,9 +34,10 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import cargo_workspace, decoded, findings, pinned
+from belt import cargo_workspace, decoded, findings
 from belt.release import notices
 from belt.release import pack_wasm as pack
+from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.prop_json import JSON
 
@@ -181,7 +181,14 @@ NPM = st.builds(
     Npm,
     status=st.sampled_from([0, 0, 0, 0]) | st.integers(1, 255),
     leaves_out=st.just(set[str]()) | st.sets(st.sampled_from(LICENCES)),
-    writes=st.sampled_from(["whole", "whole", "empty", "nothing", "no tarball"]),
+    writes=st.sampled_from([
+        "whole",
+        "whole",
+        "empty",
+        "nothing",
+        "no tarball",
+        "no name",
+    ]),
 )
 
 
@@ -225,19 +232,19 @@ def packed(
         package_file = pkg / "package.json"
         package_file.write_text(package_json)
 
-        def run(
-            argv: list[str], *, cwd: Path, check: bool, **_: object
-        ) -> subprocess.CompletedProcess[str]:
-            assert check
-            assert argv == ["npm", "pack", str(pkg), "--silent"]
+        def answer(call: Call) -> Answer:
+            assert call.argv == ["npm", "pack", str(pkg), "--silent"]
             if npm.status:
-                raise subprocess.CalledProcessError(npm.status, argv)
+                return Answer(npm.status)
             declared = decoded.as_object(decoded.json_file(package_file), "it")
             files = decoded.as_array(declared["files"], "files")
             assert all(directory in files for directory in pack.NOTICES)
             if npm.writes != "nothing":
-                (cwd / TARBALL).write_bytes(tarball(pkg, npm, [*licences]))
-            return subprocess.CompletedProcess(argv, 0, f"{TARBALL}\n")
+                Path(call.cwd or "", TARBALL).write_bytes(
+                    tarball(pkg, npm, [*licences])
+                )
+            name = b"\xff" if npm.writes == "no name" else TARBALL.encode()
+            return Answer(out=name + b"\n")
 
         def workspace(where: tuple[str, str]) -> dict[str, object]:
             manifest = str(Path(where[1]).resolve())
@@ -253,12 +260,11 @@ def packed(
         patched.setenv("UNTRUSTED_VERSION", VERSION)
         patched.setenv("GITHUB_REPOSITORY", "o/r")
         patched.setenv("GITHUB_OUTPUT", str(Path(tmp) / "out"))
-        patched.setattr(subprocess, "run", run)
-        patched.setattr(pinned, "toolchain", str)
         patched.setattr(cargo_workspace, "workspace", workspace)
         patched.setattr(notices, "fill", fill)
         patched.chdir(tmp)
-        did = ended("pack-wasm", lambda: pack.main([]))
+        with answering(answer):
+            did = ended("pack-wasm", lambda: pack.main([]))
         outputs, written = Path(tmp, "out"), Path(tmp, "dist", TARBALL)
         return Packed(
             did.status,
@@ -287,6 +293,8 @@ PACKAGE_JSON: st.SearchStrategy[dict[str, object]] = st.fixed_dictionaries(
 @given(PACKAGE_JSON.map(dumped) | JSON.map(dumped) | st.text())
 @example("[]")
 @example("{")
+@example('{"name": NaN}')
+@example('{"name": Infinity}')
 @example('{"repository": "\\n"}')
 def test_packs_or_refuses(package_json: str) -> None:
     """Exit 0, or 1 with one error line; never a traceback."""
@@ -321,6 +329,8 @@ def test_a_tarball_ships_exactly_with_every_licence_file(
         want = 1, f"pack-wasm: crate-dir resolves to {crates} packages\n"
     elif npm.status:
         want = npm.status, ""
+    elif npm.writes == "no name":
+        want = 1, "pack-wasm: not UTF-8: byte 0 cannot be decoded\n"
     elif npm.writes in {"nothing", "empty"}:
         want = 1, f"{refused}npm pack produced nothing\n"
     elif npm.writes == "no tarball":
@@ -332,10 +342,9 @@ def test_a_tarball_ships_exactly_with_every_licence_file(
     else:
         line = f"{hashlib.sha256(did.tarball).hexdigest()}  {TARBALL}"
         want = 0, f"{line}\n"
-        assert did.outputs == (
-            f"subjects<<SUBJECTS_EOF\n{line}\nSUBJECTS_EOF\n"
-            f"package=pkg@{VERSION}\nregistry-subjects=package {line}\n"
-        )
+        # How an output is written is .github#3708's; which values are, this.
+        for value in (line, f"pkg@{VERSION}", f"package {line}"):
+            assert value in did.outputs
     assert (did.status, did.said) == want
     if want[0]:
         assert did.outputs == ""

@@ -462,6 +462,14 @@ def test_a_crate_is_read_with_what_its_manifest_names(
             {"packages": [PACKAGE, PACKAGE | {"license_file": 1}]},
             "packages[1].license_file is not a string",
         ),
+        (
+            {"packages": [PACKAGE | {"manifest_path": "\0"}]},
+            "packages[0].manifest_path is not a path",
+        ),
+        (
+            {"packages": [PACKAGE | {"license_file": "\0"}]},
+            "packages[0].license_file is not a path",
+        ),
         ({"packages": []}, "workspace_members is not a list"),
         ({"packages": [], "workspace_members": []}, "resolve is not an object"),
         (

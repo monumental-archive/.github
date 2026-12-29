@@ -156,6 +156,15 @@ def test_a_module_go_names_no_directory_for_is_refused(
     )
 
 
+@pytest.mark.usefixtures("go_log")
+def test_an_answer_that_is_not_utf_8_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A module's directory may have any bytes for a name."""
+    monkeypatch.setenv("STUB_LISTED", "false\tx.org/d\tv1.0.0\t/\udcff\n")
+    assert refused() == ("not UTF-8: byte 22 cannot be decoded", False)
+
+
 @pytest.mark.parametrize("target", ["linux", "linux-", "-arm64", ""])
 def test_a_target_that_names_no_platform_is_refused(go_log: Path, target: str) -> None:
     """Before go is asked, which would answer for this machine."""

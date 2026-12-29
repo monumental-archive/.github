@@ -14,7 +14,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from belt import findings, pinned
+from belt import decoded, findings, pinned
 from belt.release import notices
 
 # One line per package `go list` names: its module's, or an empty one for
@@ -34,13 +34,13 @@ def answer(*arguments: str, **settings: str) -> str:
         What it printed.
 
     """
-    return subprocess.run(
+    printed = subprocess.run(
         [pinned.toolchain("go"), *arguments],
         check=True,
         env=os.environ | settings,
         stdout=subprocess.PIPE,
-        text=True,
     ).stdout
+    return decoded.load_text(printed)
 
 
 def modules(shipment: notices.Shipment) -> list[notices.Package]:

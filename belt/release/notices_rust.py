@@ -68,13 +68,16 @@ def crate(value: object, where: str) -> Crate:
     def text(key: str) -> str:
         return decoded.as_str(package.get(key), f"{where}.{key}")
 
+    def path(key: str) -> Path:
+        return decoded.as_path(package.get(key), f"{where}.{key}")
+
     return Crate(
         text("id"),
         text("name"),
         text("version"),
-        Path(text("manifest_path")),
+        path("manifest_path"),
         text("license") if package.get("license") is not None else "",
-        None if package.get("license_file") is None else Path(text("license_file")),
+        None if package.get("license_file") is None else path("license_file"),
     )
 
 

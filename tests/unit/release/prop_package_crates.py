@@ -1,8 +1,8 @@
 """package_crates.py's Package step, on any workspace, bytes and cargo.
 
 The properties of `test_package_crates.py`'s fixed rows (#1556), over
-generated workspaces. `cargo` is replaced in-process, as `subprocess.run`
-starts it: each run writes a crate for every member it is not told to
+generated workspaces. `cargo` is answered in process
+(tests/support/answering.py): each run writes a crate for every member it is not told to
 leave out, as cargo does whatever a member's `publish` says, but one drawn
 as not written; the `--no-verify` run writes the verified ones again, each
 maybe changed.
@@ -22,7 +22,6 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import hashlib
-import subprocess
 import tempfile
 from dataclasses import replace
 from pathlib import Path
@@ -32,9 +31,10 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import cargo_workspace, pinned
+from belt import cargo_workspace
 from belt.release import crates_io_members
 from belt.release import package_crates as crates
+from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.endings import ending
 from tests.support.prop_cargo_metadata import WORKSPACES, Package, Workspace
@@ -144,30 +144,28 @@ def stepped(described: dict[str, object], cargo: Cargo) -> Did:
         What it did.
 
     """
-    ran: list[str] = []
 
-    def run(argv: list[str]) -> subprocess.CompletedProcess[bytes]:
-        ran.append(" ".join(argv))
-        if cargo.fails and cargo.fails[0] == len(ran) - 1:
-            return subprocess.CompletedProcess(argv, cargo.fails[1])
-        writes = cargo.second if "--no-verify" in argv else cargo.first
+    def answer(call: Call) -> Answer:
+        if cargo.fails and cargo.fails[0] == len(tools.calls) - 1:
+            return Answer(cargo.fails[1])
+        writes = cargo.second if "--no-verify" in call.argv else cargo.first
         crates.PACKAGE.mkdir(parents=True, exist_ok=True)
         for old in crates.PACKAGE.iterdir():
             old.unlink()
         for name, data in writes.items():
             (crates.PACKAGE / name).write_bytes(data)
-        return subprocess.CompletedProcess(argv, 0)
+        return Answer()
 
     with (
         tempfile.TemporaryDirectory() as tmp,
         pytest.MonkeyPatch.context() as patched,
+        answering(answer) as tools,
     ):
-        patched.setattr(subprocess, "run", run)
-        patched.setattr(pinned, "toolchain", str)
         patched.setattr(cargo_workspace, "workspace", lambda: described)
         patched.chdir(tmp)
         did = ended("package-crates", lambda: crates.main([]))
         left = {c.name: c.read_bytes() for c in Path(tmp).rglob("*.crate")}
+    ran = [" ".join(call.argv) for call in tools.calls]
     return Did(did.status, did.out + did.err, ran, left)
 
 

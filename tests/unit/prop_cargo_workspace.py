@@ -12,20 +12,23 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import json
-import subprocess
 
-import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import cargo_workspace, decoded, pinned
+from belt import cargo_workspace, decoded
+from tests.support.answering import Answer, Call, answering
 from tests.support.endings import ending
 from tests.support.prop_cargo_metadata import WORKSPACES, Workspace
 from tests.support.prop_json import JSON
 
 # A status of its own, or the signal that ended it.
 STATUS = st.just(0) | st.integers(-15, 255)
-WHERE = st.lists(st.text(max_size=8), max_size=3)
+# No argument holds a NUL.
+WHERE = st.lists(
+    st.text(st.characters(codec="utf-8", exclude_characters="\0"), max_size=8),
+    max_size=3,
+)
 
 
 def answered(
@@ -38,13 +41,11 @@ def answered(
 
     """
 
-    def cargo(argv: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
-        assert argv[-len(where) - 1 :] == ["--locked", *where]
-        return subprocess.CompletedProcess(argv, status, printed)
+    def cargo(call: Call) -> Answer:
+        assert call.argv[-len(where) - 1 :] == ["--locked", *where]
+        return Answer(status, printed)
 
-    with pytest.MonkeyPatch.context() as patched:
-        patched.setattr(subprocess, "run", cargo)
-        patched.setattr(pinned, "toolchain", str)
+    with answering(cargo):
         end = ending(lambda: cargo_workspace.workspace(where))
     return end.returned, end.said, [refusal.status for refusal in end.refusals]
 

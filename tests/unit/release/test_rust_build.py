@@ -539,6 +539,7 @@ def test_two_programs_that_are_one_file_are_refused(tmp_path: Path) -> None:
         "two packages both build a binary named tool",
         True,
     )
+    assert not (tmp_path / "stage").exists()
 
 
 @pytest.mark.parametrize(
@@ -554,6 +555,10 @@ def test_two_programs_that_are_one_file_are_refused(tmp_path: Path) -> None:
         (
             '{"executable": 1, "target": {"name": "t"}, "package_id": "one"}',
             "executable is not a string",
+        ),
+        (
+            '{"executable": "\\u0000", "target": {"name": "t"}, "package_id": "one"}',
+            "executable is not a path",
         ),
     ],
 )

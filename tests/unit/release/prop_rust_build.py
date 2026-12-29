@@ -2,8 +2,8 @@
 
 The properties of `test_rust_build.py`'s fixed rows, over generated
 workspaces, inputs, tool statuses and cargo's messages. The tools are
-replaced in process, as `subprocess.run` starts them, the build writing
-each program it reports; `notices.fill`, whose properties are
+answered in process (tests/support/answering.py), the build writing each
+program it reports; `notices.fill`, whose properties are
 prop_notices.py's, keeps what it is handed.
 
 - V: the stage holds each program of the packages released, once, from
@@ -20,7 +20,6 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import json
-import subprocess
 import tempfile
 from dataclasses import replace
 from pathlib import Path
@@ -30,8 +29,9 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import cargo_workspace, decoded, pinned, tracked
+from belt import cargo_workspace, decoded, tracked
 from belt.release import notices, rust_build
+from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.endings import ending
 from tests.support.prop_cargo_metadata import WORKSPACES, Package, Workspace
@@ -214,24 +214,15 @@ def built(workspace: Workspace, asked: Asked, tools: Tools) -> Build:
         What it did.
 
     """
-    ran: list[str] = []
-    handed: dict[str, str] = {}
     filled: list[notices.Shipment] = []
     release = Path("target", asked.target, "release")
     ending_ = ".exe" if "windows" in asked.target else ""
 
-    def run(
-        argv: list[str],
-        *,
-        check: bool,
-        env: Mapping[str, str] | None = None,
-        **_: object,
-    ) -> subprocess.CompletedProcess[bytes]:
-        assert check
-        ran.append(" ".join(argv))
-        if tools.fails and tools.fails[0] in ran[-1]:
-            raise subprocess.CalledProcessError(tools.fails[1], argv)
-        handed.update(env or {})
+    def answer(call: Call) -> Answer:
+        if tools.fails and tools.fails[0] in " ".join(call.argv):
+            return Answer(tools.fails[1])
+        if call.program != "cargo-auditable":
+            return Answer()
         lines = [*tools.noise, message("a library", "tool", None)]
         shipping = [(p, b) for p in releases(workspace, asked) for b in bins(p)]
         for index, (package, name) in enumerate(shipping):
@@ -242,8 +233,7 @@ def built(workspace: Workspace, asked: Asked, tools: Tools) -> Build:
                 file.write_text(texts_of)
                 file.chmod(0o600)
                 lines.append(message(package.id, name, str(file)))
-        out = "".join(f"{line}\n" for line in lines)
-        return subprocess.CompletedProcess(argv, 0, out.encode())
+        return Answer(out="".join(f"{line}\n" for line in lines).encode())
 
     def fill(_half: object, shipment: notices.Shipment, stage: Path) -> None:
         assert stage == Path("stage")
@@ -253,21 +243,18 @@ def built(workspace: Workspace, asked: Asked, tools: Tools) -> Build:
         tempfile.TemporaryDirectory() as scratch,
         pytest.MonkeyPatch.context() as patched,
     ):
-        patched.setattr(subprocess, "run", run)
-        patched.setattr(pinned, "toolchain", str)
         patched.setattr(cargo_workspace, "workspace", workspace.document)
         patched.setattr(tracked, "answer", lambda *_: b"1600000000\n")
         patched.setattr(notices, "fill", fill)
-        for name, value in asked.environment().items():
-            patched.setenv(name, value)
         patched.chdir(scratch)
-        did = ended("rust-build", lambda: rust_build.main([]))
+        with answering(answer, **asked.environment()) as started:
+            did = ended("rust-build", lambda: rust_build.main([]))
         plan = Path(asked.plan_dir or "plan", "plan.json")
         return Build(
             did.status,
             did.err,
-            ran,
-            handed,
+            [" ".join(call.argv) for call in started.calls],
+            started.calls[-1].env if started.calls else {},
             filled,
             texts.held(Path("stage")),
             decoded.json_file(plan) if plan.exists() else None,
@@ -434,6 +421,7 @@ MESSAGE = st.fixed_dictionaries(
     | st.binary().map(b"{".__add__)
 )
 @example(b'{"executable": 1}')
+@example(b'{"executable": "\\u0000", "target": {"name": "t"}, "package_id": "a"}')
 @example(b"{")
 def test_any_messages_name_programs_or_are_refused(said: bytes) -> None:
     """R: a program is a path cargo named, by a package and a target."""
