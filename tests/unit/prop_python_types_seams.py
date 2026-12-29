@@ -82,11 +82,13 @@ def test_exactly_the_seams_a_file_holds(lines: list[Line], end: str) -> None:
         # A lone carriage return moves `ast`'s line off git's (#3698).
         st.binary(max_size=60).map(lambda data: data.replace(b"\r", b"\r\n")),
         st.integers(1, 20_000).map(lambda depth: b"-" * depth + b"1"),
+        st.integers(1, 400_000).map(lambda depth: b"x = a" + b".a" * depth),
     )
 )
 @example(None)
 @example(b"\xff")
 @example(b"-" * 20_000 + b"1")
+@example(b"x = a" + b".a" * 400_000)
 def test_any_file_is_answered(data: bytes | None) -> None:
     """Line 0, alone, for one that cannot be read."""
     with trees.standing({} if data is None else {"a.py": data}):

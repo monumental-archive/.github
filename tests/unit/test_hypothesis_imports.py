@@ -94,7 +94,16 @@ def test_no_file_names_nothing(tmp_path: Path) -> None:
     assert judged(tmp_path) == []
 
 
-def test_a_file_nested_past_the_parser_is_named(tmp_path: Path) -> None:
-    """Python's own parser ends in a `MemoryError` (#3658)."""
-    (line,) = judged(tmp_path, deep="-" * 20_000 + "1")
-    assert line.startswith("deep.py (could not be read: Parser stack overflowed")
+@pytest.mark.parametrize(
+    ("deep", "why"),
+    [
+        pytest.param("-" * 20_000 + "1", "Parser stack overflowed", id="parser"),
+        pytest.param("x = a" + ".a" * 400_000, "Stack overflow", id="tree"),
+    ],
+)
+def test_a_file_nested_past_the_parser_is_named(
+    deep: str, why: str, tmp_path: Path
+) -> None:
+    """Neither stack's end is a `SyntaxError` (#3658)."""
+    (line,) = judged(tmp_path, deep=deep)
+    assert line.startswith(f"deep.py (could not be read: {why}")

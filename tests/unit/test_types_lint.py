@@ -729,7 +729,7 @@ def test_the_flags_are_every_word_outside_the_comments() -> None:
 
 def test_a_listing_is_read_relative_to_the_tree() -> None:
     """Under the tree, relative; anywhere else, as printed."""
-    text = "/t/src/a.ts\n/lib/lib.es5.d.ts\n/tx/b.ts\n"
+    text = b"/t/src/a.ts\n/lib/lib.es5.d.ts\n/tx/b.ts\n"
     assert types_lint.listed(text, "/t") == {
         "src/a.ts",
         "/lib/lib.es5.d.ts",

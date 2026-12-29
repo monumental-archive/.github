@@ -35,6 +35,10 @@ from typing import NamedTuple
 
 from belt import call_names, decoded
 
+# What `ast.parse` raises of source it cannot read: one nested deeper than
+# its stacks is no SyntaxError.
+UNPARSED = (SyntaxError, RecursionError, MemoryError)
+
 # The subprocess calls whose first argument is the command (#1499).
 SUBPROCESS = frozenset(
     f"subprocess.{name}" for name in ("run", "check_output", "check_call", "Popen")
@@ -74,7 +78,7 @@ def parsed(text: str, name: str) -> ast.Module:
     """
     try:
         return ast.parse(text)
-    except (SyntaxError, MemoryError) as error:
+    except UNPARSED as error:
         raise decoded.UndecodableError(
             f"{name}: the parser cannot read it ({error})"
         ) from error

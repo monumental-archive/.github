@@ -82,8 +82,11 @@ def test_importer_exactly_when_a_statement_imports(
     assert hi.imports_hypothesis(ast.parse(source)) == expected, source
 
 
-# Code nested past what Python's own parser holds, and not so far.
-NESTED = st.integers(1, 20_000).map(lambda depth: b"-" * depth + b"1")
+# Code nested past what each of Python's stacks holds, and not so far.
+NESTED = st.one_of(
+    st.integers(1, 20_000).map(lambda depth: b"-" * depth + b"1"),
+    st.integers(1, 400_000).map(lambda depth: b"x = a" + b".a" * depth),
+)
 
 
 # Any file is answered, never a traceback.
@@ -94,6 +97,7 @@ NESTED = st.integers(1, 20_000).map(lambda depth: b"-" * depth + b"1")
 )
 @example(b"import hypothesis\n")
 @example(b"-" * 20_000 + b"1")
+@example(b"x = a" + b".a" * 400_000)
 @example(b"\xff\xfe")
 @example(b"x = 1\x00")
 @example(b"(" * 300)

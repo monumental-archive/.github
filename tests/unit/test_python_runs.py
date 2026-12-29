@@ -143,9 +143,12 @@ def test_a_helper_reads_as_its_calls_its_imports_and_its_strings() -> None:
     )
 
 
-def test_a_helper_nested_past_the_parser_is_refused_by_name() -> None:
-    """Python's own parser ends in a `MemoryError` (#3658)."""
+@pytest.mark.parametrize(
+    "deep", ["-" * 20_000 + "1", "x = a" + ".a" * 400_000], ids=["parser", "tree"]
+)
+def test_a_helper_nested_past_the_parser_is_refused_by_name(deep: str) -> None:
+    """Neither stack's end is a `SyntaxError` (#3658)."""
     with pytest.raises(
         decoded.UndecodableError, match=r"^helper\.py: the parser cannot read it \("
     ):
-        python_runs.python_code("-" * 20_000 + "1", "helper.py")
+        python_runs.python_code(deep, "helper.py")

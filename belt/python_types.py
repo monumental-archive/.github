@@ -76,10 +76,8 @@ def running() -> str | None:
         The version `mypy --version` names; None when it names none.
 
     """
-    done = subprocess.run(
-        ["mypy", "--version"], capture_output=True, errors="backslashreplace"
-    )
-    match done.stdout.split():
+    done = subprocess.run(["mypy", "--version"], capture_output=True)
+    match decoded.shown_text(done.stdout).split():
         case [_, version, *_] if done.returncode == 0:
             return version
     return None
@@ -103,9 +101,8 @@ def check(cfg: Path, exe: str, files: list[str], roots: str) -> None:
         env={**os.environ, "MYPYPATH": roots},
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        errors="backslashreplace",
     )
-    out = done.stdout.rstrip("\n")
+    out = decoded.shown_text(done.stdout).rstrip("\n")
     if out:
         print(out, flush=True)
     if f"{cfg}:" in out:

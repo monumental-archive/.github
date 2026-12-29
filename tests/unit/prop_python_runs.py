@@ -108,21 +108,23 @@ def test_exactly_what_a_helper_runs(*, statements: list[Said], nested: bool) -> 
     assert found.tasks == [said for each in statements for said in each.strings]
 
 
-# Python-shaped text, any text, and code nested past Python's own parser.
+# Python-shaped text, any text, and code nested past each of Python's stacks.
 TEXT = st.one_of(
     st.text(alphabet="ab=[]()'\".,:# \n\0", max_size=40),
     st.text(st.characters(codec="utf-8"), max_size=20),
     st.integers(1, 20_000).map(lambda depth: "-" * depth + "1"),
+    st.integers(1, 400_000).map(lambda depth: "x = a" + ".a" * depth),
 )
 
 
 @given(TEXT)
 @example("-" * 20_000 + "1")
+@example("x = a" + ".a" * 400_000)
 def test_any_text_is_read_or_refused_by_name(text: str) -> None:
     """The refusal opens with the helper's name."""
     try:
         ast.parse(text)
-    except SyntaxError, MemoryError:
+    except python_runs.UNPARSED:
         with pytest.raises(decoded.UndecodableError, match=r"^h\.py: "):
             python_runs.python_code(text, "h.py")
     else:
