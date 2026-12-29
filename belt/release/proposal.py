@@ -202,7 +202,7 @@ def handed_text(file: Path, what: str) -> str:
         raise findings.RefusedError(msg)
     try:
         return decoded.text_file(file)
-    except OSError:
+    except decoded.UnreadableError:
         msg = f"{file} cannot be read; nothing is committed"
         raise findings.RefusedError(msg) from None
 
