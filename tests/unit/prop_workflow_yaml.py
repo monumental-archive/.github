@@ -255,7 +255,8 @@ def test_a_document_of_any_shape_is_read_or_refused(
 
 # Each reader of a file, and a record of what its expression answers, every
 # field of it right.
-PLACES = st.integers(1, 4)
+# Most at the first line's start, where the text below has what is not plain.
+PLACES = st.sampled_from([1, 1, 1, 1, 2, 4])
 STRINGS = st.text(max_size=6)
 STYLES = st.sampled_from(["", "tagged", "<unknown>", "single", "literal", "folded"])
 PLACED: dict[str, st.SearchStrategy[object]] = {"line": PLACES, "column": PLACES}
@@ -284,37 +285,51 @@ FIELDS: dict[str, dict[str, st.SearchStrategy[object]]] = {
 }
 
 
-def recorded(fields: dict[str, st.SearchStrategy[object]]) -> st.SearchStrategy[object]:
-    """Draw a list of records, each right or with one field any JSON at all.
+def mostly(right: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
+    """Draw a value of the right shape, and one time in 16 any JSON at all.
+
+    `|` would give each kind of JSON the weight of the right shape.
 
     Returns:
         The strategy.
 
     """
-    right = st.fixed_dictionaries(fields)
-    wrong = st.builds(
+    return st.integers(0, 15).flatmap(lambda drawn: JSON if drawn == 15 else right)
+
+
+def recorded(fields: dict[str, st.SearchStrategy[object]]) -> st.SearchStrategy[object]:
+    """Draw a list of records, any of whose fields may be wrong.
+
+    Returns:
+        The strategy.
+
+    """
+    right: st.SearchStrategy[object] = st.fixed_dictionaries(fields)
+    wrong: st.SearchStrategy[object] = st.builds(
         lambda record, name, value: record | {name: value},
-        right,
+        st.fixed_dictionaries(fields),
         st.sampled_from(sorted(fields)),
         JSON,
     )
-    return st.lists(st.one_of(right, right, wrong, JSON), max_size=3)
+    one = st.integers(0, 7).flatmap(lambda drawn: wrong if drawn == 7 else right)
+    listed: st.SearchStrategy[object] = st.lists(mostly(one), max_size=3)
+    return mostly(listed)
 
 
 ANSWERS: dict[str, st.SearchStrategy[object]] = {
     "nodes": recorded(FIELDS["nodes"]),
     "scalars": recorded(FIELDS["scalars"]),
     "runs": st.fixed_dictionaries({
-        "anchors": recorded(PLACED | {"name": st.sampled_from(["a", "-"])}) | JSON,
-        "runs": recorded(FIELDS["runs"]) | JSON,
+        "anchors": recorded(PLACED | {"name": st.sampled_from(["a", "-"])}),
+        "runs": recorded(FIELDS["runs"]),
     }),
     "uses": st.fixed_dictionaries({
-        "workflow": st.booleans() | JSON,
-        "uses": recorded(FIELDS["uses"]) | JSON,
+        "workflow": mostly(st.booleans()),
+        "uses": recorded(FIELDS["uses"]),
     }),
     "remarks": st.fixed_dictionaries({
-        "scalars": recorded(PLACED | {"text": STRINGS}) | JSON,
-        "comments": st.lists(STRINGS | JSON, max_size=3) | JSON,
+        "scalars": recorded(PLACED | {"text": STRINGS}),
+        "comments": mostly(st.lists(mostly(STRINGS), max_size=3)),
     }),
     "document": st.dictionaries(STRINGS, JSON, max_size=2),
 }
@@ -327,13 +342,12 @@ READERS: dict[str, Callable[[Path], object]] = {
     "document": workflow_yaml.document,
 }
 # A file's text beside the answer: what a place in it is read of.
-TEXT = st.one_of(
-    st.text("a- &*!'\"|>#:[,\n\ufeff", max_size=24),
-    st.lists(
-        st.sampled_from(["|", ">-", "  # a", "'a # b' # c", "*a", "&a", "- - a", ""]),
-        max_size=4,
-    ).map("\n".join),
-)
+SHOWN = st.sampled_from(["*a", "- - a", "|", ">-", "'a # b' # c", "  # a", ""])
+TEXT = st.lists(
+    st.one_of(SHOWN, SHOWN, st.text("a- &*!'\"|>#:[,\ufeff", max_size=8)),
+    min_size=1,
+    max_size=4,
+).map("\n".join)
 
 
 @pytest.mark.parametrize("name", sorted(READERS))
@@ -342,15 +356,13 @@ def test_any_answer_is_read_or_refused_by_the_file(
     name: str, data: st.DataObject, text: str
 ) -> None:
     """Whatever yq says, and however it ends: its words where it fails."""
-    one = ANSWERS[name].map(json.dumps)
-    printed = data.draw(
-        st.one_of(
-            one,
-            one,
-            JSON.map(json.dumps),
-            st.lists(one, max_size=2).map("\n".join),
-        ).map(str.encode)
-        | st.binary(max_size=12)
+    one = mostly(ANSWERS[name]).map(json.dumps)
+    several = st.lists(one, max_size=2).map("\n".join)
+    how = data.draw(st.integers(0, 7))
+    printed = (
+        data.draw(st.binary(max_size=12))
+        if how == 7
+        else data.draw(several if how == 6 else one).encode()
     )
     status = data.draw(st.sampled_from([0, 0, 0, 0, 1, -9]))
     said = data.draw(st.sampled_from([b"", b"Error: bad\n", b"\xff"]))
