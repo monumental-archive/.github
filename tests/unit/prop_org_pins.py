@@ -222,7 +222,8 @@ class Org:
     ages: dict[str, float | None]
     repos: dict[str, Repo]
     rostered: set[str]
-    tags_fail: bool
+    # Of `tags` and `listing`, the ones that cannot be read.
+    unread: set[str]
 
     def __call__(self, call: Call) -> Answer:
         """Answer the walk's git and gh.
@@ -235,7 +236,7 @@ class Org:
             return self.asked(call.argv[2])
         if call.argv[1] == "ls-remote":
             lines = "".join(f"{SHA}\trefs/tags/{tag}\n" for tag in self.tags)
-            return Answer(128 if self.tags_fail else 0, lines.encode())
+            return Answer(128 if "tags" in self.unread else 0, lines.encode())
         if call.argv[1] == "clone":
             url, where = call.argv[-2:]
             repo = self.repos[url.rpartition("/")[2].removesuffix(".git")]
@@ -264,7 +265,8 @@ class Org:
         """
         if endpoint == f"orgs/{OWNER}/repos":
             page = [{"name": name} for name in self.repos]
-            return Answer(0, json.dumps([page]).encode())
+            failed = "listing" in self.unread
+            return Answer(1 if failed else 0, json.dumps([page]).encode())
         hours = self.ages[endpoint.rpartition("/")[2]]
         if hours is None:
             return Answer(1)
@@ -299,7 +301,7 @@ ORG = st.builds(
     AGES,
     st.dictionaries(NAME, REPO, min_size=1, max_size=3),
     st.just(set[str]()) | st.sets(NAME, max_size=1),
-    st.sampled_from([False] * 5 + [True]),
+    st.sampled_from([*[set[str]()] * 5, {"tags"}, {"listing"}, {"tags", "listing"}]),
 )
 
 
@@ -330,20 +332,24 @@ def test_each_kind_of_finding_names_its_repositories(org: Org, canon: int) -> No
         patched.setattr(identity, "ROOT", root)
         patched.chdir(root)
         status, out, err = ended("t", lambda: org_pins.main([]))
-    if canon or not (org.tags or org.tags_fail):
+    if canon or not (org.tags or "tags" in org.unread):
         assert (status, err) == (0, "")
         assert out.endswith(", skipped\n")
         return
-    if org.tags_fail:
+    if org.unread:
+        said = {
+            "tags": f"t: could not list the tags of https://github.com/{CANON}",
+            "listing": f"t: orgs/{OWNER}/repos could not be listed (gh exit 1)",
+        }
         assert status == 1
-        assert err == f"t: could not list the tags of https://github.com/{CANON}\n"
+        assert err.splitlines() == [said[part] for part in said if part in org.unread]
         return
     unseen = org.rostered - org.repos.keys()
     if unseen:
         assert status == 1
         assert err.startswith(f"t: {unseen.pop()}: in the roster, not visible")
         return
-    said = [line for line in err.splitlines() if not line.startswith("  ")]
+    heads = [line for line in err.splitlines() if not line.startswith("  ")]
     read = {
         name: repo
         for name, repo in org.repos.items()
@@ -361,8 +367,8 @@ def test_each_kind_of_finding_names_its_repositories(org: Org, canon: int) -> No
         *(["references behind canon"] if "past" in judged else []),
         *(["staleness not measured for"] if "unmeasured" in judged else []),
     ]
-    assert len(said) == len(expected), err
-    for line, start in zip(said, expected, strict=True):
+    assert len(heads) == len(expected), err
+    for line, start in zip(heads, expected, strict=True):
         assert line.startswith(f"t: {start}")
     assert status == (1 if expected else 0)
     assert ("post-release window" in out) == (

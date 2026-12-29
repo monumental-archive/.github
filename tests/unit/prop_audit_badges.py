@@ -272,7 +272,10 @@ class Reply:
         return PASSED if fact else WRONG
 
 
-REPLY = st.builds(lambda code, headers: Reply(code, *headers), CODE, HEADERS)
+CURRENT = Reply("200", "", "current")
+REPLY = st.just(CURRENT) | st.builds(
+    lambda code, headers: Reply(code, *headers), CODE, HEADERS
+)
 
 
 @dataclass
@@ -440,8 +443,8 @@ def test_a_best_practices_entry_is_the_wearers_and_holds(
     assert verdict(world, image) == reply.judged(fact=mine and earned and not lost)
 
 
-@given(REPLY, st.sampled_from(["compliant", "non-compliant", None]) | WORD)
-def test_a_reuse_status_is_compliant(reply: Reply, status: str | None) -> None:
+@given(REPLY, st.sampled_from(["compliant", "non-compliant", None, True, 1]) | WORD)
+def test_a_reuse_status_is_compliant(reply: Reply, status: str | int | None) -> None:
     """The one word passes; a document that says none is no compliance."""
     world = World({}, reply, encoded({"status": status}))
     image = f"![r](https://api.reuse.software/badge/github.com/{OWNER}/{REPO})"
@@ -479,7 +482,7 @@ def test_a_registry_knows_the_name(reply: Reply, url: str) -> None:
     assert verdict(World({}, reply), f"![n]({url})") == expected
 
 
-COMMIT = st.from_regex(r"[0-9a-f]{7}", fullmatch=True)
+COMMIT = st.sampled_from(["a" * 7, "b" * 7])
 AGO = st.integers(-2 * ab.IN_FLIGHT, 2 * ab.IN_FLIGHT).filter(
     lambda ago: abs(ago - ab.IN_FLIGHT) > 60
 )
@@ -510,7 +513,8 @@ HEAD = st.builds(
     HEAD,
     st.sampled_from(["", "/branch/trunk"]),
 )
-@example(Reply("200", "", "current"), 90.0, "a" * 7, Head("main", "b" * 7, None), "")
+@example(CURRENT, 90.0, "a" * 7, Head("main", "b" * 7, None), "")
+@example(CURRENT, 90.0, "a" * 7, Head("main", "b" * 7, 2 * ab.IN_FLIGHT), "")
 def test_coverage_is_the_head_s(
     reply: Reply, covered: float | None, heard: str, head: Head, where: str
 ) -> None:
@@ -636,6 +640,7 @@ def test_a_licence_shield_names_texts_the_tree_has(
         ("[![t](https://img.shields.io/badge/a-b-blue)](./docs/a.md#x)", "file"),
         ("[![t](https://img.shields.io/badge/a-b-blue)](https://x/docs/a.md)", None),
         ("![t](https://img.shields.io/badge/a-b-blue)", None),
+        ("[![t](https://img.shields.io/badge/a-b-blue)](a\0b)", None),
         ("![t](https://elsewhere.example/a)", None),
         ("![t](https://img.shields.io/badge/a\0b-blue)", None),
         ("![n](https://img.shields.io/crates/v/a\0b)", None),
@@ -761,7 +766,15 @@ def test_the_command_is_green_where_every_shield_holds(
         if kind == "holds":
             world.github[f"repos/{OWNER}/{repo}/contents/LICENSE"] = b"{}"
     printed = st.just("".join(f"{repo}\n" for repo in repos).encode())
-    listing = data.draw(prop_gh.served(printed) | prop_gh.failed(printed))
+    garbled = printed.map(lambda names: names + b"\xff")
+    came = data.draw(st.sampled_from(["whole", "whole", "garbled", "failed"]))
+    listing = data.draw(
+        {
+            "whole": prop_gh.served(printed),
+            "garbled": prop_gh.served(garbled),
+            "failed": prop_gh.failed(printed),
+        }[came]
+    )
     environ = {"GITHUB_REPOSITORY_OWNER": OWNER} if start.owner else {}
     if not start.gh:
         environ["PATH"] = ""
@@ -773,8 +786,8 @@ def test_the_command_is_green_where_every_shield_holds(
         assert out.endswith("not the canon, skipped\n")
         return
     ready = start.canon == start.floors == 0 and start.gh and start.owner
-    clean = listing.status == 0 and "holds" in kinds and kinds <= {"holds", "none"}
+    clean = came == "whole" and "holds" in kinds and kinds <= {"holds", "none"}
     assert (status == 0) == (ready and clean), err
-    if ready and listing.status == 0:
+    if ready and came == "whole":
         named = {repo for repo, kind in repos.items() if kind not in {"none", "holds"}}
         assert named == set(re.findall(r"(\w+)\((?:static|badge)", err))

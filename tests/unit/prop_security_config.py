@@ -30,14 +30,14 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import decoded, findings
+from belt import decoded, findings, identity
 from belt import security_config as sc
 from tests.support import prop_gh
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.outcome import outcome, words
 from tests.support.prop_json import JSON
-from tests.support.security_config import CFG, DEFAULTS, LISTING
+from tests.support.security_config import CFG, DEFAULTS, LISTING, OWNER
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -148,6 +148,16 @@ def expected(answer: Answer, how: str) -> tuple[int, object] | None:
     return 200, [row for page in body for row in decoded.as_array(page, "a page")]
 
 
+@given(st.text(max_size=3), st.text(max_size=3))
+def test_an_endpoint_no_process_takes_is_a_read_that_failed(
+    before: str, after: str
+) -> None:
+    """A NUL in an id GitHub answered with: no status, and nothing is asked."""
+    with answering(lambda _call: None) as tools:
+        read = sc.gh_fetch(f"orgs/{before}\0{after}", paginate=True)
+    assert (read, tools.calls) == ((0, None), [])
+
+
 MEMBER: st.SearchStrategy[object] = st.fixed_dictionaries({"repo": st.text()})
 
 
@@ -255,7 +265,7 @@ def usual[T](value: T, *others: T) -> st.SearchStrategy[T]:
     return st.sampled_from([*[value] * 4, *others])
 
 
-STATUS = usual("enforced", "attached", "failed", "")
+STATUS = st.sampled_from(["enforced", "attached", "failed", ""])
 REPO = st.one_of(
     st.just(Repo(listed=True, private=False, attached={"public": "enforced"})),
     st.just(Repo(listed=True, private=True, attached={"private": "enforced"})),
@@ -373,7 +383,10 @@ ORG = st.builds(
 
 
 def audited(
-    inputs: dict[str, bytes], answer: Callable[[Call], Answer], canon: int = 0
+    inputs: dict[str, bytes],
+    answer: Callable[[Call], Answer],
+    canon: int = 0,
+    declared: str = f'owner = "{OWNER}"\n',
 ) -> tuple[int, int, str]:
     """Run the command in a tree holding the inputs.
 
@@ -394,6 +407,10 @@ def audited(
             path = Path(scratch) / name
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(content)
+        declaration = Path(scratch) / identity.DECLARATION
+        declaration.parent.mkdir(exist_ok=True)
+        declaration.write_text(declared)
+        patched.setattr(identity, "ROOT", Path(scratch))
         patched.chdir(scratch)
         before = findings.written()
         status, out, _ = ended("t", lambda: sc.main([]))
@@ -434,9 +451,14 @@ ANY = prop_gh.answers(prop_gh.paged(ROWS) | prop_gh.single(JSON) | BLANK)
 DOCUMENTS = st.none() | prop_gh.single(JSON | RECORD | POLICY) | st.binary(max_size=9)
 
 
-@given(st.sampled_from([0, 0, 0, 1]), st.tuples(*[DOCUMENTS] * 3), st.data())
+@given(
+    st.sampled_from([0, 0, 0, 1]),
+    st.sampled_from([f'owner = "{OWNER}"\n', "owner = 1\n", "not toml"]),
+    st.tuples(*[DOCUMENTS] * 3),
+    st.data(),
+)
 def test_no_answer_ends_the_command_otherwise(
-    canon: int, documents: tuple[bytes | None, ...], data: st.DataObject
+    canon: int, declared: str, documents: tuple[bytes | None, ...], data: st.DataObject
 ) -> None:
     """Whatever stands in the tree and the org: a verdict, or a skip off the canon."""
     inputs = {
@@ -444,7 +466,9 @@ def test_no_answer_ends_the_command_otherwise(
         for name, content in zip(sc.INPUTS, documents, strict=True)
         if content is not None
     }
-    status, written, said = audited(inputs, lambda _call: data.draw(ANY), canon)
+    status, written, said = audited(
+        inputs, lambda _call: data.draw(ANY), canon, declared
+    )
     assert status == (0 if canon else 1)
     assert bool(written) == (not canon)
     if canon:

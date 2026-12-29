@@ -183,7 +183,7 @@ def surfaces(draw: st.DrawFn) -> Surface:
     """
     types = draw(st.lists(TYPE, min_size=1, max_size=3, unique=True))
     unread = draw(
-        st.just(set[str]())
+        st.sampled_from([*[set[str]()] * 4, {"signer"}])
         | st.sets(st.sampled_from(["declaration", "gh", "identity", "signer"]))
     )
     if draw(st.booleans()):

@@ -46,7 +46,7 @@ from tests.support.prop_json import JSON
 from tests.support.shared import FAKE_CREDENTIAL
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable, Collection, Generator
 
 ORG = rb.ORG
 
@@ -366,6 +366,27 @@ def test_the_declared_scopes_are_the_list_s(listed: list[str], how: str) -> None
     expected = [scope for scope in listed if scope.strip()] if how == "list" else []
     assert scopes == (None if bad else expected)
     assert said == bool(bad)
+
+
+@given(
+    st.sampled_from(["on: push", "on: [push, workflow_call]", "on:\n  workflow_call:"])
+    | st.sampled_from(["on: 1", "a: [", "- a list", ""]),
+    st.sampled_from([0, 0, 0, 1]),
+)
+def test_a_publish_workflow_is_an_entry_or_shared(text: str, status: int) -> None:
+    """Shared where others may call it; one that does not read is neither."""
+    document = json.dumps(filed(text.encode(), 60)).encode()
+    answer = Answer(status, document, b"gh: Not Found (HTTP 404)\n")
+    with answering(lambda _call: answer, real=["yq"]):
+        before = findings.written()
+        read = rb.publish_entry("alpha")
+        said = findings.written() - before
+    expected = rb.Read.UNREAD
+    if status or "workflow_call" in text:
+        expected = rb.Read.ABSENT
+    elif text == "on: push":
+        expected = rb.Read.FOUND
+    assert (read, said) == (expected, expected is rb.Read.UNREAD)
 
 
 # --- The merge queue's shape, and the settings files.
@@ -884,6 +905,11 @@ def ruled(_forge: Forge, repo: Repo, _baseline: Baseline) -> None:
     repo.rulesets[1] = {"name": "protect-main", "rules": []}
 
 
+def ruled_namelessly(_forge: Forge, repo: Repo, _baseline: Baseline) -> None:
+    """Carry a ruleset GitHub gives no name of."""
+    repo.rulesets[2] = {"rules": []}
+
+
 def queue_gone(_forge: Forge, repo: Repo, _baseline: Baseline) -> None:
     """Drop the merge queue."""
     del repo.rulesets[7]
@@ -962,6 +988,7 @@ DRIFTS = [
     ),
     Drift(protected, " has CLASSIC branch protection on main", written=False),
     Drift(ruled, " carries its OWN ruleset 'protect-main'", written=False),
+    Drift(ruled_namelessly, ""),
     Drift(app_gone, "is not installed on the org", written=False),
     Drift(app_narrowed, "installation is 'selected', not 'all'", written=False),
     Drift(
@@ -1004,7 +1031,7 @@ def drifting(draw: st.DrawFn) -> list[Drift]:
     return sorted(drifts, key=lambda drift: drift.said)
 
 
-@dataclass(frozen=True)
+@dataclass
 class Drawn:
     """An organisation of two repositories, the first of them drifting."""
 
@@ -1012,14 +1039,16 @@ class Drawn:
     forge: Forge
     drifts: list[Drift]
 
-    def run(self, mode: str) -> tuple[int, str, list[str]]:
-        """Run the command over the organisation.
+    def run(
+        self, mode: str, roster: Collection[str] = ("alpha", "beta")
+    ) -> tuple[int, str, list[str]]:
+        """Run the command over the organisation, against a roster.
 
         Returns:
             Its status, what it printed, and the head line of each finding.
 
         """
-        members = [{"repo": name} for name in self.forge.repos]
+        members = [{"repo": name} for name in roster]
         with (
             settings(
                 self.baseline.document(),
@@ -1096,28 +1125,71 @@ def test_apply_puts_back_what_it_can_write(drawn: Drawn) -> None:
 
 # --- A read that fails, or answers something else.
 
+NAMES = st.sets(st.sampled_from(["gamma", "delta"]))
 
-@given(organisations(), st.sampled_from(["check", "apply"]), st.data())
-def test_any_answer_ends_in_a_verdict(
-    drawn: Drawn, mode: str, data: st.DataObject
-) -> None:
-    """A read that failed is red in both, and stops what it was to decide."""
+
+MODE = st.sampled_from(["check", "apply"])
+
+
+# Which of a run's reads is given another answer, drawn first of all so that
+# each of them is met.
+AT = st.integers(0, 39)
+
+
+def instead(
+    drawn: Drawn, mode: str, at: int, answer: Answer
+) -> tuple[str, int, list[str]]:
+    """Run the command with one read of its own given another answer.
+
+    Returns:
+        The endpoint read, the status, and the head line of each finding.
+
+    """
     fresh = copy.deepcopy(drawn.forge)
     drawn.run(mode)
-    endpoint = data.draw(st.sampled_from(sorted(set(drawn.forge.read))))
-    refused = Answer(1, b"", b"gh: Server Error (HTTP 500)\n")
-    answer = data.draw(st.just(refused) | prop_gh.answers(prop_gh.single(JSON)))
+    read = sorted({path for path in drawn.forge.read if "/beta" not in path})
+    endpoint = read[at % len(read)]
     fresh.instead = {endpoint: answer}
-    again = Drawn(drawn.baseline, fresh, drawn.drifts)
-    status, _, said = again.run(mode)
-    assert status in {0, 1}
-    assert bool(said) == bool(status)
-    if answer == refused:
-        assert status == 1
-    if mode == "check":
-        assert not fresh.writes
-    if answer == refused and "/labels/" in endpoint:
-        assert not [path for _, path in fresh.writes if path == endpoint]
+    status, _, said = Drawn(drawn.baseline, fresh, drawn.drifts).run(mode)
+    drawn.forge = fresh
+    return endpoint, status, said
+
+
+@given(AT, MODE, organisations())
+def test_a_read_that_fails_is_red(at: int, mode: str, drawn: Drawn) -> None:
+    """In both halves, and what it was to decide is not written."""
+    refused = Answer(1, b"", b"gh: Server Error (HTTP 500)\n")
+    endpoint, status, said = instead(drawn, mode, at, refused)
+    assert status == 1
+    assert said
+    assert endpoint not in {
+        path for _, path in drawn.forge.writes if "/labels/" in path
+    }
+
+
+@given(AT, MODE, organisations(), prop_gh.answers(prop_gh.single(JSON)))
+def test_any_answer_ends_in_a_verdict(
+    at: int, mode: str, drawn: Drawn, answer: Answer
+) -> None:
+    """Red with a finding, or green with none; and `check` writes nothing."""
+    _, status, said = instead(drawn, mode, at, answer)
+    assert status == (1 if said else 0)
+    assert mode == "apply" or not drawn.forge.writes
+
+
+@given(organisations(), MODE, NAMES, NAMES)
+def test_a_population_not_the_roster_s_is_not_walked(
+    drawn: Drawn, mode: str, unseen: set[str], extra: set[str]
+) -> None:
+    """Each name on one side alone is a finding, and nothing else is asked."""
+    drawn.forge.repos |= dict.fromkeys(extra, drawn.forge.repos["beta"])
+    members = {"alpha", "beta"} | unseen
+    status, _, said = drawn.run(mode, members)
+    differs = members ^ drawn.forge.repos.keys()
+    if differs:
+        assert (status, len(said)) == (1, len(differs))
+        assert drawn.forge.read == [f"orgs/{ORG}/repos?per_page=100"]
+        assert not drawn.forge.writes
 
 
 @given(organisations(), st.integers(0, 40), prop_gh.SAID)
