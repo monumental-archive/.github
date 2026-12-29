@@ -5,8 +5,8 @@ generated trees of workflows:
 
 - V: a workflow is named exactly when its `on` names `workflow_call`, a job
   of it holds `id-token: write` and no line of comment opens with the
-  marker, however each is written; and a called one that does not say what
-  a job holds is refused.
+  marker, however each is written; a called one that does not say what a
+  job holds is refused, and so is a signer whose comments yq loses.
 - R: a workflow of any shape is judged or refused by its name.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
@@ -23,6 +23,7 @@ from belt import capability_boundary, decoded
 from tests.support import prop_workflows as drawn
 from tests.support import trees
 from tests.support.ended import ended
+from tests.support.lost_comments import refusal
 from tests.support.prop_damaged import broken
 
 if TYPE_CHECKING:
@@ -52,7 +53,7 @@ def judged(workflow: Workflow) -> str:
     """Judge a workflow by what was drawn.
 
     Returns:
-        `unsaid` where a job's grants are not stated, `breach` or `clean`.
+        The words of its refusal, `breach` or `clean`.
 
     """
     document = workflow.document
@@ -66,17 +67,19 @@ def judged(workflow: Workflow) -> str:
         if decoded.is_object(job)
     ]
     if "unsaid" in held:
-        return "unsaid"
+        return "jobs."
     signs = any(
         grants == "write-all"
         or (decoded.is_object(grants) and grants.get("id-token") == "write")
         for grants in held
     )
+    if not signs:
+        return "clean"
     marked = any(
         remark.whole and remark.text.startswith("capability-boundary:")
         for remark in workflow.remarks
     )
-    return "breach" if signs and not marked else "clean"
+    return refusal(workflow) or ("clean" if marked else "breach")
 
 
 @given(
@@ -88,7 +91,7 @@ def judged(workflow: Workflow) -> str:
 def test_each_unmarked_signer_that_is_called_is_named(
     tree: dict[str, Workflow],
 ) -> None:
-    """Every breach in one refusal; one that does not say ends the judging."""
+    """Every breach in one refusal; a file that is refused ends the judging."""
     tree = dict(sorted(tree.items()))
     with trees.standing({name: held.source for name, held in tree.items()}):
         said = ended(TASK, lambda: capability_boundary.main([]))
@@ -96,11 +99,12 @@ def test_each_unmarked_signer_that_is_called_is_named(
         assert said == (0, f"{TASK}: no workflows, skipped\n", "")
         return
     verdicts = {name: judged(held) for name, held in tree.items()}
-    unsaid = [name for name in tree if verdicts[name] == "unsaid"]
+    refused = [name for name in tree if verdicts[name] not in {"breach", "clean"}]
     breaches = [name for name in tree if verdicts[name] == "breach"]
-    if unsaid:
+    if refused:
         assert (said.status, said.out) == (2, "")
-        assert said.err.startswith(f"{TASK}: {unsaid[0]}: jobs.")
+        why = verdicts[refused[0]]
+        assert said.err.startswith(f"{TASK}: {refused[0]}: {why}")
     elif breaches:
         assert said == (
             1,

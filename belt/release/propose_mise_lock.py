@@ -78,7 +78,7 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import findings, inputs, lock_follow, lock_idempotent, standing_issue
+from belt import decoded, findings, inputs, lock_follow, lock_idempotent, standing_issue
 from belt.release import forge, proposal
 
 BRANCH = "mise-lock"
@@ -187,7 +187,7 @@ def deleted(candidates: Path) -> list[str]:
     )
     if not handed:
         return []
-    paths = proposal.handed_text(listed, "lock-follow's list").splitlines()
+    paths = decoded.lines(proposal.handed_text(listed, "lock-follow's list"))
     refusals = [
         f"refused {path}: {why}" for path in paths if (why := lock_path_refusal(path))
     ]

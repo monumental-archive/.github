@@ -46,7 +46,7 @@ def build() -> list[str]:
         check=True,
         stdout=subprocess.PIPE,
     ).stdout
-    pkgs = [p for p in decoded.load_text(listed).splitlines() if p]
+    pkgs = [p for p in decoded.lines(decoded.load_text(listed)) if p]
     if not pkgs:
         raise findings.RefusedError(
             "no main packages in this module — go-binary is the wrong class",

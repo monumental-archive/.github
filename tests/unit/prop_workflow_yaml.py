@@ -8,8 +8,8 @@ belt's own yq.
   record: every comment, key, value and scalar where it stands, and each
   `uses` of a job or a step, through an alias too. `runs` is
   prop_run_values.py's.
-- Refusal (R): a file whose comments yq loses one of is refused by name,
-  the comment in the words, never read without it.
+- Refusal (R): a file yq loses a comment of is refused by name, with that
+  comment and no other in the words, never read without it.
 - Round trip (T): `steps`, `events`, `held` and `runs_on` give what a
   document's own keys name, in each form they take.
 - Refusal (R): on a document of any shape they give a value or refuse it,
@@ -33,27 +33,13 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import decoded, workflow_yaml
+from belt import decoded, findings, workflow_yaml
 from tests.support import prop_workflows as drawn
+from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-
-def ended[T](
-    read: Callable[[], T],
-) -> tuple[T | None, decoded.UndecodableError | None]:
-    """Call a reader, which gives a value or the belt's own refusal.
-
-    Returns:
-        The value and None, or None and the refusal.
-
-    """
-    try:
-        return read(), None
-    except decoded.UndecodableError as refused:
-        return None, refused
 
 
 @given(drawn.workflows())
@@ -79,24 +65,18 @@ def test_every_uses_is_read(workflow: drawn.Workflow) -> None:
 
 @given(drawn.workflows())
 def test_every_comment_is_where_it_stands(workflow: drawn.Workflow) -> None:
-    """A remark each, in file order."""
+    """A remark each, in file order; the file refused by any yq loses."""
+    lost = workflow.lost()
     with workflow.planted() as path:
-        assert workflow_yaml.remarks(path) == workflow.remarks
-
-
-@given(drawn.workflows(anywhere=True))
-def test_a_lost_comment_refuses_its_file(workflow: drawn.Workflow) -> None:
-    """Every comment, or a refusal of the file that names one of its own."""
-    with workflow.planted() as path:
-        found, refused = ended(lambda: workflow_yaml.remarks(path))
-    if refused is None:
+        found = outcome(lambda: workflow_yaml.remarks(path))
+    if not lost:
         assert found == workflow.remarks
         return
-    words = str(refused)
-    assert refused.subject == str(path)
-    assert words.endswith("] only in the text, [] only in yq's")
-    texts = (remark.text.lstrip("# \t") for remark in workflow.remarks)
-    assert any(repr(text) in words for text in texts if text)
+    assert isinstance(found, decoded.UndecodableError)
+    assert (found.subject, str(found)) == (
+        str(path),
+        f"its comments and yq's differ: {lost} only in the text, [] only in yq's",
+    )
 
 
 @given(
@@ -255,13 +235,15 @@ def test_a_document_of_any_shape_is_read_or_refused(
 ) -> None:
     """What a file another party wrote can hold, in the belt's refusal or read."""
     for read in OF_A_DOCUMENT:
-        found, refused = ended(functools.partial(read, document))
-        assert refused is None or (found is None and str(refused))
+        found = outcome(functools.partial(read, document))
+        if isinstance(found, findings.RefusedError):
+            assert isinstance(found, decoded.UndecodableError)
 
 
 # Each reader of a file, and a record of what its expression answers, every
 # field of it right.
-PLACES = st.integers(1, 4)
+# Most at the first line's start, where the text below has what is not plain.
+PLACES = st.sampled_from([1, 1, 1, 1, 2, 4])
 STRINGS = st.text(max_size=6)
 STYLES = st.sampled_from(["", "tagged", "<unknown>", "single", "literal", "folded"])
 PLACED: dict[str, st.SearchStrategy[object]] = {"line": PLACES, "column": PLACES}
@@ -290,37 +272,51 @@ FIELDS: dict[str, dict[str, st.SearchStrategy[object]]] = {
 }
 
 
-def recorded(fields: dict[str, st.SearchStrategy[object]]) -> st.SearchStrategy[object]:
-    """Draw a list of records, each right or with one field any JSON at all.
+def mostly(right: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
+    """Draw a value of the right shape, and one time in 16 any JSON at all.
+
+    `|` would give each kind of JSON the weight of the right shape.
 
     Returns:
         The strategy.
 
     """
-    right = st.fixed_dictionaries(fields)
-    wrong = st.builds(
+    return st.integers(0, 15).flatmap(lambda drawn: JSON if drawn == 15 else right)
+
+
+def recorded(fields: dict[str, st.SearchStrategy[object]]) -> st.SearchStrategy[object]:
+    """Draw a list of records, any of whose fields may be wrong.
+
+    Returns:
+        The strategy.
+
+    """
+    right: st.SearchStrategy[object] = st.fixed_dictionaries(fields)
+    wrong: st.SearchStrategy[object] = st.builds(
         lambda record, name, value: record | {name: value},
-        right,
+        st.fixed_dictionaries(fields),
         st.sampled_from(sorted(fields)),
         JSON,
     )
-    return st.lists(st.one_of(right, right, wrong, JSON), max_size=3)
+    one = st.integers(0, 7).flatmap(lambda drawn: wrong if drawn == 7 else right)
+    listed: st.SearchStrategy[object] = st.lists(mostly(one), max_size=3)
+    return mostly(listed)
 
 
 ANSWERS: dict[str, st.SearchStrategy[object]] = {
     "nodes": recorded(FIELDS["nodes"]),
     "scalars": recorded(FIELDS["scalars"]),
     "runs": st.fixed_dictionaries({
-        "anchors": recorded(PLACED | {"name": st.sampled_from(["a", "-"])}) | JSON,
-        "runs": recorded(FIELDS["runs"]) | JSON,
+        "anchors": recorded(PLACED | {"name": st.sampled_from(["a", "-"])}),
+        "runs": recorded(FIELDS["runs"]),
     }),
     "uses": st.fixed_dictionaries({
-        "workflow": st.booleans() | JSON,
-        "uses": recorded(FIELDS["uses"]) | JSON,
+        "workflow": mostly(st.booleans()),
+        "uses": recorded(FIELDS["uses"]),
     }),
     "remarks": st.fixed_dictionaries({
-        "scalars": recorded(PLACED | {"text": STRINGS}) | JSON,
-        "comments": st.lists(STRINGS | JSON, max_size=3) | JSON,
+        "scalars": recorded(PLACED | {"text": STRINGS}),
+        "comments": mostly(st.lists(mostly(STRINGS), max_size=3)),
     }),
     "document": st.dictionaries(STRINGS, JSON, max_size=2),
 }
@@ -333,31 +329,41 @@ READERS: dict[str, Callable[[Path], object]] = {
     "document": workflow_yaml.document,
 }
 # A file's text beside the answer: what a place in it is read of.
-TEXT = st.text("a- &*!'\"|>#:[,\n\ufeff", max_size=24)
+SHOWN = st.sampled_from(["*a", "- - a", "|", ">-", "'a # b' # c", "  # a", ""])
+TEXT = st.lists(
+    st.one_of(SHOWN, SHOWN, st.text("a- &*!'\"|>#:[,\ufeff", max_size=8)),
+    min_size=1,
+    max_size=4,
+).map("\n".join)
 
 
-@given(st.data(), st.sampled_from(sorted(READERS)), TEXT)
+@pytest.mark.parametrize("name", sorted(READERS))
+@given(data=st.data(), text=TEXT)
 def test_any_answer_is_read_or_refused_by_the_file(
-    data: st.DataObject, name: str, text: str
+    name: str, data: st.DataObject, text: str
 ) -> None:
     """Whatever yq says, and however it ends: its words where it fails."""
-    one = st.one_of(ANSWERS[name], ANSWERS[name], JSON).map(json.dumps)
-    printed = data.draw(
-        st.lists(one, min_size=0, max_size=2).map("\n".join).map(str.encode)
-        | st.binary(max_size=12)
+    one = mostly(ANSWERS[name]).map(json.dumps)
+    several = st.lists(one, max_size=2).map("\n".join)
+    how = data.draw(st.integers(0, 7))
+    printed = (
+        data.draw(st.binary(max_size=12))
+        if how == 7
+        else data.draw(several if how == 6 else one).encode()
     )
-    status = data.draw(st.sampled_from([0, 0, 0, 1, -9]))
+    status = data.draw(st.sampled_from([0, 0, 0, 0, 1, -9]))
     said = data.draw(st.sampled_from([b"", b"Error: bad\n", b"\xff"]))
     answer = subprocess.CompletedProcess[bytes](["yq"], status, printed, said)
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "w.yml"
         path.write_text(text)
         with mock.patch.object(subprocess, "run", return_value=answer):
-            _, refused = ended(lambda: READERS[name](path))
-    if refused is None:
+            found = outcome(lambda: READERS[name](path))
+    if not isinstance(found, findings.RefusedError):
         assert status == 0
         return
-    assert refused.subject == str(path)
+    assert isinstance(found, decoded.UndecodableError)
+    assert found.subject == str(path)
     if status:
-        words = said.decode(errors="replace").strip()
-        assert str(refused) == (words or f"yq exited {status}")
+        words = decoded.shown_text(said).strip()
+        assert str(found) == (words or f"yq exited {status}")

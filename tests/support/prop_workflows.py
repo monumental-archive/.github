@@ -18,12 +18,10 @@ draws from here and writes no YAML of its own:
 - `comments` is any strategy of a comment's text: a law's own markers.
   Each is placed where a comment can stand: above a key or an item, at
   any indent, and at the end of a line.
-- `anywhere` puts comments also where yq loses one at times: two parted
-  by a blank line, above or under a `-` whose item is below it, a blank
-  line above an item in flow style, and beside an anchor whose flow
-  collection is below it.
-  `remarks` then refuses the file by name (#3453), so a law that reads
-  comments takes these in a property that allows for the refusal.
+- `lost()` asks yq which comments of the file it loses, as it does at
+  times where a blank line or an anchor is near one. `remarks` refuses
+  such a file by name (#3453), and gives every comment of any other: a
+  law that reads comments holds itself to the one or to the other.
 
 What is drawn of the form: block and flow style, each of the five scalar
 styles, every block header, a scalar broken over lines or put under its
@@ -44,6 +42,7 @@ so what two of them share lives in one.
 
 import json
 import re
+import subprocess
 import tempfile
 from collections import Counter
 from contextlib import contextmanager
@@ -55,7 +54,7 @@ from typing import TYPE_CHECKING, Literal
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import workflow_yaml
+from belt import decoded, pinned, workflow_yaml
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -109,6 +108,20 @@ class Written:
     source: str
 
 
+# Every comment yq reads of a file, on whichever side of a node.
+COMMENTS = """[... | (headComment, lineComment, footComment) | select(. != "")]"""
+
+
+def words(comment: str) -> str:
+    """Take off what yq may or may not leave of a comment's opening.
+
+    Returns:
+        What the comment says.
+
+    """
+    return comment.lstrip("# \t").rstrip()
+
+
 @dataclass(frozen=True)
 class Workflow:
     """One drawn file, and what it says.
@@ -141,6 +154,28 @@ class Workflow:
             path = Path(scratch) / "w.yml"
             path.write_bytes(self.source)
             yield path
+
+    def lost(self) -> list[str]:
+        """Ask yq which of the file's comments it does not read.
+
+        yq is given the text the belt gives it, a CRLF read as a line feed:
+        a CR it is left would be the end of what a comment says.
+
+        Returns:
+            What each says, in file order; a `#` alone says nothing.
+
+        """
+        text = self.source.replace(b"\r\n", b"\n")
+        asked = [pinned.tool("yq"), "-o=json", "-I=0", COMMENTS, "-"]
+        answer = decoded.load_json(subprocess.check_output(asked, input=text))
+        read = [
+            words(line)
+            for comment in decoded.as_array(answer, "comments")
+            for line in decoded.as_str(comment, "comment").split("\n")
+        ]
+        held = Counter(words(remark.text) for remark in self.remarks)
+        held -= Counter(read)
+        return [one for one in held.elements() if one]
 
 
 def printable(char: str) -> bool:
@@ -244,10 +279,11 @@ def blockable(text: str) -> bool:
     """Say whether a block scalar can hold a string.
 
     Returns:
-        True for one with some text, each of its lines as it is.
+        True for an empty one, and for one with some text, each of its
+        lines as it is.
 
     """
-    return bool(text.strip(" \t\n")) and all(map(raw, text.split("\n")))
+    return not text or (bool(text.strip(" \t\n")) and all(map(raw, text.split("\n"))))
 
 
 @dataclass
@@ -256,7 +292,6 @@ class Page:
 
     draw: st.DrawFn
     comments: st.SearchStrategy[str]
-    anywhere: bool
     # Each value the document holds more than once, which an alias can be.
     recurring: frozenset[str]
     text: str = ""
@@ -280,12 +315,6 @@ class Page:
     # comment as deep is its text, and `kept` says a blank line is too.
     block: int | None = None
     kept: bool = False
-    # Whether a comment is above the line being written, whether a blank
-    # line parts the two, and whether none may be above the next line:
-    # `anywhere`'s places.
-    noted: bool = False
-    spaced: bool = False
-    bare: bool = False
 
     def pick[T](self, *options: T) -> T:
         """Draw one of the options, the first the simplest.
@@ -355,28 +384,23 @@ class Page:
             said = self.comment()
         self.put("\n")
         self.block, self.kept = None, False
-        self.noted = self.spaced = False
         return said
 
     def above(self, indent: int) -> None:
         """Write what may stand above a key or an item: blanks and comments."""
-        if self.bare:
-            self.bare = False
-            return
-        forms = ["", "", "", "", "", "#", "#", "-", "##", "#-", "-#"]
-        if self.anywhere:
-            forms.append("#-#")
-        for what in self.pick(*forms):
+        for what in self.pick(
+            "", "", "", "", "", "#", "#", "-", "##", "#-", "-#", "#-#"
+        ):
             if what == "-":
-                self.spaced = self.noted
                 if not self.kept:
-                    self.put(self.pick("", "  ") + "\n")
+                    # A blank under a block, deeper than it, is its text.
+                    self.put(self.pick("", "  " if self.block is None else "") + "\n")
                 continue
             deepest = indent if self.block is None else min(indent, self.block - 1)
             self.put(" " * self.pick(deepest, 0))
             self.comment()
             self.put("\n")
-            self.block, self.kept, self.noted = None, False, True
+            self.block, self.kept = None, False
 
 
 class Writer(Page):
@@ -425,8 +449,7 @@ class Writer(Page):
             self.put(" ")
             self.values[at] = self.here()
             self.put(f"&{anchor(at)}")
-        held = at in self.dashes and self.spaced and not self.anywhere
-        if isinstance(value, dict | list) and value and (held or not self.rarely()):
+        if isinstance(value, dict | list) and value and not self.rarely():
             self.nest(value, at, indent, anchored=anchored)
         else:
             self.single(value, at, indent)
@@ -449,12 +472,11 @@ class Writer(Page):
     ) -> None:
         """Write a block collection: beside its dash, or under its key or dash."""
         item = at in self.dashes
-        if item and not anchored and not self.lowered(at):
+        if item and not anchored and not self.rarely():
             self.put(" " * self.pick(1, 2, 3))
             deeper = self.column - 1
         else:
             self.end()
-            self.bare = item and not self.anywhere
             # A list may stand at its key's own indent.
             own = isinstance(value, list) and not item and self.half()
             deeper = indent if own else indent + self.pick(2, 4, 1)
@@ -463,16 +485,6 @@ class Writer(Page):
         else:
             self.sequence(value, at, deeper)
 
-    def lowered(self, at: At) -> bool:
-        """Draw whether a value starts below its key or its dash.
-
-        Returns:
-            True for one that does.
-
-        """
-        kept = at in self.dashes and self.noted and not self.anywhere
-        return not kept and self.rarely()
-
     def single(self, value: object, at: At, indent: int) -> None:
         """Write a value that is no block collection, and end its line."""
         if value is None and self.half():
@@ -480,12 +492,8 @@ class Writer(Page):
             self.written[at] = Written(self.line, "", "", "\n")
             self.commented(at)
             return
-        if self.lowered(at):
-            anchored = at in self.values and isinstance(value, dict | list)
-            if anchored and not self.anywhere:
-                self.put("\n")
-            else:
-                self.end()
+        if self.rarely():
+            self.end()
             self.put(" " * (indent + self.pick(2, 1)))
         else:
             self.put(self.pick(" ", " ", "  ", " \t"))
@@ -494,7 +502,10 @@ class Writer(Page):
             self.flow(value, at, indent)
             self.end()
         elif isinstance(value, str) and blockable(value) and self.half():
-            self.block_scalar(value, at, indent)
+            if value:
+                self.block_scalar(value, at, indent)
+            else:
+                self.empty_block(at, indent)
         else:
             self.written[at] = self.inline(value, indent)
             self.commented(at)
@@ -602,6 +613,15 @@ class Writer(Page):
             self.put(" ")
         else:
             self.flow(value, at, indent)
+
+    def empty_block(self, at: At, indent: int) -> None:
+        """Write an empty string as a block that holds none but blank lines."""
+        style = self.pick("literal", "folded")
+        self.written[at] = Written(self.line, style, "", "\n")
+        self.put({"literal": "|", "folded": ">"}[style] + self.pick("", "-"))
+        self.commented(at)
+        self.put("\n" * self.pick(0, 1, 2))
+        self.block = indent + 1
 
     def block_scalar(self, text: str, at: At, indent: int) -> None:
         """Write a string as a literal or a folded block, and its last line's end."""
@@ -744,8 +764,8 @@ class Reading:
     def runs(self) -> list[tuple[workflow_yaml.Run, str]]:
         """Read each script the steps run, once, where it is written.
 
-        A `run` that is an alias is a record of its own where another gives
-        its script, on whichever step.
+        A `run` that is an alias is a record of its own where a step before
+        it has given its script.
 
         Returns:
             Each Run and its lines as the file holds them, in file order.
@@ -756,12 +776,12 @@ class Reading:
         for at in self.holders():
             if STEP.fullmatch("/".join(at)) and "run" in as_dict(self.held(at)):
                 steps.setdefault((*self.origin(at), "run"), at)
-        given = {one for one in steps if one not in page.aliases}
         out: dict[Place, tuple[workflow_yaml.Run, str]] = {}
         for one, at in steps.items():
             written = self.origin(one)
-            alias = one != written and written in given
-            given.add(written)
+            if one == written and page.values[one] in out:
+                continue
+            alias = page.values[written] in out
             held = page.written[written]
             place = page.values[one if alias else written]
             step = as_dict(self.held(at))
@@ -810,7 +830,8 @@ class Reading:
             held = page.written[self.origin(one)]
             alias = one in page.aliases
             line = page.values[one][0] if alias else held.line
-            start = at if at in page.values else self.origin(at)
+            # The holder as its list or mapping has it: an alias, at its name.
+            start = (*self.origin(at[:-1]), at[-1])
             out.append(
                 workflow_yaml.Uses(
                     line=line,
@@ -1071,8 +1092,6 @@ def drawn(
     draw: st.DrawFn,
     documents: st.SearchStrategy[dict[str, object]] = DOCUMENT,
     comments: st.SearchStrategy[str] = COMMENT,
-    *,
-    anywhere: bool = False,
 ) -> Workflow:
     """Write a drawn document in a drawn form.
 
@@ -1081,7 +1100,7 @@ def drawn(
 
     """
     document = draw(documents)
-    page = Writer(draw, comments, anywhere, recurring(document))
+    page = Writer(draw, comments, recurring(document))
     if page.rarely():
         page.above(0)
         page.put("---")

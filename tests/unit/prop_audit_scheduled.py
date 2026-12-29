@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import audit_scheduled
+from belt import audit_scheduled, decoded
 from tests.support import prop_toml, trees
 from tests.support import prop_workflows as drawn
 from tests.support.ended import ended
@@ -118,13 +118,15 @@ def test_each_audit_a_repository_defines_is_run(
         assert said == (0, clean, "")
     elif not tree:
         assert (said.status, said.out) == (1, "")
-        assert said.err.split("\n")[1 : len(names) + 1] == [f"    {t}" for t in names]
+        assert decoded.lines(said.err)[1 : len(names) + 1] == [
+            f"    {t}" for t in names
+        ]
     elif any(map(collects, tree.values())):
         assert said == (0, f"{count}collected by repo-own-audits.yml\n", "")
     elif missing:
         head = "repo-defined audit task(s) no workflow runs"
         assert (said.status, said.out) == (1, "")
-        assert said.err.split("\n")[0] == f"{TASK}: {head}: {' '.join(missing)}"
+        assert decoded.lines(said.err)[0] == f"{TASK}: {head}: {' '.join(missing)}"
     else:
         assert said == (0, f"{count}each run by a workflow here\n", "")
 
@@ -157,7 +159,7 @@ def test_each_audit_the_belt_defines_is_run(data: st.DataObject) -> None:
         said = ended(TASK, lambda: audit_scheduled.main([]))
     if tasks:
         assert said.status == 1
-        assert said.err.split("\n")[0] == (
+        assert decoded.lines(said.err)[0] == (
             f"{TASK}: belt audit task(s) no workflow ever runs:"
             f" {' '.join(sorted(tasks))}"
         )

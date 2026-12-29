@@ -45,7 +45,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from belt import findings, inputs, pinned, typed_std, workflow_command
+from belt import decoded, findings, inputs, pinned, typed_std, workflow_command
 
 NEED = "11.5.1"
 LOG_TAIL = 300
@@ -93,7 +93,7 @@ def masked(log: str) -> list[str]:
     """
     kept = [
         TOKEN_SHAPED.sub("<redacted>", line)
-        for line in log.splitlines()
+        for line in decoded.lines(log)
         if not CREDENTIAL_LINE.search(line)
     ]
     return kept[-LOG_TAIL:]

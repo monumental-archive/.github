@@ -117,7 +117,7 @@ def rewritten(
         formatted = formatter(run.source)
         if formatted is None or formatted == run.source:
             continue
-        text = run.source.split("\n")[:-1]
+        text = decoded.lines(run.source)
         start, stop = run.line, run.line + len(text)
         first = next(i for i, x in enumerate(text) if x.strip())
         held = lines[start + first]
@@ -125,7 +125,7 @@ def rewritten(
             continue  # not where the parser says: leave it to the lint
         pad = len(held) - len(text[first])
         lines[start:stop] = [
-            (" " * pad + x) if x.strip() else "" for x in formatted.split("\n")[:-1]
+            (" " * pad + x) if x.strip() else "" for x in decoded.lines(formatted)
         ]
         changed += 1
     return changed, lines

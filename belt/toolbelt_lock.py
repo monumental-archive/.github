@@ -44,7 +44,7 @@ import subprocess
 from typing import TYPE_CHECKING, NamedTuple
 
 from belt import findings, mise_config, own_config
-from belt.decoded import as_array, as_object, is_object, toml_file
+from belt.decoded import as_array, as_object, is_object, lines, toml_file
 from belt.lock_platforms import readable
 from belt.selections import LOCK_TREES
 from belt.skipped import skipped
@@ -100,7 +100,7 @@ def asked(why: str, named: str, *args: str) -> None:
     done = subprocess.run(["mise", *args], env=env, capture_output=True, text=True)
     if done.returncode:
         raise findings.RefusedError(
-            f"`mise {' '.join(args)}` {why}", done.stderr.splitlines()
+            f"`mise {' '.join(args)}` {why}", lines(done.stderr)
         )
 
 

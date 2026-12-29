@@ -514,7 +514,7 @@ def generate(args: Args) -> int:
         return status
     answers = previous_release.write_record(rows, controls, args.version, RECORD)
     say(f"installable set recorded in {RECORD}:")
-    for line in decoded.text_file(Path(RECORD)).splitlines():
+    for line in decoded.lines(decoded.text_file(Path(RECORD))):
         say(f"  {line}")
     files = [RECORD]
     if args.version in published:

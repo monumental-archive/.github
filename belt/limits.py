@@ -16,6 +16,7 @@ import os
 import sys
 from typing import TYPE_CHECKING, NamedTuple
 
+from belt import decoded
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -55,7 +56,7 @@ def noted(path: Path) -> int:
         Its lines; 0 where nothing was ended, and so no file written.
 
     """
-    return len(path.read_text().splitlines()) if path.exists() else 0
+    return len(decoded.lines(decoded.text_file(path))) if path.exists() else 0
 
 
 def blame(capped: int) -> str:

@@ -495,3 +495,11 @@ def test_a_timeout_on_its_own_line_is_named_there() -> None:
             " property"
         )
     ]
+
+
+@pytest.mark.parametrize("inside", ["-", "\f", "\u2028", "\r"])
+def test_every_bound_of_a_line_is_named_there(inside: str) -> None:
+    """A line ends at a newline alone, whichever way a bound is found (#3566)."""
+    text = f"// a {inside} b\nfc.assert(p, {{ numRuns: 1, timeout: 2 }});\n"
+    found = tl.restated("a.prop.test.ts", text)
+    assert [line.partition(": ")[0] for line in found] == ["a.prop.test.ts:2"] * 2

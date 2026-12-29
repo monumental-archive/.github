@@ -143,7 +143,7 @@ def cache_age(headers: str) -> tuple[int | None, int | None]:
     """
     age: int | None = None
     life: int | None = None
-    for raw in headers.splitlines():
+    for raw in decoded.lines(headers):
         line = raw.lower()
         if line.startswith("http/"):
             age, life = None, None
@@ -385,7 +385,7 @@ def shields(body: str) -> list[str]:
 
     """
     urls: list[str] = []
-    for line in uncommented(body).split("\n"):
+    for line in decoded.lines(uncommented(body)):
         for image in SHIELD.finditer(line):
             whole = image.group(0)
             found = SHIELD_URL.fullmatch(whole)
@@ -402,7 +402,7 @@ def link_target(body: str, url: str) -> str:
 
     """
     needle = f"]({url})]("
-    for line in body.split("\n"):
+    for line in decoded.lines(body):
         at = line.find(needle)
         if at >= 0:
             target = line[at + len(needle) :].partition(")")[0]
@@ -485,7 +485,7 @@ class Walk:
 
         """
         text = decoded.text_file(Path(self.floors))
-        for line in text.splitlines():
+        for line in decoded.lines(text):
             fields = line.split()
             if fields and fields[0] == repo:
                 return fields[1] if len(fields) > 1 else ""
@@ -534,7 +534,7 @@ class Walk:
                 ".content",
             )
         )
-        for line in text.splitlines():
+        for line in decoded.lines(text):
             if line.startswith("#"):
                 continue
             match line.split():
@@ -1126,7 +1126,7 @@ def walk(owner: str) -> int:
             [f"gh api orgs/{owner}/repos exited {listing.returncode}"],
         )
     before = findings.written()
-    for repo in listing.stdout.decode(errors="replace").splitlines():
+    for repo in decoded.lines(listing.stdout.decode(errors="replace")):
         run.repo(repo)
     if run.failed:
         findings.finding(

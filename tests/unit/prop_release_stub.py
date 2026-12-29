@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import release_stub, workflow_yaml
+from belt import decoded, release_stub, workflow_yaml
 from tests.support import prop_workflows as drawn
 from tests.support import trees
 from tests.support.ended import ended
@@ -90,7 +90,7 @@ def test_each_stub_and_the_changelog_is_judged(
     if changelog != "tracked":
         want.append("versioned repo with no tracked root CHANGELOG.md")
     found = said.err.split(f"{TASK}: ")[1:]
-    assert [each.split("\n")[0] for each in found] == want
+    assert [decoded.lines(each)[0] for each in found] == want
     assert (said.status, said.out) == ((1, "") if want else (0, f"{TASK}: ok\n"))
 
 
