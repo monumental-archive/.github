@@ -1563,7 +1563,10 @@ def commented(
         )
         for note in NOTE.finditer(answer.log)
     ]
-    lines = {note.get("path"): note.get("lines") for note in notes}
+    lines = {
+        decoded.as_str(note.get("path"), "a plugin's note's path"): note.get("lines")
+        for note in notes
+    }
     return Commented(
         stryker_discover.read_listing(answer.files),
         {
@@ -1819,7 +1822,9 @@ def gathered(directory: str) -> list[Result]:
 
     """
     names = [RESULT.fullmatch(path.name) for path in Path(directory).glob("*")]
-    found = {(int(name[1]), int(name[2])): name[0] for name in names if name}
+    named = {(int(name[1]), int(name[2])): name[0] for name in names if name}
+    # A runner is one of its own count: any other name is none's result.
+    found = {(k, n): name for (k, n), name in named.items() if 1 <= k <= n}
     if not found:
         raise findings.RefusedError(
             f"no runner wrote a result in {directory}", subject=LANGUAGE
@@ -1833,9 +1838,9 @@ def gathered(directory: str) -> list[Result]:
         for k, n in every
         if (k, n) in found
     }
-    (named, first), *others = results.items()
+    (leading, first), *others = results.items()
     refused += [
-        f"runner {other} did not list the mutants runner {named} did"
+        f"runner {other} did not list the mutants runner {leading} did"
         for other, result in others
         if (result.listing, result.left) != (first.listing, first.left)
     ]

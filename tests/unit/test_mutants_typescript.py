@@ -1459,8 +1459,12 @@ def test_no_file_that_holds_a_comment_asks_nothing(exchange: Exchange) -> None:
             'comments {"lines":["1"],"path":"/probe/src/bare.ts"}',
             "a comment's line in src/bare.ts is not an integer",
         ),
+        (
+            'comments {"lines":[1],"path":["/probe/src/bare.ts"]}',
+            "a plugin's note's path is not a string",
+        ),
     ],
-    ids=["nothing", "no-object", "no-line"],
+    ids=["nothing", "no-object", "no-line", "no-path"],
 )
 def test_a_plugin_that_does_not_say_what_it_read_is_red(
     exchange: Exchange, logged: str, why: str
@@ -1903,6 +1907,16 @@ def test_no_result_at_all_is_red(
     for found in (tmp_path, tmp_path / "none"):
         want = f"{LABEL}: no runner wrote a result in {found}\n"
         assert judged(found, capfd) == Done(1, "", want)
+
+
+@pytest.mark.parametrize("name", ["5-of-3", "1-of-0", "0-of-2"])
+def test_a_name_that_is_no_runners_is_no_result(
+    name: str, tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Runner k of n is one of n, so alone it is a run nobody wrote (#3661)."""
+    (tmp_path / f"typescript-{name}.json").write_text("{}")
+    want = f"{LABEL}: no runner wrote a result in {tmp_path}\n"
+    assert judged(tmp_path, capfd) == Done(1, "", want)
 
 
 @pytest.mark.parametrize(
