@@ -63,11 +63,14 @@ checked. A stub with no such call publishes nothing.
 
 import re
 from dataclasses import dataclass
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import decoded, findings, typed_std
 from belt.release import matrix
 from belt.tree import ROOT
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 # A Postgres major feature, and nothing else. `pg_test` is pgrx's own
 # harness switch and names no major; `pgrx` is the dependency, not a
@@ -255,15 +258,13 @@ def directory(pkg: Package, root: str) -> str:
 
     Returns:
         The crate's directory as the publish stub would write it, or the
-        empty string when cargo reported no manifest path.
+        empty string when cargo reported no manifest path under the root.
 
     """
     if not pkg.manifest_path or not root:
         return ""
-    try:
-        return str(Path(pkg.manifest_path).parent.relative_to(root))
-    except ValueError:
-        return ""
+    crate = decoded.as_path(pkg.manifest_path, "a package's manifest_path").parent
+    return str(crate.relative_to(root)) if crate.is_relative_to(root) else ""
 
 
 def one_line(value: object) -> str:
