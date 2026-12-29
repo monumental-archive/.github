@@ -13,20 +13,16 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded, findings, toolbelt_lock
-from tests.support import planted, prop_toml, trees
+from tests.support import prop_toml, trees
+from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
-    from pathlib import Path
-
 
 NAME = st.from_regex(r"[a-z][a-z0-9-]{0,8}", fullmatch=True)
 
@@ -40,40 +36,44 @@ def test_every_environment_of_the_tree_is_named(
     assert toolbelt_lock.environments(configs) == ",".join(names)
 
 
-@given(st.integers(0, 3), st.lists(NAME, max_size=3), NAME)
+@given(st.integers(0, 3), st.lists(NAME, max_size=3), NAME, st.binary(max_size=4))
 def test_mises_own_words_are_the_refusal(
-    status: int, said: list[str], named: str
+    status: int, said: list[str], named: str, odd: bytes
 ) -> None:
-    """Whatever else it printed; the environments are handed on."""
+    """Whatever else it printed, and whatever its bytes; the environments go on."""
 
-    def mise(
-        args: list[str], *, env: Mapping[str, str] | None, cwd: Path
-    ) -> tuple[int, str, str]:
-        del cwd
-        assert (args, env and env["MISE_ENV"]) == (["config", "ls"], named)
-        return status, "output", "\n".join(said)
+    def mise(call: Call) -> Answer:
+        assert (call.argv[1:], call.env["MISE_ENV"]) == (["config", "ls"], named)
+        return Answer(status, b"output", "".join(f"{x}\n" for x in said).encode() + odd)
 
-    with planted.answering(mise=mise):
+    with answering(mise):
         if not status:
             toolbelt_lock.asked("why", named, "config", "ls")
             return
         with pytest.raises(findings.RefusedError) as refused:
             toolbelt_lock.asked("why", named, "config", "ls")
-    assert (str(refused.value), refused.value.detail) == (
-        "`mise config ls` why",
-        tuple(said),
-    )
+    assert str(refused.value) == "`mise config ls` why"
+    assert refused.value.detail[: len(said)] == tuple(said)
 
 
-@given(
-    prop_toml.document("aube")
-    | st.fixed_dictionaries({"aube": prop_toml.document("path")})
+# A lock entry of any shape, one with a table for its tree among them.
+ENTRY: st.SearchStrategy[dict[str, object]] = prop_toml.document("aube") | (
+    st.fixed_dictionaries({"aube": prop_toml.document("path")})
 )
+
+
+@given(ENTRY)
+@example({"aube": {"path": "a\0b"}})
 def test_an_entrys_tree_is_the_path_its_table_holds(entry: dict[str, object]) -> None:
-    """None for an entry of any other shape."""
+    """None for an entry of any other shape; a string that is no path is refused."""
     aube = entry.get("aube")
     path = aube.get("path") if decoded.is_object(aube) else None
-    assert toolbelt_lock.tree_of(entry) == (path if isinstance(path, str) else None)
+    if isinstance(path, str) and "\0" in path:
+        with pytest.raises(decoded.UndecodableError, match=r"^x\.aube\.path is not a"):
+            toolbelt_lock.tree_of(entry, "x")
+        return
+    want = Path(path) if isinstance(path, str) else None
+    assert toolbelt_lock.tree_of(entry, "x") == want
 
 
 # A tool drawn: its key, whether the config pins it, its lock entry's backend,
@@ -118,16 +118,14 @@ def test_each_thing_a_locked_install_lacks_is_said(
     lock = config.replace(".toml", ".lock")
     files[held][lock] = prop_toml.written({"tools": entries})
 
-    def mise(
-        args: list[str], *, env: Mapping[str, str] | None, cwd: Path
-    ) -> tuple[int, str, str]:
-        del env, cwd
-        return (1, "", "refused") if " ".join(args) == failing else (0, "", "")
+    def mise(call: Call) -> Answer:
+        fails = " ".join(call.argv[1:]) == failing
+        return Answer(1, err=b"refused") if fails else Answer()
 
     planting = {config: prop_toml.written({"tools": pins}), **files["tracked"]}
     with (
         trees.standing(planting, untracked=files["untracked"]),
-        planted.answering(mise=mise),
+        answering(mise, real=["git"]),
     ):
         status, out, err = ended("lint:toolbelt-lock", lambda: toolbelt_lock.main([]))
     if not pins:
@@ -165,18 +163,11 @@ def test_any_config_and_lock_are_a_verdict_or_a_refusal(
     config: dict[str, object], lock: dict[str, object]
 ) -> None:
     """2 where one cannot be read, and it is named."""
-
-    def mise(
-        args: list[str], *, env: Mapping[str, str] | None, cwd: Path
-    ) -> tuple[int, str, str]:
-        del args, env, cwd
-        return 0, "", ""
-
     planting = {
         "mise.toml": prop_toml.written(config),
         "mise.lock": prop_toml.written(lock),
     }
-    with trees.standing(planting), planted.answering(mise=mise):
+    with trees.standing(planting), answering(lambda _: Answer(), real=["git"]):
         status, _, err = ended("lint:toolbelt-lock", lambda: toolbelt_lock.main([]))
     assert status in {0, 1, 2}
     assert ("cannot be read — " in err) == (status == 2)

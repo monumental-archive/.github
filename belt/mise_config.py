@@ -170,7 +170,7 @@ def loaded[T](path: Path, load: Callable[[Path], T]) -> T:
     """Load a file mise reads, or refuse it by its path.
 
     The system's own failure is refused as a document is: a config can
-    name an `include` that is not there, and git tracks a link to nothing.
+    name an `include` that is not there, and mise refuses the config then.
 
     Returns:
         What `load` returns.
@@ -182,7 +182,7 @@ def loaded[T](path: Path, load: Callable[[Path], T]) -> T:
     """
     try:
         return load(path)
-    except (OSError, ValueError) as err:
+    except (OSError, decoded.UndecodableError) as err:
         raise decoded.UndecodableError(str(err), subject=str(path)) from err
 
 
@@ -277,26 +277,38 @@ def included(path: Path) -> list[Path]:
 
     A local entry is read from the config's directory, as mise reads it.
     The belt's is this package's own copy: the same file of the same
-    commit.
+    commit. An entry that is neither is refused, by the config.
+
+    Returns:
+        Each file.
+
+    """
+    return loaded(path, _included)
+
+
+def _included(path: Path) -> list[Path]:
+    """Resolve each entry of a config's `include`.
 
     Returns:
         Each file.
 
     Raises:
-        UndecodableError: an entry is neither.
+        UndecodableError: an entry is no file of the belt's and no local path.
 
     """
     files: list[Path] = []
     for entry in read(path).include:
         belt = BELT_INCLUDE.match(entry)
+        local = entry if belt is None else belt[1]
+        file = decoded.as_path(local, "an entry of include")
         if belt is not None:
-            files.append(MISE / "include" / belt[1])
+            files.append(MISE / "include" / file)
         elif "::" in entry:
             raise decoded.UndecodableError(
-                f"includes {entry}, which is no file of the belt's", subject=str(path)
+                f"includes {entry}, which is no file of the belt's"
             )
         else:
-            files.append(path.parent / entry)
+            files.append(path.parent / file)
     return files
 
 
@@ -498,7 +510,10 @@ def file_of(task: Task, path: Path) -> Path | str | None:
         return None
     if "{{" in raw or "{%" in raw:
         return f'`file = "{raw}"` carries a template this lint cannot resolve'
-    target = config_root(path) / raw
+    try:
+        target = config_root(path) / decoded.as_path(raw, f'`file = "{raw}"`')
+    except decoded.UndecodableError as err:
+        return str(err)
     return target if target.is_file() else f"{target} is not a file"
 
 

@@ -183,7 +183,8 @@ def regenerated(held: list[str], scratch: Path, n: int) -> Path:
 
     Raises:
         findings.RefusedError: `mise lock` failed, its output said first.
-            A file that cannot be read is `readable`'s, and a mise that
+            A file that cannot be read is `readable`'s, an entry of an
+            `include` that is no path `decoded.as_path`'s, and a mise that
             cannot be started `tool_run.unstarted`'s.
 
     """
@@ -192,7 +193,7 @@ def regenerated(held: list[str], scratch: Path, n: int) -> Path:
     configs = [config_of(lock) for lock in held]
     trees = tracked.tracked(str(d / selections.LOCK_TREES))
     included = [
-        str(d / entry)
+        str(d / decoded.as_path(entry, f"an entry of {config}'s include"))
         for config in configs
         for entry in readable(Path(config), mise_config.read).include
         if "::" not in entry
@@ -215,12 +216,11 @@ def regenerated(held: list[str], scratch: Path, n: int) -> Path:
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
         )
     except OSError as err:
         tool_run.unstarted(err, "mise")
     if done.returncode:
-        print(done.stdout, end="", file=sys.stderr)
+        print(decoded.shown_text(done.stdout), end="", file=sys.stderr)
         raise findings.RefusedError(
             f"CANNOT_JUDGE {' '.join(held)} — `mise lock` failed in",
             ["scratch (above). Not judged, not passed."],

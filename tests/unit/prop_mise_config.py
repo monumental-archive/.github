@@ -222,14 +222,15 @@ def test_an_include_is_the_belts_file_or_the_one_beside_the_config(
 @example(("\0", None))
 @example(("", None))
 def test_an_include_that_gives_no_file_is_refused(entry: Entry) -> None:
-    """By the config where it is a remote's, by the file where it is not there."""
+    """By the file where it is a path, and by the config where it is none."""
     with tempfile.TemporaryDirectory() as scratch:
         config = Path(scratch, "tree", "mise.toml")
         text = prop_toml.written({"include": [entry[0]]})
         trees.write(config.parent, {"mise.toml": text})
         with pytest.raises(decoded.UndecodableError) as refused:
             mise_config.tools(config)
-        named = config if "::" in entry[0] else config.parent / entry[0]
+        none = "::" in entry[0] or "\0" in entry[0]
+        named = config if none else config.parent / entry[0]
         assert refused.value.subject == str(named)
 
 

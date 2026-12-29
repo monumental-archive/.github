@@ -14,19 +14,16 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import NamedTuple
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import decoded, lock_idempotent
-from tests.support import planted, prop_toml, trees
+from tests.support import prop_toml, trees
+from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
-
 
 TOOL = st.sampled_from(["rg", "npm:x", "aqua:o/r"])
 # A lock's entries, each tool's in order, by version.
@@ -141,25 +138,24 @@ def ran(drawn: Drawn, dirty: dict[str, str], candidates: str) -> tuple[int, str,
             if held.config:
                 planting[f"{top}/{name.removesuffix('lock')}toml"] = ""
 
-    with trees.standing(planting) as root:
+    def mise(call: Call) -> Answer:
+        assert call.argv[1:] == ["lock"]
+        assert call.cwd is not None
+        cwd = Path(call.cwd)
+        below = cwd.as_posix().rpartition("/tree")[2].partition("/")[2]
+        locks, fails = drawn[below or "."]
+        trees.write(Path.cwd(), dirty)
+        if fails:
+            return Answer(1, b"no registry\n")
+        for path in cwd.glob("mise*.lock"):
+            path.write_text(locks[path.name].new)
+        return Answer()
 
-        def mise(
-            args: list[str], *, env: Mapping[str, str] | None, cwd: Path
-        ) -> tuple[int, str, str]:
-            assert args == ["lock"]
-            assert env is not None
-            below = cwd.as_posix().rpartition("/tree")[2].partition("/")[2]
-            locks, fails = drawn[below or "."]
-            trees.write(root, dirty)
-            if fails:
-                return 1, "no registry\n", ""
-            for path in cwd.glob("mise*.lock"):
-                path.write_text(locks[path.name].new)
-            return 0, "", ""
-
-        with planted.answering(mise=mise), pytest.MonkeyPatch.context() as patched:
-            patched.setenv("LOCK_CANDIDATES", candidates)
-            return ended("audit:lock-idempotent", lambda: lock_idempotent.main([]))
+    with (
+        trees.standing(planting),
+        answering(mise, real=["git"], LOCK_CANDIDATES=candidates),
+    ):
+        return ended("audit:lock-idempotent", lambda: lock_idempotent.main([]))
 
 
 # What the run says of a lock of each kind, by its path.

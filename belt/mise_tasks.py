@@ -20,7 +20,6 @@ other caller ends red, the launcher writing it.
 The module starts no process but mise.
 """
 
-import os
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -87,6 +86,6 @@ def tasks(
         tool_run.unstarted(err, "mise")
     if done.returncode:
         failed = f"'{SPELLED}' failed (exit {done.returncode})"
-        said = os.fsdecode(done.stderr).strip()
+        said = decoded.shown_text(done.stderr).strip()
         raise findings.RefusedError(f"{failed}: {said}" if said else failed)
     return decode(done.stdout)

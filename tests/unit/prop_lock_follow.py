@@ -12,19 +12,15 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import NamedTuple
 
-import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import lock_follow
-from tests.support import planted, trees
+from tests.support import trees
+from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
-
 
 GRAPHS = [".mise/locks/npm-x/1/aube-lock.yaml", ".mise/locks/npm-y/2/package.json"]
 LOCKS = ["mise.lock", "mise.go.lock", "mise.rust.lock", *GRAPHS]
@@ -55,27 +51,24 @@ class Tree(NamedTuple):
             if name in owned | {*GRAPHS} and text != self.held.get(name)
         }
 
-    def mise(
-        self, args: list[str], *, env: Mapping[str, str] | None, cwd: Path
-    ) -> tuple[int, str, str]:
+    def mise(self, call: Call) -> Answer:
         """Stand in for mise, and hold each call to what it is given.
 
         Returns:
             How the call ended.
 
         """
-        call = " ".join(args)
-        assert env is not None
-        assert env["MISE_ENV"] == ",".join(sorted(self.environments))
-        assert env.get("MISE_LOCKED") == ("0" if call in CALLS[:2] else None)
-        if call == self.failing:
-            return 3, "", "why"
-        if call == "lock":
+        asked = " ".join(call.argv[1:])
+        assert call.env["MISE_ENV"] == ",".join(sorted(self.environments))
+        assert call.env.get("MISE_LOCKED") == ("0" if asked in CALLS[:2] else None)
+        if asked == self.failing:
+            return Answer(3, err=b"why")
+        if asked == "lock":
             for name, text in self.writes.items():
-                (cwd / name).unlink(missing_ok=True)
+                Path(name).unlink(missing_ok=True)
                 if text is not None:
-                    trees.write(cwd, {name: text})
-        return 0, "", ""
+                    trees.write(Path.cwd(), {name: text})
+        return Answer()
 
 
 TREE = st.builds(
@@ -90,16 +83,15 @@ TREE = st.builds(
 @given(TREE, st.sampled_from(["set", "empty", "unset"]))
 def test_the_locks_that_moved_are_the_ones_handed_over(tree: Tree, handed: str) -> None:
     """Each at its own path; the tree alone is written where none is asked for."""
-    with (
-        tempfile.TemporaryDirectory() as beside,
-        trees.standing(dict.fromkeys(tree.configs, "") | tree.held),
-        planted.answering(mise=tree.mise),
-        pytest.MonkeyPatch.context() as patched,
-    ):
+    with tempfile.TemporaryDirectory() as beside:
         candidates = Path(beside, "out", "candidates")
-        if handed != "unset":
-            patched.setenv("LOCK_CANDIDATES", str(candidates) * (handed == "set"))
-        status, out, err = ended("lock-follow", lambda: lock_follow.main([]))
+        env = {"set": {"LOCK_CANDIDATES": str(candidates)}, "unset": {}}
+        env["empty"] = {"LOCK_CANDIDATES": ""}
+        with (
+            trees.standing(dict.fromkeys(tree.configs, "") | tree.held),
+            answering(tree.mise, real=["git"], **env[handed]),
+        ):
+            status, out, err = ended("lock-follow", lambda: lock_follow.main([]))
         given_over = {
             path.relative_to(candidates.parent).as_posix(): path.read_text()
             for path in Path(beside).rglob("*")

@@ -772,6 +772,19 @@ def test_no_lock_prints_the_skip_line(
     assert tree.calls() == []
 
 
+def test_output_that_is_not_utf_8_is_shown(
+    tree: Tree, capfd: pytest.CaptureFixture[str], store: standins.Store
+) -> None:
+    """Mise's words with each such byte as its escape, then the refusal."""
+    tree.add("mise.lock", LOCK)
+    tree.add("mise.toml", "[tools]\n")
+    failing = "#!/bin/sh\nprintf 'no \\377\\n'\nexit 1\n"
+    store.plant(tree.log.parent / "mise", failing)
+    status, out, err = judged(capfd)
+    assert (status, out) == (1, "")
+    assert err.startswith(f"no \\xff\n{TASK}: CANNOT_JUDGE mise.lock")
+
+
 def test_no_mise_leaves_each_lock_unjudged(
     tree: Tree,
     capfd: pytest.CaptureFixture[str],

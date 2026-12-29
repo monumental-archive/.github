@@ -187,6 +187,16 @@ def test_no_mise_on_path_is_not_started(
     assert not (mise.bin_dir / "cwd").exists()
 
 
+def test_words_that_are_not_utf_8_are_shown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> None:
+    """Each such byte as its escape, the rest as mise said it."""
+    store.plant(tmp_path / "mise", "#!/bin/sh\nprintf 'no \\377' >&2\nexit 1\n")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(findings.RefusedError, match=r"\(exit 1\): no \\xff$"):
+        mise_tasks.tasks()
+
+
 def test_a_mise_that_cannot_be_started_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

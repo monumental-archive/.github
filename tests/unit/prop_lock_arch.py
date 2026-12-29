@@ -22,19 +22,14 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings, lock_arch, pinned
-from tests.support import planted, prop_toml, trees
+from belt import findings, lock_arch
+from tests.support import prop_toml, trees
+from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
-
 
 LOCK = Path("mise.lock")
 # A tool name carrying no architecture or OS token of its own.
@@ -201,7 +196,7 @@ def test_only_a_lock_that_passed_over_a_native_asset_is_red(
         return "-".join(["b", *(part or "" for part in build)])
 
     tools: dict[str, object] = {}
-    listings: dict[str, tuple[int, str, str]] = {}
+    listings: dict[str, Answer] = {}
     want = {"native": 0, "emulated": 0, "unread": 0}
     for n, (os_family, arch, built, listed) in enumerate(drawn):
         name = named((os_family, built))
@@ -211,7 +206,7 @@ def test_only_a_lock_that_passed_over_a_native_asset_is_red(
         tools[f"t{n}"] = [entry]
         published = [] if listed is None else [named(build) for build in listed]
         endpoint = f"repos/o/r/releases/tags/v{n}"
-        listings[endpoint] = (int(listed is None), "\n".join(published), "")
+        listings[endpoint] = Answer(int(listed is None), "\n".join(published).encode())
         if built == arch:
             continue
         if listed is None:
@@ -219,20 +214,12 @@ def test_only_a_lock_that_passed_over_a_native_asset_is_red(
         else:
             want["native" if (os_family, arch) in listed else "emulated"] += 1
 
-    def gh(
-        args: list[str], *, env: Mapping[str, str] | None, cwd: Path
-    ) -> tuple[int, str, str]:
-        del env, cwd
-        assert args[2:] == ["--jq", ".assets[].name"]
-        return listings[args[1]]
+    def gh(call: Call) -> Answer:
+        assert call.argv[3:] == ["--jq", ".assets[].name"]
+        return listings[call.argv[2]]
 
     planting = {"mise.lock": prop_toml.written({"tools": tools}), **broken}
-    with (
-        trees.standing(planting),
-        planted.answering(gh=gh),
-        pytest.MonkeyPatch.context() as patched,
-    ):
-        patched.setattr(pinned, "tool", str)
+    with trees.standing(planting), answering(gh, real=["git"]):
         status, out, err = ended("audit:lock-arch", lambda: lock_arch.main([]))
     assert out.count("so emulation is the only") == want["emulated"]
     assert err.count("the lock names an\n") == want["native"]
