@@ -27,6 +27,7 @@ from belt import findings
 from belt.release import derive_release
 from tests.support.answering import Answer, answering
 from tests.support.outcome import outcome
+from tests.support.workflow_command import read_back
 
 # What a variable of the environment can hold.
 VALUE = st.text(st.characters(codec="utf-8", exclude_characters="\0"), max_size=8)
@@ -105,7 +106,9 @@ def test_each_line_is_an_output_or_is_printed(
     others = [line for line in lines if line not in stated]
     if status:
         stated = others = []
-    assert written == "".join(f"{line}\n" for line in stated)
+    # Of a name given twice the last value stands, as the runner has it.
+    outputs = dict(line.split("=", 1) for line in stated)
+    assert dict(read_back(written)) == outputs
     assert printed == "".join(f"{line}\n" for line in others)
 
 

@@ -120,6 +120,7 @@ def planted(history: histories.History, drawn: Judged) -> str:
 
 @given(JUDGED)
 @example(Judged([(b"fix: x", b"a@example.invalid", 1)], "merge_group", "held", "held"))
+@example(Judged([], "merge_group", "absent", "held"))
 @example(Judged([(b"", b"a@example.invalid", 0)], "merge_group", "held", "held"))
 @example(Judged([(b"x", b"29+renovate" + BOT, 1)], "merge_group", "held", "held"))
 def test_committed_is_handed_what_the_lint_judges(drawn: Judged) -> None:

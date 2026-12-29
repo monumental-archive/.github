@@ -90,14 +90,14 @@ def types_its_entries(doc: object) -> bool:
     return name is not None and name is not False
 
 
-def resolve(repo: str) -> tuple[str, str]:
+def resolve(repo: str) -> tuple[str, dict[str, str]]:
     """Download the latest release's checksums and typed manifest.
 
     A `gh` that fails ends the step with its status; the manifest's
     download is best-effort, its failure unread and its stderr dropped.
 
     Returns:
-        The tag, and the lines to append to `GITHUB_OUTPUT`.
+        The tag, and the step's outputs.
 
     Raises:
         findings.RefusedError: The latest release is not a v* release, or
@@ -175,13 +175,12 @@ def resolve(repo: str) -> tuple[str, str]:
             f"{tag} carries no per-class typing — judging every build subject"
             " it published"
         )
-    checksums = decoded.text_file(CHECKSUMS)
-    return tag, (
-        f"checksums<<CHECKSUMS_EOF\n{checksums}CHECKSUMS_EOF\n"
-        f"manifest<<MANIFEST_EOF\n{handed}\nMANIFEST_EOF\n"
-        f"tag={tag}\n"
-        f"version={tag.removeprefix('v')}\n"
-    )
+    return tag, {
+        "checksums": decoded.text_file(CHECKSUMS).removesuffix("\n"),
+        "manifest": handed,
+        "tag": tag,
+        "version": tag.removeprefix("v"),
+    }
 
 
 def main(argv: list[str]) -> int:
@@ -202,7 +201,6 @@ def main(argv: list[str]) -> int:
         tag, outputs = resolve(inputs.required("GITHUB_REPOSITORY"))
     except subprocess.CalledProcessError as failed:
         return failed.returncode
-    with pathlib.Path(inputs.required("GITHUB_OUTPUT")).open("a") as out:
-        out.write(outputs)
+    workflow_command.assign(pathlib.Path(inputs.required("GITHUB_OUTPUT")), outputs)
     workflow_command.notice(f"proving {tag} reproduces")
     return 0

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded
@@ -29,6 +29,7 @@ from belt.release import prepare_release
 from tests.support import answering
 from tests.support.ended import Ended, ended
 from tests.support.prop_json import JSON
+from tests.support.workflow_command import read_back
 
 TASK = "prepare-release"
 REPO = "org/repo"
@@ -55,7 +56,7 @@ class Run(NamedTuple):
     """How a run ended, what it stated and what it started."""
 
     said: Ended
-    outputs: list[str]
+    outputs: list[tuple[str, str]]
     calls: list[list[str]]
     record: list[str] | None
 
@@ -104,12 +105,12 @@ def ran(plan: bytes, tree: Tree) -> Run:
         else:
             patched.setenv("BURNED_TAGS", tree.burned)
         said = ended(TASK, lambda: prepare_release.main([]))
-        stated = decoded.lines(outputs.read_text()) if outputs.is_file() else []
+        stated = outputs.read_bytes().decode() if outputs.is_file() else ""
         record = decoded.lines(burned.read_text()) if burned.is_file() else None
     where = str(root / "release-plan.json")
     return Run(
         said,
-        [line.replace(where, "<plan>") for line in stated],
+        [(name, value.replace(where, "<plan>")) for name, value in read_back(stated)],
         [call.argv for call in tools.calls],
         record,
     )
@@ -128,14 +129,19 @@ TREE = st.builds(
 )
 
 
+# A lockfile cargo refreshes neither offline nor online.
+UNLOCKED = Tree(locked=True, offline=1, online=3)
+
+
 # V: what the plan says is what the step states, and nothing else is.
 @given(
     tree=TREE,
     releases=st.booleans(),
-    version=VERSION,
-    base=st.none() | VERSION,
+    version=VERSION | st.text(),
+    base=st.none() | VERSION | st.text(),
     additions=PATHS,
 )
+@example(tree=UNLOCKED, releases=True, version="1.0.1", base="1.0.0", additions=[])
 def test_the_step_states_the_plan(
     *,
     tree: Tree,
@@ -151,12 +157,12 @@ def test_the_step_states_the_plan(
     if base is not None:
         plan["base"] = base
     run = ran(json.dumps(plan).encode(), tree)
-    branch = "branch=release/next"
+    branch = ("branch", "release/next")
     cargo = (tree.online if tree.offline else 0) if tree.locked else 0
     if tree.stele:
         assert (run.said.status, run.outputs) == (tree.stele, [])
     elif not releases:
-        assert (run.said.status, run.outputs) == (0, [branch, "release=false"])
+        assert (run.said.status, run.outputs) == (0, [branch, ("release", "false")])
         assert run.said.out == "nothing to release\n"
     elif cargo:
         assert (run.said.status, run.outputs) == (cargo, [branch])
@@ -167,10 +173,10 @@ def test_the_step_states_the_plan(
         assert run.said.status == 0
         assert run.outputs == [
             branch,
-            "release=true",
-            f"version={version}",
-            f"current={base or ''}",
-            "plan=<plan>",
+            ("release", "true"),
+            ("version", version),
+            ("current", base or ""),
+            ("plan", "<plan>"),
         ]
         assert f"prepared {version} ({' '.join(additions)})\n" in run.said.out
 
@@ -229,5 +235,5 @@ def test_any_plan_ends_by_name(plan: bytes) -> None:
     run = ran(plan, Tree())
     assert run.said.status in {0, 1}
     assert bool(run.said.err) == bool(run.said.status)
-    if "release=true" not in run.outputs and not run.said.status:
-        assert run.outputs == ["branch=release/next", "release=false"]
+    if ("release", "true") not in run.outputs and not run.said.status:
+        assert run.outputs == [("branch", "release/next"), ("release", "false")]

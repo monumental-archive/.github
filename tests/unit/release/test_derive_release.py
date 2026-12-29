@@ -133,10 +133,10 @@ def test_the_facts_are_derived_and_split(
     capfd: pytest.CaptureFixture[str], stele: Stele
 ) -> None:
     """Stele's facts and epoch are outputs; its other lines print."""
-    stele.says("facts=planted\\nlicence: MIT\\nepoch=1\\nauthor: org\\n", 0)
+    stele.says("facts=a=b\\nlicence: MIT\\nepoch=1\\nauthor: org\\n", 0)
     assert facts(stele) == 0
     assert capfd.readouterr().out == "licence: MIT\nauthor: org\n"
-    assert stele.output.read_text() == "facts=planted\nepoch=1\n"
+    assert stele.output.read_text() == "facts=a=b\nepoch=1\n"
     assert stele.calls() == [
         [
             "derive",

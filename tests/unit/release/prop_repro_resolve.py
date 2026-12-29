@@ -35,6 +35,7 @@ from tests.support import shared as support
 from tests.support.answering import Answer, Call, answering
 from tests.support.outcome import outcome
 from tests.support.prop_json import JSON, SCALAR
+from tests.support.workflow_command import read_back
 
 if TYPE_CHECKING:
     import random
@@ -116,12 +117,13 @@ def test_any_bytes(manifest: bytes) -> None:
 
 
 TAG = st.from_regex(r"v[0-9]{1,2}\.[0-9](-[a-z.]{1,4})?", fullmatch=True)
-# A checksums list as `sha256sum` writes one: each line ended.
+# A checksums list as a release publishes it, and any text in its place:
+# its last line ended or not, and lines that look like the step's own.
 LIST = st.lists(
-    st.sampled_from(["tag=v9", "a  b", ""])
-    | st.text(st.characters(codec="utf-8", exclude_characters="\r"), max_size=8),
+    st.sampled_from(["CHECKSUMS_EOF", "checksums<<EOF", "tag=v9", "a  b", ""])
+    | st.text(st.characters(codec="utf-8"), max_size=8),
     max_size=4,
-).map(lambda lines: "".join(f"{line}\n" for line in lines))
+).map("\n".join)
 NAMED: st.SearchStrategy[dict[str, object]] = st.fixed_dictionaries({
     "name": st.sampled_from(["tool", "tool.sig"])
 })
@@ -147,27 +149,6 @@ PUBLISHED = st.one_of(
     (ENTRIES | JSON).map(dumped).map(str.encode),
     st.none() | ASSET,
 )
-
-
-def runner_reads(output: str) -> list[tuple[str, str]]:
-    """Read `GITHUB_OUTPUT` back as the runner does.
-
-    Returns:
-        Each output and its value, in order.
-
-    """
-    values: list[tuple[str, str]] = []
-    lines = iter(output.removesuffix("\n").split("\n"))
-    for line in lines:
-        block = re.fullmatch(r"([a-z]+)<<(.+)", line)
-        if block is None:
-            name, equals, value = line.partition("=")
-            assert equals, line
-        else:
-            name = block[1]
-            value = "\n".join(iter(lambda: next(lines), block[2]))
-        values.append((name, value))
-    return values
 
 
 def types(manifest: bytes) -> bool:
@@ -199,6 +180,8 @@ def text_of(raw: bytes) -> str:
 )
 @example("v1.0\nversion=9", b"a  b\n", None, 0)
 @example("v1.0", b"", None, 0)
+@example("v1.0", b"a  b", None, 0)
+@example("v1.0", b"CHECKSUMS_EOF\n", None, 0)
 def test_the_outputs_read_back(
     tag: str, checksums: bytes | None, manifest: bytes | None, viewed: int
 ) -> None:
@@ -231,7 +214,7 @@ def test_the_outputs_read_back(
             assert status == (viewed or 1)
             assert not output.exists()
             return
-        values = runner_reads(output.read_bytes().decode())
+        values = read_back(output.read_bytes().decode())
     assert re.match(r"v[0-9]", tag)
     assert checksums
     typed = manifest is not None and types(manifest)

@@ -30,6 +30,7 @@ from belt.release import burn_records, record_draft
 from tests.support import answering, prop_gh
 from tests.support.ended import ended
 from tests.support.prop_json import JSON
+from tests.support.workflow_command import read_back
 
 TASK = "burn-records"
 BURN = "<!-- draft-record: burn -->"
@@ -188,7 +189,7 @@ def sent(call: answering.Call) -> bytes:
 
 def ran(
     mode: str, answer: answering.Answer, edits: int = 0, *, stated: bool = True
-) -> tuple[int, str, str, dict[str, bytes], str]:
+) -> tuple[int, str, str, dict[str, bytes], list[tuple[str, str]]]:
     """Run one mode over a listing, each edit ending in `edits`.
 
     Returns:
@@ -209,14 +210,14 @@ def ran(
         patched.setenv("REPO", "org/repo")
         patched.setenv("GITHUB_OUTPUT", str(outputs) if stated else "")
         said = ended(TASK, lambda: burn_records.main([mode]))
-        written = outputs.read_text() if outputs.exists() else ""
+        written = outputs.read_bytes().decode() if outputs.exists() else ""
     edits_made = tools.calls[1:]
     edited = {call.argv[3]: sent(call) for call in edits_made}
     assert all(
         call.argv[4:] == ["--repo", "org/repo", "--notes-file", "-"]
         for call in edits_made
     )
-    return said.status, said.out, said.err, edited, written
+    return said.status, said.out, said.err, edited, read_back(written)
 
 
 def lowest_above(burn: Release, releases: list[Release]) -> str | None:
@@ -246,7 +247,7 @@ def test_the_burned_tags_are_the_burn_records(
     rows: list[object] = [release.row() for release in releases]
     listing = answering.Answer(0, json.dumps([rows]).encode())
     burned = ",".join(release.tag for release in releases if release.burned)
-    output = f"tags={burned}\n" if stated else ""
+    output = [("tags", burned)] if stated else []
     said = ran("tags", listing, stated=stated)
     assert said == (0, f"{burned}\n", "", {}, output)
 

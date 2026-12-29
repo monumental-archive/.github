@@ -251,6 +251,9 @@ def refusal(drawn: Queued, step: Step, made: Made) -> str | None:
 @example(STACK, Step(support.FAKE_CREDENTIAL, ""))
 @example(STACK, Step(origin="\udce9t\udce9"))
 @example(STACK._replace(line="theirs"), Step())
+@example(STACK._replace(group="older"), Step())
+@example(Queued(0, 0, []), Step())
+@example(Queued(0, 0, [(0, "fix: other (#{})")]), Step())
 @example(STACK, Step(head="blob"))
 @example(STACK, Step(head="unrelated"))
 def test_a_group_is_its_pull_requests_head_on_its_base(
@@ -357,6 +360,10 @@ def nested(path: tuple[str, ...], value: object, depth: int) -> object:
 @example("pull_request", "side", 3, None, "file")
 @example("pull_request", "apart", 3, None, "file")
 @example("push", "absent", 3, None, "file")
+@example("merge_group", "left", 3, None, "file")
+@example("merge_group", "left", 1, None, "file")
+@example("merge_group", 7, 3, None, "file")
+@example("schedule", "left", 3, None, "file")
 @example("push", "left", 3, None, "folder")
 def test_the_base_is_the_events(
     name: str | None, field: object, depth: int, raw: bytes | None, where: str
