@@ -173,14 +173,14 @@ def changes(decoy: pathlib.Path, before: State, after: State) -> Iterator[str]:
     if after.head != before.head:
         yield f"HEAD moved: {before.head} -> {after.head}"
     if after.commit not in {"", before.commit}:
-        new = f"{before.commit}..{after.commit}"
-        yield from (f"new commit: {s}" for s in lines(decoy, "log", "--format=%s", new))
-    for ref in sorted(after.refs - before.refs):
-        _, _, name = ref.partition(" ")
-        yield f"new or moved ref: {name}"
-    for ref in sorted(before.refs - after.refs):
-        _, _, name = ref.partition(" ")
-        yield f"lost ref: {name}"
+        since = f"{before.commit}..{after.commit}"
+        subjects = lines(decoy, "log", "--format=%s", since)
+        yield from (f"new commit: {s}" for s in subjects)
+    new, lost = after.refs - before.refs, before.refs - after.refs
+    for what, refs in (("new or moved", new), ("lost", lost)):
+        for ref in sorted(refs):
+            _, name = ref.split(" ")
+            yield f"{what} ref: {name}"
     if after.config != before.config:
         yield "config rewritten"
     if after.index_file != before.index_file or after.status:

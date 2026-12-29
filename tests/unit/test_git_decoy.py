@@ -313,6 +313,21 @@ def test_a_decoy_git_cannot_read_is_one_finding(
     )
 
 
+def test_the_decoy_is_read_whatever_git_inherits(
+    helper: Helper, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hook's own index is not the decoy's: what a leak staged is still named."""
+    helper.enter(monkeypatch)
+    monkeypatch.setenv("GIT_INDEX_FILE", str(helper.work / "index"))
+    script = "echo x > a.txt && git add a.txt"
+    status = gd.main(["run", str(helper.decoy), "--", "bash", "-c", script])
+    err = capfd.readouterr().err
+    assert (status, err.splitlines()[1:]) == (
+        1,
+        ["  staged: A\ta.txt", "  status: AD a.txt", f"  {SCRUB_HINT}"],
+    )
+
+
 def test_no_git_passes_the_status_through(
     helper: Helper, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
