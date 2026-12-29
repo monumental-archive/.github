@@ -17,6 +17,7 @@ clock and a real scope are tests/repo/test_speed.py's.
 
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -504,6 +505,19 @@ def test_a_slower_program_that_fails_under_valgrind_is_found_by_its_time(
     )
 
 
+@pytest.mark.parametrize("said", [",", "0", "1,23"])
+def test_a_count_valgrind_never_writes_is_no_count(
+    repository: Repository, capfd: pytest.CaptureFixture[str], said: str
+) -> None:
+    """Refused with what it wrote, never read as a figure."""
+    repository.commit(plan=COMMAND, **steady("tool", 0.5), tool_counts=f"{said}\n")
+    repository.tag(TAG)
+    status, lines, err = ended(capfd)
+    assert (status, lines) == (1, [])
+    assert err.startswith(f"{TASK}: validate: Valgrind said no count in {TAG}\n")
+    assert err.endswith(f"  ==7== I refs:        {said}\n")
+
+
 def test_a_valgrind_that_says_no_count_is_a_refusal(
     repository: Repository, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -916,6 +930,9 @@ def builds(repository: Repository) -> list[str]:
     [
         pytest.param("[]", "the answer is not an object", id="no object"),
         pytest.param('{"A": 1}', "A is not an object", id="no variable"),
+        pytest.param(
+            '{"A": {"source": []}}', "A's source is not a string", id="no file"
+        ),
     ],
 )
 def test_an_answer_that_names_no_variables_is_a_refusal(
@@ -1017,6 +1034,18 @@ def test_both_servers_are_ended_when_a_request_fails(
     )
     assert ended(capfd) == (1, [], said)
     assert repository.left() == []
+
+
+def test_a_path_no_request_line_can_hold_is_refused(repository: Repository) -> None:
+    """Named with its case, as an answer that never came."""
+    repository.commit()
+    with socket.create_server((speed.HOST, 0)) as listening:
+        address: tuple[str, int] = listening.getsockname()
+        tree = speed.Tree("this tree", repository.top, address[1], Path())
+        with pytest.raises(findings.RefusedError) as refused:
+            speed.request(speed.Request("a tile", "/\u00e9"), tree)
+    assert refused.value.subject == "a tile"
+    assert str(refused.value).startswith("this tree: no answer to /\u00e9: Unicode")
 
 
 ENDS = "#!/bin/sh\necho no such flag\nprintf 'a\\377b\\n' >&2\nexit 2\n"

@@ -114,7 +114,7 @@ LIMIT = 1.25
 # How many times the release's instructions a command may execute.
 COUNT_LIMIT = 1.05
 # How cachegrind says a program's count when it ends.
-COUNT = re.compile(r"I +refs: +([\d,]+)")
+COUNT = re.compile(r"I +refs: +([1-9][0-9]{0,2}(?:,[0-9]{3})*)$", re.MULTILINE)
 # Where the servers listen, and the word of `serve.run` that takes it.
 HOST = "127.0.0.1"
 ADDRESS = "{address}"
@@ -327,6 +327,17 @@ def heading(label: str) -> None:
     print(f"{findings.task_name()}: building {label}")
 
 
+def source_of(name: str, entry: object) -> str:
+    """Read which file set a variable, from mise's entry for it.
+
+    Returns:
+        The file's path, or "" for one no file set, as PATH.
+
+    """
+    source = decoded.as_object(entry, name).get("source", "")
+    return decoded.as_str(source, f"{name}'s source")
+
+
 def own_variables() -> set[str]:
     """Name the variables this tree's own config sets.
 
@@ -351,9 +362,7 @@ def own_variables() -> set[str]:
     try:
         variables = decoded.as_object(decoded.load_json(done.stdout), "the answer")
         return {
-            name
-            for name, entry in variables.items()
-            if decoded.as_object(entry, name).get("source") in files
+            name for name, entry in variables.items() if source_of(name, entry) in files
         }
     except decoded.UndecodableError as err:
         raise findings.RefusedError(f"{asked}: {err}", subject=HERE) from err
@@ -561,7 +570,7 @@ def request(case: Request, tree: Tree) -> float:
         raise CaseRefusedError(f"its server exited {tree.ended}")
     try:
         status, took = answered(tree.port, case.get)
-    except (OSError, http.client.HTTPException) as err:
+    except (OSError, http.client.HTTPException, UnicodeEncodeError) as err:
         raise findings.RefusedError(
             f"{tree.label}: no answer to {case.get}: {err!r}", subject=case.name
         ) from err
