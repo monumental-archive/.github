@@ -137,13 +137,14 @@ def path_of(answer: subprocess.CompletedProcess[bytes]) -> str:
         The path; "" where mise named none.
 
     Raises:
-        UndecodableError: the path is not UTF-8; the subject is mise.
+        UndecodableError: it is no path; the subject is mise.
 
     """
     if answer.returncode:
         return ""
     try:
-        return decoded.load_text(answer.stdout).strip()
+        path = decoded.load_text(answer.stdout).strip()
+        return path and str(decoded.as_path(path, "what it names"))
     except decoded.UndecodableError as err:
         raise decoded.UndecodableError(str(err), subject="mise") from err
 
@@ -155,7 +156,7 @@ def words_of(answer: subprocess.CompletedProcess[bytes]) -> list[str]:
         Its lines.
 
     """
-    return answer.stderr.decode(errors="backslashreplace").splitlines()
+    return decoded.shown_text(answer.stderr).splitlines()
 
 
 def unpinned(

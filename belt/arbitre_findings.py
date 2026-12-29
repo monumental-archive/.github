@@ -39,7 +39,6 @@ import argparse
 import os
 import subprocess
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
@@ -93,13 +92,12 @@ def source(path: str, line: int, where: str) -> str:
         The line, as the file holds it.
 
     Raises:
-        UndecodableError: no such file, no path a file can have, or no such
-            line in it.
+        UndecodableError: no path, no such file, or no such line in it.
 
     """
     try:
-        lines = decoded.text_file(Path(path)).splitlines()
-    except (OSError, ValueError) as err:
+        lines = decoded.text_file(decoded.as_path(path, "the uri")).splitlines()
+    except (OSError, decoded.UndecodableError) as err:
         raise decoded.UndecodableError(f"{where}: {err}", subject=path) from err
     if not 1 <= line <= len(lines):
         raise decoded.UndecodableError(f"{where}: {path} has no line {line}")

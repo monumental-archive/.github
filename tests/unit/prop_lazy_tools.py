@@ -65,7 +65,8 @@ def there(state: State, command: Path, *, mise: bool) -> str | None:
         return str(command)
     if state.held == "" or not mise or state.answer.status:
         return None
-    return decoded.load_text(state.answer.out).strip() or None
+    path = decoded.load_text(state.answer.out).strip()
+    return str(decoded.as_path(path, "the path")) if path else None
 
 
 def expected(

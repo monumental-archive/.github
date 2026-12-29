@@ -217,9 +217,7 @@ def read(text: bytes, name: str) -> Script:
     )
     if parsed.returncode != 0:
         words = parsed.stderr.removeprefix(os.fsencode(f"{name}:"))
-        raise UnparsedError(
-            words.decode(errors="backslashreplace").strip(), subject=name
-        )
+        raise UnparsedError(decoded.shown_text(words).strip(), subject=name)
     try:
         return _script(text, decoded.load_json(parsed.stdout))
     except decoded.UndecodableError as err:

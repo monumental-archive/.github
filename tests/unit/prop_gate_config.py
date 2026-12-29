@@ -119,9 +119,8 @@ def test_what_yq_prints_is_the_file_or_yq_is_refused(
     """W."""
     env = {"env": {name: value for name, value in table.items() if is_plain(value)}}
     with tempfile.TemporaryDirectory() as made:
-        yq, path = Path(made) / "yq", Path(made) / "mise.toml"
-        yq.touch(mode=0o755)
-        with answering(lambda _: Answer(status, out, err), PATH=made) as tools:
+        path = Path(made) / "mise.toml"
+        with answering(lambda _: Answer(status, out, err)) as tools:
             if status:
                 with pytest.raises(findings.RefusedError) as refused:
                     gate_config.write(path, env)

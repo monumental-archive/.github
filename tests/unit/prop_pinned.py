@@ -65,13 +65,14 @@ def test_a_tool_is_the_first_on_path_or_refused(
     tracks: bool,  # noqa: FBT001 -- a drawn value
 ) -> None:
     """T."""
+    tool = pinned.tool  # the stand-in names every tool by its name
     with tempfile.TemporaryDirectory() as made:
         path = path_of(made, entries, "gh")
         with answering(lambda _: Answer(0 if tracks else 1), PATH=path):
-            refused = pinned.missing("gh", lambda name: pinned.tool(name, environment))
+            refused = pinned.missing("gh", lambda name: tool(name, environment))
             if "holds" in entries and (tracks or not environment):
                 first = Path(made) / str(entries.index("holds")) / "gh"
-                assert (pinned.tool("gh", environment), refused) == (str(first), [])
+                assert (tool("gh", environment), refused) == (str(first), [])
                 return
     [why] = refused
     lacks = f"gh is of the {environment} environment, which this tree lacks"
@@ -96,7 +97,9 @@ def test_a_mise_that_cannot_be_started_is_refused(
             pinned.which("cargo", env)
 
 
-COMMAND = st.sampled_from(sorted(pinned.TOOLCHAINS)) | st.text(max_size=6)
+# A word the system takes in a command: no NUL.
+WORD = st.text(st.characters(codec="utf-8", exclude_characters="\0"), max_size=6)
+COMMAND = st.sampled_from(sorted(pinned.TOOLCHAINS)) | WORD
 ANSWER = st.builds(
     Answer,
     st.sampled_from([0, 1]) | st.integers(-64, 255),
@@ -118,7 +121,7 @@ def named_by(answer: Answer) -> str | None:
         path = decoded.load_text(answer.out).strip()
     except decoded.UndecodableError:
         return None
-    return None if "\0" in path else path
+    return None if "\0" in path else path and str(Path(path))
 
 
 @given(COMMAND, st.sampled_from(["", "rust@1.99.1"]), ANSWER)
@@ -151,7 +154,7 @@ def test_a_toolchain_is_what_mise_names_or_refused(
     assert asked == [command] * (1 + (command in pinned.TOOLCHAINS))
 
 
-@given(COMMAND, st.lists(st.text(max_size=6), max_size=3))
+@given(COMMAND, st.lists(WORD, max_size=3))
 def test_a_commands_program_alone_is_changed(program: str, words: list[str]) -> None:
     """S."""
     argv = [program, *words]

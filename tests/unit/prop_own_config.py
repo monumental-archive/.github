@@ -10,6 +10,8 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import os
+
 from hypothesis import example, given
 from hypothesis import strategies as st
 
@@ -58,9 +60,10 @@ def test_a_command_is_started_as_it_was_given(
     command: list[str], env: dict[str, str], status: int
 ) -> None:
     """N; a signal is counted as the shell counts it."""
-    with answering(lambda _: Answer(status), **env) as tools:
+    with answering(lambda _: Answer(status)) as tools:
+        os.environ.update(env)
+        named = {**os.environ, "MISE_TASK_NAME": "gate", "ORG_FINDINGS": ""}
         said = ended("gate", lambda: own_config.main(command))
     [call] = tools.calls
-    named = {"MISE_TASK_NAME": "gate", "ORG_FINDINGS": ""}
-    assert (call.argv, call.env) == (command, expected(env | named))
+    assert (call.argv, call.env) == (command, expected(named))
     assert said == (status if status >= 0 else 128 - status, "", "")

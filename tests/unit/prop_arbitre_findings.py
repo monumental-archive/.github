@@ -64,9 +64,14 @@ LINE = st.text(
     ),
     max_size=12,
 )
-# A file's name: no path holds a NUL, and a `/` would name a directory.
+# A file's name: no path holds a NUL, and a `/` would name a directory. macOS
+# makes no file by a character that Unicode has not assigned.
 NAME = st.text(
-    st.characters(codec="utf-8", exclude_characters="\0/"), min_size=1, max_size=12
+    st.characters(
+        codec="utf-8", exclude_categories=["Cn", "Co"], exclude_characters="\0/"
+    ),
+    min_size=1,
+    max_size=12,
 ).filter(lambda name: name not in {".", ".."})
 
 
