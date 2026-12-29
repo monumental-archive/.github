@@ -18,8 +18,7 @@ Imported, never run; stdlib only.
 """
 
 import re
-from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from belt import (
     cargo_workspace,
@@ -31,6 +30,9 @@ from belt import (
     typed_std,
 )
 from belt.release import notices
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 # musl's own notice, `<version>/COPYRIGHT` each, as its release holds it.
 MUSL = tree.MISE / "toolchain-notices" / "musl"
