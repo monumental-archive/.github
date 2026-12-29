@@ -32,15 +32,12 @@ from belt.release.security_release import Package
 from tests.support import answering, prop_gh
 from tests.support.ended import Ended, ended
 from tests.support.prop_json import JSON
+from tests.support.workflow_command import read_back
 
 TASK = "security-release"
 REPO = "org/tool"
 SUPPORTED = "tool@v1.0.0"
 SUBJECT = "chore: release v1.0.1"
-# What a program can be started with: no NUL.
-WORDS = st.text(st.characters(codec="utf-8", exclude_characters="\0"))
-# A value of one line: a second would be an output of its own (#3708).
-LINE = st.text(st.characters(exclude_categories=("Cs", "Cc", "Zl", "Zp")), max_size=12)
 NAME = st.from_regex(r"[a-z][a-z0-9_-]{0,5}", fullmatch=True)
 VERSION = st.sampled_from(["1.0.0", "1.0.1", "2.0.0"])
 MODULE = st.sampled_from(["golang.org/x/Net", "example.com/a", "example.com/B"])
@@ -169,8 +166,8 @@ def ran(world: World) -> Run:
         patched.setenv("FILE_ISSUE", "true" if world.files else "")
         said = ended(TASK, lambda: security_release.main([]))
         outputs = root / "outputs"
-        stated = outputs.read_text().split("\n")[:-1] if outputs.exists() else []
-    return Run(said, dict(line.split("=", 1) for line in stated), opened, closed)
+        stated = outputs.read_bytes().decode() if outputs.exists() else ""
+    return Run(said, dict(read_back(stated)), opened, closed)
 
 
 def printed(value: object, status: int = 0) -> answering.Answer:
@@ -469,19 +466,33 @@ QUESTIONS = st.builds(
     Questions,
     release=st.sampled_from([True, True, False]),
     bump=st.sampled_from(["patch", "minor", "major", None]),
-    title=st.just(SUBJECT) | WORDS,
+    title=st.just(SUBJECT) | st.text(),
     labels=st.lists(st.sampled_from(["hold", "release"]), max_size=2),
-    state=st.just("CLEAN") | LINE,
+    state=st.just("CLEAN") | st.text(),
     opened=st.sampled_from([True, True, False]),
     stele=st.sampled_from([0, 1, 1, 4]),
     hit=st.sampled_from([True, True, False]),
 )
 
 
+# Every other answer is yes, and the one no holds a line that says to merge.
+TWO_LINES = Questions(
+    release=True,
+    bump="patch",
+    title=SUBJECT,
+    labels=[],
+    state="BLOCKED\nmerge=true\n",
+    opened=True,
+    stele=1,
+    hit=True,
+)
+
+
 # V: each question before the scan has its own no, and the first is said.
 @given(QUESTIONS)
+@example(TWO_LINES)
 def test_the_first_no_is_said(answers: Questions) -> None:
-    """In the questions' order, and never a merge."""
+    """In the questions' order, whole, and never a merge."""
     release, bump, title, labels, state, opened, stele, hit = answers
     run = ran(answers.world())
     questions = [
@@ -499,10 +510,13 @@ def test_the_first_no_is_said(answers: Questions) -> None:
     assert run.outputs["merge"] == ("true" if no is None else "false")
     assert (no or "is affected and main remedies it") in run.outputs["reason"]
     assert run.outputs.keys() == {"merge", "reason", *(["pr"] if no is None else [])}
+    if no is not None:
+        # The output is the sentence the log says, whatever lines it holds.
+        assert f"security-release: no — {run.outputs['reason']}\n" == run.said.out
 
 
 # V: the supported release is this repository's own word of the fact.
-@given(st.lists(st.builds("{}@v{}".format, NAME, VERSION), max_size=4), NAME, WORDS)
+@given(st.lists(st.builds("{}@v{}".format, NAME, VERSION), max_size=4), NAME, st.text())
 def test_the_supported_release_is_of_this_repository(
     releases: list[str], name: str, withheld: str
 ) -> None:
@@ -631,7 +645,7 @@ POLICY: st.SearchStrategy[object] = JSON | st.fixed_dictionaries({"blastRadius":
 
 
 # V: an open issue is closed exactly where the release is found unaffected.
-@given(answers=QUESTIONS, others=st.lists(LINE, max_size=2), at=st.integers(0, 2))
+@given(answers=QUESTIONS, others=st.lists(st.text(), max_size=2), at=st.integers(0, 2))
 def test_the_issue_is_closed_when_nobody_is_needed(
     *, answers: Questions, others: list[str], at: int
 ) -> None:
