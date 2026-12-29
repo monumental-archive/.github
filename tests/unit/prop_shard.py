@@ -35,7 +35,10 @@ from tests.support.prop_json import JSON
 VARIABLE = st.text(
     st.characters(exclude_characters="\0", exclude_categories=["Cs"]), max_size=8
 )
-SHARD = st.builds("{}/{}".format, st.integers(0, 12), st.integers(0, 12))
+# More digits than Python reads as a number.
+LONG = "1" * 4301
+PART = st.integers(0, 12).map(str) | st.just(LONG)
+SHARD = st.builds("{}/{}".format, PART, PART)
 UNIT = st.text(max_size=6)
 
 
@@ -47,7 +50,9 @@ def name_of(text: str) -> tuple[int, int] | None:
 
     """
     parts = text.strip().split("/")
-    if len(parts) != 2 or not all(re.fullmatch(r"[1-9][0-9]*", p) for p in parts):
+    if len(parts) != 2 or LONG in parts:
+        return None
+    if not all(re.fullmatch(r"[1-9][0-9]*", part) for part in parts):
         return None
     k, n = map(int, parts)
     return (k, n) if k <= n else None
@@ -57,6 +62,7 @@ def name_of(text: str) -> tuple[int, int] | None:
 @given(st.sampled_from(["ORG_SHARD", "MUTANTS_SHARD"]), VARIABLE | SHARD)
 @example("ORG_SHARD", " 2/3 ")
 @example("ORG_SHARD", "²/3")
+@example("ORG_SHARD", f"1/{LONG}")
 def test_a_name_is_printed_or_refused(variable: str, text: str) -> None:
     """`k n` for a shard, `1 1` for none, else a usage error naming it."""
     out = io.StringIO()
@@ -75,13 +81,14 @@ def test_a_name_is_printed_or_refused(variable: str, text: str) -> None:
 
 
 # R: one argument of `union`.
-@given(st.text(max_size=8) | st.builds("{}={}".format, UNIT, st.integers(-1, 20)))
+@given(st.text(max_size=8) | st.builds("{}={}".format, UNIT, PART))
 @example("a=b=2")
 @example("a=²")
+@example(f"a={LONG}")
 def test_a_count_is_read_or_refused(text: str) -> None:
     """The last `=` splits it: a task, and a whole number from 1."""
     task, _, shards = text.rpartition("=")
-    if task and shards.isdecimal() and int(shards) > 0:
+    if task and shards.isdecimal() and shards != LONG and int(shards) > 0:
         assert shard.planned(text) == (task, int(shards))
         return
     with pytest.raises(argparse.ArgumentTypeError):

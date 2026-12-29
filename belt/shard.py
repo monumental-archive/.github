@@ -90,6 +90,22 @@ RAN = ".ran.json"
 FORM = re.compile(r"([1-9][0-9]*)/([1-9][0-9]*)")
 
 
+def number(text: str | None) -> int | None:
+    """Read a whole number a person or a workflow wrote in decimal digits.
+
+    Returns:
+        The number; None for no text, for any other, and for more digits
+        than Python reads as a number.
+
+    """
+    if text is None or not text.isdecimal():
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
 def parse(raw: str, variable: str = VARIABLE) -> tuple[int, int] | None:
     """Read a shard's name, as the variable `variable` holds it.
 
@@ -104,11 +120,12 @@ def parse(raw: str, variable: str = VARIABLE) -> tuple[int, int] | None:
     if not text:
         return None
     found = FORM.fullmatch(text)
-    if found is None or int(found[1]) > int(found[2]):
+    k, n = (number(found[1]), number(found[2])) if found else (None, None)
+    if k is None or n is None or k > n:
         raise findings.RefusedError(
             f"{variable}={raw!r} is not a shard (k/n, 1 <= k <= n)"
         )
-    return int(found[1]), int(found[2])
+    return k, n
 
 
 def read() -> tuple[int, int] | None:
@@ -382,9 +399,10 @@ def planned(text: str) -> tuple[str, int]:
 
     """
     task, _, shards = text.rpartition("=")
-    if not task or not shards.isdecimal() or int(shards) < 1:
+    count = number(shards)
+    if not task or not count:
         raise argparse.ArgumentTypeError(f"{text!r} is not <task>=<shards>")
-    return task, int(shards)
+    return task, count
 
 
 def hold(directory: Path, counts: dict[str, int]) -> None:

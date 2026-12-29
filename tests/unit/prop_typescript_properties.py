@@ -283,8 +283,10 @@ def reads(report: bytes | None) -> bool:
 
 
 LOCK = "packages:\n\n  fast-check@4.9.0:\n    x\n\n  vitest@4.1.12:\n    x\n"
-SEED = st.none() | st.sampled_from(["", "7", "-1", "x", "²", str(2**40)])
-SHARD = st.sampled_from(["", "1/1", "1/3", "3/3", "4/3", "x"])
+# More digits than Python reads as a number.
+LONG = "1" * 4301
+SEED = st.none() | st.sampled_from(["", "7", "-1", "x", "²", LONG, str(2**40)])
+SHARD = st.sampled_from(["", "1/1", "1/3", "3/3", "4/3", "x", f"1/{LONG}"])
 
 
 @given(
@@ -327,7 +329,9 @@ def test_a_run_is_green_only_where_every_property_held(
             patched.setattr(tracked, "has", tracks)
             done = ended(label, lambda: tp.main([name]))
     starts = [call.argv[1] for call in tools.calls]
-    malformed = (name == "audit" and seed in {"-1", "x", "²"}) or named in {"4/3", "x"}
+    malformed = named in {"4/3", "x", f"1/{LONG}"} or (
+        name == "audit" and seed in {"-1", "x", "²", LONG}
+    )
     if malformed:
         assert (done.status, starts) == (support.USAGE, [])
         return

@@ -418,17 +418,21 @@ def test_a_vitest_that_cannot_start_is_one_finding(
     )
 
 
-def test_a_bad_audit_seed_is_a_usage_error(leg: Leg) -> None:
-    """ORG_PROPERTY_SEED that is not an integer: exit 2, named."""
+@pytest.mark.parametrize(
+    "seed",
+    ["seven", "-1", "\u0667", "1" * 4301],
+    ids=["word", "sign", "script", "long"],
+)
+def test_a_bad_audit_seed_is_a_usage_error(seed: str, leg: Leg) -> None:
+    """ORG_PROPERTY_SEED that is no integer Python reads: exit 2, named."""
     done = leg(
         AUDIT,
         {"pnpm-lock.yaml": LOCK_BOTH, "a.prop.test.ts": PROPERTY},
-        env={"ORG_PROPERTY_SEED": "seven"},
+        env={"ORG_PROPERTY_SEED": seed},
     )
     assert done.returncode == 2
-    assert (
-        "ORG_PROPERTY_SEED must be a non-negative integer, got 'seven'" in done.stderr
-    )
+    said = f"ORG_PROPERTY_SEED must be a non-negative integer, got '{seed}'"
+    assert said in done.stderr
 
 
 def test_a_bad_seed_with_no_fast_check_is_the_skip(leg: Leg) -> None:

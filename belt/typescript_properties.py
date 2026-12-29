@@ -595,12 +595,13 @@ def seed_of(profile: Profile) -> int:
     given = os.environ.get("ORG_PROPERTY_SEED")
     if not given:
         return random.randrange(SEED_BOUND)
-    if not re.fullmatch(r"[0-9]+", given):
+    seed = shard.number(given) if given.isascii() else None
+    if seed is None:
         raise findings.RefusedError(
             f"ORG_PROPERTY_SEED must be a non-negative integer, got '{given}'",
             status=EXIT_USAGE,
         )
-    return int(given)
+    return seed
 
 
 @dataclass(frozen=True)

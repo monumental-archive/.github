@@ -55,6 +55,10 @@ def doc(
     }
 
 
+# More digits than Python reads as a number.
+LONG = "1" * 4301
+
+
 # ORG_SHARD is k/n with 1 <= k <= n, or nothing.
 def test_good() -> None:
     """1/2, 2/2 and 4/4 name shards; empty names none."""
@@ -64,7 +68,33 @@ def test_good() -> None:
     assert shard.parse("") is None
 
 
-@pytest.mark.parametrize("raw", ["0/2", "3/2", "1/0", "x/2", "1", "1/2/3", "-1/2"])
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        (None, None),
+        ("", None),
+        ("0", 0),
+        ("12", 12),
+        ("-1", None),
+        ("²", None),
+        pytest.param(LONG, None, id="long"),
+    ],
+)
+def test_a_number_is_decimal_digits_python_reads(
+    text: str | None, want: int | None
+) -> None:
+    """None for no text, for any other, and for more digits than `int` takes."""
+    assert shard.number(text) == want
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        *("0/2", "3/2", "1/0", "x/2", "1", "1/2/3", "-1/2"),
+        pytest.param(f"1/{LONG}", id="long n"),
+        pytest.param(f"{LONG}/2", id="long k"),
+    ],
+)
 def test_bad(raw: str) -> None:
     """Zero, k above n, and anything not two numbers: refused by name."""
     with pytest.raises(findings.RefusedError) as caught:
@@ -324,7 +354,9 @@ def test_a_count_is_after_the_last_equals_sign(
     assert shard.planned(text) == want
 
 
-@pytest.mark.parametrize("text", ["t", "=2", "t=", "t=x", "t=0"])
+@pytest.mark.parametrize(
+    "text", ["t", "=2", "t=", "t=x", "t=0", pytest.param(f"t={LONG}", id="long")]
+)
 def test_a_count_that_is_not_task_equals_shards_is_refused(text: str) -> None:
     """No `=`, no task, no count, or a count below 1: refused by name."""
     with pytest.raises(argparse.ArgumentTypeError) as caught:

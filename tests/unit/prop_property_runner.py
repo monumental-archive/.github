@@ -127,6 +127,8 @@ class Plugin(types.ModuleType):
         self.REFUSED = refused
 
 
+# More digits than Python reads as a number.
+LONG = "1" * 4301
 LINE = st.from_regex(r"[a-z]{1,4}\.py: [a-z]{1,8}", fullmatch=True)
 
 
@@ -306,13 +308,14 @@ def test_a_run_holds_only_where_every_part_of_it_did(profile: str, said: Said) -
 
 @given(st.none() | st.text(max_size=4) | st.integers(0, 2**64).map(str))
 @example("²")
+@example(LONG)
 def test_the_audits_seed_is_the_one_given_or_a_fresh_one(named: str | None) -> None:
     """Printed before anything runs, and handed to the run; never the gate's."""
     environ = {} if named is None else {property_runner.SEED: named}
     done, calls, _ = run_of("audit", environ, HELD)
     [seed] = [word for word in calls[1] if word.startswith("--hypothesis-seed=")]
     number = seed.partition("=")[2]
-    if named is not None and named.isdecimal():
+    if named is not None and named.isdecimal() and named != LONG:
         assert int(number) == int(named)
     first = f"seed {number} (reproduce: {property_runner.SEED}={number})\n"
     assert done.out.partition(": ")[2].startswith(first)
@@ -322,11 +325,12 @@ def test_the_audits_seed_is_the_one_given_or_a_fresh_one(named: str | None) -> N
 
 @given(st.text(max_size=4))
 @example("²")
+@example(LONG)
 @example("¹")
 def test_workers_are_a_positive_number_or_the_cores(named: str) -> None:
     """ORG_TEST_WORKERS when positive digits, else the cores, at most eight."""
     got = property_runner.workers({property_runner.WORKERS: named})
-    if named.isdecimal() and int(named) > 0:
+    if named.isdecimal() and named != LONG and int(named) > 0:
         assert got == int(named)
     else:
         assert got == min(os.cpu_count() or 1, property_runner.MAX_WORKERS)
@@ -399,6 +403,7 @@ def test_the_shards_partition_the_files(files: list[str], n: int) -> None:
         max_size=6,
     ).filter(sharded)
 )
+@example(f"1/{LONG}")
 def test_a_malformed_shard_is_refused_by_name(spec: str) -> None:
     """R: a value that is not k/n is exit 2, the value named; k/n is read."""
     err = io.StringIO()
