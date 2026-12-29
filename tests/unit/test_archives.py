@@ -16,6 +16,7 @@ import pytest
 from belt import archives, findings
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 SETUID_MODE = 0o4755
@@ -141,3 +142,46 @@ def test_a_destination_that_cannot_be_written_is_no_refusal(tmp_path: Path) -> N
     into.write_bytes(b"")
     with pytest.raises(NotADirectoryError):
         archives.extract(archive, into)
+
+
+def with_header(name: str, value: str) -> bytes:
+    """Pack one empty member whose extended header says `name` is `value`.
+
+    Returns:
+        The archive's bytes.
+
+    """
+    member = regular("demo.so")
+    member.pax_headers = {name: value}
+    return packed((member, b""))
+
+
+def hard_link_to_nothing() -> bytes:
+    """Pack a hard link to a member the archive does not hold.
+
+    Returns:
+        The archive's bytes.
+
+    """
+    member = regular("demo.so")
+    member.type = tarfile.LNKTYPE
+    member.linkname = "absent.so"
+    return packed((member, b""))
+
+
+@pytest.mark.parametrize(
+    ("archive", "said"),
+    [
+        (lambda: with_header("path", "a\0b"), "null"),
+        (lambda: with_header("mtime", "inf"), "out of range"),
+        (lambda: with_header("GNU.sparse.map", "x,y"), "invalid literal"),
+        (hard_link_to_nothing, "linkname 'absent.so' not found"),
+    ],
+    ids=["a NUL in a name", "a time no clock holds", "a map of words", "a link"],
+)
+def test_a_member_the_library_cannot_read_is_refused(
+    archive: Callable[[], bytes], said: str, tmp_path: Path
+) -> None:
+    """Tarfile's own error is the archive's fault, and never a traceback (#3651)."""
+    with pytest.raises(findings.RefusedError, match=said):
+        archives.extract(archive(), tmp_path / "into")

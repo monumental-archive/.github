@@ -407,6 +407,15 @@ def test_npm_s_own_exit_is_the_run_s(npm: NpmCall) -> None:
     assert publish_npm.run(PACKAGE) == NPM_FAILED
 
 
+def test_a_version_that_is_not_utf8_is_too_old_by_name(
+    capfd: pytest.CaptureFixture[str], npm: NpmCall
+) -> None:
+    """A byte that does not decode is a replacement, never a traceback (#3651)."""
+    npm(version=os.fsdecode(b"\xff"))
+    assert launcher.ended(lambda: publish_npm.main([PACKAGE])) == 1
+    assert "npm \ufffd < 11.5.1; trusted publishing needs" in capfd.readouterr().err
+
+
 def test_the_default_log_directory_when_config_names_none(
     capfd: pytest.CaptureFixture[str], npm: NpmCall
 ) -> None:

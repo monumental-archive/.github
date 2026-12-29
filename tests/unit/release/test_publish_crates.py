@@ -732,6 +732,25 @@ def test_an_exchange_answer_with_no_token_is_refused() -> None:
     )
 
 
+@pytest.mark.parametrize("token", ["", "a\0b", "a\nb"])
+@pytest.mark.usefixtures("_token_request")
+def test_a_token_cargo_cannot_send_is_refused(token: str) -> None:
+    """Empty, or one no environment or header holds: refused, unsaid (#3651)."""
+    fetch = answering(
+        publish_crates.Response(200, b'{"value": "jwt"}'),
+        publish_crates.Response(200, json.dumps({"token": token}).encode()),
+    )
+    with pytest.raises(findings.RefusedError) as refused:
+        publish_crates.exchange_token(USER_AGENT, fetch)
+    assert (str(refused.value), refused.value.annotate) == (
+        (
+            "the crates.io token exchange answered a token that is empty or"
+            " holds a character that does not print"
+        ),
+        True,
+    )
+
+
 @pytest.mark.parametrize(
     ("oidc", "exchanged", "said"),
     [

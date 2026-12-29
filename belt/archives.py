@@ -7,12 +7,14 @@
   setuid and setgid bits. It reads the stream to its end, past the
   tar's own, which is where gzip checks its length and checksum.
 
-An archive that does not read whole, is in another compression or
-holds a member the filter refuses raises `findings.RefusedError`: the
-library's words, and the archive's path as the subject where it was
-given one (#2899). No caller catches it; the launcher writes it. Any
-other error keeps its traceback: a destination that cannot be written
-is not the archive's fault.
+An archive that does not read whole, is in another compression, or
+holds a member the filter refuses or the library cannot read (a name
+with a NUL, a time no clock holds, a hard link to a member that is not
+there, #3651) raises `findings.RefusedError`: the library's words, and
+the archive's path as the subject where it was given one (#2899). No
+caller catches it; the launcher writes it. The operating system's own
+error keeps its traceback: a destination that cannot be written is not
+the archive's fault.
 
 No caller passes another filter: an archive that needs what `"data"`
 refuses is a defect in how that archive is built.
@@ -37,8 +39,8 @@ def extract(archive: Path | bytes, into: Path) -> None:
     """Extract every member of a gzipped tar archive under `into`.
 
     Raises:
-        findings.RefusedError: the archive does not read whole, or the
-            `"data"` filter refuses a member.
+        findings.RefusedError: the archive does not read whole, or holds
+            a member that does not read or that the `"data"` filter refuses.
 
     """
     source, subject = (
@@ -57,5 +59,14 @@ def extract(archive: Path | bytes, into: Path) -> None:
             )
             while stream.read1():
                 pass
-    except (tarfile.TarError, EOFError, gzip.BadGzipFile, zlib.error) as error:
+    except (
+        tarfile.TarError,
+        EOFError,
+        gzip.BadGzipFile,
+        zlib.error,
+        # tarfile's own, of a member it cannot read.
+        KeyError,
+        OverflowError,
+        ValueError,
+    ) as error:
         raise findings.RefusedError(str(error), subject=subject) from error

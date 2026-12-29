@@ -414,3 +414,41 @@ def test_a_manifest_that_is_not_an_object_raises_the_refusal() -> None:
         refused.value.status,
         refused.value.annotate,
     ) == ("evidence-manifest.json is not a JSON object", "", 1, True)
+
+
+@pytest.mark.parametrize(
+    ("checksums", "block"),
+    [
+        ("a  b", "checksums<<CHECKSUMS_EOF\na  b\nCHECKSUMS_EOF\n"),
+        (
+            "CHECKSUMS_EOF\nCHECKSUMS_EOF_\n",
+            (
+                "checksums<<CHECKSUMS_EOF__\nCHECKSUMS_EOF\nCHECKSUMS_EOF_\n"
+                "CHECKSUMS_EOF__\n"
+            ),
+        ),
+    ],
+    ids=["no last newline", "the delimiter as a line"],
+)
+def test_the_checksums_end_where_the_list_does(
+    checksums: str,
+    block: str,
+    read_the_latest_release: ReadTheLatestRelease,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The runner reads the whole list back, whatever its last line (#3651)."""
+    read_the_latest_release.enter(monkeypatch, checksums=checksums)
+    assert launcher.ended(lambda: repro_resolve.main([])) == 0
+    assert read_the_latest_release.written().startswith(f"{block}manifest<<")
+
+
+def test_a_tag_of_two_lines_is_not_a_release(
+    read_the_latest_release: ReadTheLatestRelease,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A second line would be an output of its own: refused (#3651)."""
+    read_the_latest_release.enter(monkeypatch, "v1.2.3\nversion=9")
+    assert launcher.ended(lambda: repro_resolve.main([])) == 1
+    assert "is not a v* release" in capfd.readouterr().err
+    assert not read_the_latest_release.written()

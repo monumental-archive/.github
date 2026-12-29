@@ -3,9 +3,9 @@
 `group`: a matched group, an optional group that did not take part, a
 named group and group 0. `required` (#2431): a guaranteed group's text,
 and an optional group that did not take part, refused by name.
-`stdin_text`: standard input with text, and a process started with
-none. `stdin_bytes`: a descriptor's bytes as given, the descriptor left
-open, and a text stream's text encoded. `urlopen` (#1682): urllib's
+`stdin_bytes`: a descriptor's bytes as given, the descriptor left
+open, a text stream's text encoded, and a process started with none.
+`urlopen` (#1682): urllib's
 answer and an opener's, read through `Response`; an answer that is
 not one, refused by name, a refusal (#2706) that the launcher ends as
 one finding. `answered` (#2803): a whole answer of any status, closed
@@ -109,20 +109,11 @@ def test_a_required_group_absent(group_state: Group) -> None:
 
 
 # All of standard input, or the one refusal.
-def test_text(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Standard input's text, read to its end."""
-    monkeypatch.setattr("sys.stdin", io.StringIO("one\ntwo\n"))
-    assert typed_std.stdin_text() == "one\ntwo\n"
-
-
-@pytest.mark.parametrize("read", [typed_std.stdin_text, typed_std.stdin_bytes])
-def test_absent_in_process(
-    read: Callable[[], object], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """No standard input (sys.stdin is None): refused by name, either way."""
+def test_absent_in_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No standard input (sys.stdin is None): the belt's refusal, by name."""
     monkeypatch.setattr("sys.stdin", None)
-    with pytest.raises(typed_std.NoStdinError) as caught:
-        read()
+    with pytest.raises(findings.RefusedError) as caught:
+        typed_std.stdin_bytes()
     assert str(caught.value) == "no standard input: the process was started without one"
 
 
@@ -349,6 +340,41 @@ def test_any_other_url_is_refused_by_name(url: str) -> None:
     with pytest.raises(typed_std.NotHttpError) as refused:
         typed_std.request(url)
     assert str(refused.value) == f"{url} is not an http or https URL"
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_a_url_whose_host_does_not_read_is_refused(scheme: str) -> None:
+    """Urllib's own word for a host it cannot read, never its `ValueError`."""
+    with pytest.raises(typed_std.NotHttpError) as refused:
+        typed_std.request(f"{scheme}://[")
+    assert str(refused.value) == f"{scheme}://[: Invalid IPv6 URL"
+
+
+@pytest.mark.parametrize("bad", ["\r", "\n", "\0", "\u0100"])
+def test_a_header_http_cannot_carry_is_refused_without_its_value(bad: str) -> None:
+    """The header is named and its value, maybe a credential, is not said."""
+    with pytest.raises(typed_std.NotHttpError) as refused:
+        typed_std.request(URL, headers={"X-A": "1", "Authorization": f"Bearer a{bad}b"})
+    assert (
+        str(refused.value)
+        == f"{URL}: the Authorization header holds what HTTP cannot carry"
+    )
+
+
+def test_a_header_s_last_character_http_carries_is_sent() -> None:
+    """ISO-8859-1 to its end, a blank and a tab among it."""
+    built = typed_std.request(URL, headers={"X-A": "a \t\xff"})
+    assert built.get_header("X-a") == "a \t\xff"
+
+
+def test_a_url_nothing_can_be_asked_at_is_no_answer() -> None:
+    """A redirect to a host that does not read is urllib's bare `ValueError`."""
+    raised = ValueError("Invalid IPv6 URL")
+    with pytest.raises(typed_std.NoAnswerError) as caught:
+        typed_std.answered(
+            urllib.request.Request(URL), timeout=1, opener=Opener(raised)
+        )
+    assert str(caught.value) == f"{URL}: Invalid IPv6 URL"
 
 
 def test_an_answer_that_is_not_a_response_is_a_refusal(

@@ -133,12 +133,18 @@ class Registry:
             The finished command.
 
         Raises:
-            findings.RefusedError: the command exited non-zero.
+            findings.RefusedError: the command exited non-zero, or an
+                argument is one no process can be given (a NUL in a fact).
 
         """
-        done = subprocess.run(
-            ["docker", *args], input=stdin, stdout=stdout, env=self.env
-        )
+        try:
+            done = subprocess.run(
+                ["docker", *args], input=stdin, stdout=stdout, env=self.env
+            )
+        except ValueError as e:
+            raise findings.RefusedError(
+                f"docker {' '.join(args[:3])} cannot be started: {e}", annotate=True
+            ) from None
         if done.returncode != 0:
             raise findings.RefusedError(
                 f"docker {' '.join(args[:3])} exited {done.returncode}", annotate=True
@@ -419,7 +425,7 @@ def push(reg: Registry, args: Args) -> int:
     """
     index = args.pg is not None
     if index:
-        buildx_floor(reg.docker("buildx", "version").decode())
+        buildx_floor(decoded.load_text(reg.docker("buildx", "version")))
     reg.login()
     meta = (
         Path(args.metadata_file)
@@ -553,7 +559,7 @@ def assemble(reg: Registry, args: Args) -> int:
         findings.RefusedError: the registry answered another digest, or none.
 
     """
-    buildx_floor(reg.docker("buildx", "version").decode())
+    buildx_floor(decoded.load_text(reg.docker("buildx", "version")))
     image = f"{REGISTRY}/{reg.need('GITHUB_REPOSITORY').lower()}"
     digests = read_arch_digests(Path(args.digests), ["amd64", "arm64"])
     reg.login()

@@ -36,7 +36,8 @@ from belt import decoded, findings, inputs, pinned, workflow_command
 
 CHECKSUMS = pathlib.Path("checksums.txt")
 MANIFEST = pathlib.Path("evidence-manifest.json")
-RELEASE_TAG = re.compile(r"^v[0-9]")
+# git refuses a blank or a control character in a ref, so a tag holds none.
+RELEASE_TAG = re.compile(r"v[0-9]\S*")
 
 
 def document(path: pathlib.Path) -> object:
@@ -89,6 +90,22 @@ def types_its_entries(doc: object) -> bool:
     return name is not None and name is not False
 
 
+def output(name: str, value: str) -> str:
+    """Render a value of several lines as the runner reads one back.
+
+    The runner reads to the first line that is the delimiter, so the
+    delimiter is one the value does not hold.
+
+    Returns:
+        The lines for `GITHUB_OUTPUT`.
+
+    """
+    delimiter = f"{name.upper()}_EOF"
+    while delimiter in value:
+        delimiter += "_"
+    return f"{name}<<{delimiter}\n{value}\n{delimiter}\n"
+
+
 def resolve(repo: str) -> tuple[str, str]:
     """Download the latest release's checksums and typed manifest.
 
@@ -103,7 +120,7 @@ def resolve(repo: str) -> tuple[str, str]:
             it has no checksums to prove against.
 
     """
-    tag = subprocess.run(
+    named = subprocess.run(
         [
             pinned.tool("gh"),
             "release",
@@ -117,9 +134,9 @@ def resolve(repo: str) -> tuple[str, str]:
         ],
         check=True,
         stdout=subprocess.PIPE,
-        text=True,
-    ).stdout.strip()
-    if not RELEASE_TAG.match(tag):
+    ).stdout
+    tag = decoded.load_text(named).strip()
+    if not RELEASE_TAG.fullmatch(tag):
         raise findings.RefusedError(
             f"latest release tag {tag} is not a v* release", annotate=True
         )
@@ -176,8 +193,8 @@ def resolve(repo: str) -> tuple[str, str]:
         )
     checksums = decoded.text_file(CHECKSUMS)
     return tag, (
-        f"checksums<<CHECKSUMS_EOF\n{checksums}CHECKSUMS_EOF\n"
-        f"manifest<<MANIFEST_EOF\n{handed}\nMANIFEST_EOF\n"
+        f"{output('checksums', checksums.removesuffix('\n'))}"
+        f"{output('manifest', handed)}"
         f"tag={tag}\n"
         f"version={tag.removeprefix('v')}\n"
     )

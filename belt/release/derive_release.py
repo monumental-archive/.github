@@ -23,12 +23,13 @@ Exit status: 1 an input not set, else stele's own.
 """
 
 import argparse
+import io
 import os
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import inputs, pinned, stele_findings
+from belt import decoded, inputs, pinned, stele_findings
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -68,16 +69,18 @@ def facts(env: Mapping[str, str]) -> int:
             inputs.stated("IMAGE_DESCRIPTION", env=env),
         ],
         stdout=subprocess.PIPE,
-        text=True,
     )
     if done.returncode != 0:
         return done.returncode
     with Path(inputs.required("GITHUB_OUTPUT", env=env)).open("a") as out:
-        for line in done.stdout.splitlines():
-            if line.startswith(OUTPUTS):
-                out.write(f"{line}\n")
+        # A newline alone ends a line: a description may hold any other
+        # character `splitlines` ends one at, and JSON writes it as it is.
+        for line in io.StringIO(decoded.load_text(done.stdout)):
+            said = line.removesuffix("\n")
+            if said.startswith(OUTPUTS):
+                out.write(f"{said}\n")
             else:
-                print(line)
+                print(said)
     return 0
 
 

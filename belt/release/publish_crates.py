@@ -248,7 +248,8 @@ def exchange_token(user_agent: str, fetch: Fetch) -> str:
 
     Raises:
         findings.RefusedError: when either request is answered with anything but 200,
-            or with anything but a JSON object holding its token string.
+            or with anything but a JSON object holding its token string, or
+            the token is one cargo refuses to send.
 
     """
     url = inputs.required("ACTIONS_ID_TOKEN_REQUEST_URL")
@@ -271,9 +272,18 @@ def exchange_token(user_agent: str, fetch: Fetch) -> str:
             " — if 403, check the User-Agent before the publisher config (#907)",
             annotate=True,
         )
-    return answer_field(
+    token = answer_field(
         exchanged.body, "token", "the crates.io token exchange's answer"
     )
+    # cargo sends it in a header, so it takes neither an empty one nor a
+    # control character, and no process can be given a NUL in its environment.
+    if not token or not token.isprintable():
+        raise findings.RefusedError(
+            "the crates.io token exchange answered a token that is empty or"
+            " holds a character that does not print",
+            annotate=True,
+        )
+    return token
 
 
 def cargo() -> str:

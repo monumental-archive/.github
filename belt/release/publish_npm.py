@@ -73,6 +73,10 @@ def version_key(version: str) -> tuple[int, ...]:
 def npm(*args: str) -> subprocess.CompletedProcess[str]:
     """Run the npm of the pin the step hands over, in the job's directory.
 
+    What it prints is read as text, and a byte that is not UTF-8 as the
+    replacement character: such a version is too old by name, and such a
+    logs directory is none.
+
     Returns:
         The finished process, its output captured for the three reads.
 
@@ -80,7 +84,7 @@ def npm(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [pinned.toolchain("npm", inputs.required("PIN")), *args],
         capture_output=args[0] in {"--version", "view", "config"},
-        text=True,
+        errors="replace",
     )
 
 

@@ -31,8 +31,11 @@ stdlib and the belt's decoded.py only.
 """
 
 import io
+import lzma
 import re
 import zipfile
+import zlib
+from compression import zstd
 from dataclasses import dataclass
 
 from belt import decoded, findings
@@ -41,6 +44,22 @@ LABEL = "release:coverage-floor"
 FILE = "coverage-figures.txt"
 # The runs that judge the tree that lands.
 EVENTS = frozenset({"merge_group", "push"})
+# What `zipfile` raises on a zip it cannot read, by its documentation and
+# its decompressors': not a zip, no such member, encrypted or packed in a
+# way it does not know, a directory that points outside the file, and data
+# each of its codecs refuses (#3651). The bytes are in memory, so an
+# OSError is bz2's.
+UNREADABLE = (
+    zipfile.BadZipFile,
+    KeyError,
+    RuntimeError,
+    ValueError,
+    EOFError,
+    OSError,
+    lzma.LZMAError,
+    zlib.error,
+    zstd.ZstdError,
+)
 # One leg line as `belt coverage-measure` prints it: a percentage.
 LEG = re.compile(r"[a-z][a-z0-9-]*\s+[0-9]+(\.[0-9]+)?")
 
@@ -176,13 +195,13 @@ def unpack(data: bytes) -> str:
         Its text.
 
     Raises:
-        findings.RefusedError: not a zip, or no figures file in it.
+        findings.RefusedError: not a zip, or no figures file that reads in it.
 
     """
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             return decoded.load_text(archive.read(FILE))
-    except (zipfile.BadZipFile, KeyError, decoded.UndecodableError) as error:
+    except UNREADABLE as error:
         raise findings.RefusedError(
             f"the artifact holds no readable {FILE} ({error})"
         ) from error
