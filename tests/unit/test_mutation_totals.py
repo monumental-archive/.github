@@ -142,12 +142,15 @@ def test_shards_disagreeing_about_n_is_red(totals: Totals) -> None:
     ]
 
 
-def test_a_first_row_with_no_n_disagrees_with_the_rest(totals: Totals) -> None:
-    """The first row's n is the one, even when it states none: red."""
+def test_a_first_row_with_no_n_leaves_its_shard_missing(totals: Totals) -> None:
+    """The n is the first a shard's name states, and shard 1 of it is owed."""
     totals.shard(1, "1\t3\t3\t0\t0\twhole")
     totals.shard(2, "2/2\t3\t3\t0\t0\twhole")
     assert totals.run_totals() == 1
-    assert totals.err == [f"{LABEL}: shards disagree about n (, 2)"]
+    assert totals.err == [
+        f'{LABEL}: a row names no shard: "1" (k/n, 1 <= k <= n)',
+        f"{LABEL}: shard 1/2 reported nothing — it died or judged nothing",
+    ]
 
 
 def test_a_shard_reported_twice_is_red(totals: Totals) -> None:
@@ -245,14 +248,6 @@ def test_the_last_field_is_read_as_written(totals: Totals, covers: str) -> None:
     assert totals.err == want
 
 
-def test_a_shard_is_split_at_its_first_slash(totals: Totals) -> None:
-    """`1/2/2` is shard 1 of `2/2`: the shard it names after it is missing."""
-    totals.shard(1, "1/2/2\t3\t3\t0\t0\twhole")
-    assert totals.run_totals() == 1
-    want = [f"{LABEL}: shard 2/2/2 reported nothing — it died or judged nothing"]
-    assert totals.err == want
-
-
 def test_a_row_with_no_coverage_column_is_red(totals: Totals) -> None:
     """A five-column row says nothing about its excluded count: red."""
     totals.shard(1, "1/1\t3\t3\t0\t1")
@@ -336,12 +331,12 @@ def test_rows_are_read_in_shard_order(totals: Totals) -> None:
     """Shard 10 sorts after shard 9, by number: refusals come in that order."""
     for k in range(1, 4):
         totals.shard(k, f"{k}/3\t1\t1\t0\t0\twhole")
-    totals.shard(9, "9/5\t1\t1\t0\t0\twhole")
-    totals.shard(10, "10/4\t1\t1\t0\t0\twhole")
+    totals.shard(9, "9/11\t1\t1\t0\t0\twhole")
+    totals.shard(10, "10/12\t1\t1\t0\t0\twhole")
     assert totals.run_totals() == 1
     assert totals.err == [
-        f"{LABEL}: shards disagree about n (3, 5)",
-        f"{LABEL}: shards disagree about n (3, 4)",
+        f"{LABEL}: shards disagree about n (3, 11)",
+        f"{LABEL}: shards disagree about n (3, 12)",
     ]
 
 
@@ -351,6 +346,42 @@ def test_a_field_with_no_number_reads_as_zero(totals: Totals) -> None:
     assert totals.run_totals() == 0, totals.err
     want = [f"{LABEL}: across 1 shards: 4 mutants, 0 killed, 0 survived, 0 excluded"]
     assert totals.out == want
+
+
+@pytest.mark.parametrize("name", ["whole", "1", "9/1", "0/1", "1/", "1/2/2", ""])
+def test_a_row_that_names_no_shard_is_red(totals: Totals, name: str) -> None:
+    """Alone, or beside the whole population: a refusal, and no totals (#3660)."""
+    want = [f'{LABEL}: a row names no shard: "{name}" (k/n, 1 <= k <= n)']
+    totals.shard(2, f"{name}\t3\t3\t0\t0\twhole")
+    assert totals.run_totals() == 1
+    assert (totals.err, totals.out) == (want, [])
+    totals.shard(1, "1/1\t5\t5\t0\t0\twhole")
+    assert totals.run_totals() == 1
+    assert (totals.err, totals.out) == (want, [])
+
+
+def test_a_shard_python_does_not_read_is_none(totals: Totals) -> None:
+    """More digits than the interpreter takes, after the slash (#3660)."""
+    name = f"1/{'1' * 5000}"
+    totals.shard(1, f"{name}\t3\t3\t0\t0\twhole")
+    assert totals.run_totals() == 1
+    want = [f'{LABEL}: a row names no shard: "{name}" (k/n, 1 <= k <= n)']
+    assert (totals.err, totals.out) == (want, [])
+
+
+def test_a_number_python_does_not_read_is_refused(totals: Totals) -> None:
+    """More digits than the interpreter takes: a finding, in its words (#3660)."""
+    totals.shard(1, f"1/1\t{'1' * 5000}\t0\t0\t0\twhole")
+    assert totals.run_totals() == 1
+    (said,) = totals.err
+    assert said.startswith("mutation-totals: Exceeds the limit (4300 digits)")
+    assert not totals.out
+
+
+def test_a_digit_awk_does_not_read_is_no_number(totals: Totals) -> None:
+    """An Arabic-Indic three: awk's digits are ASCII's (#3660)."""
+    totals.shard(1, "1/1\t4\t4\t\u0663\t0\twhole")
+    assert totals.run_totals() == 0, totals.err
 
 
 def test_a_workflow_step_records_under_the_command(
