@@ -260,18 +260,13 @@ class RunsOn:
 def _text(path: Path | str) -> str:
     """Read a file's text, as yq is given it.
 
+    One that cannot be read, or is not UTF-8, is the reader's refusal.
+
     Returns:
         The text.
 
-    Raises:
-        UndecodableError: the file cannot be read, in the system's
-            words, or is not UTF-8; the subject is the file.
-
     """
-    try:
-        return decoded.text_file(Path(path))
-    except OSError as err:
-        raise decoded.UndecodableError(str(err), subject=str(path)) from None
+    return decoded.text_file(Path(path))
 
 
 def _only[T](answers: list[T]) -> T:

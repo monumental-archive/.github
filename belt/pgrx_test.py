@@ -450,7 +450,7 @@ def total(report: Path) -> str:
                 found += int(value)
             elif record == "LH":
                 hit += int(value)
-    except OSError, ValueError:
+    except ValueError:
         return ""
     return f"{hit * 100 / found:.16g}" if found > 0 else ""
 

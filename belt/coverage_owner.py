@@ -153,7 +153,7 @@ def claim(target: Path, run: str) -> None:
     """
     try:
         held = _take(target, run)
-    except OSError as err:
+    except (OSError, decoded.UnreadableError) as err:
         raise findings.RefusedError(f"could not claim {target}: {err}") from err
     if held is not None:
         raise findings.RefusedError(

@@ -296,7 +296,7 @@ def lint_findings(files: list[str]) -> list[str]:
     for name in files:
         try:
             text = decoded.text_file(Path(name))
-        except (OSError, decoded.UndecodableError) as err:
+        except decoded.UndecodableError as err:
             found.append(f"{name}: {err}")
             continue
         path = PurePath(name)

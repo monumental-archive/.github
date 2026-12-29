@@ -228,7 +228,7 @@ def declared_packages(manifests: list[Path]) -> dict[str, list[str]]:
     for manifest in manifests:
         try:
             document = json_file(manifest)
-        except OSError, UndecodableError:
+        except UndecodableError:
             continue
         if not is_object(document):
             continue

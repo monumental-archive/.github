@@ -96,7 +96,7 @@ def source(uri: str, line: int, where: str) -> str:
     """
     try:
         lines = decoded.text_file(decoded.as_path(uri, "the uri")).splitlines()
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise decoded.UndecodableError(f"{where}: {err}", subject=uri) from err
     if not 1 <= line <= len(lines):
         raise decoded.UndecodableError(f"{where}: {uri} has no line {line}")

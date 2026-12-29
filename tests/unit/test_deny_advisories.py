@@ -234,3 +234,14 @@ def test_each_finding_is_recorded(
             "detail": detail,
         }
     ]
+
+
+def test_a_file_gone_from_disk_is_refused_by_name(
+    tmp_path: Path, deny: Callable[[str | None], None]
+) -> None:
+    """Tracked, then deleted: the reader's refusal, never a traceback (#3712)."""
+    deny(None)
+    (tmp_path / "deny.toml").unlink()
+    assert [(str(each), each.subject) for each in da.refusals("deny.toml")] == [
+        ("[Errno 2] No such file or directory: 'deny.toml'", "deny.toml")
+    ]

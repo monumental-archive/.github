@@ -420,9 +420,9 @@ def reported(report: Path) -> dict[str, int]:
     """
     try:
         return report_runs(decoded.json_file(report))
-    except OSError as err:
+    except decoded.UnreadableError as err:
         raise findings.RefusedError(
-            f"no vitest JSON report ({err.__class__.__name__})", subject=str(report)
+            f"no vitest JSON report ({err.why.__class__.__name__})", subject=str(report)
         ) from err
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
@@ -684,9 +684,9 @@ def collects_none(
         )
     try:
         found = leaked(listing, files)
-    except OSError as err:
+    except decoded.UnreadableError as err:
         raise findings.RefusedError(
-            f"no readable vitest file list ({err.__class__.__name__})",
+            f"no readable vitest file list ({err.why.__class__.__name__})",
             subject=str(listing),
         ) from err
     except decoded.UndecodableError as err:

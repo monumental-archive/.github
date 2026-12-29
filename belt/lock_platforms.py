@@ -302,7 +302,7 @@ def readable[T](path: pathlib.Path, read: Callable[[pathlib.Path], T]) -> T:
     """
     try:
         return read(path)
-    except (OSError, UndecodableError) as err:
+    except UndecodableError as err:
         raise findings.RefusedError(
             f"cannot be read — {err}",
             ["a file this cannot read is not one it may pass"],
