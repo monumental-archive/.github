@@ -1,25 +1,17 @@
 """run_values.py's `run:` reader, on files nobody wrote.
 
 The properties of `test_run_values.py`'s fixed rows (#1555, #1846),
-over generated workflow steps. Each tests a pure function: what yq
-reads from a file is the I/O layer's, held by the rows of
-test_workflow_yaml.py for every way a `run:` is written; here yq's
-answer is the one the drawn file's model says it gives.
+over the workflows and actions of tests/support/prop_workflows.py.
 
-- Round trip (T): every `run:` value yq answers for a workflow, however
-  it is written — a literal block, anchored or not, a plain, single- or
-  double-quoted single-line value, a flow mapping, a quoted key — reads
-  through `runs_from()` as the value generated, with its step's name,
-  its `shell:` (bash when none) and its line, whatever indentation the
-  file uses and whatever blank lines follow a block.
-- Invariance (V): a folded block of plain lines reads as its lines
-  joined by single spaces, and weighs as many lines as the file holds.
+- Round trip (T): every `run:` value of a file, however it is written,
+  reads through `runs()` as the value drawn: its line, its style, its
+  text, its step's name, its `shell:` (bash when none), whether it is an
+  alias, and the lines the ceiling counts, a folded block's as the file
+  holds them.
+- Invariance (V): a folded block of plain lines weighs as many lines as
+  the file holds.
 - Refusal (R): `records` reads any answer into values or refuses it
   with a ValueError, and `runs_from` reads any lines beside them.
-
-The drawn workflow and the step names are prop_embedded_shell.py's and
-prop_workflow_shell.py's too: Hypothesis is imported by `prop_*.py`
-files alone, so what they share lives in one.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -29,51 +21,9 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import run_values, shell_ceiling, workflow_yaml
+from tests.support.prop_workflows import Workflow, workflows
 
 TEXT = st.from_regex(r"[a-z][a-z0-9 =$\"'_./-]{0,20}", fullmatch=True).map(str.rstrip)
-
-
-# A single-line command every scalar style holds as written: no quote,
-# no `#`, no `:`, no flow indicator, and a leading word YAML resolves to
-# no boolean or number.
-LINE = st.from_regex(r"echo [a-z0-9 =$_./-]{0,15}", fullmatch=True).map(str.rstrip)
-
-
-def well_ended(lines: list[str]) -> bool:
-    """Tell whether a script starts unindented and ends on a non-blank line.
-
-    Returns:
-        True when it does.
-
-    """
-    return lines[0][:1] not in {"", " "} and bool(lines[-1].strip())
-
-
-SCRIPT = st.lists(
-    st.one_of(TEXT, st.just(""), TEXT.map("  {}".format)), min_size=1, max_size=5
-).filter(well_ended)
-
-
-# A name YAML reads as a string in every style: never a word it resolves.
-RESOLVED = {"true", "false", "null", "yes", "no", "on", "off", "y", "n"}
-
-
-def unresolved(name: str) -> bool:
-    """Tell whether YAML reads a plain name as a string.
-
-    Returns:
-        True when it does.
-
-    """
-    return name.lower() not in RESOLVED
-
-
-NAME = (
-    st
-    .from_regex(r"[A-Za-z][A-Za-z0-9 ]{0,12}", fullmatch=True)
-    .map(str.strip)
-    .filter(unresolved)
-)
 
 
 # A block whose body is a blank line, then text; and a value YAML reads
@@ -92,120 +42,25 @@ RUN_TRUE: object = [
 ]
 
 
-# Every way a step can write its `run:`, and the style yq says it is.
-STYLES = {
-    "literal": "literal",
-    "anchored": "literal",
-    "plain": "",
-    "single": "single",
-    "double": "double",
-    "flow": "",
-    "quoted-key": "",
-}
-
-
-FORMS = tuple(STYLES)
-
-
-BLOCKS = {"literal", "anchored"}
-
-
-# A value's line, text, step name and shell, as the step writes them.
-Value = tuple[int, str, str | None, str]
-
-
-# The file's lines, each value, and what yq answers for each.
-Drawn = tuple[list[str], list[Value], list[workflow_yaml.Run]]
-
-
-def draw_step(
-    draw: st.DrawFn, i: int, base: int, lines: list[str]
-) -> tuple[Value, workflow_yaml.Run]:
-    """Write one step, its `run:` in a drawn form, onto the file's lines.
-
-    Returns:
-        The value's line (1-based), text, step name and shell; and the
-        record yq answers for it.
-
-    """
-    form = draw(st.sampled_from(FORMS))
-    value, shell = written(draw, i, base, lines, form)
-    line, text, name, _ = value
-    path = f"jobs/build/steps/{i}"
-    return value, workflow_yaml.Run(
-        line, STYLES[form], text, name, shell, path, alias=False
-    )
-
-
-def written(
-    draw: st.DrawFn, i: int, base: int, lines: list[str], form: str
-) -> tuple[Value, str | None]:
-    """Write one step's `run:` in `form`.
-
-    Returns:
-        The value as `draw_step` gives it, and the `shell:` written.
-
-    """
-    name = draw(st.one_of(st.none(), NAME.filter(bool)))
-    quote = draw(st.sampled_from(["", "'", '"']))
-    shell = draw(st.sampled_from([None, "bash", "sh", "python"]))
-    lead = " " * base + "- "
-    keys = " " * (base + 2)
-    if form == "flow":
-        text = draw(LINE)
-        pairs = [f"name: {quote}{name}{quote}"] if name is not None else []
-        pairs += [f"shell: {shell}"] if shell is not None else []
-        lines.append(lead + "{" + ", ".join([*pairs, f"run: {text}"]) + "}")
-        return (len(lines), text, name, shell or "bash"), shell
-    if name is not None:
-        lines.append(f"{lead}name: {quote}{name}{quote}")
-        lead = keys
-    if shell is not None:
-        lines.append(f"{lead}shell: {shell}")
-        lead = keys
-    if form in BLOCKS:
-        script = draw(SCRIPT)
-        anchor = f"&a{i} " if form == "anchored" else ""
-        lines.append(f"{lead}run: {anchor}|")
-        header = len(lines)
-        pad = " " * (base + 2 + draw(st.sampled_from([2, 4])))
-        lines += [(pad + s) if s else "" for s in script]
-        lines += [""] * draw(st.integers(0, 2))
-        return (header, "\n".join(script) + "\n", name, shell or "bash"), shell
-    text = draw(LINE)
-    key = '"run"' if form == "quoted-key" else "run"
-    held = {"single": f"'{text}'", "double": f'"{text}"'}.get(form, text)
-    lines.append(f"{lead}{key}: {held}")
-    return (len(lines), text, name, shell or "bash"), shell
-
-
-def draw_workflow(draw: st.DrawFn) -> Drawn:
-    """Write a job's steps, each a `run:` value in a drawn form.
-
-    Returns:
-        The file's lines; per value its line, text, name and shell; and
-        yq's record of each.
-
-    """
-    base = draw(st.sampled_from([4, 6]))
-    lines = ["on: push", "jobs:", "  build:", "    runs-on: ubuntu-latest"]
-    lines.append(" " * (base - 2) + "steps:")
-    drawn = [draw_step(draw, i, base, lines) for i in range(draw(st.integers(1, 4)))]
-    return lines, [value for value, _ in drawn], [record for _, record in drawn]
-
-
-workflow = st.composite(draw_workflow)
-
-
-# A workflow's values, as written.
-@given(workflow())
-def test_values_read_back(drawn: Drawn) -> None:
-    """Line, text, name and shell of every value, in every form."""
-    lines, expected, answered = drawn
-    got = [
-        (r.line, r.text, r.name, r.shell) for r in run_values.runs_from(lines, answered)
+# A file's values, as written; one with no command has none.
+@given(workflows())
+def test_values_read_back(workflow: Workflow) -> None:
+    """Every field of every value, in every form."""
+    expected = [
+        run_values.Run(
+            line=run.line,
+            style=run.style,
+            text=run.text,
+            source=source,
+            shell=(run.shell or "bash").strip().lower(),
+            name=run.name,
+            alias=run.alias,
+        )
+        for run, source in zip(workflow.runs, workflow.sources, strict=True)
+        if run.text.strip()
     ]
-    assert got == expected, "\n".join(lines)
+    with workflow.planted() as path:
+        assert list(run_values.runs(path)) == expected
 
 
 # Anything a JSON answer can hold, in the places RUNS's records go.
