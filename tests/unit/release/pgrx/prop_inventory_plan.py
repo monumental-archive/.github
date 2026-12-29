@@ -18,7 +18,6 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import contextlib
 import io
-import json
 import sys
 import tempfile
 from pathlib import Path
@@ -29,57 +28,15 @@ from hypothesis import strategies as st
 
 from belt import decoded, launcher
 from belt.release.pgrx import inventory_plan as inventory
+from tests.support import prop_toml
 
 CRATE = st.from_regex(r"[A-Za-z][A-Za-z0-9_-]{0,15}", fullmatch=True)
 MAJOR = st.integers(10, 99).map(str)
 PREFIX = st.text(max_size=12)
-# TOML has no null; floats add nothing the reader branches on.
-SCALAR: st.SearchStrategy[object] = st.one_of(
-    st.booleans(), st.integers(), st.text(max_size=8)
-)
-
-
-def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
-    """Wrap values in an array or a table.
-
-    Returns:
-        The strategy one level deeper.
-
-    """
-    arrays: st.SearchStrategy[object] = st.lists(inner, max_size=3)
-    tables: st.SearchStrategy[object] = st.dictionaries(
-        st.text(max_size=4), inner, max_size=3
-    )
-    return arrays | tables
-
-
-VALUE: st.SearchStrategy[object] = st.recursive(SCALAR, nested, max_leaves=8)
 # A `[package]` with any of the two keys the reader takes.
 PACKAGE: st.SearchStrategy[object] = st.dictionaries(
-    st.sampled_from(["name", "version"]), VALUE, max_size=2
+    st.sampled_from(["name", "version"]), prop_toml.VALUE, max_size=2
 )
-
-
-def toml_value(value: object) -> str:
-    """Render a value as an inline TOML value.
-
-    Returns:
-        The TOML text.
-
-    """
-    if isinstance(value, bool):
-        text = "true" if value else "false"
-    elif isinstance(value, int):
-        text = str(value)
-    elif isinstance(value, str):
-        text = json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
-    elif decoded.is_array(value):
-        text = "[" + ", ".join(toml_value(v) for v in value) + "]"
-    else:
-        table = decoded.as_object(value, "a drawn value")
-        pairs = (f"{toml_value(str(k))} = {toml_value(v)}" for k, v in table.items())
-        text = "{" + ", ".join(pairs) + "}"
-    return text
 
 
 # V: the prefix names the document, never the package.
@@ -91,7 +48,7 @@ def test_prefix_moves_only_the_document(
     """Package and artifact equal under both; doc is prefix + artifact."""
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "Cargo.toml").write_text(
-            f"[package]\nname = {toml_value(crate)}\n"
+            f"[package]\nname = {prop_toml.inline(crate)}\n"
         )
         entries = [inventory.cell(Path(tmp), major, p).entry() for p in (one, other)]
     for prefix, entry in zip((one, other), entries, strict=True):
@@ -105,7 +62,7 @@ def test_prefix_moves_only_the_document(
 
 # R: any TOML manifest is planned or refused by name.
 @given(
-    st.one_of(PACKAGE, VALUE),
+    st.one_of(PACKAGE, prop_toml.VALUE),
     MAJOR,
 )
 @example(1, "16")
@@ -120,7 +77,7 @@ def test_plans_or_refuses(package: object, major: str) -> None:
         contextlib.redirect_stderr(said),
     ):
         (Path(tmp) / "crate").mkdir()
-        manifest = f"package = {toml_value(package)}\n"
+        manifest = f"package = {prop_toml.inline(package)}\n"
         (Path(tmp) / "crate" / "Cargo.toml").write_text(manifest)
         # A run outside mise, recording nothing (#1934): named by its file.
         patched.setenv("MISE_TASK_NAME", "")
