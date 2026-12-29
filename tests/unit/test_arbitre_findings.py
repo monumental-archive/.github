@@ -40,7 +40,7 @@ from typing import TYPE_CHECKING, override
 
 import pytest
 
-from belt import arbitre, arbitre_findings, decoded, findings, launcher
+from belt import arbitre, arbitre_findings, decoded, findings, launcher, tool_run
 from belt.tree import ROOT
 from tests.support import shared as support
 
@@ -631,15 +631,14 @@ def test_no_token_is_refused_before_arbitre_starts(
 def test_no_arbitre_is_refused_by_name(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """No arbitre on PATH: refused by name, exit 1, its one record."""
+    """No arbitre on PATH: refused by name, exit 127, its one record."""
     adapter.answer(
         monkeypatch, sarif(), 0, path=support.git_only(adapter.dir / "empty")
     )
     status = run()
     _out, err = capfd.readouterr()
-    assert status == 1, err
-    assert f"{TASK}: arbitre is not on PATH" in err
-    refused(adapter.file, err)
+    assert status == tool_run.NOT_FOUND, err
+    refused(adapter.file, err, "arbitre")
 
 
 def test_an_arbitre_that_cannot_be_started_is_refused(tmp_path: Path) -> None:
@@ -647,19 +646,21 @@ def test_an_arbitre_that_cannot_be_started_is_refused(tmp_path: Path) -> None:
     (tmp_path / "file").touch()
     with pytest.raises(findings.RefusedError) as refused_by:
         arbitre_findings.started([str(tmp_path / "file" / "arbitre")])
-    assert (str(refused_by.value), refused_by.value.subject) == (
+    got = refused_by.value
+    assert (str(got), got.subject, got.status) == (
         "Not a directory",
         "arbitre",
+        tool_run.NOT_EXECUTABLE,
     )
 
 
 def test_no_arbitre_is_refused_where_it_is_found(tmp_path: Path) -> None:
-    """The refusal carries its words and the status 1."""
+    """The refusal carries the system's words and the shell's status."""
     with pytest.raises(findings.RefusedError) as refused_by:
         arbitre_findings.recorded([str(tmp_path / "arbitre"), "run"])
     assert (str(refused_by.value), refused_by.value.status) == (
-        "arbitre is not on PATH",
-        1,
+        "No such file or directory",
+        tool_run.NOT_FOUND,
     )
 
 

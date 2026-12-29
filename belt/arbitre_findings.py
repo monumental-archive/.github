@@ -28,12 +28,12 @@ message, so an edit above a finding does not make it a new one. Then
 The exit status is arbitre's own when it judged every action. The
 refusals exit 1, each by name, written as its own finding (#1934): no
 GH_TOKEN, without which arbitre asks as nobody, 60 times an hour (#310
-finding 3); no arbitre on PATH; output that is not a SARIF VERSION log of
-the shape read here; a result whose line cannot be read (no such file, or
-fewer lines); and, after the findings it has, a run arbitre could not
-finish, its own words on stderr. An arbitre that is there and cannot be
-started exits 126 (belt/tool_run.py). An arbitre pin whose report moves
-turns `audit:actions` red until this moves with it.
+finding 3); output that is not a SARIF VERSION log of the shape read
+here; a result whose line cannot be read (no such file, or fewer lines);
+and, after the findings it has, a run arbitre could not finish, its own
+words on stderr. An arbitre that is not there exits 127, and one that
+cannot be started 126 (belt/tool_run.py). An arbitre pin whose report
+moves turns `audit:actions` red until this moves with it.
 """
 
 import argparse
@@ -188,20 +188,16 @@ def read_report(output: bytes) -> tuple[Found, ...]:
 def started(command: Sequence[str]) -> subprocess.CompletedProcess[bytes]:
     """Run arbitre to its end, its stderr passed through.
 
+    One that cannot be started is `tool_run.unstarted`'s refusal.
+
     Returns:
         Its status and stdout.
-
-    Raises:
-        findings.RefusedError: arbitre is not on PATH; one that is and cannot
-            be started is `tool_run.unstarted`'s refusal.
 
     """
     try:
         return subprocess.run(
             command, stdout=subprocess.PIPE, env=arbitre.environment()
         )
-    except FileNotFoundError as err:
-        raise findings.RefusedError("arbitre is not on PATH") from err
     except OSError as err:
         tool_run.unstarted(err, "arbitre")
 
@@ -213,9 +209,8 @@ def recorded(command: list[str]) -> int:
         arbitre's exit status, 0 or `arbitre.REPORTED`.
 
     Raises:
-        findings.RefusedError: arbitre is not on PATH, its output is not
-            a SARIF VERSION log of the shape read here, or it could not
-            finish.
+        findings.RefusedError: its output is not a SARIF VERSION log of
+            the shape read here, or it could not finish.
 
     """
     task = findings.task_name()

@@ -111,6 +111,20 @@ def unstartable(code: int) -> OSError:
     return OSError(code, os.strerror(code))
 
 
+def ending(end: int | OSError) -> int:
+    """Say what the command ends with, by how arbitre ended or did not start.
+
+    Returns:
+        Its status.
+
+    """
+    if isinstance(end, FileNotFoundError):
+        return 127
+    if isinstance(end, OSError):
+        return 126
+    return end if end in {0, arbitre.REPORTED} else 1
+
+
 class Result(NamedTuple):
     """What arbitre says of one line."""
 
@@ -189,6 +203,8 @@ def test_arbitre_is_started_once_on_every_file(
     listings = iter([actions, templates])
 
     def answer(call: Call) -> Answer:
+        if "--error-unmatch" in call.argv:
+            return Answer()
         if call.program == "git":
             return Answer(out="".join(f"{name}\0" for name in next(listings)).encode())
         if isinstance(end, OSError):
@@ -207,6 +223,5 @@ def test_arbitre_is_started_once_on_every_file(
         assert (said.status, started) == (1, [])
         assert "GH_TOKEN is unset" in said.err
     else:
-        assert said.status == (end if end in {0, arbitre.REPORTED} else said.status)
-        assert (said.status == 0) is (end == 0)
+        assert said.status == ending(end)
         assert started == [[*arbitre_findings.ONLINE, *files]]
