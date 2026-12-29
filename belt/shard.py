@@ -13,11 +13,8 @@ run ci` does.
 ONE NAME, ONE READER (#2199). Every variable that names a shard names it
 so, and this module is the only code that reads one: `parse` takes the
 variable's name (ORG_SHARD by default), so a refusal names the variable
-that was read, and `read` reads ORG_SHARD. A bash caller asks
-`belt shard name <VARIABLE>`, which prints `k n` (`1 1` when the
-variable is unset or empty), or refuses with exit 2 when it is
-malformed. A tool that counts shards some
-other way (cargo-mutants from 0) is handed its own terms at the one
+that was read, and `read` reads ORG_SHARD. A tool that counts shards
+some other way (cargo-mutants from 0) is handed its own terms at the one
 place the caller gives it the shard.
 
 EACH SHARD SAYS WHAT IT RAN. A runner that takes a share calls
@@ -393,34 +390,14 @@ class Args(argparse.Namespace):
     mode: str
     directory: str
     counts: list[tuple[str, int]]
-    variable: str
-
-
-def name(variable: str) -> int:
-    """Print the shard a variable names, `k n`, for a bash caller.
-
-    Returns:
-        0, printing `1 1` when the variable is unset or empty.
-
-    Raises:
-        findings.RefusedError: the variable is malformed, a usage error.
-
-    """
-    try:
-        named = parse(os.environ.get(variable, ""), variable)
-    except findings.RefusedError as err:
-        raise findings.RefusedError(str(err), status=2) from err
-    k, n = named or (1, 1)
-    workflow_command.value(f"{k} {n}\n")
-    return 0
 
 
 def main(argv: list[str]) -> int:
-    """Check the union of every shard's report, or read a shard's name.
+    """Check the union of every shard's report.
 
     Returns:
-        0 when every planned task's shards are its whole population, or
-        the name is read; 2 for a malformed command line.
+        0 when every planned task's shards are its whole population; 2
+        for a malformed command line.
 
     Raises:
         ExceptionGroup: a refusal per defect of the union, each status 1.
@@ -428,20 +405,16 @@ def main(argv: list[str]) -> int:
     """
     parser = argparse.ArgumentParser(
         prog="belt shard",
-        description="Read a shard; hold every shard's share to its population",
+        description="Hold every shard's share to its population",
     )
     modes = parser.add_subparsers(dest="mode", required=True)
     union_ = modes.add_parser("union", help="hold the shards' reports")
     union_.add_argument("directory", metavar="REPORTS_DIR")
     union_.add_argument("counts", nargs="*", type=planned, metavar="TASK=SHARDS")
-    name_ = modes.add_parser("name", help="print the shard a variable names, `k n`")
-    name_.add_argument("variable", metavar="VARIABLE")
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
-    if args.mode == "name":
-        return name(args.variable)
     directory, counts = args.directory, dict(args.counts)
     red = union(load(Path(directory)), counts)
     if red:

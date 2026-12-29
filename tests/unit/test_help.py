@@ -478,20 +478,18 @@ options:
   --legs LEGS
 """,
     "gate-cache-key": """\
-usage: belt gate-cache-key [-h] {tool,built,includes,cargo,digest} ...
+usage: belt gate-cache-key [-h] {tool,built,includes,cargo} ...
 
 Name the gate's caches: the tool cache, and the cargo caches' inputs.
 
 positional arguments:
-  {tool,built,includes,cargo,digest}
+  {tool,built,includes,cargo}
     tool                name the tool cache (#1406)
     built               say whether the job built a tool (#3460)
     includes            hold where mise's copy of the canon is, before a save
                         (#3594)
     cargo               digest the compiler and the inputs the cargo caches
                         hold
-    digest              print the compiler's short digest, for a directory
-                        (#1877)
 
 options:
   -h, --help            show this help message and exit
@@ -575,12 +573,6 @@ options:
 """,
     "gate-cache-key cargo": """\
 usage: belt gate-cache-key cargo [-h]
-
-options:
-  -h, --help  show this help message and exit
-""",
-    "gate-cache-key digest": """\
-usage: belt gate-cache-key digest [-h]
 
 options:
   -h, --help  show this help message and exit
@@ -735,17 +727,6 @@ lint:go-tidy and fix:go-tidy: every Go module's go.mod matches its source.
 options:
   -h, --help  show this help message and exit
   --fix
-""",
-    "identity": """\
-usage: belt identity [-h] field
-
-Print one field of the canon identity
-
-positional arguments:
-  field       a key of security/identity.toml
-
-options:
-  -h, --help  show this help message and exit
 """,
     "image-notices": """\
 usage: belt image-notices [-h] IMAGE
@@ -1516,35 +1497,14 @@ positional arguments:
 options:
   -h, --help    show this help message and exit
 """,
-    "selections": """\
-usage: belt selections [-h] SELECTION [SELECTION ...]
-
-Print the tracked files each selection names, NUL-separated
-
-positional arguments:
-  SELECTION
-
-options:
-  -h, --help  show this help message and exit
-""",
     "shard": """\
-usage: belt shard [-h] {union,name} ...
+usage: belt shard [-h] {union} ...
 
-Read a shard; hold every shard's share to its population
-
-positional arguments:
-  {union,name}
-    union       hold the shards' reports
-    name        print the shard a variable names, `k n`
-
-options:
-  -h, --help    show this help message and exit
-""",
-    "shard name": """\
-usage: belt shard name [-h] VARIABLE
+Hold every shard's share to its population
 
 positional arguments:
-  VARIABLE
+  {union}
+    union     hold the shards' reports
 
 options:
   -h, --help  show this help message and exit

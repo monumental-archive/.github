@@ -3,15 +3,11 @@
 Each kind of file more than one task reads is named here and nowhere
 else, so no two tasks can disagree about what a Dockerfile or a Go
 module is: the action files (#1448), the workflows and the templates
-(#2007), and every other kind the tasks share (#2295). A task reads a
-selection through its command; a belt module calls `selected`. A site
-that wants part of a kind (one directory, one suffix) filters the
-selection's answer; it never respells the patterns.
+(#2007), and every other kind the tasks share (#2295). A command calls
+`selected`. A site that wants part of a kind (one directory, one suffix)
+filters the selection's answer; it never respells the patterns.
 
-    belt selections SELECTION...
-
-prints, NUL-separated and never quoted, the tracked files each
-SELECTION names, in the order given:
+`selected(name)` is the tracked files one selection names:
 
 - `workflows`: `.github/workflows/*.y*ml`, at any depth below it;
 - `actions`: the workflows, and every tracked action definition
@@ -52,17 +48,14 @@ A module that builds a list of its own passes those pathspecs itself.
 A task that names particular workflows (`build-*.yml`, `publish.yml`) is
 not selecting "the workflows" and names its own.
 
-Exit 0 with the list (empty when nothing is tracked), 2 on a usage
-error; a git that cannot list is belt/launcher.py's finding, in git's
-own words (#2453). Stdlib only.
+The list is empty when nothing is tracked; a git that cannot list is
+belt/launcher.py's finding, in git's own words (#2453). Stdlib only.
 """
 
 from __future__ import annotations
 
-import argparse
 from typing import TYPE_CHECKING
 
-from belt import workflow_command
 from belt.tracked import tracked
 
 if TYPE_CHECKING:
@@ -125,33 +118,3 @@ def selected(name: str, root: Path | None = None) -> list[str]:
 
     """
     return tracked(VENDOR, NOT_LOCK_TREES, *SELECTIONS[name], root=root)
-
-
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    selections: list[str]
-
-
-def main(argv: list[str]) -> int:
-    """Print each selection's files, NUL-separated.
-
-    Returns:
-        0 with the list, 2 on a usage error.
-
-    """
-    parser = argparse.ArgumentParser(
-        prog="belt selections",
-        description="Print the tracked files each selection names, NUL-separated",
-    )
-    names: list[str] = list(SELECTIONS)
-    parser.add_argument("selections", nargs="+", choices=names, metavar="SELECTION")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
-    )
-    paths: list[str] = []
-    for name in args.selections:
-        paths += selected(name)
-    workflow_command.value("".join(f"{path}\0" for path in paths))
-    return 0

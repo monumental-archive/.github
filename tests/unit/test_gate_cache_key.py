@@ -16,7 +16,6 @@ import hashlib
 import json
 import os
 import platform
-import re
 import subprocess
 import sys
 import time
@@ -26,7 +25,7 @@ from typing import TYPE_CHECKING, override
 
 import pytest
 
-from belt import findings, gate_cache_key, launcher, pinned
+from belt import findings, gate_cache_key, launcher
 from tests.support import shared as support
 from tests.support import standins
 from tests.support.workflow_command import read_back
@@ -1316,95 +1315,9 @@ def test_on_darwin_without_xcrun_there_is_no_clang(
     assert gate_cache_key.clang_driver({}) is None
 
 
-# Every coverage directory names its compiler (#1877).
-@pytest.fixture
-def coverage_step(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Run as a coverage script runs `digest`: its task, no other variable."""
-    for name in list(os.environ):
-        monkeypatch.delenv(name)
-    monkeypatch.setenv("MISE_TASK_NAME", "coverage:check")
-
-
-@pytest.mark.usefixtures("coverage_step")
-def test_the_same_rustc_gives_the_same_sixteen_hex(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-    store: standins.Store,
-) -> None:
-    """One `rustc -vV`, one directory: the cache key's digest, cut to 16."""
-    monkeypatch.setenv("PATH", rustc_on_path(store, tmp_path, f"printf '%s' '{RUSTC}'"))
-    first = launcher.ended(lambda: gate_cache_key.main(["digest"]))
-    once = capfd.readouterr()
-    second = launcher.ended(lambda: gate_cache_key.main(["digest"]))
-    again = capfd.readouterr()
+def test_a_directory_is_named_by_sixteen_hex_of_its_compiler() -> None:
+    """The cache key's digest cut to 16, another for another release (#1877)."""
     whole = hashlib.sha256(RUSTC.encode()).hexdigest()
-    assert (first, second) == (0, 0)
-    assert (once.out, once.err) == (f"{whole[:16]}\n", "")
-    assert once == again
-
-
-@pytest.mark.usefixtures("coverage_step")
-def test_a_different_release_gives_a_different_directory(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-    store: standins.Store,
-) -> None:
-    """1.97.1 and 1.100.0 differ only in `release:`: two directories."""
+    assert gate_cache_key.directory_digest(RUSTC) == whole[:16]
     bumped = RUSTC.replace("release: 1.97.1", "release: 1.100.0")
-    monkeypatch.setenv("PATH", rustc_on_path(store, tmp_path, f"printf '%s' '{RUSTC}'"))
-    first = launcher.ended(lambda: gate_cache_key.main(["digest"]))
-    old = capfd.readouterr().out
-    pinned.toolchain.cache_clear()
-    monkeypatch.setenv(
-        "PATH", rustc_on_path(store, tmp_path / "b", f"printf '%s' '{bumped}'")
-    )
-    second = launcher.ended(lambda: gate_cache_key.main(["digest"]))
-    new = capfd.readouterr().out
-    assert (first, second) == (0, 0)
-    assert re.search(r"^[0-9a-f]{16}\n$", new)
-    assert old != new
-
-
-@pytest.mark.usefixtures("coverage_step")
-def test_directory_no_rustc_is_red(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """No compiler: red by name, and no directory printed."""
-    monkeypatch.setenv("PATH", str(tmp_path))
-    status = launcher.ended(lambda: gate_cache_key.main(["digest"]))
-    out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
-    assert err == f"coverage:check: {standins.unasked('rustc')}\n"
-
-
-@pytest.mark.usefixtures("coverage_step")
-def test_directory_a_failing_rustc_is_red(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-    store: standins.Store,
-) -> None:
-    """A rustup proxy with no toolchain: red by its message."""
-    script = "echo 'toolchain nightly-2026-07-20 is not installed' >&2; exit 1"
-    monkeypatch.setenv("PATH", rustc_on_path(store, tmp_path, script))
-    status = launcher.ended(lambda: gate_cache_key.main(["digest"]))
-    out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
-    assert "-vV exited 1: toolchain nightly-2026-07-20 is not installed" in err
-
-
-@pytest.mark.usefixtures("coverage_step")
-def test_no_release_line_is_red(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-    store: standins.Store,
-) -> None:
-    """Output naming no compiler names no directory."""
-    monkeypatch.setenv("PATH", rustc_on_path(store, tmp_path, "echo 'binary: rustc'"))
-    status = launcher.ended(lambda: gate_cache_key.main(["digest"]))
-    out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
-    assert "printed no release line" in err
+    assert gate_cache_key.directory_digest(bumped) != whole[:16]
