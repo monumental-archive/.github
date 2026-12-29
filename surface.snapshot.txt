@@ -165,7 +165,6 @@ task lint:toml
 task lint:toolbelt-lock
 task lint:tracks
 task lint:trivy
-task lint:tsc-flags
 task lint:tsconfig-dials
 task lint:types
 task lint:typescript-properties
