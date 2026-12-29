@@ -811,10 +811,11 @@ def test_the_commit_lists_its_files_in_byte_order(forge: Forge) -> None:
     ["- `FuzzX`: crashed in FuzzX\n\n", "- `t`: kept, line broken here  \n"],
 )
 def test_a_summary_loses_only_its_trailing_newlines(forge: Forge, summary: str) -> None:
-    """The summary's own last characters stay; a link beside it is not read."""
+    """The summary's own last characters stay; a link before or after it is not read."""
     only = forge.summaries / "fuzz-parse-marker.md"
     only.write_text(summary)
-    (forge.summaries / "z.md").symlink_to(only)
+    for beside in ("a.md", "z.md"):
+        (forge.summaries / beside).symlink_to(only)
     forge.planned()
     assert forge.words.read_text() == (
         f"{OPENING}{summary.rstrip(chr(10))}\n\n{CLOSING}"

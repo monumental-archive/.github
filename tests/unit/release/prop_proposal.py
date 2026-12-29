@@ -26,10 +26,9 @@ the ordinary suite (`mise run test`) never imports this file.
 import base64
 import json
 import os
-import subprocess
 import tempfile
 from pathlib import Path
-from unittest import mock
+from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -37,9 +36,12 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import findings
-from belt.release import forge, proposal
-from tests.support import prop_artifact, prop_gh, prop_held_forge
+from belt.release import proposal
+from tests.support import answering, prop_artifact, prop_gh, prop_held_forge
 from tests.support.prop_json import JSON
+
+if TYPE_CHECKING:
+    import contextlib
 
 MAIN = "a" * 40
 OLD = "b" * 40
@@ -71,17 +73,15 @@ REF: st.SearchStrategy[str] = st.text(
 )
 
 
-def answering(said: str) -> mock._patch[mock.MagicMock]:
-    """Stand the forge's `gh` in for one that answers every call the same.
+def served(said: str) -> contextlib.AbstractContextManager[answering.Tools]:
+    """Answer every call of the forge the same.
 
     Returns:
-        The patch, to enter.
+        The block's programs, to enter.
 
     """
-    done = subprocess.CompletedProcess(
-        [], 0, f"{prop_held_forge.HEADERS}{said}".encode()
-    )
-    return mock.patch.object(forge, "gh", return_value=done)
+    answer = answering.Answer(0, f"{prop_held_forge.HEADERS}{said}".encode())
+    return answering.answering(lambda _: answer)
 
 
 def no_dash(path: str) -> str:
@@ -151,13 +151,16 @@ def test_what_stands_where_the_artifact_goes_is_read_or_refused(
 def test_step_outputs_are_added_to_what_is_there(
     before: str, said: dict[str, bool]
 ) -> None:
-    """One line for each, after every byte the step already wrote."""
+    """Each value given, after every byte the step already wrote."""
     with tempfile.TemporaryDirectory() as scratch:
         outputs = Path(scratch) / "output"
         outputs.write_bytes(before.encode())
         proposal.write_outputs(outputs, **said)
-        added = "".join(f"{name}={json.dumps(yes)}\n" for name, yes in said.items())
-        assert outputs.read_bytes() == (before + added).encode()
+        after = outputs.read_bytes().decode()
+    assert after.startswith(before)
+    assert prop_held_forge.outputs(after.removeprefix(before)) == {
+        name: json.dumps(yes) for name, yes in said.items()
+    }
 
 
 @given(tree=TREE, truncated=st.booleans())
@@ -167,7 +170,7 @@ def test_a_tree_s_regular_files_are_listed(
     """Every regular file and nothing else, or a refusal of a tree cut short."""
     listed = [{"path": p, "mode": mode, "sha": sha} for p, (mode, sha) in tree.items()]
     said = json.dumps({"truncated": truncated, "tree": listed})
-    with answering(said):
+    with served(said):
         if truncated:
             with pytest.raises(findings.RefusedError, match="truncated"):
                 proposal.blobs(prop_held_forge.REPO, MAIN)
@@ -182,7 +185,7 @@ def test_a_tree_s_regular_files_are_listed(
 @given(prop_gh.single(DOCUMENT | JSON).map(bytes.decode) | st.text())
 def test_any_answer_for_a_tree_is_read_or_refused(said: str) -> None:
     """A path to an id for each file, or the reader's own refusal."""
-    with answering(said):
+    with served(said):
         listed = prop_held_forge.answered(
             lambda: proposal.blobs(prop_held_forge.REPO, MAIN)
         )
@@ -197,7 +200,7 @@ def test_a_blob_is_the_bytes_the_forge_encoded(text: bytes, width: int) -> None:
     """Wherever the answer's lines are broken."""
     encoded = base64.b64encode(text).decode()
     broken = "\n".join(encoded[at : at + width] for at in range(0, len(encoded), width))
-    with answering(broken):
+    with served(broken):
         assert proposal.blob(prop_held_forge.REPO, "a", MAIN) == text
 
 
@@ -207,7 +210,7 @@ def test_a_blob_is_the_bytes_the_forge_encoded(text: bytes, width: int) -> None:
 @example("\u00e9")
 def test_any_answer_for_a_blob_is_read_or_refused(said: str) -> None:
     """Bytes that encode to the answer, or a refusal that names the file."""
-    with answering(said):
+    with served(said):
         text = prop_held_forge.answered(
             lambda: proposal.blob(prop_held_forge.REPO, "d/a", MAIN)
         )
@@ -223,9 +226,9 @@ def test_the_open_pull_request_is_asked_for_by_its_two_branches(
     default: str, branch: str, repo: str
 ) -> None:
     """Whatever the names hold, the address asks for those and no others."""
-    with answering("17\n") as asked:
+    with served("17\n") as asked:
         assert proposal.open_pull(repo, default, branch) == "17"
-    url = urlsplit(asked.call_args.args[1])
+    url = urlsplit(asked.calls[0].argv[2])
     assert url.path == f"repos/{repo}/pulls"
     assert not url.fragment
     assert parse_qs(url.query, strict_parsing=True) == {

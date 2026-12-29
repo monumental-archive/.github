@@ -357,9 +357,10 @@ def test_a_runner_says_what_it_hands_on(
             return
         assert (ended.status, ended.err) == (0, "")
         files = any(entry.kind in {"file", "sealed"} for entry in step.laid)
-        assert step.output.read_text() == (
-            f"staged={OUTPUTS[files]}\nreported={OUTPUTS[summary is not None]}\n"
-        )
+        assert prop_held_forge.outputs(step.output.read_text()) == {
+            "staged": OUTPUTS[files],
+            "reported": OUTPUTS[summary is not None],
+        }
         shown = step.page.read_bytes() if step.page.exists() else b""
         assert shown.split() == (summary or b"").split()
 
@@ -485,7 +486,9 @@ def test_what_is_planned_is_what_is_proposed(
             assert carried.items() <= old.items()
             assert carried.keys().isdisjoint(main)
             writes = bool(fresh) or propose_fuzz_corpus.BRANCH in before
-            assert step.output.read_text() == f"writes={OUTPUTS[writes]}\n"
+            assert prop_held_forge.outputs(step.output.read_text()) == {
+                "writes": OUTPUTS[writes]
+            }
         words = step.words.read_text()
         for line in planned.out.splitlines():
             if line.startswith("dropped "):

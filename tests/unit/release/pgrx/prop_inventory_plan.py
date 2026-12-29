@@ -29,7 +29,6 @@ from hypothesis import strategies as st
 
 from belt import decoded, launcher
 from belt.release.pgrx import inventory_plan as inventory
-from tests.support.prop_json import nested
 
 CRATE = st.from_regex(r"[A-Za-z][A-Za-z0-9_-]{0,15}", fullmatch=True)
 MAJOR = st.integers(10, 99).map(str)
@@ -38,6 +37,20 @@ PREFIX = st.text(max_size=12)
 SCALAR: st.SearchStrategy[object] = st.one_of(
     st.booleans(), st.integers(), st.text(max_size=8)
 )
+
+
+def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
+    """Wrap values in an array or a table.
+
+    Returns:
+        The strategy one level deeper.
+
+    """
+    arrays: st.SearchStrategy[object] = st.lists(inner, max_size=3)
+    tables: st.SearchStrategy[object] = st.dictionaries(
+        st.text(max_size=4), inner, max_size=3
+    )
+    return arrays | tables
 
 
 VALUE: st.SearchStrategy[object] = st.recursive(SCALAR, nested, max_leaves=8)

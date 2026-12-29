@@ -1,21 +1,23 @@
 """A forge held in memory, for the proposers' properties (#3650).
 
 `Held` is one repository: its branches, each commit's files, and its open
-pull requests. Its `gh` answers the calls belt/release/forge.py makes, in
-place of `forge.gh`, and carries out the ones that write, so a property
-asserts what the repository holds after a run and starts no process.
+pull requests. Its `gh` answers the calls belt/release/forge.py makes, for
+tests/support/answering.py, and carries out the ones that write, so a
+property asserts what the repository holds after a run and starts no
+process.
 tests/unit/release/stub_forge.py's `gh` is a program on PATH, for the
 rows that assert each call as it is spelled.
 
 `Broken` is one call answered by something else, and `BROKEN` draws one or
 none: any text, as an answer or as a refusal. `struck` says whether the run
-came to that call. The text is UTF-8: what `forge.api` makes of bytes that
-are not is belt/release/forge.py's own, and its properties'.
+came to that call. The text is UTF-8 and holds no NUL: what the forge's
+readers make of other bytes is belt/release/forge.py's, and its properties'.
 
 `run` runs one mode of a command on it as a step does: the step's inputs
 as its whole environment, and the command ended by tests/support/ended.py.
 `unset` draws the inputs a step left out. `answered` calls a reader, its
-refusal an answer too: every other exception fails the property.
+refusal an answer too: every other exception fails the property. `outputs`
+reads the step outputs a run gave.
 
 What it promises, held here: a branch reads back as the files that were
 committed to it, and a commit on any head but the branch's own is refused.
@@ -28,7 +30,6 @@ import base64
 import itertools
 import json
 import os
-import subprocess
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
@@ -39,6 +40,7 @@ from hypothesis import strategies as st
 
 from belt import decoded, findings
 from belt.release import forge, proposal
+from tests.support.answering import Answer, Call, answering
 from tests.support.ended import Ended, ended
 
 if TYPE_CHECKING:
@@ -80,7 +82,8 @@ BROKEN: st.SearchStrategy[Broken | None] = st.none() | st.builds(
     st.integers(0, 12),
     st.sampled_from([0, 1]),
     # The branch moved, no commit, and a commit that is not signed.
-    st.sampled_from([STALE, "", "false"]) | st.text(),
+    st.sampled_from([STALE, "", "false"])
+    | st.text(st.characters(exclude_characters="\0")),
 )
 
 
@@ -131,13 +134,11 @@ class Held:
         oid = self.refs.get(branch)
         return None if oid is None else self.commits[oid]
 
-    def gh(
-        self, *args: str, stdin: bytes | None = None
-    ) -> subprocess.CompletedProcess[bytes]:
-        """Answer one call as `forge.gh` would.
+    def gh(self, call: Call) -> Answer:
+        """Answer one call of `gh`.
 
         Returns:
-            The completed process.
+            How it ends, and what it prints.
 
         """
         broken = self.broken
@@ -146,14 +147,14 @@ class Held:
             status, said = broken.status, broken.answer
         else:
             try:
-                status, said = self.answer(args, stdin)
+                status, said = self.answer(call.argv[1:], call.stdin)
             except LookupError, StopIteration:
                 status, said = 1, MISSING
         self.made += 1
-        headers = HEADERS if "--include" in args else ""
-        return subprocess.CompletedProcess(args, status, f"{headers}{said}\n".encode())
+        headers = HEADERS if "--include" in call.argv else ""
+        return Answer(status, f"{headers}{said}\n".encode())
 
-    def answer(self, args: tuple[str, ...], stdin: bytes | None) -> tuple[int, str]:
+    def answer(self, args: list[str], stdin: bytes | str | None) -> tuple[int, str]:
         """Carry out one call.
 
         Returns:
@@ -163,7 +164,7 @@ class Held:
         if args[0] == "pr":
             return 0, self.pull_request(args)
         if args[1] == "graphql":
-            assert stdin is not None
+            assert isinstance(stdin, bytes)
             return self.commit(stdin)
         if "--method" in args:
             return 0, self.move(args)
@@ -206,7 +207,7 @@ class Held:
             for path, text in self.commits[oid].items()
         ]
 
-    def move(self, args: tuple[str, ...]) -> str:
+    def move(self, args: list[str]) -> str:
         """Create, move or delete a branch.
 
         Returns:
@@ -258,7 +259,7 @@ class Held:
         self.refs[branch] = oid
         return 0, oid
 
-    def pull_request(self, args: tuple[str, ...]) -> str:
+    def pull_request(self, args: list[str]) -> str:
         """Open, edit or close a pull request.
 
         Returns:
@@ -287,14 +288,22 @@ class Held:
             How it ended.
 
         """
+        stated = {name: value for name, value in env.items() if value is not None}
         with pytest.MonkeyPatch.context() as patched:
             for name in list(os.environ):
                 patched.delenv(name)
-            for name, value in env.items():
-                if value is not None:
-                    patched.setenv(name, value)
-            patched.setattr(forge, "gh", self.gh)
-            return ended("propose", call)
+            with answering(self.gh, **stated):
+                return ended("propose", call)
+
+
+def outputs(text: str) -> dict[str, str]:
+    """Read what a step wrote to its GITHUB_OUTPUT.
+
+    Returns:
+        Each output's value by its name.
+
+    """
+    return dict(line.split("=", 1) for line in text.splitlines())
 
 
 FILES: st.SearchStrategy[dict[str, bytes]] = st.dictionaries(st.text(), st.binary())

@@ -327,10 +327,10 @@ def open_pull(repo: str, default: str, branch: str) -> str:
 
     """
     owner, _, _ = repo.partition("/")
-    head = quote(f"{owner}:{branch}", safe="/:")
     return forge.api(
         f"list the pull requests open from {branch}",
-        f"repos/{repo}/pulls?state=open&base={quote(default)}&head={head}",
+        f"repos/{repo}/pulls?state=open&base={quote(default)}"
+        f"&head={owner}:{quote(branch)}",
         "--jq",
         ".[].number",
     )

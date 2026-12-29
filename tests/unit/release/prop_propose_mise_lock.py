@@ -255,14 +255,16 @@ class Step:
         """
         return self.forge.run(lambda: propose_mise_lock.main([mode]), self.env | unset)
 
-    def said(self) -> str:
+    def said(self) -> dict[str, str]:
         """Read the step's outputs.
 
         Returns:
-            What the run wrote; empty where it wrote none.
+            Each value the run gave; none where it gave none.
 
         """
-        return self.output.read_text() if self.output.exists() else ""
+        if not self.output.exists():
+            return {}
+        return prop_held_forge.outputs(self.output.read_text())
 
 
 def repository(
@@ -302,7 +304,7 @@ def refusal_is_whole(step: Step, ended: endings.Ended) -> None:
     assert ended.status == 1
     assert ended.err
     assert not step.forge.wrote
-    assert step.said() == ""
+    assert step.said() == {}
 
 
 @given(REPOSITORY, ARTIFACT, BESIDE, WORDS, UNSET)
@@ -334,7 +336,7 @@ def test_a_plan_says_whether_there_is_a_proposal_to_write(
             stands = propose_mise_lock.BRANCH in held.refs
             judged = bool(step.locks) or words["AUDIT"] == "success"
             writes = judged and (fresh or stands) and words["KEY_PASSED"] == "true"
-            assert step.said() == f"writes={str(writes).lower()}\n"
+            assert step.said() == {"writes": str(writes).lower()}
 
 
 @given(REPOSITORY, ARTIFACT, BESIDE, st.binary(), UNSET)
@@ -408,7 +410,7 @@ def test_a_follow_adds_and_removes_what_was_handed_over(
         else:
             assert (planned.status, planned.err) == (0, "")
             moved = bool(step.locks or listed) and keyed == "true"
-            assert step.said() == f"writes={str(moved).lower()}\n"
+            assert step.said() == {"writes": str(moved).lower()}
             step.output.unlink()
         ended = step.run("follow", unset)
         if READS["follow"] & unset.keys() or not whole:
