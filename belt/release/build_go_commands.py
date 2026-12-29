@@ -45,9 +45,8 @@ def build() -> list[str]:
         [pinned.toolchain("go"), "list", "-f", MAINS, "./..."],
         check=True,
         stdout=subprocess.PIPE,
-        text=True,
     ).stdout
-    pkgs = [p for p in decoded.lines(listed) if p]
+    pkgs = [p for p in decoded.lines(decoded.load_text(listed)) if p]
     if not pkgs:
         raise findings.RefusedError(
             "no main packages in this module — go-binary is the wrong class",

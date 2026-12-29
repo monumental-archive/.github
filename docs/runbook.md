@@ -395,18 +395,19 @@ roll-forward.
   `certificate at CT index N did not reconcile (<conditions>)`, one per
   certificate): `stele assert signer-certificates` found a certificate
   for the signer identity that it could not tie to a signing the org
-  performed (#1250, #1339). This is a stop-everything event: rotate
-  nothing until you know how the identity was minted. The issue names
-  each failed condition with stele's reason and every claim it read
-  from the CT entry, including the run that asked for it. Open that
-  run. If it is a real org signing, the failed condition is the defect:
-  a caller workflow at an unmerged commit (`caller-branch`), a signer
-  called outside the policy's callers (`direct`), or a reusable
-  workflow outside them in a signing run (`foreign`). Fix that and
-  record it on the issue. If the run does not exist, or is not the
-  org's (`run`), or never called the signer at that digest
-  (`signer-in-run`, `chain`), treat the identity as compromised: find
-  the push to the signer repository that minted it (`signer-branch`
+  performed (#1250, #1339). It carries `red-check`, and a person closes
+  it: no later run judges that certificate again (#3563). This is a
+  stop-everything event: rotate nothing until you know how the identity
+  was minted. The issue names each failed condition with stele's reason
+  and every claim it read from the CT entry, including the run that
+  asked for it. Open that run. If it is a real org signing, the failed
+  condition is the defect: a caller workflow at an unmerged commit
+  (`caller-branch`), a signer called outside the policy's callers
+  (`direct`), or a reusable workflow outside them in a signing run
+  (`foreign`). Fix that and record it on the issue. If the run does not
+  exist, or is not the org's (`run`), or never called the signer at that
+  digest (`signer-in-run`, `chain`), treat the identity as compromised:
+  find the push to the signer repository that minted it (`signer-branch`
   names a commit off its default branch, or one no branch holds).
   Reconciled certificates are in the run's log, one line each.
 
@@ -445,16 +446,30 @@ roll-forward.
   never checked. The CT log is not back-filled (hundreds of millions of
   entries); the founding run's log prints the tree size it started at.
 
-- **repro-check filed an issue**: the reproducibility audit did not pass
-  for the class it rebuilt. Read the scope the run states before you
-  diagnose, because the two finding kinds mean different things. A digest
-  that **differs** from the published one is a build input that escaped
-  pinning. An artifact reported **absent** is one the judged population
-  held and that rebuild did not produce — and the audit rebuilds one
-  target per class by design, so a class's other targets report absent
-  even on a healthy release (#637). Neither is consumer-facing (the
-  published bytes are still the attested ones); diagnose a divergence
-  before the next release.
+- **red: Same bytes, or say so loudly** (the red-check issue of a caller
+  of `repro-check.yml`, the job's name after its caller's; #3563): the
+  reproducibility audit did not pass for the class it rebuilt. The
+  finding names the release and the class. One that "could not be
+  compared" is no verdict: read which step failed and dispatch the audit
+  again (#1262). For one that "did not rebuild to the published bytes",
+  read the scope the finding states before you diagnose, because stele's
+  two finding kinds mean different things. A digest that **differs**
+  from the published one is a build input that escaped pinning. An
+  artifact reported **absent** is one the judged population held and
+  that rebuild did not produce: the population is the one target the
+  audit rebuilt, never the class's others (#637). Neither is
+  consumer-facing (the published bytes are still the attested ones);
+  diagnose a divergence before the next release. The next green audit
+  closes the issue.
+
+- **The supported release carries an advisory and main does not remedy
+  it** (an issue of that title, labelled `red-check`): the scheduled
+  security release found the supported release affected and declined to
+  cut a new one, for the reason in the body. Bump the dependency on
+  `main`, or record a decision in the canon's `security/vex/`. The next
+  run that would release, or finds the supported release unaffected,
+  closes it, whether or not a release is pending
+  ([`release.md`](release.md), "A fixed main becomes a release").
 
 - **`audit:source-vsa` red on a ledger fork** (a link's
   `ledgerPrev.noteSha256` matches no note that exists): since the

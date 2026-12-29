@@ -52,3 +52,21 @@ def snapshot(repo: Path, *, env: support.Env) -> tuple[bytes, str]:
         check=True,
     ).stdout
     return (repo / ".git" / "index").read_bytes(), refs
+
+
+def made(message: str) -> str:
+    """Write the shell that puts a commit on HEAD, its message `message`'s output.
+
+    The object is made whole, so no identity is asked for, and a byte that
+    is no text stays, where `git commit` reads it as Latin-1.
+
+    Returns:
+        The command.
+
+    """
+    who = "t <t@example.invalid> 1 +0000"
+    head = f"tree %s\\nauthor {who}\\ncommitter {who}\\n\\n"
+    return (
+        f"git update-ref HEAD $({{ printf '{head}' $(git rev-parse 'HEAD^{{tree}}');"
+        f" {message}; }} | git hash-object -t commit -w --stdin)"
+    )
