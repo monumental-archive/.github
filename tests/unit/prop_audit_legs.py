@@ -8,7 +8,8 @@ manifests, trees and first steps:
 - Invariance (V): a tree's fuzz targets are the bins its manifest names,
   then each `func Fuzz…(… *testing.F)` of a tracked `_test.go` a module
   owns, wherever it is and whatever else the file holds; a file that is
-  not UTF-8, or no TOML, is refused by its name.
+  not UTF-8, or no TOML, is refused by its name, and so are two targets
+  of one leg.
 - Invariance (V): a leg's name holds one character for each of the
   target's, a lower-case letter, a digit or `-`.
 - Invariance (V): the command prints one output for each job, in order,
@@ -18,11 +19,9 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import contextlib
 import json
 import posixpath
-import tempfile
-from pathlib import Path
+import unicodedata
 
 import pytest
 from hypothesis import example, given
@@ -30,8 +29,8 @@ from hypothesis import strategies as st
 
 from belt import audit_legs, decoded, findings, launcher
 from belt.skipped import Skip
-from tests.support import git_index
-from tests.support.answering import answering
+from tests.support import trees
+from tests.support.answering import Answer, answering
 from tests.support.prop_json import JSON
 from tests.support.prop_toml import written
 
@@ -77,7 +76,14 @@ def test_a_manifest_gives_its_names_or_is_refused(manifest: dict[str, object]) -
 DIRECTORY = st.lists(
     st.sampled_from(["a", "b", "vendor", "a b"]), max_size=3
 ).map(lambda parts: "/".join(parts) or ".")
-IDENTIFIER = st.from_regex(r"[A-Za-z0-9_]{0,6}", fullmatch=True)
+# What follows `Fuzz` in a name, as Go has letters and digits: of any script.
+IDENTIFIER = st.text(
+    st.just("_")
+    | st.characters(categories=["L", "N"]).filter(
+        lambda char: char.isalpha() or char.isdecimal()
+    ),
+    max_size=4,
+)
 
 
 def draw_line(draw: st.DrawFn) -> tuple[str, str | None]:
@@ -91,7 +97,7 @@ def draw_line(draw: st.DrawFn) -> tuple[str, str | None]:
     name = f"Fuzz{rest}"
     parameter = draw(st.sampled_from(["f", "_", "fz1"]))
     # Go reads a name whose next letter is lower-case as no fuzz test.
-    is_target = not rest[:1].islower()
+    is_target = not rest or unicodedata.category(rest[0]) != "Ll"
     return draw(
         st.sampled_from([
             (f"func {name}({parameter} *testing.F) {{", name if is_target else None),
@@ -187,20 +193,20 @@ def test_a_tree_s_targets_are_the_ones_it_declares(
                 "package": package,
                 "module": module,
             })
-    with (
-        tempfile.TemporaryDirectory() as root,
-        contextlib.chdir(root),
-        answering(lambda call: git_index.answer(call, tree)),
-    ):
-        for path, content in tree.items():
-            Path(path).parent.mkdir(parents=True, exist_ok=True)
-            Path(path).write_bytes(content)
-        if refused is None:
+    legs = [target["leg"] for target in expected]
+    shared = next((leg for at, leg in enumerate(legs) if leg in legs[:at]), None)
+    with trees.standing(tree):
+        if refused is None and shared is None:
             assert audit_legs.fuzz_targets() == expected
-        else:
-            with pytest.raises(findings.RefusedError) as said:
-                audit_legs.fuzz_targets()
-            assert (said.value.subject, said.value.annotate) == (refused, True)
+            return
+        with pytest.raises(findings.RefusedError) as said:
+            audit_legs.fuzz_targets()
+    assert (said.value.subject, said.value.annotate) == (refused or "", True)
+    if refused is None:
+        both = [target["target"] for target in expected if target["leg"] == shared]
+        assert str(said.value).startswith(f"two fuzz targets share the leg {shared}: ")
+        assert f" {both[0]} in " in str(said.value)
+        assert f", and {both[1]} in " in str(said.value)
 
 
 @given(st.text(max_size=20))
@@ -240,7 +246,7 @@ def test_each_job_is_answered_once_in_order(
     ]
     with (
         pytest.MonkeyPatch.context() as patched,
-        answering(lambda call: git_index.answer(call, [])) as tools,
+        answering(lambda _: Answer()) as tools,
     ):
         steps = {job: (lambda answer=answer: answer) for job, answer in asks.items()}
         patched.setitem(audit_legs.ASKS, workflow, steps)

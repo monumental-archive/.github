@@ -412,13 +412,11 @@ def main(argv: list[str]) -> int:
     if build.returncode:
         return build.returncode
     listed = subprocess.run(
-        [pinned.toolchain("cargo"), "fuzz", "list"],
-        stdout=subprocess.PIPE,
-        errors="replace",
+        [pinned.toolchain("cargo"), "fuzz", "list"], stdout=subprocess.PIPE
     )
     if listed.returncode:
         return listed.returncode
-    targets = listed.stdout.split()
+    targets = decoded.load_text(listed.stdout).split()
     with tempfile.TemporaryDirectory() as directory:
         scratch = Path(directory)
         seeds = seeded(targets, scratch)

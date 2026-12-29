@@ -323,9 +323,9 @@ jobs:
 
       # One artifact per target (#1897, #1899), replacing the two 30-day
       # reproducer uploads: every staged file at its repository path.
-      # Named by the target's floor leg, which the coverage floor's clash
-      # check holds unique, so two Go packages sharing a Fuzz name never
-      # share an artifact.
+      # Named by the target's leg, which audit_legs.py's `fuzz_targets`
+      # holds unique by refusing two targets of one, so two Go packages
+      # sharing a Fuzz name never share an artifact.
       - name: Upload what the search kept
         id: candidates
         if: ${{ always() && steps.kept.outputs.staged == 'true' }}

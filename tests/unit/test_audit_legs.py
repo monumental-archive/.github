@@ -406,6 +406,52 @@ def test_a_go_test_not_utf8_is_refused_by_name(
     )
 
 
+@pytest.mark.parametrize(
+    ("files", "said"),
+    [
+        pytest.param(
+            {"fuzz/Cargo.toml": fuzz_manifest("a_b", "c", "a-b")},
+            "fuzz-a-b: a_b in fuzz/Cargo.toml, and a-b in fuzz/Cargo.toml",
+            id="two bins",
+        ),
+        pytest.param(
+            {
+                "go.mod": "module x\n",
+                "x-y/a_test.go": GO_FUZZ_TEST,
+                "x/y/a_test.go": GO_FUZZ_TEST,
+            },
+            "fuzz-x-y-load: FuzzLoad in x-y, and FuzzLoad in x/y",
+            id="two packages",
+        ),
+    ],
+)
+def test_two_targets_of_one_leg_are_refused(
+    files: dict[str, str], said: str, planted: Planted
+) -> None:
+    """Two runners would hand on artifacts of one name: both named (#3664)."""
+    planted(files)
+    with pytest.raises(findings.RefusedError) as refused:
+        audit_legs.fuzz_targets()
+    got = refused.value
+    assert (str(got), got.detail, got.annotate) == (
+        f"two fuzz targets share the leg {said}",
+        ("a leg names its runner's artifacts, so rename one of the two",),
+        True,
+    )
+
+
+def test_a_go_target_is_read_by_go_s_rule_for_a_name(planted: Planted) -> None:
+    """Letters of any script; a lower-case one after `Fuzz` is no target (#3664).
+
+    `go test -list` of go 1.27.5 names the first three and not the last two.
+    """
+    names = ("Fuzz\u00c9", "Fuzz\u01c5x", "Fuzz_1", "Fuzz\u00e9", "Fuzzy")
+    tests = "".join(f"func {name}(f *testing.F) {{}}\n" for name in names)
+    planted({"go.mod": "module x\n", "x_test.go": f"package x\n\n{tests}"})
+    targets: list[str] = [t["target"] for t in audit_legs.fuzz_targets()]
+    assert targets == ["Fuzz\u00c9", "Fuzz\u01c5x", "Fuzz_1"]
+
+
 PROPTEST_LOCK = 'version = 4\n\n[[package]]\nname = "proptest"\nversion = "1.12.0"\n'
 RAND_LOCK = 'version = 4\n\n[[package]]\nname = "rand"\nversion = "0.9.0"\n'
 

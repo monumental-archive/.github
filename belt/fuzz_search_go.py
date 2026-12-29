@@ -69,9 +69,10 @@ def _lines(argv: list[str], cwd: str) -> list[str]:
         cwd=cwd,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        errors="replace",
     )
-    return [] if done.returncode != 0 else [s for s in done.stdout.splitlines() if s]
+    if done.returncode != 0:
+        return []
+    return [line for line in decoded.load_text(done.stdout).splitlines() if line]
 
 
 class Target:
@@ -130,7 +131,7 @@ class Search:
         self.stage = stage
         self.work = work
         self.cache = cache
-        self.half = fuzz_search.budget() // 2
+        self.half = fuzz_search.budget(passes=2)
         self.failed = unplaced
         self.crashed = False
         self.ran = 0
@@ -186,7 +187,7 @@ class Search:
             candidates = fuzz_search.in_turn(
                 [seeds / name for name in old],
                 self.cached(target),
-                self.work / target.leg,
+                self.work / str(self.ran),
             )
             for name in old:
                 (seeds / name).unlink()
@@ -350,7 +351,7 @@ def targets(modules: list[str], root: Path) -> tuple[list[Target], list[str]]:
                     cwd=module,
                     stdout=subprocess.PIPE,
                 )
-                directory = Path(os.fsdecode(listed.stdout).strip())
+                directory = Path(decoded.load_text(listed.stdout).strip())
                 if listed.returncode != 0 or not directory.is_relative_to(
                     root / module
                 ):

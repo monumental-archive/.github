@@ -86,9 +86,11 @@ def _listed(argv: list[str], prefix: str) -> bool:
         Whether it succeeded and printed a line starting `prefix`.
 
     """
-    done = subprocess.run(argv, capture_output=True, errors="replace")
-    lines = done.stdout.splitlines()
-    return done.returncode == 0 and any(line.startswith(prefix) for line in lines)
+    done = subprocess.run(argv, capture_output=True)
+    if done.returncode != 0:
+        return False
+    lines = decoded.load_text(done.stdout).splitlines()
+    return any(line.startswith(prefix) for line in lines)
 
 
 def nightly() -> str:
@@ -170,13 +172,11 @@ def targets() -> list[str]:
 
     """
     listed = subprocess.run(
-        [pinned.toolchain("cargo"), "fuzz", "list"],
-        stdout=subprocess.PIPE,
-        errors="replace",
+        [pinned.toolchain("cargo"), "fuzz", "list"], stdout=subprocess.PIPE
     )
     if listed.returncode != 0:
         raise findings.RefusedError("cargo fuzz list failed (above)")
-    names = [name for name in listed.stdout.splitlines() if name]
+    names = [name for name in decoded.load_text(listed.stdout).splitlines() if name]
     one = os.environ.get("FUZZ_TARGET")
     if one and one not in names:
         fuzz_search.unknown(

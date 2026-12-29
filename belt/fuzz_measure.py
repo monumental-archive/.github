@@ -306,7 +306,7 @@ def go(leg: str, module: str, package: str, name: str, log: Path) -> str:
         ],
         module,
     )
-    coverpkg = ",".join(p for p in pkgs.decode(errors="replace").splitlines() if p)
+    coverpkg = ",".join(p for p in decoded.load_text(pkgs).splitlines() if p)
     if not coverpkg:
         raise findings.RefusedError(
             f"{leg}: go list named no package of the module for ./{package}"
@@ -335,10 +335,10 @@ def go(leg: str, module: str, package: str, name: str, log: Path) -> str:
             [pinned.toolchain("go"), "tool", "cover", f"-func={profile}"],
             cwd=module,
             stdout=subprocess.PIPE,
-            errors="replace",
         )
     # A failed report reads as no total: the profile then decides nothing.
-    total = TOTAL.search(cover.stdout) if cover.returncode == 0 else None
+    report = decoded.load_text(cover.stdout) if cover.returncode == 0 else ""
+    total = TOTAL.search(report)
     if total is None:
         raise findings.RefusedError(
             f"{leg}: could not read a total from the Go profile — a",

@@ -92,25 +92,32 @@ def go_corpus(package: str, target: str) -> str:
 RUST_NEW = re.compile(r"^\s*([0-9]{1,19})\s+#[0-9]+\s+NEW(?:\s|$)")
 
 
-def budget() -> int:
-    """Read each target's whole budget.
+def budget(passes: int = 1) -> int:
+    """Share each target's whole budget out over a search's passes.
+
+    A pass of no seconds has no end: libFuzzer and Go each read 0 as no
+    limit.
 
     Returns:
-        FUZZ_SECONDS, or BUDGET when it is unset or empty.
+        The whole seconds of one pass, of FUZZ_SECONDS, or of BUDGET when
+        it is unset or empty.
 
     Raises:
-        findings.RefusedError: FUZZ_SECONDS is not a whole number.
+        findings.RefusedError: FUZZ_SECONDS is no whole number, or gives
+            a pass less than a second.
 
     """
-    named = os.environ.get("FUZZ_SECONDS")
-    if not named:
-        return BUDGET
+    named = os.environ.get("FUZZ_SECONDS") or str(BUDGET)
     try:
-        return int(named)
-    except ValueError as err:
+        share = int(named) // passes
+    except ValueError:
+        share = 0
+    if share < 1:
         raise findings.RefusedError(
-            f"FUZZ_SECONDS '{named}' is not a whole number of seconds"
-        ) from err
+            f"FUZZ_SECONDS '{named}' is no whole number of seconds that gives"
+            f" each of {passes} pass(es) at least one"
+        )
+    return share
 
 
 def unknown(target: str, what: str) -> Never:
