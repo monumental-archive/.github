@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import selections, tracked
+from tests.support import trees
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -316,3 +317,14 @@ def test_no_kind_selects_a_file_of_a_lock_tree(
     locked = {f"{tree}/{path}" for tree in trees for path in ours}
     plant(tmp_path, dict.fromkeys(ours | locked, ""), track)
     assert set(selections.selected(name, root=tmp_path)) == ours
+
+
+def test_a_selection_s_files_are_the_ones_there_to_read() -> None:
+    """The names git holds, less what is no file in the tree (#3704)."""
+    with trees.standing(
+        {"a.sql": "", "gone.sql": None, "vendor/b.sql": "", "c.md": ""},
+        submodules=["sub.sql"],
+    ) as root:
+        assert selections.selected("sql") == ["a.sql", "gone.sql", "sub.sql"]
+        assert selections.files("sql") == ["a.sql"]
+        assert selections.files("markdown", root=root) == ["c.md"]

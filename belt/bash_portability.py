@@ -12,8 +12,8 @@ logic (#1911). Two halves:
   documenting a forbidden form is not a violation; each hit's number is
   its line's in the file (#3488). A `run` value is one belt/run_values.py
   calls shell: bash or sh, an alias read at its anchor. Nothing else of
-  a workflow or an action is read. One that is not a regular file is
-  counted and not read.
+  a workflow or an action is read. One that is no file in the
+  working tree is passed over (`selections.files`).
   EXIT traps in the shell files, task files among them (#2189): belt/exit_trap.py,
   its findings its own; a regular file it cannot decode as UTF-8 is
   exit 2, by name.
@@ -53,9 +53,16 @@ import subprocess
 import sys
 from pathlib import Path
 
-from belt import decoded, exit_trap, findings, run_values, selections, tool_run
+from belt import (
+    decoded,
+    exit_trap,
+    findings,
+    run_values,
+    selections,
+    tool_run,
+    tracked,
+)
 from belt.skipped import skipped
-from belt.tracked import tracked
 
 EXIT_RED = 1
 EXIT_ERROR = 2
@@ -303,12 +310,12 @@ def main(argv: list[str]) -> int:
         ),
     )
     parser.parse_args(argv)
-    scripts = shell_files([n for n in tracked(":!vendor/**") if Path(n).is_file()])
-    actions = selections.selected("actions")
+    scripts = shell_files(tracked.files(":!vendor/**"))
+    actions = selections.files("actions")
     if not actions and not scripts:
         return skipped("nothing to check")
     found = "".join([
-        *(run_hits(name) for name in actions if Path(name).is_file()),
+        *(run_hits(name) for name in actions),
         *(hits(name) for name in scripts),
     ])
     trapped = traps(scripts)

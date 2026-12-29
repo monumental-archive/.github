@@ -168,11 +168,11 @@ from belt import (
     pytest_run,
     session,
     shard,
+    tracked,
     typed_std,
 )
 from belt.mutation_diff import label
 from belt.skipped import Skip, skipped
-from belt.tracked import has, tracked
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -301,7 +301,7 @@ def configuration() -> dict[str, str] | Skip:
 
     """
     parser = configparser.ConfigParser()
-    if has(SETUP):
+    if tracked.has(SETUP):
         try:
             parser.read_string(decoded.text_file(Path(SETUP)))
         except (OSError, configparser.Error) as bad:
@@ -812,7 +812,7 @@ def adoption() -> list[str] | Skip:
         raise findings.RefusedError(
             f"{SETUP} [mutmut] names no source_paths", subject=LANGUAGE
         )
-    return tracked(*(str(Path(s) / "*.py") for s in sources))
+    return tracked.files(*(str(Path(s) / "*.py") for s in sources))
 
 
 def prepare() -> list[str] | Skip:
@@ -844,7 +844,7 @@ def prepare() -> list[str] | Skip:
                     "a pragma above is refused; nothing was mutated", subject=LANGUAGE
                 )
             )
-        if tracked(f"{COPY}/"):
+        if tracked.tracked(f"{COPY}/"):
             refused.append(
                 findings.RefusedError(
                     f"{COPY}/ is tracked; mutmut writes its copy there",

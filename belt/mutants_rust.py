@@ -276,13 +276,13 @@ from belt import (
     rust_task,
     session,
     shard,
+    tracked,
     typed_std,
 )
 from belt.cargo_env import INCREMENTAL, NO_DEBUG
 from belt.mutation_diff import beside, label
 from belt.mutation_tools import CARGO_MUTANTS
 from belt.skipped import Skip, skipped
-from belt.tracked import tracked
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence
@@ -551,7 +551,7 @@ def read_records() -> list[Record]:
     """
     return [
         record
-        for path in tracked(*SOURCES)
+        for path in tracked.files(*SOURCES)
         for record in records_in(path, decoded.text_file(Path(path)))
     ]
 
@@ -565,7 +565,7 @@ def skips() -> list[str]:
     """
     return [
         f"{path}:{line}:{content}"
-        for path in tracked(*SOURCES)
+        for path in tracked.files(*SOURCES)
         for line, content in enumerate(
             decoded.text_file(Path(path)).split("\n"), start=1
         )

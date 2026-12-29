@@ -173,10 +173,7 @@ def rustfmt_skips(sources: list[str]) -> list[str]:
     """
     skips: list[str] = []
     for name in sources:
-        try:
-            text = Path(name).read_bytes()
-        except OSError:
-            continue
+        text = Path(name).read_bytes()
         if WHOLE_FILE.search(text):
             skips.append(f"{name}(whole-file)")
         elif NARROW.search(text) and b"rustfmt-skip:" not in text:
@@ -333,7 +330,7 @@ def checks_before_clippy(installed: list[str], manifests: list[str]) -> None:
             " mise.rust.toml:",
             [PIN],
         )
-    sources = tracked.tracked(":!vendor/**", "*.rs")
+    sources = tracked.files(":!vendor/**", "*.rs")
     skips = rustfmt_skips(sources)
     if skips:
         findings.finding(

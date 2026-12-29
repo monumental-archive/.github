@@ -187,7 +187,7 @@ def modes(*pathspecs: str, root: Path | None = None) -> dict[str, str]:
     """
     command = ["ls-files", "-s", "-z", "--", *pathspecs]
     held: dict[str, str] = {}
-    for record in split(answer("list the tracked files' modes", command, root)):
+    for record in split(answer("list the tracked files", command, root)):
         entry, _, path = record.partition("\t")
         mode = entry.partition(" ")[0]
         if mode in REGULAR and Path(root or "", path).is_file():

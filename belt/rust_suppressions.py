@@ -31,8 +31,8 @@ command:
 grepped), every other path is read as Rust source. It writes what it
 finds, then the remedy, as findings, which the launcher reds (#2280),
 and nothing when clean.
-A tracked path missing from the working tree is not a build input and
-is passed over, as the task's other per-file checks pass it over.
+The sources are files in the working tree (`tracked.files`); a manifest
+missing from it is not a build input and is passed over.
 
 A crate-level allow or expect of a whole clippy GROUP is refused
 alongside all of that, line by line, with its own message: the grep
@@ -309,15 +309,12 @@ def group_suppressed(path: Path) -> bool:
 
     Returns:
         True when a line opens `#![allow(` or `#![expect(` naming a
-        group; False for a manifest or a path not in the tree.
+        group; False for a manifest.
 
     """
     if path.name == MANIFEST:
         return False
-    try:
-        text = path.read_bytes().decode(errors="replace")
-    except FileNotFoundError:
-        return False
+    text = path.read_bytes().decode(errors="replace")
     return GROUP.search(text) is not None
 
 

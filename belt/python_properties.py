@@ -76,7 +76,7 @@ def leaks() -> list[str]:
     """
     ordinary = [
         f
-        for f in selections.selected("python")
+        for f in selections.files("python")
         if f.endswith(".py") and not is_property(f) and f not in EXEMPT
     ]
     return hypothesis_imports.importers(ordinary)
@@ -89,7 +89,7 @@ def property_files() -> list[str] | Skip:
         Every tracked `prop_*.py` outside vendor/, or the skip where none is.
 
     """
-    files = [f for f in tracked.tracked(*PROPERTIES) if is_property(f)]
+    files = [f for f in tracked.files(*PROPERTIES) if is_property(f)]
     return files or Skip("no prop_*.py tracked")
 
 
