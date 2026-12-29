@@ -14,6 +14,8 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import json
+import tempfile
+from pathlib import Path
 from typing import NamedTuple
 
 import pytest
@@ -83,7 +85,14 @@ def test_every_module_is_judged(modules: dict[str, Module], words: bytes) -> Non
             return Answer(module.read, account, words)
         return Answer(module.scanned, b"{}")
 
-    with answering(answer) as tools, pytest.MonkeyPatch.context() as patched:
+    with (
+        tempfile.TemporaryDirectory() as tree,
+        answering(answer) as tools,
+        pytest.MonkeyPatch.context() as patched,
+    ):
+        patched.chdir(tree)
+        for directory in modules:
+            Path(directory).mkdir(parents=True, exist_ok=True)
         patched.setattr(lazy_tools, "tool", str)
         got = ended(TASK, lambda: go_vulns.main([]))
     if not modules:
