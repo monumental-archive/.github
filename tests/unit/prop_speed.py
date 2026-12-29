@@ -37,7 +37,7 @@ from hypothesis import strategies as st
 
 from belt import decoded, findings, pinned, session, speed, tool_run
 from belt.skipped import Skip
-from tests.support import prop_json, prop_toml, trees
+from tests.support import checkouts, prop_json, prop_toml, trees
 from tests.support.answering import Answer, Call, Tools, answering
 from tests.support.ended import ended
 from tests.support.outcome import outcome
@@ -114,8 +114,7 @@ def test_a_plan_is_read_whole(
         assert plan == speed.Plan(build, serve or [], [read for _, read in cases])
 
 
-# No word of a command holds a NUL: no reader of the belt's refuses one there.
-VALUE = st.one_of(prop_json.JSON, st.lists(WORD, max_size=3))
+VALUE = st.one_of(prop_json.JSON, st.lists(WORD | st.just("x\0"), max_size=3))
 ENTRY = st.dictionaries(
     st.sampled_from(["name", "run", "stdin", "get", "limit"]),
     VALUE | WORD | st.just("x\0"),
@@ -131,8 +130,19 @@ DOCUMENT = st.fixed_dictionaries(
 )
 
 
+def startable(words: list[str]) -> bool:
+    """Say whether the system can be handed a command line.
+
+    Returns:
+        True for a program, and no word it would cut short.
+
+    """
+    return bool(words) and not any("\0" in word for word in words)
+
+
 @given(DOCUMENT)
 @example({"build": ["make"], "case": [{"name": "x", "run": ["a"], "stdin": "\0"}]})
+@example({"build": ["make"], "case": [{"name": "x", "run": ["a\0b"]}]})
 def test_any_document_is_a_plan_or_a_refusal(document: dict[str, object]) -> None:
     """What is read can be started: words, and a server for each request."""
     plan = outcome(lambda: speed.plan_of(document))
@@ -141,10 +151,10 @@ def test_any_document_is_a_plan_or_a_refusal(document: dict[str, object]) -> Non
         return
     assert set(document) <= {"build", "serve", "case"}
     assert plan.cases
-    assert plan.build
+    assert startable(plan.build)
     for case in plan.cases:
         if isinstance(case, speed.Command):
-            assert case.run
+            assert startable([*case.run, str(case.stdin)])
         else:
             assert any(speed.ADDRESS in word for word in plan.serve)
 
@@ -171,20 +181,6 @@ TAGS = st.lists(
 )
 
 
-def tag(root: Path, tags: list[str]) -> None:
-    """Commit a file once, then once more under each tag, the last at HEAD."""
-    branch = (root / ".git" / "HEAD").read_text().removeprefix("ref: ").strip()
-    commit = (
-        f"commit {branch}\n"
-        "committer a <a@example.invalid> 1767052800 +0000\ndata 0\n"
-        "M 100644 inline held\ndata 0\n\n"
-    )
-    tagged = "".join(
-        f"{commit}reset refs/tags/{each}\nfrom {branch}\n\n" for each in tags
-    )
-    trees.git(root, "fast-import", "--quiet", given=f"{commit}{tagged}".encode())
-
-
 def released(tags: list[str]) -> str | None:
     """Name the nearest release, apart from the module.
 
@@ -199,27 +195,31 @@ PLAN = 'build = ["make"]\ncase = [{name = "x", run = ["a"]}]\n'
 
 
 @given(
-    tracked=st.sampled_from([True, True, True, False]),
-    content=st.just(PLAN.encode())
+    st.sampled_from(["tracked", "tracked", "untracked", "gone"]),
+    st.just(PLAN.encode())
     | st.binary()
     | DOCUMENT.map(lambda d: prop_toml.written(cleaned(d)).encode()),
-    tags=TAGS,
+    TAGS,
 )
+@example("gone", b"", ["v1.0.0"])
 def test_what_is_adopted_is_a_plan_and_the_nearest_release(
-    *, tracked: bool, content: bytes, tags: list[str]
+    how: str, content: bytes, tags: list[str]
 ) -> None:
     """A skip for no file and for no release; the file's own refusal before."""
-    held = {speed.FILE: content}
-    with trees.standing(
-        held if tracked else {}, untracked={} if tracked else held
-    ) as t:
-        tag(t, tags)
+    held = content if how == "tracked" else None
+    files: dict[str, str | bytes | None] = (
+        {} if how == "untracked" else {speed.FILE: held}
+    )
+    beside = {speed.FILE: content} if how == "untracked" else {}
+    with checkouts.standing(files, untracked=beside, tags=tags):
         found = outcome(speed.adoption)
     if isinstance(found, findings.RefusedError):
-        assert tracked
         assert found.subject == speed.FILE
-        assert content != PLAN.encode()
-    elif not tracked:
+        assert how != "untracked"
+        assert content != PLAN.encode() or how == "gone"
+        return
+    assert how != "gone"
+    if how == "untracked":
         assert found == Skip(f"no {speed.FILE} tracked")
     elif isinstance(found, Skip):
         assert released(tags) is None
@@ -416,7 +416,7 @@ def tempfile_holding(content: bytes) -> Generator[Path]:
 ENDING = st.integers(0, 255) | st.sampled_from([
     -signal.SIGTERM,
     -signal.SIGKILL,
-    -signal.SIGHUP,
+    -signal.SIGUSR1,
 ])
 SHELL = "/bin/sh"
 
@@ -764,10 +764,11 @@ def test_a_case_past_a_limit_is_a_finding_and_no_other_is(drawn: Run) -> None:
     ends = iter(drawn.ended)
     text = prop_toml.written(document)
     with (
-        trees.standing({speed.FILE: text} if drawn.adopted else {}) as root,
+        checkouts.standing(
+            {speed.FILE: text} if drawn.adopted else {}, tags=drawn.tags
+        ),
         pytest.MonkeyPatch.context() as patched,
     ):
-        tag(root, drawn.tags)
         patched.delenv("GITHUB_STEP_SUMMARY", raising=False)
         patched.setattr(speed, "build", lambda *_: None)
         patched.setattr(speed, "ports", lambda: (1, 2))

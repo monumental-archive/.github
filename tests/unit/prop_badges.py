@@ -31,7 +31,7 @@ from hypothesis import strategies as st
 
 from belt import badges, findings, stele_findings
 from belt.project_licence import UnderivedError
-from tests.support import prop_json, prop_toml, trees
+from tests.support import prop_json, trees
 from tests.support.ended import ended
 from tests.support.outcome import outcome
 
@@ -352,6 +352,8 @@ def workflow(used: str, given_: dict[str, str]) -> str:
     return json.dumps({"on": {"push": {}}, "jobs": {"a": job}})
 
 
+# No workflow: yq refuses it.
+BROKEN = "a: ["
 WORKFLOWS = st.dictionaries(
     st.sampled_from([
         ".github/workflows/ci.yml",
@@ -364,17 +366,18 @@ WORKFLOWS = st.dictionaries(
     )
     | st.just(workflow(STUB, {}))
     | st.just(workflow(".github/workflows/level.yml", {"tracks": "build source"}))
-    | st.sampled_from([None, '{"on": "workflow_call", "jobs": {}}', "a: [", "[]"]),
+    | st.sampled_from(['{"on": "workflow_call", "jobs": {}}', BROKEN]),
     max_size=2,
 )
-FACTS: dict[str, object] = {
-    "SPDX-PackageDownloadLocation": "https://github.com/o/Name",
-    "annotations": [{"SPDX-License-Identifier": "0BSD"}],
-}
+REUSE_TEXT = (
+    'SPDX-PackageDownloadLocation = "https://github.com/o/Name"\n'
+    'annotations = [{SPDX-License-Identifier = "0BSD"}]\n'
+)
+UNPARSED = "x ="
 SOURCE = st.one_of(
-    st.just(prop_toml.written(FACTS)),
-    st.just(prop_toml.written(FACTS)),
-    st.sampled_from(["annotations = 1", "x =", "version = 1"]),
+    st.just(REUSE_TEXT),
+    st.just(REUSE_TEXT),
+    st.sampled_from([None, "annotations = 1", UNPARSED, "version = 1"]),
 )
 STATE_LINES = st.lists(
     st.sampled_from([
@@ -400,11 +403,11 @@ class Drawn(NamedTuple):
     """A repository: what each file the render reads holds."""
 
     readme: list[str]
-    reuse: str
-    states: list[str]
+    reuse: str | None
+    states: list[str] | None
     cited: bool
     floor: bool
-    workflows: dict[str, str | None]
+    workflows: dict[str, str]
 
     def files(self) -> dict[str, str | bytes | None]:
         """Lay the tree out.
@@ -416,11 +419,27 @@ class Drawn(NamedTuple):
         return {
             README: "".join(f"{line}\n" for line in self.readme),
             badges.REUSE: self.reuse,
-            badges.STATES: "\n".join(self.states),
+            badges.STATES: None if self.states is None else "\n".join(self.states),
             **({"CITATION.cff": "title: x\n"} if self.cited else {}),
             **({".coverage-floor": ""} if self.floor else {}),
             **self.workflows,
         }
+
+    def unread(self) -> bool:
+        """Say whether a file the render reads cannot be read.
+
+        A workflow that is sound is not among them, so a yq that did not run
+        fails the property.
+
+        Returns:
+            True where one cannot, and nothing is refused before it.
+
+        """
+        return (
+            self.reuse in {None, UNPARSED}
+            or BROKEN in self.workflows.values()
+            or (self.states is None and self.reuse == REUSE_TEXT)
+        )
 
 
 REPOSITORY = st.builds(
@@ -428,7 +447,7 @@ REPOSITORY = st.builds(
     LAYOUT
     | st.tuples(BODY, STRAY).map(lambda d: [*d[0], badges.BEGIN, badges.END, d[1]]),
     SOURCE,
-    STATE_LINES,
+    st.sampled_from([None]) | STATE_LINES,
     st.booleans(),
     st.sampled_from([False, False, True]),
     WORKFLOWS,
@@ -453,12 +472,15 @@ def test_what_fix_writes_lint_agrees_with(drawn: Drawn) -> None:
         return
     if f"{badges.FIX}: rendered " not in fixed.out:
         assert left.decode() == was
-        assert (fixed.status, fixed.out == "") in {(0, False), (1, True)}
+        held = "the badge block needs" not in fixed.out
+        assert fixed.status == int(held and drawn.unread())
+        assert (fixed.out == "") == (fixed.status == 1)
         assert (judged.status, judged.err == "") == (1, False)
         return
     before, _, after = left.decode().partition(badges.BEGIN)
     assert was.startswith(before + badges.BEGIN)
     assert was.endswith(after.partition(badges.END)[2])
+    assert not drawn.unread()
     outside = [*before.split("\n"), *after.partition(badges.END)[2].split("\n")]
     stray = any(badges.STRAY.search(line) for line in outside)
     assert fixed.status == 0

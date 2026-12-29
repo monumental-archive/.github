@@ -760,6 +760,11 @@ CASE = f'{BUILD}[[case]]\nname = "x"\n'
         ),
         pytest.param(f"{CASE}run = []\n", "x: run is not a list of words", id="empty"),
         pytest.param(
+            f'{CASE}run = ["x", "a\\u0000"]\n',
+            "x: run is not a list of words",
+            id="a NUL",
+        ),
+        pytest.param(
             f'{CASE}run = "x"\n', "x: run is not a list of words", id="a bare word"
         ),
         pytest.param(

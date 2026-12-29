@@ -192,10 +192,11 @@ def words(value: object, where: str) -> list[str]:
         Its words, at least one.
 
     Raises:
-        decoded.UndecodableError: it is not a list of strings, or is empty.
+        decoded.UndecodableError: it is not a list of strings, is empty, or
+            holds a NUL, at which the system would end the word.
 
     """
-    if not decoded.is_strings(value) or not value:
+    if not decoded.is_strings(value) or not value or "\0" in "".join(value):
         raise decoded.UndecodableError(f"{where} is not a list of words")
     return value
 

@@ -198,9 +198,9 @@ class Mise:
 
 
 class Drawn(NamedTuple):
-    """What one run is given; a lock that is bytes does not read."""
+    """What one run is given; a lock that is no list does not read."""
 
-    locks: dict[str, list[tuple[str, Version]] | bytes]
+    locks: dict[str, list[tuple[str, Version]] | bytes | None]
     seed: str | None
     tasks: list[str] | None
     status: int
@@ -238,7 +238,7 @@ RUN = st.builds(
     Drawn,
     st.dictionaries(
         st.sampled_from(["Cargo.lock", "a/Cargo.lock", "a/vendor/b/Cargo.lock"]),
-        PACKAGES | st.sampled_from([b"\xff", b"package = 1"]),
+        PACKAGES | st.sampled_from([None, b"\xff", b"package = 1"]),
     ),
     st.none() | st.sampled_from(["7", "-1", "x", str(U64), str(U64 + 1)]),
     st.none() | st.sampled_from([["test"], ["build"], []]),

@@ -6,14 +6,15 @@ over generated `[advisories]` tables:
 - Invariance (V): the advisories refused are exactly the bare strings of
   `ignore` and the `id` of each table, in the file's order, whatever else
   the table and the document hold.
-- Refusal (R): any TOML document and any bytes are answered with refusals
-  alone, one naming the file where it could not be read.
+- Refusal (R): any TOML document, any bytes and a file that is gone are
+  answered with refusals alone, one naming the file where it did not read.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-from typing import TYPE_CHECKING
+import tempfile
+from pathlib import Path
 
 from hypothesis import example, given
 from hypothesis import strategies as st
@@ -21,9 +22,6 @@ from hypothesis import strategies as st
 from belt import deny_advisories, findings
 from tests.support import prop_toml
 from tests.support import shared as support
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 ADVISORY = st.from_regex(r"RUSTSEC-20[0-9]{2}-[0-9]{4}", fullmatch=True) | st.text()
 # Each entry as written, and the advisory it names, None for none.
@@ -73,17 +71,24 @@ def test_each_advisory_is_refused_once_in_order(
 
 
 @given(
-    st.binary()
+    st.none()
+    | st.binary()
     | st.dictionaries(
         st.sampled_from(["advisories", "bans"]),
         prop_toml.VALUE | st.dictionaries(st.just("ignore"), prop_toml.VALUE),
     ).map(lambda document: prop_toml.written(document).encode())
 )
+@example(None)
 @example(b"\xff")
-def test_any_file_is_judged(content: bytes) -> None:
+def test_any_file_is_judged(content: bytes | None) -> None:
     """Refusals and nothing else, one alone where the file does not read."""
-    found = support.from_file(refusals, content)
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch, "file")
+        if content is not None:
+            path.write_bytes(content)
+        found = refusals(path)
     unread = [refused for refused in found if str(refused) != IGNORED]
     assert unread in ([], found)
     assert [refused.subject for refused in unread] == ["deny.toml"] * len(unread)
     assert len(unread) <= 1
+    assert unread or content is not None

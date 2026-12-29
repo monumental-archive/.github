@@ -8,17 +8,18 @@ REUSE.toml annotations and `.badge-states` files:
 - Invariance (V): the licence is the declaration where REUSE.toml names it,
   else the one expression REUSE.toml names, "" for none; every other pair
   is an `UnderivedError`. A `.badge-states` git does not track
-  declares nothing.
-- Refusal (R): any REUSE.toml is an answer or the belt's own refusal.
+  declares nothing, and one gone from the working tree is refused.
+- Refusal (R): any REUSE.toml, and one that is gone, is an answer
+  or the belt's own refusal.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings, project_licence
+from belt import decoded, findings, project_licence
 from tests.support import prop_toml, trees
 from tests.support.outcome import outcome
 
@@ -48,14 +49,14 @@ def test_the_first_licence_line_is_the_declaration(
 
 
 @given(
-    annotations=st.lists(st.tuples(ANNOTATION, st.booleans()), max_size=3),
-    declaration=st.none() | EXPRESSION,
-    tracked=st.booleans(),
+    st.lists(st.tuples(ANNOTATION, st.booleans()), max_size=3),
+    st.none() | EXPRESSION,
+    st.sampled_from(["tracked", "untracked", "gone"]),
 )
 def test_the_licence_is_the_one_both_files_leave(
-    *, annotations: list[tuple[list[str], bool]], declaration: str | None, tracked: bool
+    annotations: list[tuple[list[str], bool]], declaration: str | None, how: str
 ) -> None:
-    """The declaration counts where it is tracked."""
+    """The declaration counts where it is tracked, and is refused where gone."""
     config: dict[str, object] = {
         "annotations": [
             {"SPDX-License-Identifier": named[0] if bare and len(named) == 1 else named}
@@ -64,11 +65,15 @@ def test_the_licence_is_the_one_both_files_leave(
     }
     names = {name for named, _ in annotations for name in named}
     text = "" if declaration is None else f"licence {declaration}\n"
-    held = {STATES: text}
-    stated = (declaration or "") if tracked else ""
-    with trees.standing(held if tracked else {}, untracked={} if tracked else held):
+    held = text if how == "tracked" else None
+    files: dict[str, str | bytes | None] = {} if how == "untracked" else {STATES: held}
+    stated = (declaration or "") if how == "tracked" else ""
+    with trees.standing(files, untracked={STATES: text} if how == "untracked" else {}):
         found = outcome(lambda: project_licence.licence(config))
-    if isinstance(found, findings.RefusedError):
+    if how == "gone":
+        assert isinstance(found, decoded.AbsentError)
+        assert found.subject == STATES
+    elif isinstance(found, findings.RefusedError):
         assert isinstance(found, project_licence.UnderivedError)
         assert stated not in names if stated else len(names) > 1
         assert [d for d in found.detail if d in names] == sorted(names)
@@ -78,7 +83,8 @@ def test_the_licence_is_the_one_both_files_leave(
 
 
 @given(
-    st.binary()
+    st.none()
+    | st.binary()
     | st.dictionaries(
         st.sampled_from(["annotations", "SPDX-License-Identifier"]),
         prop_toml.VALUE
@@ -88,7 +94,8 @@ def test_the_licence_is_the_one_both_files_leave(
         ),
     ).map(lambda document: prop_toml.written(document).encode())
 )
-def test_any_reuse_is_answered_or_refused(content: bytes) -> None:
+@example(None)
+def test_any_reuse_is_answered_or_refused(content: bytes | None) -> None:
     """An expression, or a refusal; the file is named where it did not read."""
     with trees.standing({REUSE: content}):
         found = outcome(lambda: project_licence.licence(project_licence.reuse()))
@@ -97,4 +104,4 @@ def test_any_reuse_is_answered_or_refused(content: bytes) -> None:
     elif isinstance(found, findings.RefusedError):
         assert found.subject == REUSE
     else:
-        assert isinstance(found, str)
+        assert content is not None

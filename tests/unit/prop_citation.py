@@ -18,7 +18,6 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import datetime as dt
-import subprocess
 from pathlib import Path
 from typing import NamedTuple
 
@@ -26,8 +25,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import citation
-from tests.support import prop_toml, trees
-from tests.support import shared as support
+from tests.support import checkouts, prop_toml, trees
 from tests.support.ended import ended
 
 REUSE = "REUSE.toml"
@@ -86,22 +84,26 @@ COMMITTED = st.builds(
 )
 
 
-def commit(date: dt.date | None) -> str:
-    """Commit what is tracked on a date, or nothing for None.
+def noon(date: dt.date | None) -> int | None:
+    """Time a commit on a date, None for no commit.
 
     Returns:
-        The day the last commit was made, or today where there is none.
+        The seconds since the epoch.
 
     """
     if date is None:
-        return dt.datetime.now(dt.UTC).date().isoformat()
-    when = f"{date.isoformat()}T12:00:00Z"
-    subprocess.run(
-        ["git", "commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", "planted"],
-        env=support.environment(GIT_COMMITTER_DATE=when),
-        check=True,
-    )
-    return date.isoformat()
+        return None
+    return int(dt.datetime.combine(date, dt.time(12), dt.UTC).timestamp())
+
+
+def today() -> str:
+    """Date the day, in UTC.
+
+    Returns:
+        It, YYYY-MM-DD.
+
+    """
+    return dt.datetime.now(dt.UTC).date().isoformat()
 
 
 def reuse(supplier: str, url: str) -> str:
@@ -121,11 +123,10 @@ def reuse(supplier: str, url: str) -> str:
 @given(st.none() | DATE)
 def test_the_date_is_the_last_commits_or_todays(date: dt.date | None) -> None:
     """Today's, in UTC, where the branch has no commit."""
-    with trees.standing({}):
-        before = commit(date)
+    before = today()
+    with checkouts.standing({}, when=noon(date)):
         found = citation.last_commit_date()
-        after = dt.datetime.now(dt.UTC).date().isoformat()
-    assert found in ({before} if date else {before, after})
+    assert found in ({date.isoformat()} if date else {before, today()})
 
 
 @given(st.lists(WORD, min_size=1, max_size=4))
@@ -172,8 +173,8 @@ def test_the_render_states_both_files_and_stands(drawn: Drawn) -> None:
         files[CFF] = committed.text()
     beside = {CFF: committed.text()} if how == "untracked" else {}
     kept = committed if how == "tracked" else Committed()
-    with trees.standing(files, untracked=beside) as root:
-        today = commit(drawn.date)
+    before = today()
+    with checkouts.standing(files, untracked=beside, when=noon(drawn.date)) as root:
         done = ended(TASK, lambda: citation.main([]))
         text = Path(CFF).read_text()
         trees.git(root, "add", CFF)
@@ -182,7 +183,7 @@ def test_the_render_states_both_files_and_stands(drawn: Drawn) -> None:
     assert (done.status, done.err) == (0, "")
     family, given_ = citation.names(drawn.person)
     lines = text.split("\n")
-    assert lines[lines.index("type: software") - 1 :][:9] == [
+    assert lines[lines.index("type: software") - 1 :][:8] == [
         f"title: {kept.title or repo}",
         "type: software",
         "authors:",
@@ -191,8 +192,11 @@ def test_the_render_states_both_files_and_stands(drawn: Drawn) -> None:
         f"repository-code: {url}",
         "license: 0BSD",
         f"version: {kept.version or '0.0.0'}",
-        f"date-released: {kept.released or today}",
     ]
+    dates = {drawn.date.isoformat()} if drawn.date else {before, today()}
+    if kept.released:
+        dates = {kept.released}
+    assert citation.first(lines, "date-released: ") in dates
     assert citation.read_citation(text).concept_doi == kept.concept
 
 
@@ -214,29 +218,41 @@ ANY_REUSE = st.dictionaries(
         max_size=2,
     ),
 ).map(lambda document: prop_toml.written(document).encode())
-WHOLE = st.just(
+WHOLE_TEXT = (
     b'SPDX-PackageDownloadLocation = "o/x"\nSPDX-PackageSupplier = "A"\n'
     b'annotations = [{SPDX-License-Identifier = "0BSD"}]\n'
 )
+WHOLE = st.just(WHOLE_TEXT)
 
 
-@given(st.binary() | ANY_REUSE | WHOLE, st.none() | st.binary())
-@example(b'annotations = [{SPDX-License-Identifier = "0BSD"}]', None)
+@given(
+    st.none() | st.binary() | ANY_REUSE | WHOLE,
+    st.sampled_from(["tracked", "gone", "absent"]),
+    st.binary(),
+)
+@example(source=None, how="absent", content=b"")
+@example(source=WHOLE_TEXT, how="gone", content=b"")
+@example(
+    source=b'annotations = [{SPDX-License-Identifier = "0BSD"}]',
+    how="absent",
+    content=b"",
+)
 def test_any_sources_are_rendered_or_refused(
-    source: bytes, committed: bytes | None
+    source: bytes | None, how: str, content: bytes
 ) -> None:
     """Nothing is written by a refusal, and a file that did not read is red."""
     files: dict[str, str | bytes | None] = {REUSE: source}
-    if committed is not None:
+    committed = content if how == "tracked" else None
+    if how != "absent":
         files[CFF] = committed
-    with trees.standing(files):
+    with checkouts.standing(files):
         done = ended(TASK, lambda: citation.main([]))
         path = Path(CFF)
         left = path.read_bytes() if path.exists() else None
     if done.out.startswith(f"{citation.CALLER}: rendered "):
         assert left is not None
         assert left.decode().startswith(citation.HEADER)
-        assert done.status == 0
+        assert (done.status, how == "gone") == (0, False)
         return
     assert left == committed
     assert (done.status, done.out == "") in {(0, False), (1, True)}
