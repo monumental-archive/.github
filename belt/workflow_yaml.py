@@ -672,7 +672,8 @@ SCALAR = re.compile(
     re.VERBOSE,
 )
 OPENS = re.compile(r"(?<!\S)#")
-# What ends a line for yq and not for git.
+# What ends a line for yq, and for arbitre (`arbitre_findings.source`), and
+# not for git.
 BREAK = re.compile(r"[\r\x85\u2028\u2029]")
 
 
