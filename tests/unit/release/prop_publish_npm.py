@@ -25,7 +25,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings
+from belt import decoded, findings
 from belt.release import publish_npm as publish
 from tests.support.answering import Answer, Call, answering
 from tests.support.outcome import outcome
@@ -122,7 +122,7 @@ def said_of(log: bytes | None) -> str:
     """
     if log is None:
         return ""
-    masked = publish.masked(log.decode(errors="replace"))
+    masked = publish.masked(decoded.shown_text(log))
     return "".join(f"{line}\n" for line in masked)
 
 
@@ -196,8 +196,10 @@ def test_published_exactly_when_it_may_be(
         if isinstance(status, findings.RefusedError):
             assert status.annotate
         out = tools.out
-    said = version.decode(errors="replace").strip()
-    trusted = publish.version_key(said) >= NEED and bool(url and token)
+    said = version.decode(errors="backslashreplace") if version.isascii() else ""
+    trusted = publish.version_key(said) >= publish.version_key(publish.NEED) and bool(
+        url and token
+    )
     tarballs = [n for n in dist if n.endswith(".tgz") and not n.startswith(".")]
     runs = [call.argv[1:] for call in tools.calls if call.argv[1] == "publish"]
     if not trusted:

@@ -142,7 +142,7 @@ jobs:
         # One derivation, its target table and its tests (#1385).
         run: |
           python -I "${CANON_PATH:?}" matrix targets go-binary -- \
-            "${UNTRUSTED_TARGETS}"
+            "${UNTRUSTED_TARGETS}" >> "${GITHUB_OUTPUT}"
   build:
     name: Build and smoke ${{ matrix.target }}
     needs: plan
@@ -189,7 +189,7 @@ jobs:
         run: |
           python -I "${CANON_PATH:?}" caller-pins install \
             --input-of "the go-binary class" \
-            go
+            go >> "${GITHUB_OUTPUT}"
       - name: Install mise and the caller's pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:

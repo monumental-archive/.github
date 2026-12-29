@@ -15,34 +15,16 @@ and `,` as `%3A` and `%2C`. One line, flushed. Nothing else in the
 canon's Python prints any workflow command;
 tests/repo/test_workflow_command.py holds that law over the tracked helpers.
 
-A step's output and a job's environment variable go out through here too
-(#3708): `assign` appends each to the file that GITHUB_OUTPUT or
-GITHUB_ENV names. A command that printed `name=value` for its step to
-append let a newline in the value (a task's file name, a version in a
-caller's config) begin an output of the text's author's choosing, and of
-a name given twice the runner keeps the last. So a value that holds one
-is written in GitHub's form for a value of several lines,
-`name<<delimiter`, which it cannot close.
-
 Every belt module reaches it the one way, `from belt import
 workflow_command` (#2177).
 """
 
-import re
-import secrets
-from itertools import starmap
-from typing import TYPE_CHECKING, TextIO
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
-    from pathlib import Path
+from typing import TextIO
 
 # The runner's own escapes, in the order it reverses them: `%` first,
 # so an escape this writes is never escaped twice.
 _DATA = (("%", "%25"), ("\r", "%0D"), ("\n", "%0A"))
 _PROPERTY = (*_DATA, (":", "%3A"), (",", "%2C"))
-# The name of an output or a variable: nothing the runner ends a name at.
-_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 
 
 def escape_data(text: str) -> str:
@@ -150,38 +132,3 @@ def group(title: str, *, stream: TextIO | None = None) -> None:
 def endgroup(*, stream: TextIO | None = None) -> None:
     """Print `::endgroup::`: the end of the open log group."""
     _emit(render("endgroup", ""), stream)
-
-
-def _assignment(name: str, value: str) -> str:
-    """Write one name and its value as the runner reads them back.
-
-    Returns:
-        `name=value`; for a value of several lines, the value between
-        `name<<delimiter` and a delimiter that is none of its lines.
-
-    Raises:
-        ValueError: the name is not one the runner reads back whole.
-
-    """
-    if _NAME.fullmatch(name) is None:
-        msg = f"{name!r} is not the name of an output or a variable"
-        raise ValueError(msg)
-    if "\n" not in value:
-        return f"{name}={value}\n"
-    delimiter = secrets.token_hex()
-    while delimiter in value.split("\n"):
-        delimiter = secrets.token_hex()
-    return f"{name}<<{delimiter}\n{value}\n{delimiter}\n"
-
-
-def assign(file: Path, values: Mapping[str, str]) -> None:
-    """Append names and their values to a file the runner reads them from.
-
-    `file` is the one GITHUB_OUTPUT names, for a step's outputs, or
-    GITHUB_ENV, for the job's variables. A character UTF-8 cannot carry (a
-    lone surrogate, from a file name that is not UTF-8) is written as its
-    backslash escape.
-    """
-    lines = "".join(starmap(_assignment, values.items()))
-    with file.open("a", errors="backslashreplace") as out:
-        out.write(lines)

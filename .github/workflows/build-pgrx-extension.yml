@@ -125,7 +125,7 @@ jobs:
         run: |
           python -I "${CANON_PATH:?}" matrix pgrx-extension \
             "${CANON_PATH}/docker/pgrx-base-images.toml" -- \
-            "${UNTRUSTED_MAJORS}"
+            "${UNTRUSTED_MAJORS}" >> "${GITHUB_OUTPUT}"
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       expected: ${{ steps.plan.outputs.expected }}
@@ -181,7 +181,7 @@ jobs:
         run: |
           python -I "${CANON_PATH:?}" caller-pins install \
             --input-of "the pgrx-extension class" \
-            rust cargo-auditable
+            rust cargo-auditable >> "${GITHUB_OUTPUT}"
       - name: Install mise and the caller's pinned rust and cargo-auditable
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
@@ -251,7 +251,7 @@ jobs:
         run: |
           python -I "${CANON_PATH:?}" caller-pins env \
             --input-of "the pgrx-extension class" \
-            RUST_VERSION=rust PGRX_VERSION=cargo:cargo-pgrx
+            RUST_VERSION=rust PGRX_VERSION=cargo:cargo-pgrx >> "${GITHUB_ENV}"
       - name: Refuse a tag whose version disagrees with the manifests
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}

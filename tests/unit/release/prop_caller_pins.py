@@ -19,7 +19,7 @@ the ordinary suite (`mise run test`) never imports this file.
 import io
 import json
 import math
-from contextlib import chdir, redirect_stderr
+from contextlib import chdir, redirect_stderr, redirect_stdout
 from typing import TYPE_CHECKING
 
 import pytest
@@ -28,7 +28,6 @@ from hypothesis import strategies as st
 
 from belt import decoded, launcher
 from belt.release import caller_pins
-from tests.support.workflow_command import runner_in
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -252,34 +251,32 @@ def test_install_and_env_read_the_pin(repository: Path, pins: list[Pin]) -> None
     tools = {key: value for _, key, _, value in pins}
     config = toml_document({"tools": tools})
     names = [name for name, _, _, _ in pins]
-    stderr = io.StringIO()
+    stdout, stderr = io.StringIO(), io.StringIO()
     with (
         chdir(repository),
-        pytest.MonkeyPatch.context() as patched,
+        redirect_stdout(stdout),
         redirect_stderr(stderr),
     ):
-        runner = runner_in(repository.parent, patched)
         (repository / "mise.toml").write_text(config)
         code = launcher.ended(
             lambda: caller_pins.main(["install", "--input-of", INPUT_OF, *names])
         )
-    out, err = runner.outputs(), stderr.getvalue()
+    out, err = stdout.getvalue(), stderr.getvalue()
     assert (code, err) == (0, ""), config
     want = " ".join(f"{key}@{version}" for _, key, version, _ in pins)
     assert out == f"install={want}\n"
     pairs = [f"V{i}={key}" for i, (_, key, _, _) in enumerate(pins)]
-    stderr = io.StringIO()
+    stdout, stderr = io.StringIO(), io.StringIO()
     with (
         chdir(repository),
-        pytest.MonkeyPatch.context() as patched,
+        redirect_stdout(stdout),
         redirect_stderr(stderr),
     ):
-        runner = runner_in(repository.parent, patched)
         (repository / "mise.toml").write_text(config)
         code = launcher.ended(
             lambda: caller_pins.main(["env", "--input-of", INPUT_OF, *pairs])
         )
-    out, err = runner.variables(), stderr.getvalue()
+    out, err = stdout.getvalue(), stderr.getvalue()
     assert (code, err) == (0, ""), config
     want = "".join(f"V{i}={version}\n" for i, (_, _, version, _) in enumerate(pins))
     assert out == want
@@ -301,16 +298,15 @@ def test_answers_or_refuses(
         argv += ["--if-pinned", name]
     if not needed and not optional:
         argv.append("rust")
-    stderr = io.StringIO()
+    stdout, stderr = io.StringIO(), io.StringIO()
     with (
         chdir(repository),
-        pytest.MonkeyPatch.context() as patched,
+        redirect_stdout(stdout),
         redirect_stderr(stderr),
     ):
-        runner = runner_in(repository.parent, patched)
         (repository / "mise.toml").write_text(config)
         code = launcher.ended(lambda: caller_pins.main(argv))
-    out, err = runner.outputs(), stderr.getvalue()
+    out, err = stdout.getvalue(), stderr.getvalue()
     if code == 0:
         assert out.startswith("install="), out
         assert not err

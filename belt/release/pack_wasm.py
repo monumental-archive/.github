@@ -37,7 +37,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import archives, decoded, findings, inputs, pinned, workflow_command
+from belt import archives, decoded, findings, inputs, pinned
 from belt.release import notices, notices_rust, wasm_inventory_plan
 
 # What `wasm-pack build` compiles the crate for.
@@ -196,9 +196,9 @@ def check_notices(pkg: Path, packed: Path) -> None:
         if file.is_file()
     ]
     with tempfile.TemporaryDirectory() as unpacked:
-        archives.extract(packed, Path(unpacked))
+        archives.extract(packed, Path(unpacked) / "tarball")
         # npm packs every file under `package/`.
-        shipped = Path(unpacked) / "package"
+        shipped = Path(unpacked) / "tarball" / "package"
         lacking = sorted(str(file) for file in held if not (shipped / file).is_file())
     if lacking:
         raise findings.RefusedError(
@@ -208,14 +208,14 @@ def check_notices(pkg: Path, packed: Path) -> None:
         )
 
 
-def pack() -> dict[str, str]:
+def pack() -> list[str]:
     """Check the package, fill in its licence texts, pack it and hash the tarball.
 
     An input not set is the reader's refusal, and a licence text that
     cannot be given is `notices.fill`'s.
 
     Returns:
-        The step's outputs.
+        The lines for $GITHUB_OUTPUT.
 
     Raises:
         findings.RefusedError: package.json is not one wasm-pack writes, a check
@@ -244,11 +244,13 @@ def pack() -> dict[str, str]:
     # registry-subjects: one tarball, one leg, the same digest the signer
     # is handed, carrying the publisher's name for a class that varies
     # nothing.
-    return {
-        "subjects": line,
-        "package": f"{manifest.name}@{manifest.version}",
-        "registry-subjects": f"package {line}",
-    }
+    return [
+        "subjects<<SUBJECTS_EOF",
+        line,
+        "SUBJECTS_EOF",
+        f"package={manifest.name}@{manifest.version}",
+        f"registry-subjects=package {line}",
+    ]
 
 
 def main(argv: list[str]) -> int:
@@ -265,5 +267,6 @@ def main(argv: list[str]) -> int:
         outputs = pack()
     except subprocess.CalledProcessError as e:
         return e.returncode
-    workflow_command.assign(Path(inputs.required("GITHUB_OUTPUT")), outputs)
+    with Path(inputs.required("GITHUB_OUTPUT")).open("a") as out:
+        out.write("".join(f"{x}\n" for x in outputs))
     return 0

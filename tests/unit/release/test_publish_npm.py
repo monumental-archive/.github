@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
 
 import pytest
 
-from belt import launcher
+from belt import findings, launcher
 from belt.release import publish_npm
 from tests.support import standins
 
@@ -390,7 +390,7 @@ def test_the_log_is_printed_with_the_token_redacted(
     assert ran_in == [str(job.work)] * len(want)
 
 
-def test_a_log_that_is_not_utf8_is_printed_with_replacements(
+def test_a_log_that_is_not_utf8_is_printed_with_its_escape(
     capfd: pytest.CaptureFixture[str], npm: NpmCall
 ) -> None:
     """A byte npm wrote that is not UTF-8 is replaced, never a traceback."""
@@ -398,7 +398,7 @@ def test_a_log_that_is_not_utf8_is_printed_with_replacements(
     job.debug.write_bytes(b"1 verb publish \xff\n")
     status = publish_npm.run(PACKAGE)
     run = job.ran(status, capfd.readouterr())
-    assert "1 verb publish \ufffd\n::endgroup::\n" in run.stdout
+    assert "1 verb publish \\xff\n::endgroup::\n" in run.stdout
 
 
 def test_npm_s_own_exit_is_the_run_s(npm: NpmCall) -> None:
@@ -407,13 +407,18 @@ def test_npm_s_own_exit_is_the_run_s(npm: NpmCall) -> None:
     assert publish_npm.run(PACKAGE) == NPM_FAILED
 
 
-def test_a_version_that_is_not_utf8_is_too_old_by_name(
-    capfd: pytest.CaptureFixture[str], npm: NpmCall
-) -> None:
-    """A byte that does not decode is a replacement, never a traceback (#3651)."""
+def test_a_version_that_is_not_utf8_is_refused(npm: NpmCall) -> None:
+    """The reader's refusal, never a traceback (#3651)."""
     npm(version=os.fsdecode(b"\xff"))
-    assert launcher.ended(lambda: publish_npm.main([PACKAGE])) == 1
-    assert "npm \ufffd < 11.5.1; trusted publishing needs" in capfd.readouterr().err
+    with pytest.raises(findings.RefusedError, match="not UTF-8"):
+        publish_npm.main([PACKAGE])
+
+
+def test_a_version_of_any_length_is_ordered() -> None:
+    """Past the digits `int` reads, and past its leading zeros (#3651)."""
+    long = "1" * 5000
+    assert publish_npm.version_key(long) > publish_npm.version_key("9" * 4999)
+    assert publish_npm.version_key("011.5.1") == publish_npm.version_key("11.5.1")
 
 
 def test_the_default_log_directory_when_config_names_none(

@@ -23,20 +23,19 @@ Exit status: 1 an input not set, else stele's own.
 """
 
 import argparse
-import io
 import os
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, inputs, pinned, stele_findings, workflow_command
+from belt import decoded, inputs, pinned, stele_findings
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
 # The lines of stele's facts that are the step's outputs.
-OUTPUTS = ("facts", "epoch")
+OUTPUTS = ("facts=", "epoch=")
 
 
 def facts(env: Mapping[str, str]) -> int:
@@ -72,17 +71,12 @@ def facts(env: Mapping[str, str]) -> int:
     )
     if done.returncode != 0:
         return done.returncode
-    outputs: dict[str, str] = {}
-    # A newline alone ends a line: a description may hold any other
-    # character `splitlines` ends one at, and JSON writes it as it is.
-    for line in io.StringIO(decoded.load_text(done.stdout)):
-        said = line.removesuffix("\n")
-        name, equals, value = said.partition("=")
-        if equals and name in OUTPUTS:
-            outputs[name] = value
-        else:
-            print(said)
-    workflow_command.assign(Path(inputs.required("GITHUB_OUTPUT", env=env)), outputs)
+    with Path(inputs.required("GITHUB_OUTPUT", env=env)).open("a") as out:
+        for line in decoded.load_text(done.stdout).splitlines():
+            if line.startswith(OUTPUTS):
+                out.write(f"{line}\n")
+            else:
+                print(line)
     return 0
 
 

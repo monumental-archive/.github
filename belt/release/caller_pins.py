@@ -55,14 +55,14 @@ Two outputs, one reader:
 
     belt caller-pins install --input-of TEXT [--plain]
             [--if-pinned TOOL]... TOOL...
-        writes to $GITHUB_OUTPUT `install`, `<key@version ...>`, the job's
+        prints `install=<key@version ...>` for $GITHUB_OUTPUT, the job's
         `install_args`, and, where an environment's file pins one,
-        `environments`, `<env,...>`, the job's `mise_env`: mise reads such a
+        `environments=<env,...>`, the job's `mise_env`: mise reads such a
         file, and the lock beside it, only where the environment is named,
         and a locked install refuses the pin otherwise (measured on
         2026.12.20).
     belt caller-pins env --input-of TEXT VAR=KEY...
-        writes each VAR to $GITHUB_ENV, its value KEY's own version,
+        prints `VAR=<version>` lines for $GITHUB_ENV, each KEY's own,
         for a build that installs inside its own container (the
         pgrx-extension class).
 
@@ -79,7 +79,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import decoded, findings, inputs, mise_config, workflow_command
+from belt import decoded, findings, mise_config
 
 # The one form of a version that names a release and nothing else.
 EXACT = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
@@ -356,12 +356,12 @@ def refuse_unplain(pins: dict[str, Chosen], input_of: str) -> None:
         )
 
 
-def install(parser: argparse.ArgumentParser, args: Args) -> dict[str, str]:
+def install(parser: argparse.ArgumentParser, args: Args) -> list[str]:
     """Read the pins an install names.
 
     Returns:
-        `install`, and `environments` where an environment's file pins
-        one of them.
+        The `install=` line, and the `environments=` line where an
+        environment's file pins one of them.
 
     """
     if not args.tools and not args.if_pinned:
@@ -372,26 +372,26 @@ def install(parser: argparse.ArgumentParser, args: Args) -> dict[str, str]:
     listed = [f"{pin.key}@{pin.version}" for pin in pins.values()]
     named = {mise_config.environment_of(pin.config) for pin in pins.values()}
     environments = ",".join(sorted(filter(None, named)))
-    outputs = {"install": " ".join(listed)}
-    return outputs | {"environments": environments} if environments else outputs
+    lines = [f"install={' '.join(listed)}"]
+    return [*lines, f"environments={environments}"] if environments else lines
 
 
-def env(parser: argparse.ArgumentParser, args: Args) -> dict[str, str]:
+def env(parser: argparse.ArgumentParser, args: Args) -> list[str]:
     """Read the pin each VAR=KEY pair names, by its exact key.
 
     Returns:
-        Each VAR's version.
+        One `VAR=<version>` line per pair.
 
     """
     pairs = [p.partition("=") for p in args.pairs]
     if any(not var or not key for var, _, key in pairs):
         parser.error("env takes VAR=KEY pairs")
     versions = read_keys(Path.cwd(), [key for _, _, key in pairs], args.input_of)
-    return {var: versions[key] for var, _, key in pairs}
+    return [f"{var}={versions[key]}" for var, _, key in pairs]
 
 
 def main(argv: list[str]) -> int:
-    """Write the requested pins, or refuse with one error line per tool.
+    """Print the requested pins, or refuse with one error line per tool.
 
     Each refusal, one per pin, is the launcher's to write.
 
@@ -415,9 +415,6 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
-    name, read = {"install": ("GITHUB_OUTPUT", install), "env": ("GITHUB_ENV", env)}[
-        args.mode
-    ]
-    file = Path(inputs.required(name))
-    workflow_command.assign(file, read(parser, args))
+    lines = (env if args.mode == "env" else install)(parser, args)
+    print(*lines, sep="\n")
     return 0

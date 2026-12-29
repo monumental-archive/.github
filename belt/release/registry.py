@@ -43,7 +43,14 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, inputs, typed_std, workflow_command
+from belt import (
+    decoded,
+    findings,
+    inputs,
+    typed_std,
+    version_order,
+    workflow_command,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -55,7 +62,7 @@ ORIGIN = f"https://{REGISTRY}"
 
 # imagetools create silently ignored --annotation before buildx 0.12
 # (docker/buildx#1965), and so did a build's index: annotations.
-BUILDX_FLOOR = (0, 12)
+BUILDX_FLOOR = ("0", "12")
 
 OCI_INDEX = "application/vnd.oci.image.index.v1+json"
 INDEX_ACCEPT = f"{OCI_INDEX}, application/vnd.docker.distribution.manifest.list.v2+json"
@@ -306,6 +313,16 @@ class Repository:
         )
 
 
+def ordered(release: tuple[str, str]) -> list[tuple[int, str]]:
+    """Read a major and a minor as what orders as their numbers.
+
+    Returns:
+        Each part, as `version_order.number` reads it.
+
+    """
+    return [version_order.number(part) for part in release]
+
+
 def buildx_floor(version_output: str) -> None:
     """Refuse a buildx that would drop index annotations silently.
 
@@ -317,16 +334,15 @@ def buildx_floor(version_output: str) -> None:
 
     """
     line = version_output.partition("\n")[0]
-    found = re.search(r"(\d+)\.(\d+)\.\d+", line)
+    found = re.search(r"([0-9]+)\.([0-9]+)\.[0-9]+", line)
     have = (
-        (int(typed_std.required(found, 1)), int(typed_std.required(found, 2)))
-        if found
-        else None
+        (typed_std.required(found, 1), typed_std.required(found, 2)) if found else None
     )
-    if have is None or have < BUILDX_FLOOR:
-        shown = f"{have[0]}.{have[1]}" if have else "unknown"
+    if have is None or ordered(have) < ordered(BUILDX_FLOOR):
+        shown = ".".join(have) if have else "unknown"
         raise findings.RefusedError(
-            f"buildx {shown} < 0.12: index annotations would be dropped silently",
+            f"buildx {shown} < {'.'.join(BUILDX_FLOOR)}: index annotations would be"
+            " dropped silently",
             annotate=True,
         )
 
@@ -538,6 +554,12 @@ def index_bytes(dry_run: bytes) -> bytes:
     return body
 
 
+def write_outputs(path: str, outputs: dict[str, str]) -> None:
+    """Append `key=value` lines to the step's GITHUB_OUTPUT."""
+    with Path(path).open("a") as f:
+        f.writelines(f"{k}={v}\n" for k, v in outputs.items())
+
+
 def assemble(reg: Registry, args: Args) -> int:
     """Assemble the per-architecture digests into one index, by digest.
 
@@ -578,8 +600,8 @@ def assemble(reg: Registry, args: Args) -> int:
     # registry-subjects: one index, one leg. The class varies nothing
     # above the per-architecture builds folded here, so the target is the
     # publisher's name for the whole of it.
-    workflow_command.assign(
-        Path(reg.need("GITHUB_OUTPUT")),
+    write_outputs(
+        reg.need("GITHUB_OUTPUT"),
         {
             "image": image,
             "digest": index,

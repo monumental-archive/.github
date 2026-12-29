@@ -4,12 +4,12 @@ The properties of `test_inventory_digests.py`'s fixed rows (#3651), over
 what each build leg left, what trivy wrote and how each tool ended:
 
 - V: the step ends 0 only where both legs left a digest, both exports
-  name a reference and every tool ended 0; stele judges both exports
+  name the reference asked for and every tool ended 0; stele judges both exports
   after both are written, and the `subjects` output is written last.
 - V: a tool that fails ends the step with its status, and nothing runs
   after it.
 - R: a missing or malformed digest, and an export that is not JSON, not
-  an object or names no string, is a refusal and writes no output.
+  an object or names any other thing, is a refusal and writes no output.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -56,7 +56,8 @@ def written(value: object) -> bytes:
     return json.dumps(value).encode()
 
 
-EXPORT = (NAMED | SHAPED | JSON).map(written) | st.binary(max_size=12)
+# None is trivy's own export, which names the reference it was asked for.
+EXPORT = st.none() | (NAMED | SHAPED | JSON).map(written) | st.binary(max_size=12)
 ENV = {"GITHUB_REPOSITORY": "Org/Repo", "GITHUB_ACTOR": "bot", "GH_TOKEN": "t"}
 # Each tool the step starts, in order, and the leg it is for.
 STEPS = (("docker", ""), ("trivy", "amd64"), ("trivy", "arm64"), ("stele", ""))
@@ -102,7 +103,7 @@ class Course(NamedTuple):
 
 def course(
     left: dict[str, bytes | None],
-    exports: dict[str, bytes],
+    exports: dict[str, bytes | None],
     statuses: dict[tuple[str, str], int],
 ) -> Course:
     """Walk the step's order to the first thing that is wrong.
@@ -120,7 +121,9 @@ def course(
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", text):
             return Course(ran, None)
         ran.append("trivy")
-        if statuses["trivy", leg] or name_of(exports[leg]) is None:
+        export = exports[leg]
+        named = export is None or name_of(export) == f"ghcr.io/org/repo@{text}"
+        if statuses["trivy", leg] or not named:
             return Course(ran, statuses["trivy", leg] or None)
     return Course([*ran, "stele"], statuses["stele", ""])
 
@@ -132,12 +135,12 @@ def course(
 )
 @example(
     {"amd64": b"sha256:" + b"a" * 64, "arm64": b"sha256:" + b"b" * 64},
-    {"amd64": b'{"name": "a"}', "arm64": b'{"name": "b"}'},
+    {"amd64": None, "arm64": None},
     dict.fromkeys(STEPS, 0),
 )
 def test_a_step_ends_where_the_first_thing_is_wrong(
     left: dict[str, bytes | None],
-    exports: dict[str, bytes],
+    exports: dict[str, bytes | None],
     statuses: dict[tuple[str, str], int],
 ) -> None:
     """Login, each leg, then the judge: `course` walks the same order."""
@@ -145,7 +148,10 @@ def test_a_step_ends_where_the_first_thing_is_wrong(
     def answer(call: Call) -> Answer:
         leg = leg_of(call)
         if leg:
-            Path(call.after("--output")).write_bytes(exports[leg])
+            export = exports[leg]
+            Path(call.after("--output")).write_bytes(
+                written({"name": call.argv[-1]}) if export is None else export
+            )
         return Answer(statuses[call.program, leg])
 
     with (
@@ -171,10 +177,12 @@ def test_a_step_ends_where_the_first_thing_is_wrong(
     if status != 0:
         assert subjects is None
         return
-    names = {leg: name_of(export) for leg, export in exports.items()}
-    assert subjects == (
-        f"subjects={names['amd64']}=dist/amd64.spdx.json,"
-        f"{names['arm64']}=dist/arm64.spdx.json\n"
+    digests = {leg: (held or b"").decode().rstrip("\n") for leg, held in left.items()}
+    assert subjects == "subjects={}\n".format(
+        ",".join(
+            f"ghcr.io/org/repo@{digests[leg]}=dist/{leg}.spdx.json"
+            for leg in ("amd64", "arm64")
+        )
     )
 
 

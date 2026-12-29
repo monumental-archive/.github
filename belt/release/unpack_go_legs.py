@@ -6,8 +6,8 @@ command basename, and a flat extraction would silently overwrite one
 leg with another.
 
 Run from the job's workspace, with the build artifact's archives in
-shipped-archives/. Writes shipped/<leg>/, and `BINARIES_DIR`, the path of
-shipped/, to GITHUB_ENV.
+shipped-archives/. Writes shipped/<leg>/ and prints
+`BINARIES_DIR=<workspace>/shipped`, for GITHUB_ENV.
 
 Exit status: 0 unpacked, 1 the artifact holds no archive.
 """
@@ -15,7 +15,7 @@ Exit status: 0 unpacked, 1 the artifact holds no archive.
 import argparse
 from pathlib import Path
 
-from belt import archives, findings, inputs, workflow_command
+from belt import archives, findings
 
 ARCHIVES = Path("shipped-archives")
 SHIPPED = Path("shipped")
@@ -32,7 +32,6 @@ def unpack(packed: Path, shipped: Path) -> int:
     legs = sorted(packed.glob(f"*{SUFFIX}"))
     for archive in legs:
         leg = shipped / archive.name.removesuffix(SUFFIX)
-        leg.mkdir(parents=True, exist_ok=True)
         archives.extract(archive, leg)
     return len(legs)
 
@@ -55,7 +54,5 @@ def main(argv: list[str]) -> int:
         raise findings.RefusedError(
             "the go-binary build artifact holds no archives", annotate=True
         )
-    workflow_command.assign(
-        Path(inputs.required("GITHUB_ENV")), {"BINARIES_DIR": f"{SHIPPED.resolve()}"}
-    )
+    print(f"BINARIES_DIR={SHIPPED.resolve()}")
     return 0

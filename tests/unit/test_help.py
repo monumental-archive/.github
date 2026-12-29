@@ -79,7 +79,7 @@ RULES = {
     "editorconfig": (
         "lint:editorconfig: whole-file hygiene against the tracked .editorconfig."
     ),
-    "exclude-flags": "Set EXCLUDE_FLAGS, the members a Rust release leaves out",
+    "exclude-flags": "Print EXCLUDE_FLAGS, the members a Rust release leaves out",
     "exec-bits": "lint:exec-bits: every tracked file with a shebang is executable.",
     "from-digests": "Every FROM in a tracked Dockerfile is digest-pinned",
     "fuzz-corpus": (
@@ -622,7 +622,7 @@ Plan the gate's runners, and run one
 
 positional arguments:
   {plan,union,deal,belt-lints,run}
-    plan                write the plan to GITHUB_OUTPUT
+    plan                print the plan for GITHUB_OUTPUT
     union               hold every shard's share
     deal                print each lint shard's hand
     belt-lints          run a shard's lints of belt tools
@@ -1428,7 +1428,7 @@ usage: belt release-planned [-h] [planned]
 A release commit lands on the commit it was planned at
 
 positional arguments:
-  planned     write release, true or false, to GITHUB_OUTPUT
+  planned     print release=true or release=false, for GITHUB_OUTPUT
 
 options:
   -h, --help  show this help message and exit

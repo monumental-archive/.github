@@ -2971,7 +2971,7 @@ def test_a_create_that_fails_is_red_naming_the_request(
 def test_a_tarball_that_cannot_be_fetched_is_red(
     capfd: pytest.CaptureFixture[str], mint: Mint
 ) -> None:
-    """The gh CLI's own error is passed on, what UTF-8 cannot read replaced."""
+    """The gh CLI's own error is passed on, what UTF-8 cannot read escaped."""
     minting = mint("0BSD", tar_fail=True)
     status = launcher.ended(
         lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
@@ -2979,10 +2979,25 @@ def test_a_tarball_that_cannot_be_fetched_is_red(
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert run.stderr == (
-        "gh: � Not Found\n"
+        "gh: \\xff Not Found\n"
         "::error::mint-doi: the source tarball of v1.3.5 could not be fetched\n"
     )
     assert run.requests == []
+
+
+def test_a_token_http_cannot_carry_is_never_printed(
+    capfd: pytest.CaptureFixture[str], mint: Mint
+) -> None:
+    """The refusal names the header; its value was printed before (#3651)."""
+    minting = mint("0BSD")
+    minting.environ["ZENODO_TOKEN"] = "zenodo\nplanted"
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
+    run = minting.ran(status, capfd.readouterr())
+    assert run.returncode == 1
+    assert "the Authorization header holds what HTTP cannot carry" in run.stderr
+    assert "planted" not in run.stdout
 
 
 def test_a_citation_that_is_not_utf8_is_no_citation(

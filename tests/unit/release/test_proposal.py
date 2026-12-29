@@ -264,6 +264,14 @@ def test_check_refuses_an_artifact_it_cannot_list(tmp_path: Path) -> None:
     assert str(refused.value) == f"could not list {tmp_path}"
 
 
+def test_write_outputs_appends_each_step_output(tmp_path: Path) -> None:
+    """Both answers, one line each, after what the step already wrote."""
+    outputs = tmp_path / "output"
+    outputs.write_text("before=1\n")
+    proposal.write_outputs(outputs, staged=True, reported=False)
+    assert outputs.read_text() == "before=1\nstaged=true\nreported=false\n"
+
+
 @pytest.mark.parametrize(
     ("text", "oid"),
     [

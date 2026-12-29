@@ -8,14 +8,13 @@ The properties of `test_archives.py`'s fixed rows (#3651):
   destination.
 - V: an archive with a byte changed or its end lost gives the tree it
   was packed from, or is refused; never another tree.
-- R: an archive ends in a tree, in `findings.RefusedError`, or in the
-  operating system's own error where a member cannot be written.
+- R: an archive ends in a tree or in `findings.RefusedError`, its members
+  in conflict with each other among them.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import contextlib
 import io
 import stat
 import tarfile
@@ -157,10 +156,7 @@ def test_nothing_is_written_outside(members: list[Member]) -> None:
         beside.mkdir(parents=True)
         (beside / "x").write_bytes(b"kept")
         archive = packed(members, str(beside))
-        # An `OSError` is of a member the system cannot write where it
-        # belongs, such as `a/b` after a file `a`.
-        with contextlib.suppress(findings.RefusedError, OSError):
-            archives.extract(archive, into)
+        outcome(lambda: archives.extract(archive, into))
         around = {p for p in Path(tmp).rglob("*") if not p.is_relative_to(into)}
         assert around == {deep.parent, deep, beside, beside / "x"}
         assert (beside / "x").read_bytes() == b"kept"

@@ -174,7 +174,7 @@ jobs:
         id: release
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
-        run: python -I "${CANON_PATH:?}" release-planned planned
+        run: python -I "${CANON_PATH:?}" release-planned planned >> "${GITHUB_OUTPUT}"
 
       # The gate's matrix, one row per runner (#2049, #2160): the lint
       # leg's shards, then one row per test or properties task and per
@@ -196,7 +196,7 @@ jobs:
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
           ORG_GATE_SHARDS: ${{ vars.GATE_SHARDS }}
-        run: python -I "${CANON_PATH:?}" gate-shard plan
+        run: python -I "${CANON_PATH:?}" gate-shard plan >> "${GITHUB_OUTPUT}"
 
       # WHICH LANGUAGES' MUTATION RUNS HERE, AND ON HOW MANY RUNNERS
       # (#2977): the two answers repo-mutants.yml's adoption job reads,
@@ -209,14 +209,14 @@ jobs:
         id: mutants
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
-        run: python -I "${CANON_PATH:?}" audit-legs repo-mutants
+        run: python -I "${CANON_PATH:?}" audit-legs repo-mutants >> "${GITHUB_OUTPUT}"
 
       - name: Plan each language's mutation shards
         id: mutants-shards
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
           ORG_GATE_SHARDS: ${{ vars.GATE_SHARDS }}
-        run: python -I "${CANON_PATH:?}" gate-shard plan mutants
+        run: python -I "${CANON_PATH:?}" gate-shard plan mutants >> "${GITHUB_OUTPUT}"
 
       # unattested-path: the times every shard deals by (#2664), looked
       # up, not downloaded: the newest entry the default branch's push
@@ -421,7 +421,7 @@ jobs:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
           SHARD: ${{ matrix.shard }}
           OF: ${{ matrix.of }}
-        run: mise run belt -- gate-shard deal "${OF}" "${SHARD}"
+        run: mise run belt -- gate-shard deal "${OF}" "${SHARD}" >> "${GITHUB_OUTPUT}"
 
       # THE TOOL CACHE IS THE ROW'S OWN, AND HOLDS WHAT IT BUILT (#3460). A
       # row installs by running its task. Of that, its entry keeps the tools

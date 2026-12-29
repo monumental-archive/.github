@@ -7,16 +7,11 @@ canon's tree, and repo-deep-tests.yml's `rust-properties`, `speed` and
 audit each runs (#1930, #3296, #3057).
 """
 
-from typing import TYPE_CHECKING
-
 import pytest
 
 from belt import audit_legs, decoded, workflow_yaml
 from tests.repo import support as repo_support
 from tests.support.audit_legs import applies
-
-if TYPE_CHECKING:
-    from tests.support.workflow_command import Runner
 
 WORKFLOWS = repo_support.CANON / ".github" / "workflows"
 
@@ -68,7 +63,7 @@ def test_the_canon_tree(
     *,
     job: str,
     want: bool,
-    runner: Runner,
+    capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The canon has Python properties, workflows and a lock; no Rust or Go."""
@@ -76,7 +71,7 @@ def test_the_canon_tree(
     got: dict[str, bool] = {}
     for workflow in audit_legs.ASKS:
         assert audit_legs.main([workflow]) == 0
-        got.update(applies(runner.outputs()))
+        got.update(applies(capfd.readouterr().out))
     assert want == got[job]
 
 

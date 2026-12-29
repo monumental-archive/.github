@@ -18,11 +18,6 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests.support.workflow_command import Runner
-
-# Every command here writes to the files its runner names.
-pytestmark = pytest.mark.usefixtures("runner")
-
 COMMAND = "unpack-go-legs"
 LEGS = ("tool_linux_amd64", "tool_linux_arm64")
 NO_ARCHIVES = (
@@ -60,13 +55,13 @@ def archive(work: Path, leg: str) -> None:
 
 
 def test_each_leg_gets_its_own_directory(
-    work: Path, capfd: pytest.CaptureFixture[str], runner: Runner
+    work: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Two legs shipping one basename both survive, and are named."""
     for leg in LEGS:
         archive(work, leg)
     assert unpack_go_legs.main([]) == 0
-    out, err = runner.variables(), capfd.readouterr().err
+    out, err = capfd.readouterr()
     assert (out, err) == (f"BINARIES_DIR={work.resolve()}/shipped\n", "")
     for leg in LEGS:
         assert (work / "shipped" / leg / "tool").read_text() == leg
@@ -84,22 +79,21 @@ def test_only_archives_are_unpacked(
 
 
 def test_a_leg_directory_already_there_is_unpacked_into(
-    work: Path, capfd: pytest.CaptureFixture[str], runner: Runner
+    work: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A workspace that already holds a leg's directory keeps its files."""
     archive(work, LEGS[0])
     (work / "shipped" / LEGS[0]).mkdir(parents=True)
     (work / "shipped" / LEGS[0] / "kept").write_text("x")
     assert unpack_go_legs.main([]) == 0
-    assert capfd.readouterr() == ("", "")
-    assert runner.variables() == f"BINARIES_DIR={work.resolve()}/shipped\n"
+    assert capfd.readouterr() == (f"BINARIES_DIR={work.resolve()}/shipped\n", "")
     leg = work / "shipped" / LEGS[0]
     assert sorted(p.name for p in leg.iterdir()) == ["kept", "tool"]
 
 
 @pytest.mark.parametrize("made", [True, False], ids=["empty", "absent"])
 def test_no_archive_is_refused_by_name(
-    work: Path, capfd: pytest.CaptureFixture[str], runner: Runner, *, made: bool
+    work: Path, capfd: pytest.CaptureFixture[str], *, made: bool
 ) -> None:
     """An artifact with no archive: one finding, no BINARIES_DIR."""
     if made:
@@ -107,17 +101,16 @@ def test_no_archive_is_refused_by_name(
         (work / "shipped-archives" / "notes.txt").write_text("x")
     assert launcher.ended(lambda: unpack_go_legs.main([])) == 1
     assert capfd.readouterr() == ("", NO_ARCHIVES)
-    assert not runner.variables()
     assert not (work / "shipped").exists()
 
 
 def test_an_argument_is_a_usage_error(
-    work: Path, capfd: pytest.CaptureFixture[str], runner: Runner
+    work: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The step takes no argument: argparse refuses one."""
     with pytest.raises(SystemExit) as stopped:
         unpack_go_legs.main(["extra"])
-    out, err = runner.variables(), capfd.readouterr().err
+    out, err = capfd.readouterr()
     assert (stopped.value.code, out) == (support.USAGE, "")
     assert err.endswith("belt unpack-go-legs: error: unrecognized arguments: extra\n")
     assert not (work / "shipped").exists()

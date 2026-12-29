@@ -4,7 +4,7 @@ ci.yml's gate job is a matrix of rows, one runner each. The canon
 supplies the means to split and shard a leg; the repository decides how
 its own work is split and sharded (#2160, decided with the owner):
 
-    belt gate-shard plan                         the gate's matrix, to GITHUB_OUTPUT
+    belt gate-shard plan                         the gate's matrix, for GITHUB_OUTPUT
     belt gate-shard plan mutants|deep-tests      one count per language, likewise;
                                                  on a pull request, mutants' as the
                                                  change needs (#3059)
@@ -14,7 +14,7 @@ its own work is split and sharded (#2160, decided with the owner):
                                                  run this row, or the rest of it
     belt gate-shard union <dir>                  every shard's share is its whole task
     belt gate-shard deal <n>                     print every lint shard's lints
-    belt gate-shard deal <n> <k>                 name lint shard k's build caches, to
+    belt gate-shard deal <n> <k>                 name lint shard k's build caches, for
                                                  GITHUB_OUTPUT
 
 SPLITTING IS THE REPOSITORY'S TASKS. The plan reads the task graph from
@@ -211,7 +211,6 @@ from belt import (
     decoded,
     findings,
     gate_table,
-    inputs,
     lock_platforms,
     mise_config,
     mise_tasks,
@@ -226,7 +225,6 @@ from belt import (
     shard,
     shard_times,
     typescript_properties,
-    workflow_command,
 )
 from belt.skipped import Skip
 from belt.tracked import has, tracked
@@ -858,7 +856,7 @@ def hands(lints: dict[str, Task], of: int) -> list[list[str]]:
     return shard.deal([*lints], of, shard.times(shard_times.LINTS), building)
 
 
-def cache_slots(at: int, of: int) -> dict[str, str]:
+def cache_slots(at: int, of: int) -> list[str]:
     """Name a lint shard's caches: one for each of BUILDERS, and its tools (#3465).
 
     Each is the shard's slot and the sha256 of the names of lints it was
@@ -866,8 +864,8 @@ def cache_slots(at: int, of: int) -> dict[str, str]:
     tools every one that builds.
 
     Returns:
-        `<slot>-<digest>` for each language, then for `tools`: the step's
-        outputs.
+        `<language>=<slot>-<digest>` for each, then `tools=<slot>-<digest>`,
+        for GITHUB_OUTPUT.
 
     """
     lints = lint_tasks()
@@ -879,10 +877,11 @@ def cache_slots(at: int, of: int) -> dict[str, str]:
     # tool when a task that starts it runs, so two hands of the same
     # environments leave different tools.
     kept["tools"] = [n for n in hand if builds(named[n])]
-    return {
-        cache: f"{own}-{hashlib.sha256('\n'.join(names).encode()).hexdigest()}"
-        for cache, names in kept.items()
-    }
+    said: list[str] = []
+    for cache, names in kept.items():
+        digest = hashlib.sha256("\n".join(names).encode()).hexdigest()
+        said.append(f"{cache}={own}-{digest}")
+    return said
 
 
 def defined(leg: str, tasks: dict[str, Task]) -> list[str]:
@@ -1194,7 +1193,7 @@ def run(leg: str, task: str, at: int, of: int, *, first: bool) -> int:
     return run_row(leg, task, at, of, first=first)
 
 
-def language_outputs(leg: str, text: str) -> dict[str, str]:
+def language_lines(leg: str, text: str) -> list[str]:
     """Lay out one per-language workflow's outputs, on the variable's text.
 
     Every leg names a shard from 1, as belt/shard.py reads it (#2199).
@@ -1209,24 +1208,24 @@ def language_outputs(leg: str, text: str) -> dict[str, str]:
     if leg == "mutants" and os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
         base = queue_head.base()
         counts = {name: RUNNERS[name](base, n) for name, n in counts.items()}
-    said: dict[str, str] = {}
+    said: list[str] = []
     for name, n in counts.items():
-        said |= {f"{name}-shards": f"{shard.numbers(n)}", f"{name}-of": f"{n}"}
+        said += [f"{name}-shards={shard.numbers(n)}", f"{name}-of={n}"]
     if leg == "mutants":
-        said["test-slot"] = test_slot(plan(load(), text, tracked(), Path()))
+        said.append(test_slot(plan(load(), text, tracked(), Path())))
     return said
 
 
 def test_slot(rows: list[dict[str, object]]) -> str:
-    """Name the test leg's first build caches (#3158).
+    """Lay out the name of the test leg's first build caches (#3158).
 
     Go's mutation jobs restore the entry that row saves.
 
     Returns:
-        The first test row's slot.
+        The `test-slot` output.
 
     """
-    return f"{next(r['slot'] for r in rows if r['leg'] == 'test')}"
+    return f"test-slot={next(r['slot'] for r in rows if r['leg'] == 'test')}"
 
 
 def matrix(rows: list[dict[str, object]]) -> str:
@@ -1262,7 +1261,7 @@ def platform_calls(rows: list[dict[str, object]]) -> list[dict[str, object]]:
     ]
 
 
-def matrix_outputs(text: str) -> dict[str, str]:
+def matrix_lines(text: str) -> list[str]:
     """Lay out the gate's matrix outputs, on the variable's text.
 
     Returns:
@@ -1280,44 +1279,47 @@ def matrix_outputs(text: str) -> dict[str, str]:
         if r["leg"] in STARTS and r["task"] != f"ci:{r['leg']}"
     }
     calls = platform_calls(rows)
-    return {
-        "legs": matrix([r for r in rows if r["job"] not in JOBS]),
-        "platforms": matrix(calls),
-        "packed": json.dumps(bool(calls)),
-        "rows": matrix([r for r in rows if r["job"] != "builds"]),
-        "split": json.dumps(bool(split)),
-        "test-split": json.dumps("test" in split),
-        "test-slot": test_slot(rows),
-    }
+    return [
+        f"legs={matrix([r for r in rows if r['job'] not in JOBS])}",
+        f"platforms={matrix(calls)}",
+        f"packed={json.dumps(bool(calls))}",
+        f"rows={matrix([r for r in rows if r['job'] != 'builds'])}",
+        f"split={json.dumps(bool(split))}",
+        f"test-split={json.dumps('test' in split)}",
+        test_slot(rows),
+    ]
 
 
-def write_plan(leg: str | None) -> int:
-    """Write a plan to GITHUB_OUTPUT: a per-language leg's, else the matrix.
+def print_plan(leg: str | None) -> int:
+    """Print a plan for GITHUB_OUTPUT: a per-language leg's, else the matrix.
 
     Returns:
         0.
 
     """
     text = os.environ.get(COUNTS, "")
-    file = Path(inputs.required("GITHUB_OUTPUT"))
-    outputs = language_outputs(leg, text) if leg else matrix_outputs(text)
-    workflow_command.assign(file, outputs)
+    said = language_lines(leg, text) if leg else matrix_lines(text)
+    for line in said:
+        print(line)
     return 0
 
 
-def deal(of: int, at: int | None) -> int:
-    """Print every lint shard's lints, or write one's cache slots.
+def print_deal(of: int, at: int | None) -> int:
+    """Print every lint shard's lints, or one's cache slots.
 
     Returns:
         0.
 
     """
     if at is None:
-        for k, hand in enumerate(hands(lint_tasks(), of), 1):
-            print(f"lint {k}/{of}: {' '.join(hand)}")
+        said = [
+            f"lint {k}/{of}: {' '.join(hand)}"
+            for k, hand in enumerate(hands(lint_tasks(), of), 1)
+        ]
     else:
-        file = Path(inputs.required("GITHUB_OUTPUT"))
-        workflow_command.assign(file, cache_slots(at, of))
+        said = cache_slots(at, of)
+    for line in said:
+        print(line)
     return 0
 
 
@@ -1325,7 +1327,7 @@ def planned() -> list[dict[str, object]]:
     """Read the rows the plan job laid out, as the coverage job is handed them.
 
     Returns:
-        The rows `plan` wrote in its `rows` output.
+        The rows `plan` printed in its `rows` output.
 
     Raises:
         findings.RefusedError: nothing was handed, or no such output.
@@ -1436,7 +1438,7 @@ def main(argv: list[str]) -> int:
     )
     modes = parser.add_subparsers(dest="mode", required=True)
     languages: list[str] = [*LANGUAGES]
-    modes.add_parser("plan", help="write the plan to GITHUB_OUTPUT").add_argument(
+    modes.add_parser("plan", help="print the plan for GITHUB_OUTPUT").add_argument(
         "language",
         nargs="?",
         choices=languages,
@@ -1462,7 +1464,7 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
     if args.mode == "plan":
-        return write_plan(args.language)
+        return print_plan(args.language)
     if args.mode == "union":
         return union(args.reports)
     if args.mode == "run" and not args.task:
@@ -1477,4 +1479,4 @@ def main(argv: list[str]) -> int:
     if args.mode == "run":
         first = args.first == "true"
         return run(args.leg, args.task, args.at, args.of, first=first)
-    return deal(args.of, args.named)
+    return print_deal(args.of, args.named)

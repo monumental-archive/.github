@@ -317,7 +317,6 @@ def mise(
 
 def export(tag: str, into: Path) -> None:
     """Unpack a release's tree into a new directory."""
-    into.mkdir()
     command = ["archive", "--format=tar.gz", f"refs/tags/{tag}"]
     archives.extract(tracked.answer(f"archive {tag}", command), into)
 

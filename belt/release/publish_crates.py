@@ -64,7 +64,6 @@ import json
 import os
 import subprocess
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from belt import (
@@ -81,6 +80,7 @@ from belt.release import crates_io_members
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+    from pathlib import Path
 
 EXCHANGE = "https://crates.io/api/v1/trusted_publishing/tokens"
 HTTP_OK = 200
@@ -310,10 +310,10 @@ def workspace() -> tuple[Path, list[tuple[str, str]]]:
     """
     metadata = cargo_workspace.workspace(cargo=cargo())
     try:
-        target = decoded.as_str(
+        target = decoded.as_path(
             metadata.get("target_directory"), "cargo metadata's target_directory"
         )
-        return Path(target), crates_io_members.members(metadata)
+        return target, crates_io_members.members(metadata)
     except decoded.UndecodableError as err:
         raise findings.RefusedError(str(err), annotate=True) from err
 

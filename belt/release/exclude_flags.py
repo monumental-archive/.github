@@ -16,17 +16,17 @@ belt/gate_surface.py decodes it, and never named by a caller (#2966):
   need not compile without the `fuzzing` cfg that only cargo-fuzz sets.
 
 `left_out` is the one answer. `belt rust-build` and `belt
-package-crates` take it in process; this command writes it to GITHUB_ENV
-as `EXCLUDE_FLAGS`, `--exclude a --exclude b`, or empty when nothing is
-left out, where the crate class's `cargo test` step reads it.
+package-crates` take it in process; this command prints it as
+`EXCLUDE_FLAGS=--exclude a --exclude b`, or `EXCLUDE_FLAGS=` when
+nothing is left out, for the step to append to GITHUB_ENV, where the
+crate class's `cargo test` step reads it.
 
-Exit status: 0 written, else the refusal's.
+Exit status: 0 printed, else the refusal's.
 """
 
 import argparse
-from pathlib import Path
 
-from belt import cargo_workspace, gate_surface, inputs, workflow_command
+from belt import cargo_workspace, gate_surface
 
 
 def left_out(document: dict[str, object]) -> list[str]:
@@ -65,21 +65,19 @@ def flags(names: list[str]) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    """Set the release's exclusion flags for the job's later steps.
+    """Print the release's exclusion flags as one GITHUB_ENV line.
 
     A workspace cargo cannot describe ends it at the launcher
     (`workspace`'s refusal).
 
     Returns:
-        0, the variable written.
+        0, the line printed.
 
     """
     argparse.ArgumentParser(
         prog="belt exclude-flags",
-        description="Set EXCLUDE_FLAGS, the members a Rust release leaves out",
+        description="Print EXCLUDE_FLAGS, the members a Rust release leaves out",
     ).parse_args(argv)
     names = left_out(cargo_workspace.workspace())
-    workflow_command.assign(
-        Path(inputs.required("GITHUB_ENV")), {"EXCLUDE_FLAGS": " ".join(flags(names))}
-    )
+    print(f"EXCLUDE_FLAGS={' '.join(flags(names))}")
     return 0

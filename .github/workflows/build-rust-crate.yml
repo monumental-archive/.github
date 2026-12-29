@@ -90,7 +90,7 @@ jobs:
         run: |
           python -I "${CANON_PATH:?}" caller-pins install \
             --input-of "the rust-crate class" \
-            rust
+            rust >> "${GITHUB_OUTPUT}"
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
@@ -115,7 +115,7 @@ jobs:
         # the workspace: belt/release/exclude_flags.py (#2966).
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
-        run: python -I "${CANON_PATH:?}" exclude-flags
+        run: python -I "${CANON_PATH:?}" exclude-flags >> "${GITHUB_ENV}"
       - name: Refuse a tag whose version disagrees with the manifest
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}

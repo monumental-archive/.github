@@ -34,10 +34,10 @@ fuzz/Cargo.toml, and every `func Fuzz…(… *testing.F)` in a tracked
 coverage floor holds them (#2090); the nightly search runs each.
 
     belt audit-legs WORKFLOW
-        writes to $GITHUB_OUTPUT `<job>`, `true` or `false`, for each job
-        of WORKFLOW (the file's stem, `repo-deep-tests`) and `<output>`, a
-        JSON list, for each of its matrices, and prints the reason for each
-        job on stderr.
+        prints `<job>=true|false` for each job of WORKFLOW (the file's
+        stem, `repo-deep-tests`) on stdout, for $GITHUB_OUTPUT, then
+        `<output>=<JSON list>` for each of its matrices, and the reason
+        for each job on stderr.
 """
 
 import argparse
@@ -58,7 +58,6 @@ from belt import (
     deny_audit,
     findings,
     go_modules,
-    inputs,
     lock_arch,
     lock_idempotent,
     lychee_findings,
@@ -72,7 +71,6 @@ from belt import (
     speed,
     tracked,
     typescript_properties,
-    workflow_command,
 )
 from belt.skipped import Skip
 
@@ -249,19 +247,14 @@ MATRICES: dict[str, dict[str, tuple[str, Callable[[], list[Target]], str]]] = {
 }
 
 
-def said(job: str, answer: object) -> str:
-    """Say on stderr whether one job applies, and why.
-
-    Returns:
-        The job's output, `true` or `false`.
-
-    """
+def say(job: str, answer: object) -> None:
+    """Print one job's output line, and its reason on stderr."""
     if isinstance(answer, Skip):
         why, applies = f"skipped: {answer.why}", "false"
     else:
         why, applies = "applies", "true"
     print(f"audit-legs: {job}: {why}", file=sys.stderr)
-    return applies
+    print(f"{job}={applies}")
 
 
 class Args(argparse.Namespace):
@@ -271,7 +264,7 @@ class Args(argparse.Namespace):
 
 
 def main(argv: list[str]) -> int:
-    """Write one output per job of the workflow, and each matrix's list.
+    """Print one output per job of the workflow, then each matrix's list.
 
     Returns:
         0; a first step that refuses, or a list that cannot be read,
@@ -287,11 +280,10 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
-    file = Path(inputs.required("GITHUB_OUTPUT"))
-    outputs = {job: said(job, ask()) for job, ask in ASKS[args.workflow].items()}
+    for job, ask in ASKS[args.workflow].items():
+        say(job, ask())
     for job, (output, enumerate_, empty) in MATRICES.get(args.workflow, {}).items():
         entries = enumerate_()
-        outputs[job] = said(job, entries or Skip(empty))
-        outputs[output] = json.dumps(entries, separators=(",", ":"))
-    workflow_command.assign(file, outputs)
+        say(job, entries or Skip(empty))
+        print(f"{output}={json.dumps(entries, separators=(',', ':'))}")
     return 0

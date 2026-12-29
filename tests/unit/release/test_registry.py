@@ -384,6 +384,8 @@ def test_refusals() -> None:
         ("github.com/docker/buildx v0.9.1 abc\n", "buildx 0.9"),
         ("github.com/docker/buildx dev abc\n", "buildx unknown"),
         ("", "buildx unknown"),
+        # A minor of any length is ordered, and shown as it was printed.
+        (f"buildx v0.{'0' * 5000}9.1 abc\n", f"buildx 0.{'0' * 5000}9"),
         # The release is read from the first line alone.
         ("github.com/docker/buildx dev abc\nv0.13.0\n", "buildx unknown"),
     ]

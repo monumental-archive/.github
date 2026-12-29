@@ -56,7 +56,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import archives, decoded, findings, pinned, tracked, workflow_command
+from belt import archives, decoded, findings, pinned, tracked
 from belt.release import caller_pins
 from belt.release.pgrx import previous_release, upgrade_script
 from belt.tree import MISE, RELEASE, ROOT
@@ -95,7 +95,8 @@ def emit(files: list[str]) -> None:
     """Write the `files` output, where the runner reads step outputs."""
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
-        workflow_command.assign(Path(output), {"files": " ".join(files)})
+        with Path(output).open("a") as out:
+            out.write(f"files={' '.join(files)}\n")
 
 
 def pins() -> dict[str, str]:

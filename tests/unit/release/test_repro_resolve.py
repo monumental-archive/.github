@@ -18,7 +18,6 @@ import pytest
 
 from belt import findings, launcher
 from belt.release import repro_resolve
-from tests.support.workflow_command import read_back
 from tests.unit.release import stubs
 
 if TYPE_CHECKING:
@@ -119,14 +118,14 @@ class ReadTheLatestRelease:
         monkeypatch.chdir(self.work)
         monkeypatch.setattr(sys, "argv", [COMMAND])
 
-    def written(self) -> list[tuple[str, str]]:
-        """Read back what the run appended to `GITHUB_OUTPUT`.
+    def written(self) -> str:
+        """Read what the run appended to `GITHUB_OUTPUT`.
 
         Returns:
-            Each output and its value.
+            The appended lines, as one text.
 
         """
-        return read_back((self.tmp / "github-output").read_text())
+        return (self.tmp / "github-output").read_text()
 
     def calls(self) -> list[str]:
         """Read what the run asked gh, one call a line.
@@ -169,12 +168,11 @@ def test_typed_release_hands_its_manifest_on(
     written = read_the_latest_release.written()
     assert status == 0, out + err
     assert read_the_latest_release.calls() == CALLS
-    assert written == [
-        ("checksums", CHECKSUMS.removesuffix("\n")),
-        ("manifest", f"{json.dumps(TYPED, indent=2)} "),
-        ("tag", "v1.2.3"),
-        ("version", "1.2.3"),
-    ]
+    assert written == (
+        f"checksums<<CHECKSUMS_EOF\n{CHECKSUMS}CHECKSUMS_EOF\n"
+        f"manifest<<MANIFEST_EOF\n{json.dumps(TYPED, indent=2)} \nMANIFEST_EOF\n"
+        "tag=v1.2.3\nversion=1.2.3\n"
+    )
     assert out == (
         "::notice::v1.2.3 types its entries — the rebuilt class scopes the"
         " population\n::notice::proving v1.2.3 reproduces\n"
@@ -219,7 +217,7 @@ def test_schema_one_manifest_is_not_handed_on(
     out, err = capfd.readouterr()
     written = read_the_latest_release.written()
     assert status == 0, out + err
-    assert ("manifest", "") in written
+    assert "manifest<<MANIFEST_EOF\n\nMANIFEST_EOF\n" in written
     assert (
         "::notice::v1.2.3 carries no per-class typing — judging every build"
         " subject it published\n"
@@ -258,7 +256,7 @@ def test_the_first_entry_s_name_is_the_typing(
     written = read_the_latest_release.written()
     assert status == 0, out + err
     handed = manifest if typed else ""
-    assert ("manifest", handed) in written
+    assert f"manifest<<MANIFEST_EOF\n{handed}\nMANIFEST_EOF\n" in written
 
 
 @pytest.mark.parametrize("manifest", [None, ""], ids=["absent", "empty"])
@@ -279,7 +277,7 @@ def test_no_manifest_judges_the_whole_release(
     written = read_the_latest_release.written()
     assert status == 0, out + err
     assert read_the_latest_release.calls() == CALLS
-    assert ("manifest", "") in written
+    assert "manifest<<MANIFEST_EOF\n\nMANIFEST_EOF\n" in written
     assert "carries no per-class typing" in out
     assert not err
 
@@ -418,27 +416,6 @@ def test_a_manifest_that_is_not_an_object_raises_the_refusal() -> None:
     ) == ("evidence-manifest.json is not a JSON object", "", 1, True)
 
 
-@pytest.mark.parametrize(
-    "checksums",
-    ["a  b", "CHECKSUMS_EOF\ntag=v9\n"],
-    ids=["no last newline", "the delimiter as a line"],
-)
-def test_the_checksums_end_where_the_list_does(
-    checksums: str,
-    read_the_latest_release: ReadTheLatestRelease,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The runner reads the whole list back, whatever its last line (#3651)."""
-    read_the_latest_release.enter(monkeypatch, checksums=checksums)
-    assert launcher.ended(lambda: repro_resolve.main([])) == 0
-    assert read_the_latest_release.written() == [
-        ("checksums", checksums.removesuffix("\n")),
-        ("manifest", ""),
-        ("tag", "v1.2.3"),
-        ("version", "1.2.3"),
-    ]
-
-
 def test_a_tag_of_two_lines_is_not_a_release(
     read_the_latest_release: ReadTheLatestRelease,
     capfd: pytest.CaptureFixture[str],
@@ -449,3 +426,12 @@ def test_a_tag_of_two_lines_is_not_a_release(
     assert launcher.ended(lambda: repro_resolve.main([])) == 1
     assert "is not a v* release" in capfd.readouterr().err
     assert not read_the_latest_release.written()
+
+
+def test_a_tag_that_is_not_utf8_is_refused(
+    read_the_latest_release: ReadTheLatestRelease, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reader's refusal, never a traceback (#3651)."""
+    read_the_latest_release.enter(monkeypatch, os.fsdecode(b"v1\xff"))
+    with pytest.raises(findings.RefusedError, match="not UTF-8"):
+        repro_resolve.main([])

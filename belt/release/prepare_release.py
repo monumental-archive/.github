@@ -70,16 +70,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from belt import (
-    decoded,
-    findings,
-    inputs,
-    pinned,
-    stele_derive,
-    tracked,
-    version_order,
-    workflow_command,
-)
+from belt import decoded, findings, inputs, pinned, stele_derive, tracked, version_order
 
 RELEASE_BRANCH = "release/next"
 LOCKFILE = "Cargo.lock"
@@ -147,6 +138,12 @@ def refresh_lockfile() -> int:
     return run(*update)
 
 
+def emit(outputs: Path, *lines: str) -> None:
+    """Append step outputs."""
+    with outputs.open("a") as out:
+        out.writelines(f"{line}\n" for line in lines)
+
+
 def prepare(repo: str, plan_path: Path, outputs: Path, burned: str | None) -> int:
     """Record the burns, derive the plan and its tree, refresh the lockfile, state it.
 
@@ -167,10 +164,10 @@ def prepare(repo: str, plan_path: Path, outputs: Path, burned: str | None) -> in
     if status != 0:
         return status
     plan = decoded.as_object(decoded.json_file(plan_path), "the release plan")
-    workflow_command.assign(outputs, {"branch": RELEASE_BRANCH})
+    emit(outputs, f"branch={RELEASE_BRANCH}")
     if plan.get("release") is not True:
         print("nothing to release")
-        workflow_command.assign(outputs, {"release": "false"})
+        emit(outputs, "release=false")
         return 0
     version = decoded.as_str(plan.get("version"), "the plan's version")
     current = decoded.as_str(plan.get("base", ""), "the plan's base")
@@ -189,14 +186,12 @@ def prepare(repo: str, plan_path: Path, outputs: Path, burned: str | None) -> in
                 "(A data migration for this cycle belongs in sql/next-data.sql.)",
             ],
         )
-    workflow_command.assign(
+    emit(
         outputs,
-        {
-            "release": "true",
-            "version": version,
-            "current": current,
-            "plan": f"{plan_path}",
-        },
+        "release=true",
+        f"version={version}",
+        f"current={current}",
+        f"plan={plan_path}",
     )
     commit = decoded.as_object(plan.get("commit", {}), "the plan's commit")
     additions = decoded.as_array(commit.get("additions", []), "commit.additions")

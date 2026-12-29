@@ -59,7 +59,6 @@ from belt import (
     inputs,
     pinned,
     tracked,
-    workflow_command,
 )
 from belt.release import coverage_figures as figures
 from belt.skipped import skipped
@@ -188,7 +187,8 @@ def emit(files: str) -> None:
     """State the files the release commit carries, where a step reads it."""
     outputs = os.environ.get("GITHUB_OUTPUT")
     if outputs:
-        workflow_command.assign(Path(outputs), {"files": files})
+        with Path(outputs).open("a") as out:
+            out.write(f"files={files}\n")
 
 
 def derive(version: str) -> int:
