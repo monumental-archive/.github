@@ -11,6 +11,17 @@
     a run a person cancelled.
   - `superseded.json`: monumental-archive/.github job 159812757381, in
     a run a newer one replaced.
+- `biome-2.6.11/`, 2026-12-29 (#3665): the report biome 2.6.11 writes to
+  `--reporter-file` under `--reporter=json`, on macOS arm64, as
+  `tests/unit/test_biome.py` reads it, unedited beyond the whitespace
+  biome formats JSON to. `bad.ts` holds the byte ff, `a.ts` one clean
+  export, and `package-lock.json` an empty object.
+  - `unread.json`: `biome ci bad.ts`, which ended 1.
+  - `unread-beside.json`: `biome ci a.ts bad.ts`, which ended 0.
+  - `check-unread-beside.json`: `biome check --write a.ts bad.ts`,
+    which ended 0.
+  - `none.json`, `check-none.json`: `biome ci package-lock.json` and
+    `biome check --write package-lock.json`; each ended 1.
 - `cargo-deny-0.22.3-std-replacements/`, 2026-12-26 (#3279): what
   `cargo-deny deny --manifest-path Cargo.toml --config <file> --format
   json check bans` writes to stderr, cargo-deny 0.22.3, the config

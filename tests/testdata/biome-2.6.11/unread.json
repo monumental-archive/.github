@@ -1,0 +1,29 @@
+{
+	"summary": {
+		"changed": 0,
+		"unchanged": 1,
+		"matches": 0,
+		"duration": 13125750,
+		"errors": 0,
+		"warnings": 0,
+		"infos": 0,
+		"skipped": 1,
+		"suggestedFixesSkipped": 0,
+		"diagnosticsNotPrinted": 0,
+		"scannerDuration": 17876125
+	},
+	"diagnostics": [
+		{
+			"severity": "error",
+			"message": "stream did not contain valid UTF-8",
+			"category": "fs/io",
+			"location": {
+				"path": "bad.ts",
+				"start": { "line": 0, "column": 0 },
+				"end": { "line": 0, "column": 0 }
+			},
+			"advices": []
+		}
+	],
+	"command": "ci"
+}

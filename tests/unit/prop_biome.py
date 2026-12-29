@@ -5,10 +5,11 @@ reports, statuses and lists of tracked files, git and biome answered in
 this process and the generated config left empty (its own properties are
 `prop_biome_config.py`'s):
 
-- Round trip (T): the counts are read exactly from a summary of three
-  whole numbers, none below zero.
-- Conservation (C): a lint is clean exactly when it read three zeros; a
-  fix ends 0 exactly when it read a summary, else with biome's status.
+- Round trip (T): the counts are read exactly from a summary of whole
+  numbers, none below zero, and the files of the diagnostics by name.
+- Conservation (C): a lint is clean exactly when biome found nothing and
+  read every file; a run that read none is the skip; a fix ends 0
+  exactly when it read a summary, else with biome's status.
 - Refusal (R): any other report, and every config the belt does not
   read, is refused by name, never in a traceback.
 
@@ -27,6 +28,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import biome, biome_config, types_lint
+from belt.decoded import UndecodableError
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import Ended, ended
 from tests.support.prop_json import JSON
@@ -38,8 +40,13 @@ UNSTARTED = st.sampled_from([
     (NotADirectoryError, 126),
     (PermissionError, 126),
 ])
-COUNT = st.integers(min_value=0) | st.just(0)
-COUNTS = st.tuples(COUNT, COUNT, COUNT) | st.just((0, 0, 0))
+COUNT = st.just(0) | st.integers(min_value=0)
+CLEAN = biome.Summary(0, 0, 0, 0, 0, 1)
+COUNTS = st.one_of(
+    st.builds(biome.Summary, *([COUNT] * len(CLEAN))),
+    # Every count but the files read at zero.
+    st.builds(biome.Summary, *([st.just(0)] * 4), COUNT, COUNT),
+)
 # A report that holds no summary of the shape read: none, or any other.
 OTHER = st.one_of(
     st.none(),
@@ -49,46 +56,55 @@ OTHER = st.one_of(
 )
 
 
-def report(counts: tuple[int, int, int], more: object = None) -> bytes:
-    """Write a report with this summary, as biome does.
+def report(counts: biome.Summary, more: object = None) -> bytes:
+    """Write a report with this summary, as biome does: `bad.ts` where one is unread.
 
     Returns:
         The document.
 
     """
-    summary = dict(zip(biome.SEVERITIES, counts, strict=True)) | {"changed": more}
-    return json.dumps({"summary": summary, "diagnostics": more}).encode()
+    summary = {**counts._asdict(), "duration": more}
+    unread = {"category": "fs/io", "location": {"path": "bad.ts", "start": more}}
+    listed = [unread] * min(counts.skipped, 2)
+    return json.dumps({"summary": summary, "diagnostics": listed}).encode()
 
 
 @given(COUNTS, JSON)
-def test_the_counts_are_read(counts: tuple[int, int, int], more: object) -> None:
+def test_the_counts_are_read(counts: biome.Summary, more: object) -> None:
     """Whatever stands beside them."""
-    with tempfile.TemporaryDirectory() as scratch:
-        path = Path(scratch) / "report.json"
-        path.write_bytes(report(counts, more))
-        assert biome.counts(path) == list(counts)
+    assert biome.counts(json.loads(report(counts, more))) == counts
 
 
 @given(
     COUNTS,
-    st.sampled_from(biome.SEVERITIES),
+    st.sampled_from(biome.Summary._fields),
     JSON,
     st.sampled_from(["drop", "replace"]),
 )
 def test_a_count_that_is_no_count_is_none(
-    counts: tuple[int, int, int], severity: str, value: object, how: str
+    counts: biome.Summary, count: str, value: object, how: str
 ) -> None:
     """Never zero in its place."""
-    summary: dict[str, object] = dict(zip(biome.SEVERITIES, counts, strict=True))
+    summary: dict[str, object] = counts._asdict()
     if how == "drop":
-        del summary[severity]
+        del summary[count]
     else:
-        summary[severity] = value
+        summary[count] = value
     fits = how == "replace" and type(value) is int and value >= 0
-    with tempfile.TemporaryDirectory() as scratch:
-        path = Path(scratch) / "report.json"
-        path.write_text(json.dumps({"summary": summary}))
-        assert (biome.counts(path) is not None) == fits
+    assert (biome.counts({"summary": summary}) is not None) == fits
+
+
+@given(st.lists(st.text()), JSON, st.sampled_from(["each", "all but the last"]))
+def test_each_file_of_a_diagnostic_is_named_once(
+    paths: list[str], other: object, good: str
+) -> None:
+    """In order; a diagnostic of another shape is refused by its place."""
+    listed: list[object] = [{"location": {"path": path}} for path in paths]
+    if good == "each":
+        assert biome.named({"diagnostics": listed}) == list(dict.fromkeys(paths))
+        return
+    with pytest.raises(UndecodableError, match=rf"^diagnostics\[{len(paths)}\]"):
+        biome.named({"diagnostics": [*listed, other]})
 
 
 class Tree(NamedTuple):
@@ -127,7 +143,7 @@ class Tree(NamedTuple):
             Path(name).mkdir()
 
 
-type Said = tuple[int, int, int] | bytes | None
+type Said = biome.Summary | bytes | None
 
 
 def ran(
@@ -174,7 +190,6 @@ TREE = st.builds(
     st.lists(st.sampled_from(["biome.jsonc", "x/biome.json"]), unique=True),
     PATHS,
 )
-CLEAN = (0, 0, 0)
 
 
 @given(st.sampled_from(sorted(biome.TASKS)), TREE)
@@ -204,36 +219,42 @@ JUDGED = PATHS.map(lambda paths: ["a.ts", *(p for p in paths if p == "é d/b.css
 
 
 @given(st.sampled_from(["lint", "types"]), MANIFESTS, JUDGED, STATUS, COUNTS | OTHER)
-def test_a_lint_is_clean_exactly_at_three_zeros(
+def test_a_lint_is_clean_exactly_where_every_file_was_read_and_is(
     mode: str, manifests: list[str], paths: list[str], status: int, said: Said
 ) -> None:
-    """Whatever biome's own status; a red shows the human report too."""
+    """Whatever biome's own status; no file read is the skip."""
     if mode == "types":
         manifests = ["package.json"]
-    tree = Tree(manifests, ["node_modules"], [], paths)
-    got, runs = ran(mode, tree, status, said)
+    got, runs = ran(mode, Tree(manifests, ["node_modules"], [], paths), status, said)
+    task = biome.TASKS[mode]
     skipped = ["--skip=project", "--skip=types"] if mode == "lint" and manifests else []
-    counted = isinstance(said, tuple) and said != CLEAN
+    counted = isinstance(said, biome.Summary) and any(said[:4])
+    # A red shows the human report too.
     assert [[w for w in run.argv if w.startswith("--skip")] for run in runs] == [
         skipped
     ] * (1 + counted)
-    task = biome.TASKS[mode]
-    if said == CLEAN:
-        assert got == (0, f"{task}: clean across {len(paths)} files\n", "")
+    if isinstance(said, biome.Summary) and not counted:
+        read = said.changed + said.unchanged
+        line = f"clean across {read} files" if read else f"{biome.NOTHING}, skipped"
+        assert got == (0, f"{task}: {line}\n", "")
         return
     assert (got.status, got.out) == (1, "")
-    if isinstance(said, tuple):
+    if isinstance(said, biome.Summary):
         head = "{} error(s), {} warning(s), {} info(s) — ".format(*said)
-        assert got.err.startswith(f"{task}: {head}")
+        assert (f"{task}: {head}" in got.err) == any(said[:3])
+        unread = f"{task}: biome could not read {said.skipped} file(s)"
+        assert (unread in got.err) == ("\n  bad.ts\n" in got.err) == (said.skipped > 0)
 
 
 @given(JUDGED, STATUS, COUNTS | OTHER)
 def test_a_fix_ends_0_exactly_where_it_read_a_summary(
     paths: list[str], status: int, said: Said
 ) -> None:
-    """Else with biome's status, and it says nothing of its own."""
+    """Else with biome's status; what it left is the lint's to say."""
     got, runs = ran("fix", Tree([], [], [], paths), status, said)
-    assert got == (0 if isinstance(said, tuple) else status, "", "")
+    line = f"fix:biome: {biome.NOTHING}, skipped\n"
+    out = line if isinstance(said, biome.Summary) and not any(said) else ""
+    assert got == (0 if isinstance(said, biome.Summary) else status, out, "")
     assert len(runs) == 1
 
 
