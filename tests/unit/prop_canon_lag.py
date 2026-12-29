@@ -167,6 +167,8 @@ def yq(lines: list[Line]) -> bytes:
     records = [
         {
             "line": at,
+            "column": line.text.index(line.uses) + 1,
+            "style": "",
             "start": at,
             "path": f"jobs/j{at}",
             "uses": line.uses,
