@@ -255,34 +255,58 @@ def planned_head(repo: str, sha: str) -> str:
     return head
 
 
+def commit_id(what: str, answer: str) -> str:
+    """Hold the answer to `what` to a commit's id.
+
+    Returns:
+        The id.
+
+    Raises:
+        RefusedError: the answer is anything else.
+
+    """
+    if not _OID.fullmatch(answer):
+        message = f"could not {what}"
+        raise RefusedError(message, "", [f"gh's answer is no commit id: {answer!r}"])
+    return answer
+
+
 def head(repo: str, branch: str) -> str:
     """Read the commit a branch is at.
+
+    An answer that is not a commit is `commit_id`'s refusal.
 
     Returns:
         Its oid, or the empty string where there is no such branch.
 
     """
-    return api(
-        f"read the head of {branch}",
+    what = f"read the head of {branch}"
+    answer = api(
+        what,
         f"repos/{repo}/git/matching-refs/heads/{branch}",
         "--jq",
         f'.[] | select(.ref == "refs/heads/{branch}") | .object.sha',
     )
+    return commit_id(what, answer) if answer else ""
 
 
 def merge_base(repo: str, base: str, head: str) -> str:
     """Read the commit where two commits' histories part.
 
+    An answer that is not a commit is `commit_id`'s refusal.
+
     Returns:
         The oid of their merge base.
 
     """
-    return api(
-        f"read the merge base of {base} and {head}",
+    what = f"read the merge base of {base} and {head}"
+    answer = api(
+        what,
         f"repos/{repo}/compare/{base}...{head}",
         "--jq",
         ".merge_base_commit.sha",
     )
+    return commit_id(what, answer)
 
 
 def place_branch(repo: str, branch: str, oid: str) -> None:
@@ -401,8 +425,9 @@ def signed_commit(repo: str, commit: Commit) -> str:
             }
         },
     }
+    what = f"create the {commit.noun} on {commit.branch}"
     oid = api(
-        f"create the {commit.noun} on {commit.branch}",
+        what,
         "graphql",
         "--input",
         "-",
@@ -413,6 +438,7 @@ def signed_commit(repo: str, commit: Commit) -> str:
     if not oid:
         message = "the API returned no commit"
         raise RefusedError(message, "")
+    commit_id(what, oid)
     verified = api(
         f"read back the {commit.noun} {oid}",
         f"repos/{repo}/commits/{oid}",

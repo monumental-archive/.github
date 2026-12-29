@@ -255,6 +255,38 @@ def test_a_branch_is_placed(head: str, oid: str) -> None:
     assert f"sha={oid}" in write.argv
 
 
+# V: a branch's head, a merge base and a new commit are each a commit's id.
+@given(OID | LINE | OID.map("{}\0".format))
+@example("")
+def test_only_a_commit_is_an_answer(answer: str) -> None:
+    """Whatever else the forge says is refused by the call's name."""
+    empty = not answer.strip("\n")
+    for read, what in (
+        (lambda: forge.head("org/repo", "next"), "read the head of next"),
+        (
+            lambda: forge.merge_base("org/repo", "main", "next"),
+            "read the merge base of main and next",
+        ),
+        (
+            lambda: forge.signed_commit("org/repo", COMMIT),
+            "create the release commit on next",
+        ),
+    ):
+        with answering.answering(said(answer, "true")):
+            try:
+                got = read()
+            except forge.RefusedError as refused:
+                got = str(refused)
+        if re.fullmatch(r"[0-9a-f]{40}", answer):
+            assert got == answer
+        elif empty and "head" in what:
+            assert got == ""
+        elif empty and "create" in what:
+            assert got == "the API returned no commit"
+        else:
+            assert got == f"could not {what}"
+
+
 # V: a branch is deleted by its whole name, and a merge base is the forge's.
 @given(OID)
 def test_a_branch_is_deleted_and_a_merge_base_read(oid: str) -> None:
