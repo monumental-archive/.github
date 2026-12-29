@@ -92,7 +92,7 @@ def library(pkgroot: Path) -> Path:
     for top, _, files in pkgroot.walk(on_error=_unread):
         for name in files:
             path = top / name
-            if path.suffix == ".so" and path.is_file(follow_symlinks=False):
+            if path.suffix == ".so" and not path.is_symlink():
                 return path
     raise findings.RefusedError("no shared library packaged", annotate=True)
 
