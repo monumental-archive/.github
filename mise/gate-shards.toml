@@ -40,7 +40,7 @@ linux-x64 = "ubuntu-26.04"
 # renovate: gate-image
 linux-arm64 = "ubuntu-26.04-arm"
 # renovate: gate-image
-macos-x64 = "macos-15-intel"
+macos-x64 = "macos-26-intel"
 # renovate: gate-image
 macos-arm64 = "macos-26"
 # renovate: gate-image
