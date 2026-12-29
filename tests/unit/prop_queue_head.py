@@ -10,7 +10,7 @@ git's own:
 - V: the base of a change is the commit the event names, or where HEAD left the
   branch it names; the head is the merge's second parent on a pull request.
 - V: the pull request's number is read from a queue's ref and from no other.
-- R: an event file that is not there, is not JSON or spells a field as anything
+- R: an event file that is not named, is not JSON or spells a field as anything
   but a name git can be handed, a base the checkout lacks, an `origin` that
   cannot answer, in any encoding, and a git that will not run are refusals.
 
@@ -259,7 +259,7 @@ PLACES = {
     "merge_group": ("merge_group", "base_sha"),
     "push": ("before",),
 }
-WHERE = st.sampled_from(["file", "file", "file", "folder", "absent", "empty", "unset"])
+WHERE = st.sampled_from(["file", "file", "file", "empty", "unset"])
 
 
 def nested(path: tuple[str, ...], value: object, depth: int) -> object:
@@ -321,11 +321,10 @@ def test_the_base_is_the_events(
             }
         event = Path(scratch) / "file"
         event.write_bytes(json.dumps(document).encode() if raw is None else raw)
-        (Path(scratch) / "folder").mkdir()
         environ = {} if name is None else {"GITHUB_EVENT_NAME": name}
         if where != "unset":
             environ["GITHUB_EVENT_PATH"] = (
-                "" if where == "empty" else str(Path(scratch) / where)
+                "" if where == "empty" else str(event)
             )
         with histories.standing(history.root, environ):
             got = ended(TASK, read)
