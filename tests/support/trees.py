@@ -29,6 +29,7 @@ init`, and nothing a command does to one tree is in the next.
 import atexit
 import contextlib
 import functools
+import os
 import shutil
 import subprocess
 import tempfile
@@ -90,7 +91,9 @@ def standing(
     """Stand in a repository of these files, until the block ends.
 
     A tracked file is added by its name alone, whatever git would read a
-    pathspec of the name as, and whatever a `.gitignore` says of it.
+    pathspec of the name as, and whatever a `.gitignore` says of it. A name
+    is spelled as `tracked.tracked` gives it, a byte that is no UTF-8 as the
+    surrogate `os.fsdecode` makes of it.
 
     Yields:
         Its root.
@@ -101,7 +104,7 @@ def standing(
         shutil.copytree(empty(), root, dirs_exist_ok=True)
         write(root, files)
         if files:
-            names = "\0".join(files).encode()
+            names = os.fsencode("\0".join(files))
             by_name = ("--pathspec-from-file=-", "--pathspec-file-nul")
             git(root, "--literal-pathspecs", "add", "-f", *by_name, given=names)
         for name, content in files.items():
@@ -109,7 +112,7 @@ def standing(
                 (root / name).unlink()
         if submodules:
             entries = "".join(f"160000 {COMMIT}\t{name}\0" for name in submodules)
-            git(root, "update-index", "-z", "--index-info", given=entries.encode())
+            git(root, "update-index", "-z", "--index-info", given=os.fsencode(entries))
         for name in submodules:
             (root / name).mkdir(parents=True)
         write(root, untracked or {})

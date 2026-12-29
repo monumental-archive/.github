@@ -5,6 +5,7 @@ Each state is held against git's own two answers on the tree: what it lists
 """
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -88,6 +89,17 @@ def test_a_tracked_name_is_its_own_and_no_pattern() -> None:
     files = {**dict.fromkeys(names, ""), ".gitignore": "ignored\n"}
     with trees.standing(files, untracked={"other.md": ""}):
         assert listed() == sorted(files)
+
+
+@pytest.mark.skipif(
+    sys.platform == "darwin", reason="macOS refuses a file name that is not UTF-8"
+)
+def test_a_name_that_is_not_utf8_is_the_one_git_gives() -> None:
+    """A byte that is no text, in a file's name and in a submodule's."""
+    file, submodule = "a\udcff.md", "b\udcfe"
+    with trees.standing({file: ""}, submodules=[submodule]):
+        assert tracked.tracked() == [file, submodule]
+        assert tracked.has(file)
 
 
 def test_a_tree_with_nothing_in_it_is_a_repository() -> None:
