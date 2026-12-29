@@ -28,7 +28,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import inputs, pinned, stele_findings, step_output, workflow_command
+from belt import decoded, inputs, pinned, stele_findings, step_output, workflow_command
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -68,12 +68,13 @@ def facts(env: Mapping[str, str]) -> int:
             inputs.stated("IMAGE_DESCRIPTION", env=env),
         ],
         stdout=subprocess.PIPE,
-        text=True,
     )
     if done.returncode != 0:
         return done.returncode
     file = Path(inputs.required("GITHUB_OUTPUT", env=env))
-    workflow_command.assign(file, step_output.named(done.stdout, OUTPUTS))
+    workflow_command.assign(
+        file, step_output.named(decoded.load_text(done.stdout), OUTPUTS)
+    )
     return 0
 
 

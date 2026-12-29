@@ -278,3 +278,11 @@ def test_the_vex_derivation_prints_as_stele_does(
     stele.says("vex: 3 statements\\n", 0)
     assert stele.derive("vex", vex_env("")) == 0
     assert capfd.readouterr().out == "vex: 3 statements\n"
+
+
+def test_facts_that_are_not_text_are_refused(stele: Stele) -> None:
+    """Bytes that are not UTF-8 are the reader's refusal, and no output."""
+    stele.says("facts=\\0377\\n", 0)
+    with pytest.raises(findings.RefusedError, match="not UTF-8"):
+        facts(stele)
+    assert not stele.output.read_text()

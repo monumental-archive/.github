@@ -26,7 +26,6 @@ from __future__ import annotations
 import argparse
 import os
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
@@ -92,7 +91,6 @@ def compare() -> int:
     with os.fdopen(handle, "w") as out:
         out.write(render.text)
     try:
-        sys.stdout.flush()
         if subprocess.run(["diff", "-u", "CITATION.cff", name]).returncode:
             raise findings.RefusedError(
                 "CITATION.cff drifted from its sources — edit REUSE.toml (or the"

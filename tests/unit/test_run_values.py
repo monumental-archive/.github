@@ -35,6 +35,39 @@ def test_a_folded_block_is_weighed_by_its_lines(
     assert found[1].source == "echo b\n"
 
 
+@pytest.mark.parametrize(
+    "header",
+    [
+        pytest.param("&x\n        >", id="under its anchor"),
+        pytest.param("!!str >", id="behind a tag"),
+    ],
+)
+def test_a_folded_block_past_its_anchor_or_its_tag_is_weighed(
+    tmp_path: Path, header: str
+) -> None:
+    """Neither is a way past the ceiling."""
+    p = tmp_path / "action.yml"
+    p.write_text(action(header, "a\nb"))
+    [found] = run_values.runs(p)
+    assert (found.style, shell_ceiling.weight(found.source)) == ("folded", 2)
+
+
+def test_a_script_anchored_outside_every_step_is_linted(tmp_path: Path) -> None:
+    """A matrix's list a job takes as its steps, and an `env` value a step runs."""
+    path = tmp_path / "w.yml"
+    path.write_text(
+        "jobs:\n  j:\n    strategy:\n      matrix:\n        s: &s\n"
+        "          - run: >\n              echo a\n              b\n"
+        "            env: {A: &x echo c}\n          - run: *x\n    steps: *s\n"
+    )
+    assert [
+        (run.line, run.text, run.source, run.alias) for run in run_values.linted(path)
+    ] == [
+        (6, "echo a b\n", "echo a\nb\n", False),
+        (9, "echo c", "echo c\n", False),
+    ]
+
+
 def test_every_header_is_counted() -> None:
     """Each indicator form, and a trailing comment, reaches the ceiling."""
     for header in ["|", "|-", "|+", "|2", "|2-", "|-2", ">", ">-", ">+", ">2"]:

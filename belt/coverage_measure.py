@@ -173,8 +173,6 @@ def to_stderr(argv: Sequence[str], env: Mapping[str, str] | None = None) -> None
             above, with its status.
 
     """
-    sys.stdout.flush()
-    sys.stderr.flush()
     done = subprocess.run(
         argv,
         stdout=sys.stderr,

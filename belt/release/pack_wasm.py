@@ -195,9 +195,9 @@ def check_notices(pkg: Path, packed: Path) -> None:
         if file.is_file()
     ]
     with tempfile.TemporaryDirectory() as unpacked:
-        archives.extract(packed, Path(unpacked))
+        archives.extract(packed, Path(unpacked) / "tarball")
         # npm packs every file under `package/`.
-        shipped = Path(unpacked) / "package"
+        shipped = Path(unpacked) / "tarball" / "package"
         lacking = sorted(str(file) for file in held if not (shipped / file).is_file())
     if lacking:
         raise findings.RefusedError(

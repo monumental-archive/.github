@@ -175,7 +175,6 @@ def prepare(repo: str, plan_path: Path, outputs: Path, burned: str | None) -> in
     version = decoded.as_str(plan.get("version"), "the plan's version")
     current = decoded.as_str(plan.get("base", ""), "the plan's base")
     workflow_command.say(f"current: {current or '<no tag yet>'}")
-    # Flushed: cargo's own output, or a refusal on stderr, comes next.
     workflow_command.say(f"next:    {version}")
     status = refresh_lockfile() if locked else 0
     if status != 0:

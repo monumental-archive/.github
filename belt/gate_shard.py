@@ -199,7 +199,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -1045,7 +1044,6 @@ def run_tasks(
         mise's exit status.
 
     """
-    sys.stdout.flush()
     flags = [] if report is None else ["--report-file", str(report)]
     return subprocess.run(run_args(tasks, *flags), env=started_in(env)).returncode
 
@@ -1139,7 +1137,6 @@ def run_side_by_side(groups: list[list[list[str]]], env: dict[str, str]) -> int:
         0 when every run passed, else the first non-zero status.
 
     """
-    sys.stdout.flush()
     handed = started_in(env)
     procs = [subprocess.Popen(run_args(g), env=handed) for g in groups]
     codes = [p.wait() for p in procs]

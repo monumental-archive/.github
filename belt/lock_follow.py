@@ -45,7 +45,6 @@ import argparse
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 from belt import (
@@ -70,7 +69,6 @@ def mise(environments: str, *args: str) -> None:
         findings.RefusedError: mise exited with any status but 0.
 
     """
-    sys.stdout.flush()
     env = os.environ | {"MISE_LOCKED": "0", "MISE_ENV": environments}
     status = subprocess.run(["mise", *args], env=env).returncode
     if status:

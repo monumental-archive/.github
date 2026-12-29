@@ -137,13 +137,10 @@ def run(
 ) -> int:
     """Start the tool once, its output its own, `stdin` its standard input.
 
-    The lines already printed are out first.
-
     Returns:
         Its status as the shell reads it.
 
     """
-    sys.stdout.flush()
     try:
         return status(subprocess.run(command, env=env, input=stdin).returncode)
     except OSError as err:
@@ -153,12 +150,9 @@ def run(
 def become(command: list[str], env: Mapping[str, str] = os.environ) -> NoReturn:
     """End this process as the command: its exit status, and its signals.
 
-    The lines already printed are out first. It does not return: the
-    process is the command, or where there is no exec ends with its
-    status, or ends in `unstarted`'s refusal.
+    It does not return: the process is the command, or where there is no
+    exec ends with its status, or ends in `unstarted`'s refusal.
     """
-    sys.stdout.flush()
-    sys.stderr.flush()
     if sys.platform == "win32":
         sys.exit(run(command, env))
     try:
