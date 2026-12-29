@@ -11,7 +11,7 @@ embedded-shell` hands those that are shell (`linted`) to shfmt, and
 
 from typing import TYPE_CHECKING, NamedTuple, Protocol
 
-from belt import decoded, workflow_yaml
+from belt import workflow_yaml
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -94,8 +94,7 @@ def runs(path: Path) -> Iterator[Run]:
         One Run per non-empty value, whatever its interpreter.
 
     """
-    lines = decoded.text_file(path).split("\n")
-    yield from runs_from(lines, workflow_yaml.runs(path))
+    yield from runs_from(workflow_yaml.lines(path), workflow_yaml.runs(path))
 
 
 def runs_from(lines: list[str], values: list[workflow_yaml.Run]) -> Iterator[Run]:

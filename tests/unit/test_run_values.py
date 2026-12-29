@@ -35,6 +35,31 @@ def test_a_folded_block_is_weighed_by_its_lines(
     assert found[1].source == "echo b\n"
 
 
+@pytest.mark.parametrize(
+    "header",
+    [
+        pytest.param("&x\n        >", id="under its anchor"),
+        pytest.param("!!str >", id="behind a tag"),
+    ],
+)
+def test_a_folded_block_past_its_anchor_or_its_tag_is_weighed(
+    tmp_path: Path, header: str
+) -> None:
+    """Neither is a way past the ceiling."""
+    p = tmp_path / "action.yml"
+    p.write_text(action(header, "a\nb"))
+    [found] = run_values.runs(p)
+    assert (found.style, shell_ceiling.weight(found.source)) == ("folded", 2)
+
+
+def test_a_folded_block_below_a_separator_is_weighed(tmp_path: Path) -> None:
+    """The lines are counted as yq counts them, a separator in a name ending one."""
+    p = tmp_path / "action.yml"
+    p.write_text("x: 'a\u2028b'\n" + action(">", "a\nb"))
+    [found] = run_values.runs(p)
+    assert found.source == "a\nb\n"
+
+
 def test_every_header_is_counted() -> None:
     """Each indicator form, and a trailing comment, reaches the ceiling."""
     for header in ["|", "|-", "|+", "|2", "|2-", "|-2", ">", ">-", ">+", ">2"]:

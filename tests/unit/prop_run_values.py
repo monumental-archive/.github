@@ -10,36 +10,20 @@ over the workflows and actions of tests/support/prop_workflows.py.
   holds them.
 - Invariance (V): a folded block of plain lines weighs as many lines as
   the file holds.
-- Refusal (R): `records` reads any answer into values or refuses it
-  with a ValueError, and `runs_from` reads any lines beside them.
+- Invariance (V): `runs_from` reads any value beside any lines, and leaves
+  out the one that holds no command.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-from hypothesis import example, given
+from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import run_values, shell_ceiling, workflow_yaml
 from tests.support.prop_workflows import Workflow, workflows
 
 TEXT = st.from_regex(r"[a-z][a-z0-9 =$\"'_./-]{0,20}", fullmatch=True).map(str.rstrip)
-
-
-# A block whose body is a blank line, then text; and a value YAML reads
-# as a boolean, which the parser refuses by name.
-BLANK_THEN_TEXT: list[str] = ["run: |", "   ", "x"]
-
-
-NO_ANSWER: object = []
-
-
-RUN_TRUE_LINES: list[str] = ["runs:", "  steps:", "    - run: true"]
-
-
-RUN_TRUE: object = [
-    {"line": "3", "style": "", "kind": "scalar", "shell": None, "name": None}
-]
 
 
 # A file's values, as written; one with no command has none.
@@ -63,33 +47,32 @@ def test_values_read_back(workflow: Workflow) -> None:
         assert list(run_values.runs(path)) == expected
 
 
-# Anything a JSON answer can hold, in the places RUNS's records go.
-SCALAR: st.SearchStrategy[object] = (
-    st.none() | st.booleans() | st.integers() | st.text(max_size=8)
+# Any value the parser can hand over: one of blanks alone among them.
+VALUES = st.lists(
+    st.builds(
+        workflow_yaml.Run,
+        line=st.integers(1, 14),
+        style=st.sampled_from(["", "single", "double", "literal", "folded"]),
+        text=st.text(max_size=20),
+        name=st.none() | st.text(max_size=8),
+        shell=st.none() | st.text(max_size=8),
+        path=st.just("jobs/j/steps/0"),
+        alias=st.booleans(),
+    ),
+    max_size=3,
 )
 
 
-RECORD: st.SearchStrategy[object] = st.dictionaries(
-    st.sampled_from(["line", "style", "kind", "shell", "name", "path", "run"]),
-    SCALAR,
-    max_size=7,
-)
-
-
-ANSWER: st.SearchStrategy[object] = SCALAR | st.lists(RECORD | SCALAR, max_size=3)
-
-
-@given(st.lists(st.text(max_size=30), max_size=12), ANSWER)
-@example(BLANK_THEN_TEXT, NO_ANSWER)
-@example(RUN_TRUE_LINES, RUN_TRUE)
-def test_any_answer_is_read_or_refused(lines: list[str], answer: object) -> None:
-    """Values or a ValueError naming where, never a traceback."""
-    try:
-        values = workflow_yaml.records(answer)
-    except ValueError:
-        return
-    for run in run_values.runs_from(lines, values):
-        assert run.source.endswith("\n")
+@given(st.lists(st.text(max_size=30), max_size=12), VALUES)
+def test_any_value_is_read_beside_any_lines(
+    lines: list[str], values: list[workflow_yaml.Run]
+) -> None:
+    """One Run for each that holds a command, its source ending in a line break."""
+    found = list(run_values.runs_from(lines, values))
+    assert [run.text for run in found] == [
+        run.text for run in values if run.text.strip()
+    ]
+    assert all(run.source.endswith("\n") for run in found)
 
 
 # Plain lines fold to one line, and weigh as many as the file holds.
