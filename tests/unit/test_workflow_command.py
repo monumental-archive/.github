@@ -137,14 +137,24 @@ def test_a_plain_line(capfd: pytest.CaptureFixture[str], text: str, line: str) -
     assert capfd.readouterr() == (f"{line}\n", "")
 
 
+@pytest.mark.parametrize(
+    ("text", "lines"),
+    [
+        pytest.param("a\n\n::error::b", "a\n\n\\::error::b\n", id="each its own"),
+        pytest.param("a\n", "a\n", id="the last line's end adds none"),
+        pytest.param("a\n\n", "a\n\n", id="a blank last line"),
+        pytest.param("a\r\nb\rc", "a\\r\nb\\rc\n", id="a carriage return"),
+        pytest.param("a\u2028b\fc", "a\u2028b\fc\n", id="no other line end"),
+        pytest.param("\n", "\n", id="one blank line"),
+        pytest.param("", "", id="no text"),
+    ],
+)
 def test_a_longer_text_is_a_plain_line_for_each_of_its_own(
-    capfd: pytest.CaptureFixture[str],
+    capfd: pytest.CaptureFixture[str], text: str, lines: str
 ) -> None:
-    """A tool's output: its lines, a blank one kept, each escaped."""
-    workflow_command.say_lines("a\n\n::error::b\r\nc")
-    assert capfd.readouterr() == ("a\n\n\\::error::b\nc\n", "")
-    workflow_command.say_lines("")
-    assert capfd.readouterr() == ("", "")
+    """A tool's output: a line ends at a newline alone, and is escaped."""
+    workflow_command.say_lines(text)
+    assert capfd.readouterr() == (lines, "")
 
 
 def test_a_value_is_written_unchanged(capfd: pytest.CaptureFixture[str]) -> None:

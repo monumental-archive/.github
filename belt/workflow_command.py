@@ -146,8 +146,12 @@ def say(text: str, *, stream: TextIO | None = None) -> None:
 
 
 def say_lines(text: str, *, stream: TextIO | None = None) -> None:
-    """Print text of several lines, a tool's or a report's, each a plain line."""
-    for line in text.splitlines():
+    r"""Print text of several lines, a tool's or a report's, each a plain line.
+
+    A line ends at `\n` alone, and the text's last one adds no line. No text
+    is no line.
+    """
+    for line in text.removesuffix("\n").split("\n") if text else ():
         say(line, stream=stream)
 
 
