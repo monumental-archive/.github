@@ -56,7 +56,7 @@ jobs:
       contents: read # checkout; this repository's release listing and SBOM assets
       attestations: read # every SBOM is held against the store before it is scanned
       pull-requests: read # the Release PR's title, labels and merge state
-      issues: write # the needs-a-maintainer issue, filed once
+      issues: write # the needs-a-maintainer issue, filed once and closed when it is settled
     outputs:
       merge: ${{ steps.decide.outputs.merge }}
       pr: ${{ steps.decide.outputs.pr }}
@@ -148,13 +148,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PLAN: ${{ steps.prepare.outputs.plan }}
           FILE_ISSUE: "true"
-        run: |
-          if [[ -z ${PLAN} ]]; then
-            echo "security-release: no — nothing to release: main carries no releasable change since the last tag"
-            echo "merge=false" >> "${GITHUB_OUTPUT}"
-            exit 0
-          fi
-          python -I "${CANON_PATH:?}" security-release
+        # Run with no plan too: a run with nothing to release still closes
+        # the issue once the supported release is clean (#3563).
+        run: python -I "${CANON_PATH:?}" security-release
+
       - name: Say what was decided
         if: ${{ always() }}
         env:

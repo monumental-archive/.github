@@ -306,7 +306,7 @@ def test_a_value_of_one_line_is_written_as_it_is(runner: Runner) -> None:
     assert runner.outputs() == "before=1\na-b=c=d<<e%\n_n0=\n"
 
 
-def test_a_delimiter_is_no_line_of_the_value(
+def test_a_delimiter_is_nowhere_in_the_value(
     runner: Runner, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """One the value holds is drawn again."""

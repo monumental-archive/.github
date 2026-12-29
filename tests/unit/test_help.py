@@ -148,7 +148,7 @@ RULES = {
     "release-stub": (
         "lint:release-stub: a versioned repo carries its release stubs and changelog."
     ),
-    "repro-issue": "File the issue",
+    "repro-issue": "Say what a failed audit found",
     "repro-resolve": "Resolve the release and hand its facts to the next jobs",
     "reuse-lint": "lint:reuse: the tracked files comply with the REUSE specification.",
     "rust-build": "Build, stage and plan a Rust release binary",
@@ -478,14 +478,16 @@ options:
   --legs LEGS
 """,
     "gate-cache-key": """\
-usage: belt gate-cache-key [-h] {tool,built,cargo,digest} ...
+usage: belt gate-cache-key [-h] {tool,built,includes,cargo,digest} ...
 
 Name the gate's caches: the tool cache, and the cargo caches' inputs.
 
 positional arguments:
-  {tool,built,cargo,digest}
+  {tool,built,includes,cargo,digest}
     tool                name the tool cache (#1406)
     built               say whether the job built a tool (#3460)
+    includes            hold where mise's copy of the canon is, before a save
+                        (#3594)
     cargo               digest the compiler and the inputs the cargo caches
                         hold
     digest              print the compiler's short digest, for a directory
@@ -518,6 +520,15 @@ options:
 """,
     "gate-cache-key built": """\
 usage: belt gate-cache-key built [-h]
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "gate-cache-key includes": """\
+usage: belt gate-cache-key includes [-h] paths
+
+positional arguments:
+  paths       the directories the entry is of, one a line
 
 options:
   -h, --help  show this help message and exit
