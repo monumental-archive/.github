@@ -15,8 +15,8 @@ and `*/tsconfig.json` every other, at any depth, which no
 
 `resolve(cfg)` is the one place a belt task asks tsc what a tsconfig
 says. It is one run, `tsc -p <stand-in> --showConfig`: the stand-in is
-a scratch tsconfig that `extends` the real one over a program of one
-empty declaration file. The run's exit status is the verdict and its
+a scratch tsconfig that `extends` the real one and states an empty
+program, no `files` and no `include`. The run's exit status is the verdict and its
 output the document, through every `extends` above the config. The
 diagnostics tsc can raise there are the config's own, so what the
 project's tree holds (a source that does not parse, an `include`
@@ -108,20 +108,14 @@ def resolve(cfg: str) -> bytes:
     """Resolve one tsconfig with tsc, whatever its tree holds, or refuse it.
 
     Returns:
-        The document, its `files` the stand-in's one and not the
-        project's: those are `listing`'s.
+        The document, with no `files`: a project's are `listing`'s.
 
     """
     with tempfile.TemporaryDirectory() as work:
         scratch = Path(work)
-        (scratch / "stub.d.ts").touch()
-        stub = {
-            "extends": str(Path.cwd() / cfg),
-            "files": ["./stub.d.ts"],
-            "include": [],
-        }
         config = scratch / "tsconfig.json"  # pragma: no mutate -- tsc -p reads any name
-        config.write_text(json.dumps(stub))
+        stand_in = {"extends": str(Path.cwd() / cfg), "files": [], "include": []}
+        config.write_text(json.dumps(stand_in))
         return shown(cfg, str(config))
 
 

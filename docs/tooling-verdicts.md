@@ -3007,8 +3007,8 @@ Two mechanics worth recording, both measured rather than assumed:
   second run of tsc that worked round it is gone. The resolving is one
   resolver, `belt/tsconfig.py`, for this task and
   `lint:biome`/`fix:biome`, and one run: `--showConfig` over a scratch
-  tsconfig that `extends` the real one with a program of one empty
-  declaration file. Only the config's own diagnostics can be raised
+  tsconfig that `extends` the real one and states an empty program
+  (`files` and `include` both `[]`). Only the config's own diagnostics can be raised
   there, so a source that does not parse, an `include` matching nothing
   (the canon's own `scaffold/tsconfig.json`, which v7.1.2 refuses with
   TS18003 when asked directly) and a type package that is not installed

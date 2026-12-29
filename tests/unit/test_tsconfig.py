@@ -206,12 +206,16 @@ def test_a_config_is_resolved_by_one_run_of_tsc(
 
 
 def test_a_listing_names_the_projects_own_files(tree: Path) -> None:
-    """Relative to the tsconfig, where `resolve` names the stand-in's one."""
+    """Relative to the tsconfig, where `resolve` names none."""
     plant(tree, GOOD)
     document = decoded.as_object(
         decoded.load_json(tsconfig.listing("tsconfig.json")), "listing"
     )
     assert document["files"] == ["./src/a.ts"]
+    resolved = decoded.as_object(
+        decoded.load_json(tsconfig.resolve("tsconfig.json")), "resolved"
+    )
+    assert "files" not in resolved
 
 
 def test_a_listing_of_a_project_with_no_source_is_refused(tree: Path) -> None:

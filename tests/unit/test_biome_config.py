@@ -1528,20 +1528,33 @@ def test_a_project_with_no_source_beside_a_node_one_is_refused(
     assert not args.out.exists()
 
 
+@pytest.mark.parametrize(
+    ("document", "said"),
+    [
+        pytest.param(b"[]", "a/tsconfig.json is not an object", id="the document"),
+        pytest.param(
+            b'{"compilerOptions": []}',
+            "a/tsconfig.json compilerOptions is not an object",
+            id="its options",
+        ),
+    ],
+)
 def test_a_resolved_document_the_belt_cannot_read_is_refused(
+    document: bytes,
+    said: str,
     planted: Callable[[dict[str, str]], biome_config.Args],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The first asking names the tsconfig as the second does."""
     args = planted({"a/tsconfig.json": node_tsconfig([])})
-    monkeypatch.setattr(tsconfig, "resolve", lambda _cfg: b"[]")
+    monkeypatch.setattr(tsconfig, "resolve", lambda _cfg: document)
     with pytest.raises(findings.RefusedError) as refused:
         biome_config.write_config(args)
     assert str(refused.value) == (
         "a resolved tsconfig.json is not the shape the belt reads"
     )
     assert refused.value.detail == (
-        "a/tsconfig.json is not an object",
+        said,
         "it is tsc --showConfig's own output; re-run the task",
     )
 
