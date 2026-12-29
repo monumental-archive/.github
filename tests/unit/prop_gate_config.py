@@ -14,7 +14,6 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import contextlib
-import json
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -160,5 +159,5 @@ def test_what_yq_prints_is_the_file_or_yq_is_refused(
                 gate_config.write(path, env)
                 assert path.read_bytes() == out
         [call] = tools.calls
-    assert call.stdin is not None
-    assert json.loads(call.stdin) == env
+    assert isinstance(call.stdin, bytes)
+    assert decoded.load_json(call.stdin) == env
