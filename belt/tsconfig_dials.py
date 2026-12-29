@@ -23,9 +23,9 @@ there never fights a belt formatter, it states the same fact where every
 editor can read it.
 
 This makes that advisory rather than aspirational. For every dial in
-`mise/tsc-flags.txt` — the same file `lint:types` and `lint:tsc-flags`
-read, never a second list — a repository's config must state it and must
-not state it WEAKER. Absent fails, because absent is the defect. Stricter
+`mise/tsc-flags.txt` — the same file `lint:types` passes to the compiler,
+never a second list — a repository's config must state it and must not
+state it WEAKER. Absent fails, because absent is the defect. Stricter
 stays legal and is never inspected: a repo may name dials the org does
 not, and the hazard here is one-directional.
 
