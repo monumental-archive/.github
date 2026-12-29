@@ -196,7 +196,15 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, go_toolchain, limits, mutation_diff, shard
+from belt import (
+    arguments,
+    decoded,
+    findings,
+    go_toolchain,
+    limits,
+    mutation_diff,
+    shard,
+)
 from belt.go_toolchain import GoRefusedError, Toolchain, run_tool
 from belt.mutation_diff import label
 from belt.mutation_tools import GOMU
@@ -274,10 +282,10 @@ FORM = (
 )
 # A line that holds a record: the code before it, its mark and its
 # fields. The three fields that name a mutant of its type are read
-# together or not at all.
+# together or not at all, and no line has a column of ten digits.
 RECORD = re.compile(
     rf"(?P<before>.*?)(?P<mark>{'|'.join(Mark)})\s*(?P<kind>\S*)"
-    r"(?:\s+(?P<column>[0-9]+)\s+(?P<original>\S+)\s+(?P<written>\S+))?"
+    r"(?:\s+(?P<column>[0-9]{1,9})\s+(?P<original>\S+)\s+(?P<written>\S+))?"
     r"\s*(?P<reason>.*?)\s*"
 )
 # gomu's own comment that leaves mutants out, as its parser reads one.
@@ -295,7 +303,7 @@ NOTHING = re.compile(
     r"^No (?:mutants selected from changed lines|files to mutate)", re.MULTILINE
 )
 # The line of gomu's dry run that says how many mutants it found.
-FOUND = re.compile(r"^Total: (?P<count>\d+) mutant\(s\) across ", re.MULTILINE)
+FOUND = re.compile(r"^Total: (?P<count>[0-9]{1,9}) mutant\(s\) across ", re.MULTILINE)
 # How gomu's error begins where the tests do not build under a mutant.
 UNBUILT = "failed to build the tests:"
 # A compiler error names its place: `file.go:LINE:COL: message`.
@@ -752,7 +760,8 @@ def listing(tools: Toolchain) -> list[Package]:
         Each package with its directory and Go files.
 
     Raises:
-        GoRefusedError: `go list` failed.
+        GoRefusedError: `go list` failed, or printed a line that is no
+            package's.
 
     """
     done = run_tool([tools.go, "list", "-f", LISTING, "./..."], tools.env)
@@ -760,8 +769,10 @@ def listing(tools: Toolchain) -> list[Package]:
         raise GoRefusedError(f"go list exited {done.returncode}")
     packages = []
     for line in sorted(done.stdout.splitlines()):
-        fields = line.split("\t")
-        packages.append(Package(fields[0], fields[1], tuple(fields[2:])))
+        path, *rest = line.split("\t")
+        if not rest:
+            raise GoRefusedError(f"go list named no directory: {line}")
+        packages.append(Package(path, rest[0], tuple(rest[1:])))
     return packages
 
 
@@ -1379,7 +1390,7 @@ def main(argv: list[str]) -> int:
     lists = modes.add_parser(
         "listing", help="say which of the gate's runners to start, for GITHUB_OUTPUT"
     )
-    lists.add_argument("runners", type=int, help="the most runners to start")
+    lists.add_argument("runners", type=arguments.count, help="the most runners to start")
     modes.add_parser("gate", help="run this shard of the mutants a change touches")
     verdict = modes.add_parser("verdict", help="judge every shard's report")
     verdict.add_argument("directory", type=Path, help="where the shards' reports are")

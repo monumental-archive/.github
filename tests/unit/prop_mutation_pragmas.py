@@ -6,6 +6,9 @@ generated modules:
 - Invariance (V): a pragma is reported exactly when it is a comment,
   at the line it is written on; the same text inside a string, a
   triple-quoted string across lines included, never is.
+- Invariance (V): `without` takes one pragma's comment off and leaves
+  every line in its place: the module's other pragmas are found where they
+  were, and the source is what it was but for that comment (#3660).
 - Refusal (R): `main` answers any file with 0, or 1 and the file
   named on stderr, and never raises, whatever bytes the file holds.
 
@@ -18,9 +21,10 @@ import io
 import tempfile
 from pathlib import Path
 
-from hypothesis import example, given
+from hypothesis import assume, example, given
 from hypothesis import strategies as st
 
+from belt import decoded
 from belt import mutation_pragmas as mp
 
 PRAGMA = "# pragma: no mutate"
@@ -71,6 +75,31 @@ def test_exactly_the_comment_lines(picks: list[int]) -> None:
     assert found_lines == expected, lines
     for _, text in found:
         assert text.startswith("#")
+
+
+# A module whose lines end as drawn, read as the leg reads one: LF alone.
+@given(
+    st.lists(st.sampled_from(range(len(PIECES))), min_size=1, max_size=8),
+    st.sampled_from(["\n", "\r\n"]),
+    st.data(),
+)
+def test_a_pragma_taken_off_leaves_the_rest(
+    picks: list[int], end: str, data: st.DataObject
+) -> None:
+    """The comment goes, and no line and no other pragma moves."""
+    lines = [line for pick in picks for line in PIECES[pick][0]]
+    with tempfile.TemporaryDirectory() as scratch:
+        path = written(Path(scratch) / "m.py", end.join([*lines, ""]).encode())
+        found = mp.pragmas(path)
+        source = decoded.text_file(path)
+        assume(found)
+        line, comment = data.draw(st.sampled_from(found))
+        bare = mp.without(source, line, comment)
+        after = mp.pragmas(written(path, bare.encode()))
+    assert after == [one for one in found if one != (line, comment)]
+    were, are = source.split("\n"), bare.split("\n")
+    assert were[line - 1] == are[line - 1] + comment
+    assert [*were[: line - 1], *were[line:]] == [*are[: line - 1], *are[line:]]
 
 
 # Any file is answered by name, never a traceback.

@@ -37,7 +37,8 @@ stated; the shards' own findings name their survivors. No language is
 written here.
 
 Numbers are read the way awk read them when this was shell: the
-leading integer of a field, or 0 where it has none.
+leading integer of a field, or 0 where it has none. One of more digits
+than Python reads is refused.
 """
 
 from __future__ import annotations
@@ -51,7 +52,7 @@ from belt import decoded, findings
 
 EXIT_RED = 1
 COVERS = ("whole", "shard")
-_LEADING = re.compile(r"\s*([-+]?\d+)")
+_LEADING = re.compile(r"\s*([-+]?[0-9]+)")
 
 
 class Args(argparse.Namespace):
@@ -67,9 +68,15 @@ def number(field: str) -> int:
     Returns:
         The integer.
 
+    Raises:
+        decoded.UndecodableError: it has more digits than Python reads.
+
     """
     found = _LEADING.match(field)
-    return int(found.group(1)) if found else 0
+    try:
+        return int(found.group(1)) if found else 0
+    except ValueError as err:
+        raise decoded.UndecodableError(str(err)) from None
 
 
 def shard_order(row: str) -> tuple[int, str]:

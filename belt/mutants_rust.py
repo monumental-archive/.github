@@ -339,8 +339,9 @@ SPELLING = f"{MARK} <mutation>: <reason>"
 # What follows the mark: the mutation text, then a colon and blanks,
 # then the reason.
 SEPARATOR = re.compile(r":[ \t]+")
-# A mutant's name in a listing: `path:line:col: mutation`.
-NAME = re.compile(r"^(?P<path>.+?):(?P<line>[0-9]+):[0-9]+: ")
+# A mutant's name in a listing: `path:line:col: mutation`. No file has a line
+# of ten digits.
+NAME = re.compile(r"^(?P<path>.+?):(?P<line>[0-9]{1,9}):[0-9]+: ")
 # What Rust's `regex::escape` escapes: the pattern is cargo-mutants'.
 META = frozenset("\\.+*?()|[]{}^$#&-~")
 # The attribute that skips a mutant with nowhere to say why.
@@ -1169,7 +1170,8 @@ def report(verdict: Verdict, named: tuple[int, int]) -> None:
 def listing(flags: list[str], env: Mapping[str, str] | None = None) -> list[str]:
     """List the mutants cargo-mutants would run under `flags`.
 
-    With no `env` it runs under this process's own.
+    With no `env` it runs under this process's own. Names that are not UTF-8
+    are `decoded`'s refusal.
 
     Returns:
         Each mutant's name.
@@ -1180,12 +1182,12 @@ def listing(flags: list[str], env: Mapping[str, str] | None = None) -> list[str]
     """
     sys.stdout.flush()
     argv = [pinned.toolchain("cargo"), "mutants", "--list", *flags]
-    done = subprocess.run(argv, stdout=subprocess.PIPE, text=True, env=env)
+    done = subprocess.run(argv, stdout=subprocess.PIPE, env=env)
     if done.returncode != 0:
         raise findings.RefusedError(
             f"{pinned.spelled(argv)} exited {done.returncode}", subject=LANGUAGE
         )
-    return mutant_names(done.stdout)
+    return mutant_names(decoded.load_text(done.stdout))
 
 
 @dataclass(frozen=True)
@@ -1222,6 +1224,8 @@ def touched(scratch: Path) -> Judging:
 def host() -> str:
     """Ask the compiler which platform it is, as cargo names it.
 
+    An answer that is not UTF-8 is `decoded`'s refusal.
+
     Returns:
         The host's triple.
 
@@ -1230,12 +1234,12 @@ def host() -> str:
 
     """
     argv = [pinned.toolchain("rustc"), "--print", "host-tuple"]
-    done = subprocess.run(argv, stdout=subprocess.PIPE, text=True)
+    done = subprocess.run(argv, stdout=subprocess.PIPE)
     if done.returncode != 0:
         raise findings.RefusedError(
             f"{pinned.spelled(argv)} exited {done.returncode}", subject=LANGUAGE
         )
-    return done.stdout.strip()
+    return decoded.load_text(done.stdout).strip()
 
 
 def runner(starting: list[str]) -> str:
