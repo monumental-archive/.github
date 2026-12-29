@@ -320,6 +320,14 @@ def test_a_function_is_touched_when_its_text_differs(
     assert mutation_diff.functions("a.py", base) == touched
 
 
+def test_a_function_s_text_is_the_lines_ast_names() -> None:
+    """`ast` ends a line at a lone carriage return, and not at a form feed."""
+    source = b"# a\rb = 1  # \x0c c\r\ndef one():\n    return 1\nc = 2\n"
+    assert mutation_diff.texts(source, "a.py") == {
+        "one": [[b"def one():", b"    return 1"]]
+    }
+
+
 EVERY = ["one", "two", "Box.size", "Box.flat"]
 
 

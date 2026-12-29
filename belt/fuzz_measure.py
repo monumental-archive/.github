@@ -81,7 +81,7 @@ def logged(
         ).returncode
     if status == 0:
         return True
-    lines = decoded.shown_text(log.read_bytes()).splitlines()
+    lines = decoded.lines(decoded.shown_text(log.read_bytes()))
     for line in lines[-TAIL:]:
         print(line, file=sys.stderr)
     return False
@@ -146,7 +146,9 @@ def toolchain() -> Toolchain:
     """
     verbose = gate_cache_key.rustc_verbose()
     hosts = [
-        s.removeprefix("host: ") for s in verbose.splitlines() if s.startswith("host: ")
+        s.removeprefix("host: ")
+        for s in decoded.lines(verbose)
+        if s.startswith("host: ")
     ]
     host = hosts[0] if hosts else ""
     llvm_cov = rustc.sysroot() / "lib" / "rustlib" / host / "bin" / "llvm-cov"
@@ -306,7 +308,8 @@ def go(leg: str, module: str, package: str, name: str, log: Path) -> str:
         ],
         module,
     )
-    coverpkg = ",".join(p for p in decoded.load_text(pkgs).splitlines() if p)
+    imported = decoded.lines(decoded.load_text(pkgs))
+    coverpkg = ",".join(path for path in imported if path)
     if not coverpkg:
         raise findings.RefusedError(
             f"{leg}: go list named no package of the module for ./{package}"

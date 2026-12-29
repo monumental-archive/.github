@@ -42,7 +42,7 @@ def owners(listed: str) -> list[str]:
     """
     targets = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
     packages: list[str] = []
-    for line in listed.splitlines():
+    for line in decoded.lines(listed):
         if line.startswith("Fuzz"):
             targets = True
             continue
@@ -76,7 +76,7 @@ def module(directory: str) -> int:
             " enumerated"
         )
     listed = decoded.load_text(done.stdout)
-    count = sum(1 for line in listed.splitlines() if line.startswith("Fuzz"))
+    count = sum(1 for line in decoded.lines(listed) if line.startswith("Fuzz"))
     if count == 0:
         return 0
     packages = owners(listed)

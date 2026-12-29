@@ -1019,6 +1019,23 @@ def test_an_annotation_is_one_line() -> None:
     assert standing.annotation(said, 0) == "one two"
 
 
+@pytest.mark.parametrize("breaks", ["\r", "\f", "\u2028", "\r\n"])
+def test_a_field_opens_no_line_of_a_body(breaks: str) -> None:
+    """Markdown ends a line at a carriage return, so a field is folded (#3566)."""
+    said = json.dumps({"message": f"a{breaks}- b"}).encode()
+    assert standing.annotation(said, 0) == "a - b"
+    item = finding_records.Finding(1, "t", f"a{breaks}- b", f"c{breaks}# d")
+    assert standing.listed_finding(item, detail=False) == "- a - b: c # d\n"
+
+
+def test_a_carriage_return_in_a_detail_stays_in_its_item() -> None:
+    """The text after it is indented too, so it cannot leave the fence (#3566)."""
+    item = finding_records.Finding(1, "t", "", "m", ("a\r**b**",))
+    assert "\n  ```text\n  a\r  **b**\n  ```\n" in standing.listed_finding(
+        item, detail=True
+    )
+
+
 @pytest.mark.parametrize(
     "said", ["", SINCE.format(FIRST)], ids=["the first", "a later one"]
 )

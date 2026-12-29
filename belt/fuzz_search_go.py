@@ -73,7 +73,7 @@ def _lines(argv: list[str], cwd: str) -> list[str]:
     )
     if done.returncode != 0:
         return []
-    return [line for line in decoded.load_text(done.stdout).splitlines() if line]
+    return [line for line in decoded.lines(decoded.load_text(done.stdout)) if line]
 
 
 class Target:

@@ -90,7 +90,7 @@ def _listed(argv: list[str], prefix: str) -> bool:
     done = subprocess.run(argv, capture_output=True)
     if done.returncode != 0:
         return False
-    lines = decoded.load_text(done.stdout).splitlines()
+    lines = decoded.lines(decoded.load_text(done.stdout))
     return any(line.startswith(prefix) for line in lines)
 
 
@@ -177,7 +177,8 @@ def targets() -> list[str]:
     )
     if listed.returncode != 0:
         raise findings.RefusedError("cargo fuzz list failed (above)")
-    names = [name for name in decoded.load_text(listed.stdout).splitlines() if name]
+    listing = decoded.lines(decoded.load_text(listed.stdout))
+    names = [name for name in listing if name]
     one = os.environ.get("FUZZ_TARGET")
     if one and one not in names:
         fuzz_search.unknown(
