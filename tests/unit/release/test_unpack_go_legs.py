@@ -78,17 +78,14 @@ def test_only_archives_are_unpacked(
     assert sorted(p.name for p in (work / "shipped").iterdir()) == [LEGS[0]]
 
 
-def test_a_leg_directory_already_there_is_unpacked_into(
-    work: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A workspace that already holds a leg's directory keeps its files."""
+def test_a_leg_directory_already_there_is_not_unpacked_into(work: Path) -> None:
+    """The step's workspace is new, so what is there is no leg's (#3651)."""
     archive(work, LEGS[0])
     (work / "shipped" / LEGS[0]).mkdir(parents=True)
     (work / "shipped" / LEGS[0] / "kept").write_text("x")
-    assert unpack_go_legs.main([]) == 0
-    assert capfd.readouterr() == (f"BINARIES_DIR={work.resolve()}/shipped\n", "")
-    leg = work / "shipped" / LEGS[0]
-    assert sorted(p.name for p in leg.iterdir()) == ["kept", "tool"]
+    with pytest.raises(FileExistsError):
+        unpack_go_legs.main([])
+    assert [p.name for p in (work / "shipped" / LEGS[0]).iterdir()] == ["kept"]
 
 
 @pytest.mark.parametrize("made", [True, False], ids=["empty", "absent"])

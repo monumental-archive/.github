@@ -2990,14 +2990,14 @@ def test_a_token_http_cannot_carry_is_never_printed(
 ) -> None:
     """The refusal names the header; its value was printed before (#3651)."""
     minting = mint("0BSD")
-    minting.environ["ZENODO_TOKEN"] = "zenodo\nplanted"
+    minting.environ["ZENODO_TOKEN"] = f"{support.FAKE_CREDENTIAL}\n"
     status = launcher.ended(
         lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
     )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1
     assert "the Authorization header holds what HTTP cannot carry" in run.stderr
-    assert "planted" not in run.stdout
+    assert support.FAKE_CREDENTIAL not in run.stdout
 
 
 def test_a_citation_that_is_not_utf8_is_no_citation(

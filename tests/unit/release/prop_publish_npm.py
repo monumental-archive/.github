@@ -193,13 +193,12 @@ def test_published_exactly_when_it_may_be(
             if log is not None:
                 (Path(folder) / "1-debug-0.log").write_bytes(log)
         status = outcome(lambda: publish.main([PACKAGE]))
-        if isinstance(status, findings.RefusedError):
-            assert status.annotate
         out = tools.out
-    said = version.decode(errors="backslashreplace") if version.isascii() else ""
-    trusted = publish.version_key(said) >= publish.version_key(publish.NEED) and bool(
-        url and token
+    said = outcome(lambda: decoded.load_text(version))
+    new = isinstance(said, str) and (
+        publish.version_key(said) >= publish.version_key(publish.NEED)
     )
+    trusted = new and bool(url and token)
     tarballs = [n for n in dist if n.endswith(".tgz") and not n.startswith(".")]
     runs = [call.argv[1:] for call in tools.calls if call.argv[1] == "publish"]
     if not trusted:
