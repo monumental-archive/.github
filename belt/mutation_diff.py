@@ -56,15 +56,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import (
-    findings,
-    inputs,
-    queue_head,
-    shard,
-    tracked,
-    typed_std,
-    workflow_command,
-)
+from belt import findings, gate_cache_key, queue_head, shard, tracked, typed_std
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -338,11 +330,8 @@ def start(count: int, largest: int, runners: int) -> None:
     how many the plan gives the language.
     """
     of = min(max(1, largest // SLICE), runners) if largest else 0
-    workflow_command.assign(
-        Path(inputs.required("GITHUB_OUTPUT")),
-        {
-            "count": str(count),
-            "shards": shard.numbers(of),
-            "of": str(of),
-        },
-    )
+    gate_cache_key.write_outputs({
+        "count": str(count),
+        "shards": shard.numbers(of),
+        "of": str(of),
+    })

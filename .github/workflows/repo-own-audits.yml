@@ -61,7 +61,7 @@ jobs:
 
       - name: List the audit tasks this repository defines
         id: listing
-        run: mise run belt -- own-audits
+        run: mise run belt -- own-audits >> "${GITHUB_OUTPUT}"
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job

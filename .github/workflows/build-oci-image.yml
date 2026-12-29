@@ -255,7 +255,7 @@ jobs:
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
         run: |
-          python -I "${CANON_PATH:?}" matrix oci-image
+          python -I "${CANON_PATH:?}" matrix oci-image >> "${GITHUB_OUTPUT}"
 
       - name: Verify every base before anything is built
         env:
@@ -352,7 +352,7 @@ jobs:
         run: |
           python -I "${CANON_PATH:?}" caller-pins install \
             --input-of "every class that ships a Rust binary" \
-            rust cargo-auditable
+            rust cargo-auditable >> "${GITHUB_OUTPUT}"
       - name: Install mise and the caller's pinned toolchain
         # Either path compiles in the CALLER's pinned toolchain, which
         # is the whole point of #295 — the declaration changes who

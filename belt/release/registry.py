@@ -532,6 +532,12 @@ def index_bytes(dry_run: bytes) -> bytes:
     return body
 
 
+def write_outputs(path: str, outputs: dict[str, str]) -> None:
+    """Append `key=value` lines to the step's GITHUB_OUTPUT."""
+    with Path(path).open("a") as f:
+        f.writelines(f"{k}={v}\n" for k, v in outputs.items())
+
+
 def assemble(reg: Registry, args: Args) -> int:
     """Assemble the per-architecture digests into one index, by digest.
 
@@ -572,8 +578,8 @@ def assemble(reg: Registry, args: Args) -> int:
     # registry-subjects: one index, one leg. The class varies nothing
     # above the per-architecture builds folded here, so the target is the
     # publisher's name for the whole of it.
-    workflow_command.assign(
-        Path(reg.need("GITHUB_OUTPUT")),
+    write_outputs(
+        reg.need("GITHUB_OUTPUT"),
         {
             "image": image,
             "digest": index,

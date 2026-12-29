@@ -70,7 +70,6 @@ from belt import (
     pinned,
     sql_lint,
     tracked,
-    workflow_command,
 )
 from belt.tree import MISE, ROOT
 
@@ -211,6 +210,7 @@ def main(argv: list[str]) -> int:
     write(directory / mise_config.PLATFORM_CONFIG, platform())
     shutil.copyfile(SCAFFOLD / MISERC, directory / MISERC.removeprefix("."))
     held = own_config.held(directory.absolute(), checkout)
-    workflow_command.assign(Path(inputs.required("GITHUB_ENV")), held)
+    with Path(inputs.required("GITHUB_ENV")).open("a") as job:
+        job.writelines(f"{name}={value}\n" for name, value in held.items())
     print(f"gate-config: mise reads {directory}, and nothing in {checkout}")
     return 0

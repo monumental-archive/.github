@@ -23,7 +23,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from belt import decoded, findings, inputs, pinned, workflow_command
+from belt import decoded, findings, inputs, pinned
 from belt.release import registry
 
 ARCHES = ("amd64", "arm64")
@@ -135,7 +135,6 @@ def main(argv: list[str]) -> int:
         subjects = inventory()
     except subprocess.CalledProcessError as e:
         return e.returncode
-    workflow_command.assign(
-        Path(inputs.required("GITHUB_OUTPUT")), {"subjects": subjects}
-    )
+    with Path(inputs.required("GITHUB_OUTPUT")).open("a") as out:
+        out.write(f"subjects={subjects}\n")
     return 0

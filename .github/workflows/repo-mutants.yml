@@ -122,13 +122,13 @@ jobs:
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
           ORG_GATE_SHARDS: ${{ vars.GATE_SHARDS }}
-        run: python -I "${CANON_PATH:?}" gate-shard plan mutants
+        run: python -I "${CANON_PATH:?}" gate-shard plan mutants >> "${GITHUB_OUTPUT}"
 
       - name: Ask each language's leg whether the tree adopts it
         id: adoption
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
-        run: python -I "${CANON_PATH:?}" audit-legs repo-mutants
+        run: python -I "${CANON_PATH:?}" audit-legs repo-mutants >> "${GITHUB_OUTPUT}"
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job

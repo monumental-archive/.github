@@ -79,7 +79,7 @@ jobs:
         run: |
           python -I "${CANON_PATH:?}" caller-pins install --plain \
             --input-of "the rust-crate class" \
-            rust
+            rust >> "${GITHUB_OUTPUT}"
 
       # The caller names a version and nothing else (#3459). mise starts in
       # the canon's tree, so no config, hook or lock of the caller's is read

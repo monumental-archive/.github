@@ -59,7 +59,7 @@ jobs:
         id: applies
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
-        run: python -I "${CANON_PATH:?}" audit-legs repo-records
+        run: python -I "${CANON_PATH:?}" audit-legs repo-records >> "${GITHUB_OUTPUT}"
 
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job

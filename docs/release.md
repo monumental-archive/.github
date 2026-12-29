@@ -1111,7 +1111,7 @@ a release leave out": each pgrx extension, and each member carrying
 cargo-fuzz's own marker. `belt rust-build` leaves them out of the
 default members it builds, so a harness is not built, staged or planned;
 `belt package-crates` takes the verified `cargo package`'s scope from it;
-and `belt exclude-flags` sets the same members as the `EXCLUDE_FLAGS`
+and `belt exclude-flags` prints the same members as the `EXCLUDE_FLAGS`
 that the `rust-crate` class's `cargo test` reads.
 `belt manifest-version`, which refuses a tag that is not the workspace's
 version, does not ask a harness for its own (#3385).

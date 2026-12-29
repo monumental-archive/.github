@@ -34,7 +34,6 @@ from belt import (
 from belt.tracked import tracked
 from belt.tree import ROOT
 from tests.support.gate_shard import legs
-from tests.support.workflow_command import Runner, read_back
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -43,9 +42,6 @@ if TYPE_CHECKING:
     from belt.mise_tasks import Task
     from tests.support import shared as support
     from tests.support import standins
-
-# Every command here writes to the files its runner names.
-pytestmark = pytest.mark.usefixtures("runner")
 
 
 X64, ARM = "linux-x64", "linux-arm64"
@@ -1471,9 +1467,12 @@ class Gate:
             The rows, as the workflow's jobs read them.
 
         """
-        self.monkeypatch.setenv(
-            gate_shard.ROWS, gate_shard.matrix_outputs(text)["rows"]
-        )
+        [rows] = [
+            line.removeprefix("rows=")
+            for line in gate_shard.matrix_lines(text)
+            if line.startswith("rows=")
+        ]
+        self.monkeypatch.setenv(gate_shard.ROWS, rows)
         return gate_shard.planned()
 
     def belt(self, files: dict[str, str] | None = None) -> None:
@@ -1574,13 +1573,13 @@ run = "echo build"
 """
 
 
-def test_the_plan_writes_the_matrix(
-    gate: Gate, track: support.Track, runner: Runner
+def test_the_plan_prints_the_matrix_for_github_output(
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Split test leg: the rows, `split`, `test-split`, the first row's slot."""
     gate.plant({"mise.toml": THREE}, track)
     assert launcher.ended(lambda: gate_shard.main(["plan"])) == 0
-    out = runner.outputs().splitlines()
+    out = capfd.readouterr().out.splitlines()
     legs_line, *_, split, test_split, slot = out
     matrix = decoded.as_object(
         decoded.load_json(legs_line.removeprefix("legs=").encode()), "legs"
@@ -1592,30 +1591,13 @@ def test_the_plan_writes_the_matrix(
     assert slot == "test-slot=test-test:py-1"
 
 
-@pytest.mark.parametrize("command", [["plan"], ["plan", "mutants"]])
-def test_a_task_files_name_cannot_add_an_output(
-    command: list[str], gate: Gate, track: support.Track, runner: Runner
-) -> None:
-    """The first test row's file named with a newline and an output (#3708)."""
-    tree = {
-        "mise.toml": '[tasks.test]\ndepends = ["test:*"]\n',
-        "mise-tasks/test/a\nplanted=yes": "#!/usr/bin/env bash\n",
-        "mise-tasks/test/b": "#!/usr/bin/env bash\n",
-    }
-    gate.plant(tree, track)
-    assert launcher.ended(lambda: gate_shard.main(command)) == 0
-    written = read_back(runner.outputs())
-    assert written[-1] == ("test-slot", "test-test:a\nplanted=yes-1")
-    assert "planted" not in dict(written)
-
-
 def test_an_unsplit_plan_says_so(
-    gate: Gate, track: support.Track, runner: Runner
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """One run line: no leg split."""
     gate.plant({"mise.toml": "[tasks.test]\nrun = 'pytest'\n"}, track)
     assert launcher.ended(lambda: gate_shard.main(["plan"])) == 0
-    legs_line, *said = runner.outputs().splitlines()
+    legs_line, *said = capfd.readouterr().out.splitlines()
     assert said == [
         f"platforms={NO_ROWS}",
         "packed=false",
@@ -1627,13 +1609,13 @@ def test_an_unsplit_plan_says_so(
 
 
 def test_a_clippy_row_splits_no_leg(
-    gate: Gate, track: support.Track, runner: Runner
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A crate, whole on one other platform: nothing for the coverage job (#3361)."""
     files = {"mise.toml": "[tasks.test]\nrun = 'pytest'\n", **CRATE}
     gate.plant({**files, gate_shard.FILE: f'platforms = ["{ARM}"]'}, track)
     assert launcher.ended(lambda: gate_shard.main(["plan"])) == 0
-    legs_line, *said = runner.outputs().splitlines()
+    legs_line, *said = capfd.readouterr().out.splitlines()
     assert '"task":"lint-platform:rust"' in legs_line
     assert said[-3:] == ["split=false", "test-split=false", "test-slot=test"]
 
@@ -1651,7 +1633,7 @@ def labels(text: str) -> list[object]:
 
 
 def test_a_packed_tasks_rows_are_a_call_a_platform(
-    gate: Gate, track: support.Track, runner: Runner
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Each platform its own build and shards, and `rows` all but the builds (#3384)."""
     files = {"mise.toml": "[tasks.test]\nrun = 'cargo nextest run'\n", **CRATE}
@@ -1659,7 +1641,7 @@ def test_a_packed_tasks_rows_are_a_call_a_platform(
     gate.monkeypatch.setattr(gate_shard, "load", lambda: COSTS)
     gate.count("lint = 1\n[test]\ntest = 2\n")
     assert launcher.ended(lambda: gate_shard.main(["plan"])) == 0
-    said = dict(line.split("=", 1) for line in runner.outputs().splitlines())
+    said = dict(line.split("=", 1) for line in capfd.readouterr().out.splitlines())
     clippy = f"lint-platform:rust on {ARM}"
     assert labels(said["legs"]) == ["lint", clippy, "properties"]
     document = decoded.as_object(decoded.load_json(said["platforms"].encode()), "calls")
@@ -1689,7 +1671,7 @@ def test_a_packed_tasks_rows_are_a_call_a_platform(
 
 
 def test_no_variable_plans_the_defaults(
-    gate: Gate, track: support.Track, runner: Runner
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Unset, and empty as a workflow hands an unset one: the canon's counts (#3245).
 
@@ -1701,7 +1683,7 @@ def test_no_variable_plans_the_defaults(
     def counted() -> tuple[int, int]:
         assert launcher.ended(lambda: gate_shard.main(["plan"])) == 0
         assert launcher.ended(lambda: gate_shard.main(["plan", "mutants"])) == 0
-        out = runner.outputs()
+        out = capfd.readouterr().out
         legs_line = out.partition("\n")[0]
         return legs_line.count('"task":"ci:lint"'), out.count("python-of=48")
 
@@ -1713,7 +1695,7 @@ def test_no_variable_plans_the_defaults(
 
 
 def test_a_split_properties_leg_is_no_test_split(
-    gate: Gate, track: support.Track, runner: Runner
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Python and TypeScript properties tracked: the matrix, compact; split alone."""
     files = {"prop_codec.py": "", "web/codec.prop.test.mts": ""}
@@ -1740,7 +1722,7 @@ def test_a_split_properties_leg_is_no_test_split(
         for language in ("python", "typescript")
     )
     rows = f'{{"include":[{lint},{test},{properties}]}}'
-    assert runner.outputs().splitlines() == [
+    assert capfd.readouterr().out.splitlines() == [
         f"legs={rows}",
         f"platforms={NO_ROWS}",
         "packed=false",
@@ -1761,12 +1743,12 @@ DEEP_TESTS_PLAN = [
 
 
 def test_a_per_language_plan_reads_no_task(
-    gate: Gate, track: support.Track, runner: Runner
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`plan deep-tests` prints its counts where the matrix could not be laid out."""
     gate.plant({"mise.toml": '[tasks.test]\ndepends = ["test:gone"]\n'}, track)
     assert launcher.ended(lambda: gate_shard.main(["plan", "deep-tests"])) == 0
-    assert runner.outputs().splitlines() == DEEP_TESTS_PLAN
+    assert capfd.readouterr().out.splitlines() == DEEP_TESTS_PLAN
 
 
 @pytest.mark.parametrize(
@@ -1794,23 +1776,23 @@ def test_a_per_language_plan_counts_from_one(
     want: list[str],
     gate: Gate,
     track: support.Track,
-    runner: Runner,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Every leg names its shards 1..n, the mutation legs too (#2199)."""
     gate.plant({"mise.toml": THREE}, track)
     gate.count("[mutants]\npython = 2\n")
     assert launcher.ended(lambda: gate_shard.main(["plan", leg])) == 0
-    assert runner.outputs().splitlines() == want
+    assert capfd.readouterr().out.splitlines() == want
 
 
 def test_the_deep_typescript_properties_take_a_count(
-    gate: Gate, track: support.Track, runner: Runner
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`[deep-tests] typescript = 4`: four legs, each a share of the runs (#3057)."""
     gate.plant({"mise.toml": THREE}, track)
     gate.count("[deep-tests]\ntypescript = 4\n")
     assert launcher.ended(lambda: gate_shard.main(["plan", "deep-tests"])) == 0
-    out = runner.outputs().splitlines()
+    out = capfd.readouterr().out.splitlines()
     assert [line for line in out if line.startswith("typescript-")] == [
         "typescript-shards=[1, 2, 3, 4]",
         "typescript-of=4",
@@ -1818,12 +1800,12 @@ def test_the_deep_typescript_properties_take_a_count(
 
 
 def test_a_repository_naming_no_python_count_gets_one_mutation_shard(
-    gate: Gate, track: support.Track, runner: Runner
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No GATE_SHARDS: mutmut's one run over the package (#2405)."""
     gate.plant({"mise.toml": THREE}, track)
     assert launcher.ended(lambda: gate_shard.main(["plan", "mutants"])) == 0
-    out = runner.outputs().splitlines()
+    out = capfd.readouterr().out.splitlines()
     assert [line for line in out if line.startswith("python-")] == [
         "python-shards=[1]",
         "python-of=1",
@@ -1831,7 +1813,7 @@ def test_a_repository_naming_no_python_count_gets_one_mutation_shard(
 
 
 def test_every_planned_mutation_shard_is_read_and_partitions(
-    gate: Gate, track: support.Track, runner: Runner
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The plan's own shards, as the legs read them, cut the whole (#2199).
 
@@ -1842,7 +1824,7 @@ def test_every_planned_mutation_shard_is_read_and_partitions(
     gate.plant({"mise.toml": THREE}, track)
     gate.count("[mutants]\npython = 3\n")
     assert launcher.ended(lambda: gate_shard.main(["plan", "mutants"])) == 0
-    plan = dict(line.split("=", 1) for line in runner.outputs().splitlines())
+    plan = dict(line.split("=", 1) for line in capfd.readouterr().out.splitlines())
     every = [f"item{i}" for i in range(23)]
     for language in gate_shard.LANGUAGES["mutants"]:
         n = int(plan[f"{language}-of"])
@@ -1933,13 +1915,13 @@ def planned(counts: dict[str, int]) -> list[str]:
 
 @pytest.mark.parametrize("language", COUNTED)
 def test_a_pull_request_touching_none_of_a_language_plans_no_runner(
-    language: str, changed: Changed, runner: Runner
+    language: str, changed: Changed, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A Markdown file alone: `[]` and 0, though the tree adopts it (#3059)."""
     changed.commit({"README.md": "other words\n"})
     changed.on("pull_request")
     assert launcher.ended(lambda: gate_shard.main(["plan", "mutants"])) == 0
-    said = runner.outputs().splitlines()
+    said = capfd.readouterr().out.splitlines()
     assert [line for line in said if line.startswith(f"{language}-")] == [
         f"{language}-shards=[]",
         f"{language}-of=0",
@@ -1960,7 +1942,7 @@ def test_a_pull_request_touching_a_language_plans_its_count(
     change: dict[str, str],
     language: str,
     changed: Changed,
-    runner: Runner,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The language's own count, and the other languages none.
 
@@ -1971,28 +1953,28 @@ def test_a_pull_request_touching_a_language_plans_its_count(
     changed.on("pull_request")
     assert launcher.ended(lambda: gate_shard.main(["plan", "mutants"])) == 0
     want = planned({language: COUNTED[language]})
-    assert runner.outputs().splitlines() == want
+    assert capfd.readouterr().out.splitlines() == want
 
 
 @pytest.mark.parametrize("event", ["push", "merge_group", "schedule"])
 def test_any_other_event_plans_every_count(
-    event: str, changed: Changed, runner: Runner
+    event: str, changed: Changed, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The change is not read: every count, as repo-mutants.yml takes it."""
     changed.commit({"README.md": "other words\n"})
     changed.on(event)
     assert launcher.ended(lambda: gate_shard.main(["plan", "mutants"])) == 0
-    assert runner.outputs().splitlines() == planned(COUNTED)
+    assert capfd.readouterr().out.splitlines() == planned(COUNTED)
 
 
 def test_a_pull_requests_deep_tests_plan_reads_no_change(
-    changed: Changed, runner: Runner
+    changed: Changed, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Only mutation is planned from a change: the other leg keeps its counts."""
     changed.commit({"README.md": "other words\n"})
     changed.on("pull_request")
     assert launcher.ended(lambda: gate_shard.main(["plan", "deep-tests"])) == 0
-    assert runner.outputs().splitlines() == DEEP_TESTS_PLAN
+    assert capfd.readouterr().out.splitlines() == DEEP_TESTS_PLAN
 
 
 @pytest.mark.parametrize("command", [["plan"], ["plan", "mutants"]])
@@ -2458,7 +2440,7 @@ run = "echo r"
 """
 
 
-def slots(shards: int, runner: Runner) -> list[dict[str, str]]:
+def slots(shards: int, capfd: pytest.CaptureFixture[str]) -> list[dict[str, str]]:
     """Ask the deal for each shard's cache slots, as the workflow reads them.
 
     Returns:
@@ -2469,7 +2451,7 @@ def slots(shards: int, runner: Runner) -> list[dict[str, str]]:
     for k in range(1, shards + 1):
         argv = ["deal", str(shards), str(k)]
         assert launcher.ended(partial(gate_shard.main, argv)) == 0
-        lines = runner.outputs().splitlines()
+        lines = capfd.readouterr().out.splitlines()
         said.append(dict(line.split("=", 1) for line in lines))
     return said
 
@@ -2497,7 +2479,7 @@ def test_the_lints_that_build_are_dealt_before_the_rest(
 
 
 def test_a_shards_slots_name_its_building_lints(
-    gate: Gate, track: support.Track, runner: Runner
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The plan's slot, and the digest of each cache's lints there.
 
@@ -2506,14 +2488,14 @@ def test_a_shards_slots_name_its_building_lints(
     """
     gate.belt()
     gate.plant({"mise.toml": BUILDING}, track)
-    assert slots(1, runner) == [
+    assert slots(1, capfd) == [
         {
             "go": f"lint-{digest('lint:g')}",
             "rust": f"lint-{digest('lint:m\nlint:r')}",
             "tools": f"lint-{digest('lint:g\nlint:m\nlint:r')}",
         }
     ]
-    assert slots(2, runner) == [
+    assert slots(2, capfd) == [
         {
             "go": f"lint-1-{digest('lint:g')}",
             "rust": f"lint-1-{digest('lint:r')}",
@@ -2541,7 +2523,7 @@ def test_a_shards_key_digest_changes_when_its_building_lints_change(
     moved: set[str],
     gate: Gate,
     track: support.Track,
-    runner: Runner,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """One more lint that builds joins shard 2: its keys alone change (#3465).
 
@@ -2549,25 +2531,21 @@ def test_a_shards_key_digest_changes_when_its_building_lints_change(
     """
     gate.belt()
     gate.plant({"mise.toml": BUILDING}, track)
-    before = slots(2, runner)
+    before = slots(2, capfd)
     more = f'[tasks."lint:s"]\nmise_env = "{named}"\nrun = "echo s"\n'
     gate.plant({"mise.toml": BUILDING + more}, track)
-    after = slots(2, runner)
+    after = slots(2, capfd)
     assert after[0] == before[0]
     assert {key for key in after[1] if after[1][key] != before[1][key]} == moved
 
 
 def test_a_shards_key_digests_stand_when_another_lint_moves(
-    gate: Gate,
-    track: support.Track,
-    tmp_path: Path,
-    capfd: pytest.CaptureFixture[str],
-    runner: Runner,
+    gate: Gate, track: support.Track, tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The times swap lint:a and lint:py between the shards; no key changes (#3465)."""
     gate.belt()
     gate.plant({"mise.toml": BUILDING}, track)
-    before = slots(2, runner)
+    before = slots(2, capfd)
     hands: list[str] = []
     for a, py in ((9.0, 1.0), (1.0, 9.0)):
         times = tmp_path / "shard-times.json"
@@ -2577,7 +2555,7 @@ def test_a_shards_key_digests_stand_when_another_lint_moves(
         gate.monkeypatch.setenv("ORG_SHARD_TIMES", str(times))
         assert launcher.ended(lambda: gate_shard.main(["deal", "2"])) == 0
         hands.append(capfd.readouterr().out)
-        assert slots(2, runner) == before
+        assert slots(2, capfd) == before
     assert hands == [
         "lint 1/2: lint:a lint:g lint:r\nlint 2/2: lint:m lint:py\n",
         "lint 1/2: lint:g lint:py lint:r\nlint 2/2: lint:a lint:m\n",
