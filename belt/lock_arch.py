@@ -30,7 +30,7 @@ import subprocess
 from typing import NamedTuple
 
 from belt import findings, pinned, selections
-from belt.decoded import UndecodableError, as_object, is_object, toml_file
+from belt.decoded import UndecodableError, as_object, is_object, lines, toml_file
 from belt.skipped import Skip, skipped
 
 # Architecture tokens as they appear in release asset names, longest
@@ -257,7 +257,7 @@ def release_assets(repo: str, tag: str) -> list[str] | None:
     )
     if done.returncode != 0:
         return None
-    return done.stdout.splitlines()
+    return lines(done.stdout)
 
 
 def judge(found: list[Candidate]) -> None:

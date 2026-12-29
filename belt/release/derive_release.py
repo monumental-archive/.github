@@ -28,7 +28,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import inputs, pinned, stele_findings, workflow_command
+from belt import decoded, inputs, pinned, stele_findings, workflow_command
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -73,7 +73,7 @@ def facts(env: Mapping[str, str]) -> int:
     if done.returncode != 0:
         return done.returncode
     outputs: dict[str, str] = {}
-    for line in done.stdout.splitlines():
+    for line in decoded.lines(done.stdout):
         name, _, value = line.partition("=")
         if name in OUTPUTS:
             outputs[name] = value

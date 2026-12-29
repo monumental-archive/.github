@@ -67,7 +67,7 @@ def no_message(line: str) -> bool:
         True for one line that opens no object.
 
     """
-    return not line.startswith("{") and len(f"{line}|".splitlines()) == 1
+    return not line.startswith("{") and len(decoded.lines(f"{line}|")) == 1
 
 
 class Asked(NamedTuple):
@@ -432,7 +432,7 @@ def test_any_messages_name_programs_or_are_refused(said: bytes) -> None:
         assert str(found).startswith("cargo build: ")
     else:
         named = {}
-        for line in said.splitlines():
+        for line in decoded.lines(said):
             each = decoded.load_json(line) if line.startswith(b"{") else {}
             assert decoded.is_object(each)
             if each.get("executable") is not None:

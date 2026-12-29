@@ -135,7 +135,7 @@ def gh(
     done = subprocess.run(
         [pinned.tool("gh"), *args], input=stdin, capture_output=True, env=env
     )
-    complaint = done.stderr.decode().splitlines()
+    complaint = decoded.lines(done.stderr.decode())
     return Answer(done.returncode, done.stdout, complaint[0] if complaint else "")
 
 
@@ -177,12 +177,14 @@ def pretty(value: object) -> list[str]:
         Its lines: keys sorted, two-space indent.
 
     """
-    return json.dumps(
-        value,
-        sort_keys=True,
-        indent=2,
-        ensure_ascii=False,  # pragma: no mutate -- None is as false
-    ).splitlines()
+    return decoded.lines(
+        json.dumps(
+            value,
+            sort_keys=True,
+            indent=2,
+            ensure_ascii=False,  # pragma: no mutate -- None is as false
+        )
+    )
 
 
 def differences(want: list[str], have: list[str]) -> list[str]:
