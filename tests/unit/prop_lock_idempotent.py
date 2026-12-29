@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded, findings, lock_idempotent
@@ -200,11 +200,17 @@ SAID = {
 }
 
 
+# A lock that mise writes with a difference outside every entry.
+OUTSIDE = Held("# one\n", "# another\n", config=True)
+
+
 @given(
     drawn=DRAWN,
     dirty=st.sampled_from([dict[str, str](), {"stray": "x"}]),
     handed=st.booleans(),
 )
+@example(drawn={".": ({"mise.lock": OUTSIDE}, "")}, dirty={}, handed=True)
+@example(drawn={"a": ({"mise.lock": OUTSIDE}, "start")}, dirty={}, handed=True)
 def test_a_lock_is_green_only_as_mise_writes_it(
     *, drawn: Drawn, dirty: dict[str, str], handed: bool
 ) -> None:

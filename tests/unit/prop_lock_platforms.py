@@ -212,6 +212,9 @@ TOOLS: st.SearchStrategy[dict[str, Tool]] = st.dictionaries(
 )
 
 
+UNDECLARED: dict[str, str | None] = {"binary-targets": None, "go-targets": None}
+
+
 def stubbed(classes: list[str], declared: dict[str, str | None]) -> str:
     """Write the workflow that calls publish.yml.
 
@@ -268,6 +271,13 @@ def owed(classes: list[str], declared: dict[str, str | None]) -> set[str] | None
         STUB,
     ]),
 )
+@example(
+    classes=["rust-binary"], declared=UNDECLARED, tools={}, absent="mise.rust.toml"
+)
+@example(
+    classes=["rust-binary"], declared=UNDECLARED, tools={}, absent="mise.rust.lock"
+)
+@example(classes=["rust-binary"], declared=UNDECLARED, tools={}, absent=STUB)
 def test_a_platform_a_build_runs_on_and_a_tool_is_not_locked_for_is_red(
     classes: list[str],
     declared: dict[str, str | None],
