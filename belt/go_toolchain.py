@@ -45,8 +45,9 @@ from belt import decoded, findings, lazy_tools, pinned, typed_std
 if TYPE_CHECKING:
     from pathlib import Path
 
-# A Go release as `go version` spells it: go1.27, go1.27.4, go1.28rc1.
-GO_RELEASE = re.compile(r"go(\d+)\.(\d+)(?:\.(\d+))?")
+# A Go release as `go version` spells it: go1.27, go1.27.4, go1.28rc1. Its
+# numbers are bounded, so that each is one int() takes.
+GO_RELEASE = re.compile(r"go([0-9]{1,9})\.([0-9]{1,9})(?:\.([0-9]{1,9}))?")
 REBUILD = "rebuild it with the repository's go:"
 
 
@@ -87,8 +88,18 @@ def run_tool(
     Returns:
         The finished process.
 
+    Raises:
+        GoRefusedError: it printed what is not text.
+
     """
-    return subprocess.run(argv, stdout=subprocess.PIPE, text=True, env=env, cwd=cwd)
+    done = subprocess.run(argv, stdout=subprocess.PIPE, env=env, cwd=cwd)
+    try:
+        printed = decoded.load_text(done.stdout)
+    except decoded.UndecodableError as bad:
+        raise GoRefusedError(
+            f"{pinned.spelled(argv)} did not print text", [str(bad)]
+        ) from bad
+    return subprocess.CompletedProcess(argv, done.returncode, printed)
 
 
 def decode(report: bytes) -> BuildInfo | None:

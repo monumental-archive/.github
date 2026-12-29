@@ -376,11 +376,12 @@ def account(manifest: str) -> object:
     done = subprocess.run(
         [pinned.toolchain("cargo"), "fetch", "--locked", *path],
         capture_output=True,
-        text=True,
     )
     if done.returncode != 0:
         raise findings.RefusedError(
-            "cargo fetch failed", done.stderr.strip().splitlines(), subject=manifest
+            "cargo fetch failed",
+            os.fsdecode(done.stderr).strip().splitlines(),
+            subject=manifest,
         )
     return cargo_workspace.workspace(path)
 

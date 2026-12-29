@@ -45,6 +45,7 @@ from belt import (
     gate_cache_key,
     gate_surface,
     pgrx_postgres,
+    tool_run,
 )
 
 if TYPE_CHECKING:
@@ -111,17 +112,38 @@ def captured(argv: list[str], env: Mapping[str, str]) -> bytes:
         Its standard output.
 
     Raises:
-        findings.RefusedError: it is not on that PATH, or it exited
-            non-zero (its own words, if any, are on stderr above).
+        findings.RefusedError: it exited non-zero (its own words, if any,
+            are on stderr above); one that cannot be started is
+            belt/tool_run.py's.
 
     """
     try:
         done = subprocess.run(argv, env=env, stdout=subprocess.PIPE)
-    except FileNotFoundError as err:
-        raise findings.RefusedError(f"{argv[0]} is not on PATH") from err
+    except OSError as err:
+        tool_run.unstarted(err, argv[0])
     if done.returncode != 0:
         raise findings.RefusedError(f"{' '.join(argv)} exited {done.returncode}")
     return done.stdout
+
+
+def told(argv: list[str], env: Mapping[str, str]) -> str:
+    """Run a command that prints text, as `captured` does.
+
+    Returns:
+        The text.
+
+    Raises:
+        findings.RefusedError: what it printed is not text; a command that
+            did not run is `captured`'s.
+
+    """
+    printed = captured(argv, env)
+    try:
+        return decoded.load_text(printed)
+    except decoded.UndecodableError as bad:
+        raise findings.RefusedError(
+            f"{' '.join(argv)} did not print text", [str(bad)]
+        ) from bad
 
 
 def highest(
@@ -192,10 +214,10 @@ def sdk(env: Mapping[str, str]) -> dict[str, str]:
     if kernel() != "Darwin":
         return {}
     try:
-        shown = captured(["xcrun", "--show-sdk-path"], env)
+        shown = told(["xcrun", "--show-sdk-path"], env)
     except findings.RefusedError as err:
         raise findings.RefusedError(NO_SDK) from err
-    path = shown.decode().removesuffix("\n")
+    path = shown.removesuffix("\n")
     return {name: f"-isysroot {path} {env.get(name, '')}" for name in (BINDGEN, CFLAGS)}
 
 
@@ -255,8 +277,8 @@ def icu_of(major: str, env: Mapping[str, str]) -> str:
         ]:
             if not os.access(config, os.X_OK):
                 continue
-            flags = captured([str(config), "--cppflags"], env)
-            found = ICU_FLAG.search(flags.decode())
+            flags = told([str(config), "--cppflags"], env)
+            found = ICU_FLAG.search(flags)
             return found.group(1) if found else ""
     return ""
 

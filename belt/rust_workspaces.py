@@ -40,7 +40,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import findings, pinned, selections, tracked
+from belt import decoded, findings, pinned, selections, tracked
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -76,7 +76,8 @@ def locate(manifest: str) -> Path:
         The root manifest, resolved physically.
 
     Raises:
-        findings.RefusedError: cargo refused, carrying cargo's text.
+        findings.RefusedError: cargo refused, carrying cargo's text, or
+            printed what is not text.
 
     """
     done = subprocess.run(
@@ -90,14 +91,19 @@ def locate(manifest: str) -> Path:
             "plain",
         ],
         capture_output=True,
-        text=True,
     )
     if done.returncode != 0:
         raise findings.RefusedError(
             f"cargo locate-project failed for {manifest}",
-            (done.stderr + done.stdout).strip().splitlines(),
+            os.fsdecode(done.stderr + done.stdout).strip().splitlines(),
         )
-    return Path(done.stdout.strip()).resolve()
+    try:
+        root = decoded.load_text(done.stdout).strip()
+    except decoded.UndecodableError as bad:
+        raise findings.RefusedError(
+            f"cargo locate-project did not print text for {manifest}", [str(bad)]
+        ) from bad
+    return Path(root).resolve()
 
 
 def ordered(found: set[str]) -> list[str]:
@@ -123,7 +129,7 @@ def placed(manifest: str, known: set[Path], top: Path) -> str:
 
     """
     root = locate(manifest)
-    if root not in known:
+    if root not in known or not root.is_relative_to(top):
         raise findings.RefusedError(
             f"{manifest} belongs to a workspace outside this tree: {root}", [REMEDY]
         )

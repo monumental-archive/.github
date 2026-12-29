@@ -34,6 +34,7 @@ shimmed by mise`. `mise ls --json` plus that single nested directory is
 the equivalent, and it resolves identically on both platforms.
 """
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -51,6 +52,9 @@ from belt.decoded import (
 # task, so a repository's remedy line and the check that produced it can
 # never name different packages.
 PACKAGE = "aqua:theseus-rs/postgresql-binaries"
+# A major as a version spells it: ASCII digits, which `str.isdecimal` alone
+# does not hold it to, and few enough that int() takes them (#1555).
+NUMBER = re.compile(r"[0-9]{1,9}")
 
 
 @dataclass(frozen=True)
@@ -88,18 +92,14 @@ def entries(listing: object) -> list[Entry]:
     return out
 
 
-def digits(text: str) -> bool:
-    """Say whether text is a run of ASCII digits.
-
-    `str.isdecimal` alone also accepts `٣` and the other non-ASCII
-    decimal digits, and no major spells one (#1555: a version `²`
-    passed `isdigit` and `int()` raised ValueError).
+def number(text: str) -> int | None:
+    """Read a major's digits.
 
     Returns:
-        True for one or more of 0-9 and nothing else.
+        The number; None for text that is not one.
 
     """
-    return text.isascii() and text.isdecimal()
+    return int(text) if NUMBER.fullmatch(text) else None
 
 
 def major_of(version: str) -> int:
@@ -113,9 +113,10 @@ def major_of(version: str) -> int:
 
     """
     head = version.partition(".")[0]
-    if not digits(head) or head.startswith("0"):
+    major = number(head)
+    if major is None or head.startswith("0"):
         raise UndecodableError(f"{version!r} names no Postgres major")
-    return int(head)
+    return major
 
 
 def planned(text: str) -> list[int]:
@@ -159,14 +160,13 @@ def pinned(listing: list[Entry]) -> tuple[dict[int, Entry], list[str]]:
     for entry in listing:
         if not entry.active:
             continue
-        raw = entry.version
-        head = raw.partition(".")[0]
-        if not digits(head):
+        major = number(entry.version.partition(".")[0])
+        if major is None:
             continue
         if entry.installed:
-            found[int(head)] = entry
+            found[major] = entry
         else:
-            absent.append(raw)
+            absent.append(entry.version)
     return found, absent
 
 
@@ -265,7 +265,8 @@ def resolved(majors: str, listed: bytes) -> list[Path]:
     except UndecodableError as bad:
         raise findings.RefusedError(str(bad), subject=f"`mise ls {PACKAGE}`") from bad
 
-    wanted = [int(m) for m in majors.split(",") if digits(m.strip())]
+    named = (number(major.strip()) for major in majors.split(","))
+    wanted = [major for major in named if major is not None]
     if not wanted:
         raise findings.RefusedError(f"{majors!r} names no Postgres major")
 

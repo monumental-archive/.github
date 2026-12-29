@@ -1,32 +1,37 @@
 """check_go_stamps.py, the go-binary stamp check, on any build info.
 
 The properties of `test_check_go_stamps.py`'s fixed rows (#1556), over
-generated `go version -m -json` output. The one reader's run of `go`
-(belt/go_toolchain.py, #2332) is replaced in-process by the row's text,
-so each example costs no subprocess:
+generated `go version -m -json` output. `go` and git answer in this
+process (tests/support/answering.py), so each example starts nothing:
 
 - V: a stamp is accepted exactly when its `vcs.revision` setting is
   the released commit, its `vcs.modified` setting is `false`, and the
   main module is stamped — whatever other build settings
   the binary carries, including an `-ldflags` value that spells a
   `vcs.` setting of its own, and whatever dependencies it lists.
-- R: on any text at all, the check accepts or refuses by name
-  (`RefusedError`); it never dies with anything else.
+- R: on any bytes at all, and however go ends, the check accepts or
+  refuses by name (`RefusedError`); it never dies with anything else. A
+  go that failed is refused with its own status, whatever it printed.
+- V: what is staged is held to the commit git names, every file and no
+  directory, the first bad one in name order named; nothing staged is
+  refused, and a git that cannot name the commit is its own error.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import contextlib
 import json
-import subprocess
+import tempfile
 from pathlib import Path
-from unittest import mock
 
+import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings, pinned
+from belt import findings, tracked
 from belt.release import check_go_stamps as stamps
+from tests.support.answering import Answer, Call, answering
 
 BINARY = Path("staged/tool")
 HEAD = "<HEAD>"
@@ -102,7 +107,8 @@ def render(
 
     Returns:
         The object, in go's order: path, main module, deps, settings,
-        then the VCS settings; an absent one is left out.
+        then the VCS settings; an absent one is left out. An empty value
+        is left out of its setting, as go leaves it (#3625).
 
     """
     stamped = list(settings)
@@ -116,31 +122,23 @@ def render(
         "Path": "example.com/m/cmd/tool",
         "Main": main,
         "Deps": [{"Path": d, "Version": "v0.1.0", "Sum": "h1:x="} for d in deps],
-        "Settings": [{"Key": k, "Value": v} for k, v in stamped],
+        "Settings": [{"Key": k, "Value": v} if v else {"Key": k} for k, v in stamped],
     }
     return json.dumps(document, indent="\t")
 
 
-def verdict(info: str, head: str) -> str | None:
+def verdict(info: bytes, head: str, status: int = 0) -> findings.RefusedError | None:
     """Run the check on one binary whose build info is `info`.
 
     Returns:
-        None when accepted, else the refusal's message.
+        None when accepted, else the refusal.
 
     """
-
-    def answered(argv: list[str], *, stdout: int) -> subprocess.CompletedProcess[bytes]:
-        del stdout
-        return subprocess.CompletedProcess(argv, 0, info.encode())
-
-    with (
-        mock.patch.object(subprocess, "run", answered),
-        mock.patch.object(pinned, "toolchain", str),
-    ):
+    with answering(lambda _: Answer(status, info)):
         try:
             stamps.check(BINARY, head)
         except findings.RefusedError as refused:
-            return str(refused)
+            return refused
     return None
 
 
@@ -221,16 +219,75 @@ HEAD_A, HEAD_B = "a" * 40, "b" * 40
 def test_accepted_exactly_when_stamped_with_head(drawn: tuple[str, str, bool]) -> None:
     """No other setting, dependency or value moves the verdict."""
     head, info, good = drawn
-    refused = verdict(info, head)
+    refused = verdict(info.encode(), head)
     assert (refused is None) == good, f"{info!r}: {refused}"
     if refused is not None:
-        assert refused.startswith(f"{BINARY.name}: "), refused
+        assert str(refused).startswith(f"{BINARY.name}: "), refused
 
 
-# R: any text is accepted or refused by name.
-@given(st.text(), st.text(max_size=40))
-def test_refuses_by_name_only(info: str, head: str) -> None:
+# R: any bytes are accepted or refused by name.
+@given(st.text().map(str.encode) | st.binary(), st.text(max_size=40))
+def test_refuses_by_name_only(info: bytes, head: str) -> None:
     """The check raises nothing but its own refusal, which names the binary."""
     refused = verdict(info, head)
     if refused is not None:
-        assert refused.startswith(f"{BINARY.name}: "), refused
+        assert str(refused).startswith(f"{BINARY.name}: "), refused
+
+
+# R: go's own failure, which no build info it printed can hide.
+@given(STAMPED, st.integers(-64, 255).filter(bool))
+def test_a_go_that_failed_is_refused_with_its_status(
+    drawn: tuple[str, str, bool], status: int
+) -> None:
+    """Its command and its status, over a stamp that would have held."""
+    head, info, _ = drawn
+    refused = verdict(info.encode(), head, status)
+    assert refused is not None
+    said = f"go version -m -json {BINARY} exited {status}"
+    assert (str(refused), refused.status) == (said, status)
+
+
+# V: every staged file, in name order.
+@given(
+    st.dictionaries(
+        st.from_regex(r"[a-z0-9_-]{1,6}", fullmatch=True),
+        st.sampled_from(["good", "good", "bad", "directory"]),
+        max_size=4,
+    ),
+    SHA,
+    st.sampled_from([0, 0, 0, 128]),
+)
+def test_every_staged_file_is_held(staged: dict[str, str], head: str, git: int) -> None:
+    """The first bad file is named; a directory is no binary."""
+
+    def answer(call: Call) -> Answer:
+        if call.program == "git":
+            assert call.argv[1:] == ["rev-parse", "HEAD"]
+            return Answer(git, f"{head}\n".encode(), b"fatal: no")
+        clean = "true" if staged[Path(call.argv[-1]).name] == "bad" else "false"
+        return Answer(out=render(head, clean, "example.com/m", [], []).encode())
+
+    files = sorted(name for name, kind in staged.items() if kind != "directory")
+    bad = [name for name in files if staged[name] == "bad"]
+    with tempfile.TemporaryDirectory() as scratch, contextlib.chdir(scratch):
+        for name, kind in staged.items():
+            path = Path("staged", name)
+            (path if kind == "directory" else path.parent).mkdir(
+                parents=True, exist_ok=True
+            )
+            if kind != "directory":
+                path.touch()
+        with answering(answer) as tools:
+            if git:
+                with pytest.raises(tracked.GitUnanswerableError):
+                    stamps.main([])
+            elif bad or not files:
+                with pytest.raises(findings.RefusedError) as refused:
+                    stamps.main([])
+                first = f"{bad[0]}: vcs.modified=true" if bad else "staged/ holds no"
+                assert str(refused.value).startswith(first)
+            else:
+                assert stamps.main([]) == 0
+    held = files[: files.index(bad[0]) + 1] if bad else files
+    read = [Path(call.argv[-1]).name for call in tools.calls if call.program == "go"]
+    assert read == ([] if git else held)
