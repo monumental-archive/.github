@@ -373,6 +373,30 @@ def test_bytes_are_refused_with_no_subject(source: bytes, said: str) -> None:
     assert (refused.value.subject, words[: len(said)]) == ("", said)
 
 
+BREAKS = pytest.mark.parametrize("ends", ["\r", "\x85", "\u2028", "\u2029"])
+
+
+@BREAKS
+def test_a_character_yq_alone_ends_a_line_at_is_refused(
+    ends: str, tmp_path: Path
+) -> None:
+    """A file by its name and git's line, bytes with no subject (#3566)."""
+    path = tmp_path / "w.yml"
+    source = f"on: push\r\n# a\f\njobs: {{}} # b{ends}c\n".encode()
+    path.write_bytes(source)
+    said = f"line 3 holds a U+{ord(ends):04X}, which ends a line in YAML and not in git"
+    readers: list[tuple[str, Callable[[], object]]] = [
+        (str(path), lambda: workflow_yaml.document(path)),
+        (str(path), lambda: workflow_yaml.runs(path)),
+        (str(path), lambda: workflow_yaml.uses(path)),
+        ("", lambda: workflow_yaml.load_document(source)),
+    ]
+    for subject, read in readers:
+        with pytest.raises(decoded.UndecodableError) as refused:
+            read()
+        assert (refused.value.subject, str(refused.value)) == (subject, said)
+
+
 class Runs(Fixture):
     """`runs()` places each `run:` value and says how it was written."""
 

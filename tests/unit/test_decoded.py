@@ -4,7 +4,8 @@ The rows: each refusal of `load_json` and `load_toml` by its message
 (a duplicate key, `NaN`, `Infinity`, overflow, depth, bytes that are
 not UTF-8, a syntax error), `load_text` folding a CRLF alone beside
 each parser judging its own line breaks, `lines` and `ended_lines`
-ending a line at a newline alone (#3566), each reader narrowing or
+ending a line at a newline alone and `universal_lines` at a carriage
+return too (#3566), each reader narrowing or
 refusing by `where`, the XML reader, and the four file readers, whose
 refusal carries the path (#3116). A refusal is
 `findings.RefusedError` (#2706): its words, no subject and status 1,
@@ -225,6 +226,14 @@ def test_the_lines_of_a_text(text: str, lines: list[str], ended: list[str]) -> N
     source = text.encode()
     assert decoded.lines(source) == [line.encode() for line in lines]
     assert decoded.ended_lines(source) == [line.encode() for line in ended]
+
+
+@pytest.mark.parametrize("inside", INSIDE.replace("\r", ""))
+def test_a_universal_newline_ends_a_line(inside: str) -> None:
+    """A LF, a CRLF and a lone CR, each one end; no other character (#3566)."""
+    held = f"d{inside}e".encode()
+    source = b"a\nb\r\nc\r\r" + held + b"\r"
+    assert decoded.universal_lines(source) == [b"a", b"b", b"c", b"", held]
 
 
 def test_load_text_bytes_that_are_not_utf8_are_refused() -> None:

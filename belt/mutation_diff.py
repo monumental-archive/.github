@@ -262,7 +262,8 @@ def texts(source: bytes, path: str) -> dict[str, list[list[bytes]]]:
         Each name's texts, one for each time the file defines it.
 
     """
-    lines = source.splitlines()
+    # By `ast`'s rule, whose numbers slice them.
+    lines = decoded.universal_lines(source)
     found: dict[str, list[list[bytes]]] = defaultdict(list)
 
     def read(body: list[ast.stmt], owner: str) -> None:

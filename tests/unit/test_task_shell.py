@@ -342,6 +342,7 @@ def test_an_undeclared_task_file_is_a_task_of_its_own(
             "#!/usr/bin/env bash\necho 1\nset -euo pipefail\n", 2, id="set not leading"
         ),
         pytest.param(OPENING + "set -euo pipefail\n", 1, id="a second set"),
+        pytest.param(OPENING + "echo 'a\u2028b\fc'\n", 1, id="a newline alone ends"),
     ],
 )
 def test_the_leading_set_line_is_not_counted(source: str, weight: int) -> None:

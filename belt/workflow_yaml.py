@@ -35,8 +35,11 @@ never read as empty.
   YAML (#3442).
 
 A file is read as the belt reads any text (`decoded.text_file`): one
-that is not UTF-8 is refused in the same words, and a CRLF or a lone CR
-ends a line. yq is given that text, so no comment ends in a CR.
+that is not UTF-8 is refused in the same words, and a CRLF ends a line.
+yq is given that text, so no comment ends in a CR. YAML ends a line at a
+lone CR, U+0085, U+2028 and U+2029 too, and git does not, so a text that
+holds one is refused by git's line (#3566): the line yq numbers is then
+the line the belt reads.
 
 stdlib plus the yq binary on PATH.
 """
@@ -325,15 +328,23 @@ def _every[T](
         What `narrow` reads of the answers.
 
     Raises:
-        UndecodableError: the answer is not of `narrow`'s shape; the
+        UndecodableError: the text holds a character that ends a line for
+            yq alone, or the answer is not of `narrow`'s shape; the
             subject is the caller's.
 
     """
+    if found := BREAK.search(text):
+        line = len(decoded.lines(text[: found.end()]))
+        raise decoded.UndecodableError(
+            f"line {line} holds a U+{ord(found[0]):04X}, which ends a line in"
+            " YAML and not in git",
+            subject=subject,
+        )
     # -I=0 is no indent: each document's answer is one line.
     printed = _answer(["-o=json", "-I=0", expression, "-"], text.encode(), subject)
     try:
         answers = [decoded.load_json(line) for line in decoded.lines(printed)]
-        return narrow(answers, decoded.lines(text))
+        return narrow(answers, text.removesuffix("\n").split("\n"))
     except decoded.UndecodableError as err:
         raise decoded.UndecodableError(str(err), subject=subject) from None
 
@@ -645,6 +656,8 @@ SCALAR = re.compile(
     re.VERBOSE,
 )
 OPENS = re.compile(r"(?<!\S)#")
+# What ends a line for yq and not for git.
+BREAK = re.compile(r"[\r\x85\u2028\u2029]")
 
 
 def _found(lines: list[str], scalars: list[object]) -> list[Remark]:
