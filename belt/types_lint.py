@@ -34,7 +34,7 @@ Every check that can run, runs, and the run is red once:
   it cannot read.
 
 Neither a tsconfig tsc cannot parse nor `references` is asked of the
-config before the run (#2191, measured on tsc 7.0.2). The first is
+config before the run (#2191, measured on tsc 7.1.2). The first is
 tsc's own red under `-p`, by its diagnostic (TS1005, TS5023, TS6046,
 TS5024, TS5083). References are never followed: a project declaring
 them beside a program of its own is tsc's red, because the config it

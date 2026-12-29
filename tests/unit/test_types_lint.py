@@ -277,7 +277,7 @@ def test_a_bare_ts_expect_error_is_refused_by_file_and_line(
     )
     status = command()
     out, err = capfd.readouterr()
-    assert status == 1
+    assert status == 2
     assert err.splitlines() == [
         f"{TASK}: @ts-expect-error without a written reason",
         "  src/b.ts:1:// @ts-expect-error   ",
@@ -425,7 +425,7 @@ def test_tsc_s_own_red_is_the_status(
     planted(CLEAN | {"src/b.ts": 'export const b: number = "two";\n'})
     status = command()
     out, err = capfd.readouterr()
-    assert (status, err) == (1, "")
+    assert (status, err) == (2, "")
     assert out == (
         "src/b.ts(1,14): error TS2322: Type 'string' is not assignable to type"
         " 'number'.\n"
@@ -447,7 +447,7 @@ def test_every_project_tsc_reds_is_said(
     )
     status = command()
     out, err = capfd.readouterr()
-    assert (status, err) == (1, "")
+    assert (status, err) == (2, "")
     assert out == (
         "apps/x/src/c.ts(1,14): error TS2322: Type 'number' is not assignable to"
         " type 'string'.\n"
@@ -468,7 +468,7 @@ def test_a_flag_beats_the_projects_own_config(
     planted(CLEAN | {"tsconfig.json": lax, "src/b.ts": "export const b: 1 = null;\n"})
     status = command()
     out, err = capfd.readouterr()
-    assert (status, err) == (1, "")
+    assert (status, err) == (2, "")
     assert out == (
         "src/b.ts(1,14): error TS2322: Type 'null' is not assignable to type '1'.\n"
     )
@@ -483,7 +483,7 @@ def test_a_config_tsc_cannot_parse_is_tsc_s_red(
     planted(CLEAN | {"tsconfig.json": unknown})
     status = command()
     out, err = capfd.readouterr()
-    assert (status, err) == (1, "")
+    assert (status, err) == (2, "")
     assert out == (
         "tsconfig.json(1,44): error TS5023: Unknown compiler option 'nonsense'.\n"
     )
@@ -526,7 +526,7 @@ def test_a_project_declaring_references_is_tsc_s_red(
     })
     status = command()
     out, err = capfd.readouterr()
-    assert (status, err) == (1, "")
+    assert (status, err) == (2, "")
     assert re.findall(
         r"^app/tsconfig\.json\(1,17\): error (TS[0-9]+):", out, re.MULTILINE
     ) == (codes), out

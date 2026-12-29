@@ -6,8 +6,9 @@ The task's file has the rule; this is its body
 `mise/ruff.toml` in the package's own tree: `ruff check --fix
 --exit-zero`, then `ruff format`, the formatter last (#2496). In a
 configuration file the fix writes a renamed or coded selector as the
-rule's current name (#2851), and the formatter changes nothing. No
-Python and no ruff config tracked is the task's skip.
+rule's current name (#2851), and the formatter changes nothing. It
+applies where lint:python does, and skips where that skips
+(`python_lint.inputs`, #3638).
 
 Usage:
   belt python-fix
@@ -18,8 +19,8 @@ formatter does not run after a red fixer.
 
 import argparse
 
-from belt import selections, tool_run
-from belt.skipped import skipped
+from belt import python_lint, tool_run
+from belt.skipped import Skip, skipped
 from belt.tree import MISE
 
 
@@ -34,9 +35,9 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt python-fix", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    files = selections.selected("python") + selections.selected("ruff-configs")
-    if not files:
-        return skipped("no Python or ruff config tracked")
+    files = python_lint.inputs()
+    if isinstance(files, Skip):
+        return skipped(files.why)
     config = str(MISE / "ruff.toml")
     status = tool_run.over(
         ["ruff", "check", "--config", config, "--fix", "--exit-zero"], files
