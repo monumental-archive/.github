@@ -417,6 +417,10 @@ WRONG_FIELDS: list[tuple[object, str]] = [
     (at({"artifactLocation": {}}), f"{AT}: artifactLocation.uri is not a string"),
     (at({"artifactLocation": {"uri": WORKFLOW}}), f"{AT}: region is not an object"),
     (
+        at({"artifactLocation": {"uri": "a\0b"}, "region": {"startLine": 1}}),
+        f"{AT}: the uri is not a path",
+    ),
+    (
         at({"artifactLocation": {"uri": WORKFLOW}, "region": {"startLine": "6"}}),
         f"{AT}: region.startLine is not an integer",
     ),

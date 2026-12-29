@@ -157,7 +157,7 @@ def _assignment(name: str, value: str) -> str:
 
     Returns:
         `name=value`; for a value of several lines, the value between
-        `name<<delimiter` and a delimiter that is none of its lines.
+        `name<<delimiter` and a delimiter that is nowhere in it.
 
     Raises:
         ValueError: the name is not one the runner reads back whole.
@@ -169,7 +169,7 @@ def _assignment(name: str, value: str) -> str:
     if "\n" not in value:
         return f"{name}={value}\n"
     delimiter = secrets.token_hex()
-    while delimiter in value.split("\n"):
+    while delimiter in value:
         delimiter = secrets.token_hex()
     return f"{name}<<{delimiter}\n{value}\n{delimiter}\n"
 
