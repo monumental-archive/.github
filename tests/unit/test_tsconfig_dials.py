@@ -195,6 +195,12 @@ def test_stricter_is_never_inspected() -> None:
 
 def test_a_non_boolean_value_counts_as_weaker() -> None:
     """A dial set to something odd is not the org's level either."""
+    level = {"strict": True, "skipLibCheck": False}
+    findings = tsconfig_dials.judge({"strict": 1, "skipLibCheck": 0.0}, level)
+    assert findings == [
+        '"strict": 1 is weaker than the org\'s true',
+        '"skipLibCheck": 0.0 is weaker than the org\'s false',
+    ]
     findings = tsconfig_dials.judge({"strict": "yes"}, {"strict": True})
     assert len(findings) == 1
 

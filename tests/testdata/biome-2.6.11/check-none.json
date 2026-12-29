@@ -1,0 +1,17 @@
+{
+  "summary": {
+    "changed": 0,
+    "unchanged": 0,
+    "matches": 0,
+    "duration": 9230209,
+    "errors": 0,
+    "warnings": 0,
+    "infos": 0,
+    "skipped": 0,
+    "suggestedFixesSkipped": 0,
+    "diagnosticsNotPrinted": 0,
+    "scannerDuration": 34138709
+  },
+  "diagnostics": [],
+  "command": "check"
+}
