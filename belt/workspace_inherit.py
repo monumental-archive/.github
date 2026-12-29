@@ -181,7 +181,7 @@ def workspace_package(root: Path) -> dict[str, object]:
         doc = toml_file(manifest)
         workspace = as_object(doc.get("workspace", {}), "workspace")
         return as_object(workspace.get("package", {}), "workspace.package")
-    except (OSError, UndecodableError) as exc:
+    except UndecodableError as exc:
         raise findings.RefusedError(
             f"unreadable ({exc})", subject=str(manifest)
         ) from exc

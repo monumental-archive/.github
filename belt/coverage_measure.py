@@ -293,7 +293,7 @@ def json_file(path: Path, name: str) -> object:
     """
     try:
         return decoded.json_file(path)
-    except OSError:
+    except decoded.UnreadableError:
         return None
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
@@ -548,7 +548,7 @@ def lcov_percent(report: Path) -> str:
     """
     try:
         text = decoded.text_file(report)
-    except OSError:
+    except decoded.UnreadableError:
         return ""
     counts = {"LF": 0, "LH": 0}
     for line in text.splitlines():

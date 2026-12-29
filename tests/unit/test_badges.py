@@ -1691,6 +1691,15 @@ def test_a_tracked_file_gone_from_disk_reads_empty() -> None:
     assert badges.read("deleted.md") == ""
 
 
+def test_a_states_file_gone_from_disk_states_nothing(planted: Planted) -> None:
+    """The working tree deleted it, git tracks it: no line, and no refusal."""
+    planted.write(badges.STATES, "crates demo\n")
+    (planted.tree / badges.STATES).unlink()
+    refusals: list[project_licence.UnderivedError] = []
+    assert badges.States.load(refusals) == badges.States(())
+    assert refusals == []
+
+
 def test_a_workflow_gone_from_disk_calls_nothing(planted: Planted) -> None:
     """The working tree deleted it, git tracks it: still the repository's."""
     ci = ".github/workflows/ci.yml"

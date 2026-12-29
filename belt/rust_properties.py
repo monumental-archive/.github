@@ -110,10 +110,10 @@ def locked(root: Path, files: list[str]) -> tuple[list[tuple[str, str]], list[st
     for name in files:
         try:
             pins += [(name, v) for v in versions(root / name)]
+        except decoded.UnreadableError as err:
+            unreadable.append(str(err))
         except decoded.UndecodableError as err:
             unreadable.append(f"{name}: {err}")
-        except OSError as err:
-            unreadable.append(str(err))
     return pins, unreadable
 
 

@@ -806,6 +806,17 @@ def test_a_file_off_its_shape_is_refused_by_name(
     assert str(refused.value).partition(" (")[0] == why
 
 
+def test_a_file_gone_from_disk_is_refused_by_name(repository: Repository) -> None:
+    """Tracked, then deleted: neither a skip nor a traceback (#3712)."""
+    repository.commit(plan=COMMAND)
+    (repository.top / speed.FILE).unlink()
+    with pytest.raises(findings.RefusedError) as refused:
+        speed.adoption()
+    assert refused.value.subject == speed.FILE
+    said = "[Errno 2] No such file or directory: 'speed.toml'"
+    assert str(refused.value) == said
+
+
 @pytest.mark.parametrize("trusted", [None, "/a:/b"], ids=["none", "some"])
 def test_the_release_is_built_from_inside_its_own_tree(
     repository: Repository,

@@ -103,10 +103,6 @@ def variants(config: str, out: pathlib.Path) -> list[tuple[str, pathlib.Path]]:
     try:
         text = text_file(source)
         skips = entries(toml_file(source))
-    except OSError as error:
-        raise findings.RefusedError(
-            f"cannot be read: {error.strerror}", subject=str(source)
-        ) from error
     except UndecodableError as error:
         raise findings.RefusedError(str(error), subject=str(source)) from error
     lines = text.splitlines(keepends=True)

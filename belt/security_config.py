@@ -534,7 +534,7 @@ def main(argv: list[str], fetch: Fetch | None = None) -> int:
     for path in INPUTS:
         try:
             loaded[path] = decoded.json_file(Path(path))
-        except (OSError, decoded.UndecodableError) as err:
+        except decoded.UndecodableError as err:
             unread.append(
                 findings.RefusedError(f"cannot read an input: {err}", subject=path)
             )

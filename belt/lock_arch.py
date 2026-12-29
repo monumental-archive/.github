@@ -220,7 +220,7 @@ def candidates(lock_path: pathlib.Path) -> list[Candidate]:
     try:
         data = toml_file(lock_path)
         tools = as_object(data.get("tools", {}), "tools")
-    except (OSError, UndecodableError) as exc:
+    except UndecodableError as exc:
         raise findings.RefusedError(
             "CANNOT_JUDGE — the lock did not read",
             [str(exc), "Not judged, not passed."],

@@ -257,7 +257,7 @@ def check(names: list[str]) -> None:
         path = Path(name)
         try:
             text = decoded.text_file(path)
-        except FileNotFoundError:
+        except decoded.AbsentError:
             continue
         except decoded.UndecodableError as err:
             refused.append(findings.RefusedError(str(err), subject=name))

@@ -161,7 +161,7 @@ def read_record(path: str) -> dict[str, Installable] | None:
     """
     try:
         text = decoded.text_file(Path(path))
-    except FileNotFoundError:
+    except decoded.AbsentError:
         return None
     # The `# key: value` comments; the derivation is two of them.
     keyed: dict[str, str] = {}
