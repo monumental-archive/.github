@@ -242,12 +242,13 @@ def wide_ignores(path: Path, text: str) -> list[tuple[int, str]]:
 def check(names: list[str]) -> None:
     """Check the named paths and refuse every wide ignore.
 
-    A file that is not UTF-8 is refused by name and stops only its own
-    scan: every other path is still judged, and every refusal is raised
-    together after the last (#2500).
+    A file that cannot be read, or is not UTF-8, is refused by name and
+    stops only its own scan: every other path is still judged, and every
+    refusal is raised together after the last (#2500). One gone from the
+    tree is passed over.
 
     Raises:
-        ExceptionGroup: each file that is not UTF-8, then the wide
+        ExceptionGroup: each file that does not read, then the wide
             ignores and their remedy, each a `findings.RefusedError`.
 
     """

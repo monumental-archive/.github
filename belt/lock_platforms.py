@@ -302,6 +302,7 @@ def readable[T](path: pathlib.Path, read: Callable[[pathlib.Path], T]) -> T:
     """
     try:
         return read(path)
+    # `read` is any reader: a copy's bytes raise the system's own error.
     except (OSError, UndecodableError) as err:
         raise findings.RefusedError(
             f"cannot be read — {err}",
