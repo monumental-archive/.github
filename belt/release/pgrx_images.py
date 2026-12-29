@@ -99,7 +99,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import archives, decoded, findings, pg_major
+from belt import archives, decoded, findings, pgrx_postgres
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -123,7 +123,7 @@ def major(pg: str, subject: str = "") -> int:
 
     """
     with contextlib.suppress(decoded.UndecodableError):
-        number = pg_major.major(pg, pg)
+        number = pgrx_postgres.major_of(pg)
         if str(number) == pg:
             return number
     raise findings.RefusedError(
