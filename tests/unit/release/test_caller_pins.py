@@ -831,7 +831,6 @@ def test_another_key_is_refused_by_name_in_a_publish_job(
         "v26.15.1",
         "26.15.1-rc.1",
         "26.15.1 path:./tools/node",
-        "26.15.1\\n",
     ],
 )
 def test_a_version_that_is_not_exact_is_refused_in_a_publish_job(
@@ -897,6 +896,11 @@ def test_a_build_job_takes_any_key(
             "rust is pinned as 'rust' at '1.90.0\\nextra=1' in mise.toml;",
         ),
         (
+            'node = "26.15.1\\n"',
+            ["install", "--plain", "--input-of", INPUT_OF, "node"],
+            "node is pinned as 'node' at '26.15.1\\n' in mise.toml;",
+        ),
+        (
             '"evil\\nadded=2:x/rust" = "1.90.0"',
             ["install", "--input-of", INPUT_OF, "--if-pinned", "rust"],
             "rust is pinned as 'evil\\nadded=2:x/rust' at '1.90.0' in mise.toml;",
@@ -915,7 +919,13 @@ def test_a_build_job_takes_any_key(
             "a%0Ab is pinned as 'a\\nb' at '1' in mise.toml;",
         ),
     ],
-    ids=["install, a version", "install, a key", "env, a version", "env, a key"],
+    ids=[
+        "install, a version",
+        "with an identity",
+        "install, a key",
+        "env, a version",
+        "env, a key",
+    ],
 )
 def test_a_pin_that_holds_a_line_end_is_refused(
     config: str,

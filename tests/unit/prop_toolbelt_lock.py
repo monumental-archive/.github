@@ -64,7 +64,9 @@ ENTRY: st.SearchStrategy[dict[str, object]] = prop_toml.document("aube") | (
 
 @given(ENTRY)
 @example({"aube": {"path": "a\0b"}})
-def test_an_entrys_tree_is_the_path_its_table_holds(entry: dict[str, object]) -> None:
+def test_the_tree_of_an_entry_is_the_path_its_table_holds(
+    entry: dict[str, object],
+) -> None:
     """None for an entry of any other shape; a string that is no path is refused."""
     aube = entry.get("aube")
     path = aube.get("path") if decoded.is_object(aube) else None
@@ -147,7 +149,7 @@ def test_each_thing_a_locked_install_lacks_is_said(
     loose += [f"  {lock}"] * (held == "untracked")
     said = err.splitlines()
     assert ("  refused" in said) == (failing is not None)
-    named = f"{lock} holds no dependency tree for: {' '.join(sorted(unhashed))}"
+    named = f"{lock} holds no dependency tree for: {' '.join(unhashed)}"
     assert any(line.endswith(named) for line in said) == bool(unhashed)
     assert sorted(line for line in said if line in loose) == sorted(loose)
     assert ("git does not track" in err) == bool(loose)

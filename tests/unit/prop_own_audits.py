@@ -40,7 +40,7 @@ def body(*, hide: bool | None) -> str:
 
 
 @given(TASKS, FILES)
-def test_the_repositorys_own_visible_audits_are_the_matrix(
+def test_the_visible_audits_of_the_repository_are_the_matrix(
     tables: dict[str, bool | None], files: dict[str, bool | None]
 ) -> None:
     """Sorted, one row each."""
