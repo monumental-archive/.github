@@ -169,20 +169,20 @@ class DeclaredTask(NamedTuple):
 def loaded[T](path: Path, load: Callable[[Path], T]) -> T:
     """Load a file mise reads, or refuse it by its path.
 
-    The system's own failure is refused as a document is: a config can
-    name an `include` that is not there, and mise refuses the config then.
+    A config can name an `include` that is not there, and mise refuses the
+    config then: `load`'s refusal says it, in the system's words.
 
     Returns:
         What `load` returns.
 
     Raises:
-        UndecodableError: `load` refused the file, or the system could not
-            read it; the words are theirs, the subject the path.
+        UndecodableError: `load` refused the file; the words are its own,
+            the subject the path.
 
     """
     try:
         return load(path)
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise decoded.UndecodableError(str(err), subject=str(path)) from err
 
 

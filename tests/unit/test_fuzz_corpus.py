@@ -800,3 +800,11 @@ def test_a_git_that_cannot_answer_is_red_not_skipped(fuzz_build: FuzzBuild) -> N
         ),
         [],
     )
+
+
+def test_a_fuzz_manifest_that_is_not_there_roots_no_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As one TOML refuses: cargo is started, and says so itself (#3712)."""
+    monkeypatch.chdir(tmp_path)
+    assert not fuzz_corpus.rooted()

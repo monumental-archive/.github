@@ -53,7 +53,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from belt import clippy_ladder, findings
-from belt.decoded import UndecodableError, is_object, text_file, toml_file
+from belt.decoded import AbsentError, UndecodableError, is_object, text_file, toml_file
 
 ALLOW = re.compile(r"\ballow\s*\(")
 # An `expect(` and the list it opens: lint paths and a reason, so no
@@ -345,7 +345,7 @@ def check(names: list[str]) -> None:
                 allows += [f"{name}: {key}" for key in manifest_allows(toml_file(path))]
                 continue
             read = attributes(text_file(path))
-        except FileNotFoundError:
+        except AbsentError:
             continue
         except UndecodableError as error:
             findings.finding(name, str(error))
