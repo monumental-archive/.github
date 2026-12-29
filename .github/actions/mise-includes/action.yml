@@ -32,8 +32,9 @@
 # job that restores it signs and publishes nothing; only a run of the default
 # branch writes an entry another run reads; and `gate (source controls)` runs
 # from the canon's own tree, where no cache reaches. A job that signs or
-# publishes clones (#117), and so does one whose locks another job commits
-# (repo-dependencies.yml's `lock-follow`).
+# publishes clones (#117), and so does one that writes a lock another job
+# commits (repo-dependencies.yml's `lock-follow` and `lock-idempotent`), since
+# what mise reads of the canon decides what it resolves into the lock.
 name: mise-includes
 description: >-
   Name the cache entry of what mise fetched of the canon for this

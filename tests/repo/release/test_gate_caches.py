@@ -188,12 +188,11 @@ COPIED = (
     "repo-public-api.yml",
     "repo-records.yml",
 )
-# The jobs in them that restore none, since another job commits what they
-# write.
+# The jobs in them that restore none: each writes a lock another job commits,
+# and what mise reads of the canon decides what it resolves into one.
 CLONING = {
     ("repo-dependencies.yml", "lock-follow"),
     ("repo-dependencies.yml", "lock-idempotent"),
-    ("repo-deep-tests.yml", "fuzz"),
 }
 # What starts mise under the repository's own config: a step that runs mise,
 # one that leaves the gate's config, and the belt commands that ask mise of
@@ -1819,7 +1818,7 @@ def fuzz_restores() -> dict[str, tuple[int, list[Step]]]:
         for job_id, job in workflow_yaml.jobs(parsed(real(DEEP))).items()
         for steps in [workflow_yaml.steps(job)]
         for at, step in enumerate(steps)
-        if "actions/cache/restore@" in field(step, "uses")
+        if "actions/cache/restore@" in field(step, "uses") and not apart(step)
     }
 
 
@@ -2169,14 +2168,14 @@ def copy_findings(workflow: str, job_id: str, job: Job) -> list[str]:
 
 @pytest.mark.parametrize("path", sorted(WORKFLOWS.glob("*.yml")))
 def test_every_job_that_reads_its_own_config_has_the_copy(path: Path) -> None:
-    """And no job that signs, publishes or writes what is committed (#3594)."""
+    """And no job that signs, publishes or writes a lock (#3594)."""
     jobs = workflow_yaml.jobs(parsed(path.read_text()))
     found = [copy_findings(path.name, job_id, job) for job_id, job in jobs.items()]
     assert [line for lines in found for line in lines] == []
 
 
 def test_the_jobs_that_have_the_copy_are_these() -> None:
-    """The plan's last step, the rows held to the gate's config, and the rest."""
+    """The plan, the rows held to the gate's config, a fuzz search, and the rest."""
     has = {
         (workflow, job_id)
         for workflow in COPIED
@@ -2184,7 +2183,7 @@ def test_the_jobs_that_have_the_copy_are_these() -> None:
         if COPY_ACTION in {field(step, "uses") for step in workflow_yaml.steps(job)}
     }
     assert {workflow for workflow, _ in has} == set(COPIED)
-    assert {(CI, "plan"), (CI, "gate"), (CI, "coverage"), (CI, "pgrx")} <= has
+    assert {(CI, "plan"), (CI, "gate"), (CI, "coverage"), (DEEP, "fuzz")} <= has
     clones = {
         (workflow, job_id)
         for workflow, job_id in CLONING
@@ -2245,7 +2244,7 @@ def test_a_copy_restored_otherwise_is_named(old: str, new: str, message: str) ->
     ("workflow", "job_id"), [("publish.yml", "sbom"), *sorted(CLONING)]
 )
 def test_a_copy_where_a_job_is_to_clone_is_named(workflow: str, job_id: str) -> None:
-    """Planted: a job that publishes, or whose files are committed, has it."""
+    """Planted: a job that publishes, or whose locks are committed, has it."""
     job = workflow_yaml.jobs(parsed(real(workflow)))[job_id]
     planted = job_installs.appended(job, {"uses": COPY_ACTION})
     assert copy_findings(workflow, job_id, planted) == [
