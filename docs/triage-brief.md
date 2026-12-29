@@ -313,10 +313,12 @@ each with the reason recorded.
   commit id, no date of a re-check, and no account of who found or
   corrected what: the failing test in the pull request is the proof.
   Nothing a lane needs is in a comment.
-- An issue that waits on results (a brief, or one that waits on an
-  outside project's release) is the other way round. Its body is the
-  question, the result that decides it each way, and when that result
-  exists. What is measured after it is filed is a dated comment.
+- An issue that waits on a result that does not exist yet (an outside
+  project's release, a run still to come) is the other way round. Its
+  body is the question, the result that decides it each way, and when
+  that result exists. What is measured after it is filed is a dated
+  comment. No other brief is touched by this: a brief keeps the shape
+  "Briefs" gives it, with what is true today measured in its body.
 - A brief is never rebuilt into its answer. Its body stays the question
   record, and the work orders cite it.
 - Defect: says what it costs if left, measured, and names its cause.
