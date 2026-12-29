@@ -434,6 +434,33 @@ def test_a_tree_without_the_pypi_file_is_red_naming_it(
     assert status == 0, said
 
 
+@pytest.mark.parametrize(
+    ("task", "ending"),
+    [
+        ("lint:biome", "clean across 1 files"),
+        ("lint:tsconfig-dials", "no tsconfig.json tracked, skipped"),
+        ("lint:types", "no TypeScript tracked, skipped"),
+        ("lint:typescript-properties", "no fast-check in a tracked lockfile, skipped"),
+    ],
+)
+def test_a_tree_without_typescript_needs_no_typescript_file(
+    task: str,
+    ending: str,
+    tmp_path: Path,
+    track: support.Track,
+    ran: Callable[[str], tuple[int, str]],
+) -> None:
+    """JSON and no project: the lint asks for no tsc, and there is none (#3676)."""
+    tree = tmp_path / "repo"
+    tree.mkdir()
+    (tree / "a.json").write_text('{ "a": 1 }\n')
+    (tree / "mise.toml").write_text(repo_support.delivered())
+    track(tree)
+    status, said = ran(task)
+    assert status == 0, said
+    assert f"{task}: {ending}\n" in said
+
+
 # What `mise lock` writes for the belt's reuse in a lock of format 5, as
 # monumental-archive-db tracks it at f99c6eb: the lock, and the project uv
 # resolved the tool's packages from.

@@ -21,29 +21,13 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import bestpractices_owner as bo
+from tests.support.prop_json import JSON
 
 # An owner or repository name as GitHub spells them: no dot at the end,
 # so a generated name never ends in `.git` itself.
 PART = st.from_regex(r"[A-Za-z0-9][A-Za-z0-9_-]{0,12}", fullmatch=True)
 FOLD = st.sampled_from(["", "/", ".git", ".git/"])
 SPACE = st.sampled_from(["", " ", "\t", "\n"])
-
-SCALAR = st.none() | st.booleans() | st.integers() | st.floats() | st.text(max_size=20)
-
-
-def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
-    """Wrap values in an array or an object.
-
-    Returns:
-        The strategy one level deeper.
-
-    """
-    return st.lists(inner, max_size=4) | st.dictionaries(
-        st.text(max_size=10), inner, max_size=4
-    )
-
-
-JSON = st.recursive(SCALAR, nested, max_leaves=12)
 
 
 def dumped(value: object) -> bytes:
@@ -128,6 +112,7 @@ def test_another_repository_does_not(drawn: tuple[str, str]) -> None:
 @given(st.one_of(JSON.map(dumped), st.binary(max_size=80)), PART)
 @example(b'{"repo_url": 5}', "x")
 @example(b"[]", "x")
+@example(b'{"repo_url": NaN}', "x")
 def test_verdict_answers_any_answer(answer: bytes, repo: str) -> None:
     """None, or its own non-empty message."""
     said = bo.verdict(answer, url("o", repo))
