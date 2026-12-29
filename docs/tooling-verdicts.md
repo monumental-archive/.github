@@ -3013,7 +3013,9 @@ Two mechanics worth recording, both measured rather than assumed:
   (the canon's own `scaffold/tsconfig.json`, which v7.1.2 refuses with
   TS18003 when asked directly) and a type package that is not installed
   stay `lint:types`' to report. A project's own files are asked apart,
-  of the config itself, by the biome generator alone.
+  of the config itself, by the biome generator alone: of every project
+  where any is Node, since a file another project lists keeps
+  `noNodejsModules` (#2490), and of none where none is.
   v7.1.2 also adds `--runExternalCode`, which loads plugins that execute
   code during compilation. No belt command passes it, and a config that
   states it is refused by tsc itself: `TS6266`, "can only be specified
