@@ -260,21 +260,45 @@ class RunsOn:
     labels: list[str]
 
 
-def _text(path: Path | str) -> str:
-    """Read a file's text, as yq is given it.
+def _agreed(text: str, subject: str) -> str:
+    """Refuse a text whose lines YAML and git count two ways (#3566).
 
     Returns:
         The text.
 
     Raises:
+        UndecodableError: it holds a character that ends a line in YAML
+            alone, named with git's line; the subject is the caller's.
+
+    """
+    found = BREAK.search(text)
+    if found is None:
+        return text
+    line = len(decoded.lines(text[: found.end()]))
+    raise decoded.UndecodableError(
+        f"line {line} holds a U+{ord(found[0]):04X}, which ends a line in YAML"
+        " and not in git",
+        subject=subject,
+    )
+
+
+def text_file(path: Path | str) -> str:
+    """Read a workflow's or an action's text, as yq is given it.
+
+    Returns:
+        The text, in which a line YAML's readers number is git's.
+
+    Raises:
         UndecodableError: the file cannot be read, in the system's
-            words, or is not UTF-8; the subject is the file.
+            words, is not UTF-8, or holds what `_agreed` refuses; the
+            subject is the file.
 
     """
     try:
-        return decoded.text_file(Path(path))
+        text = decoded.text_file(Path(path))
     except OSError as err:
         raise decoded.UndecodableError(str(err), subject=str(path)) from None
+    return _agreed(text, str(path))
 
 
 def _only[T](answers: list[T]) -> T:
@@ -328,18 +352,10 @@ def _every[T](
         What `narrow` reads of the answers.
 
     Raises:
-        UndecodableError: the text holds a character that ends a line for
-            yq alone, or the answer is not of `narrow`'s shape; the
+        UndecodableError: the answer is not of `narrow`'s shape; the
             subject is the caller's.
 
     """
-    if found := BREAK.search(text):
-        line = len(decoded.lines(text[: found.end()]))
-        raise decoded.UndecodableError(
-            f"line {line} holds a U+{ord(found[0]):04X}, which ends a line in"
-            " YAML and not in git",
-            subject=subject,
-        )
     # -I=0 is no indent: each document's answer is one line.
     printed = _answer(["-o=json", "-I=0", expression, "-"], text.encode(), subject)
     try:
@@ -363,7 +379,7 @@ def _yq[T](
     """
     return _every(
         expression,
-        _text(path),
+        text_file(path),
         str(path),
         lambda answers, lines: narrow(_only(answers), lines),
     )
@@ -379,7 +395,7 @@ def document(path: Path | str) -> dict[str, object]:
         The file's top-level mapping, keys in file order.
 
     """
-    return _document(_text(path), str(path))
+    return _document(text_file(path), str(path))
 
 
 def load_document(source: bytes) -> dict[str, object]:
@@ -393,7 +409,7 @@ def load_document(source: bytes) -> dict[str, object]:
         The top-level mapping, keys in the order written.
 
     """
-    return _document(decoded.load_text(source), "")
+    return _document(_agreed(decoded.load_text(source), ""), "")
 
 
 def _document(text: str, subject: str) -> dict[str, object]:
@@ -802,7 +818,7 @@ def uses(path: Path | str) -> list[Uses]:
         One record per job or step that has one, in file order.
 
     """
-    return _every(USES, _text(path), str(path), _uses)
+    return _every(USES, text_file(path), str(path), _uses)
 
 
 def _comment(line: str, said: str) -> str:
