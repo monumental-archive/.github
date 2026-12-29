@@ -19,10 +19,11 @@ and a CRLF file reads as an LF one (#2638).
 
 A line ends at a newline and at nothing else, as git, Go and rustc
 count it (#3566): a form feed, a U+2028 or a carriage return that
-stands alone is a character of its line. `lines` is the one way the
-belt splits text it did not write, and `ended_lines` the same with
-each line's end kept, so a line the belt numbers is the line an editor
-opens and a record of a tool's output is never cut in two.
+stands alone is a character of its line. `lines` splits text so, and
+`ended_lines` the same with each line's end kept: a line the belt
+numbers is git's, and a record of a tool's output is never cut in two.
+Text read beside a tool that ends a line at a lone carriage return too
+is split by that rule, `universal_lines`.
 
 JSON and TOML are parsed from the decoded bytes with their line breaks
 untouched: each parser judges its own, so the lone CR TOML refuses
@@ -144,6 +145,19 @@ def lines[T: (str, bytes)](text: T) -> list[T]:
     return [
         line.removesuffix(b"\n") for line in ended_lines(text.replace(b"\r\n", b"\n"))
     ]
+
+
+def universal_lines(source: bytes) -> list[bytes]:
+    """Split bytes at universal newlines: a LF, a CRLF or a lone CR (#3566).
+
+    For bytes another tool reads by that rule, where the belt has to
+    agree with it on what a line is.
+
+    Returns:
+        The lines without their ends, as `lines` gives them.
+
+    """
+    return lines(source.replace(b"\r\n", b"\n").replace(b"\r", b"\n"))
 
 
 def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:

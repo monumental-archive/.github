@@ -171,7 +171,7 @@ def detail(found: str) -> list[str]:
 
     """
     shown = expand(found).partition("\0")[0]
-    return [line for line in shown.split("\n") if line]
+    return [line for line in decoded.lines(shown) if line]
 
 
 def shown(name: str, numbered: list[tuple[int, str]]) -> str:

@@ -12,11 +12,15 @@ merge-group and default-branch push runs.
     gh api .../runs/<run>          -> judge(parse(...), sha)
     gh api .../artifacts/<id>/zip  -> figures(unpack(...))
 
-`choose` names the artifact and the run that kept it, `judge` the
-run's address, and `figures` the leg lines, for coverage_floor's
-writer. The forge is read by the caller, `belt derive-coverage-floor`
+`choose` names every artifact of this commit, each with the run that
+kept it, `judge` a run's address, and `figures` the leg lines, for
+coverage_floor's writer. A commit that merged through the queue has two
+artifacts of each name, its merge-group run's and its push run's, and
+only a run's end says whether its figures may be read, so `choose` picks
+none and the caller judges each (#3640). The forge is read by that
+caller, `belt derive-coverage-floor`
 (belt/release/derive_coverage_floor.py), with its GH_TOKEN: this file
-decides and starts nothing. The figure is taken only when everything
+decides and starts nothing. A figure is taken only when everything
 about it is this commit's: an unexpired artifact of that name, kept by
 a run of THIS commit (`head_sha`), on a merge-group or push event (a
 pull request's run judges a commit that never lands), that completed
@@ -45,12 +49,12 @@ EVENTS = frozenset({"merge_group", "push"})
 LEG = re.compile(r"[a-z][a-z0-9-]*\s+[0-9]+(\.[0-9]+)?")
 
 
-@dataclass(frozen=True)
-class Choice:
-    """The artifact to read, and the run that kept it."""
+@dataclass(frozen=True, order=True)
+class Candidate:
+    """An artifact that may be read, ordered by the run that kept it."""
 
-    artifact: int
     run: int
+    artifact: int
 
 
 def name(sha: str, leg: str = "") -> str:
@@ -64,16 +68,17 @@ def name(sha: str, leg: str = "") -> str:
     return f"coverage-figures-{leg}-{sha}" if leg else f"coverage-figures-{sha}"
 
 
-def choose(listing: object, sha: str, leg: str = "") -> Choice:
-    """Pick this commit's artifact from an artifacts listing.
+def choose(listing: object, sha: str, leg: str = "") -> list[Candidate]:
+    """Name this commit's artifacts in an artifacts listing.
 
     An entry not in GitHub's shape, or another name's, is passed over;
     one of the commit's name whose run, ids or run head do not decode
     is refused, with the reader's reason (#1676).
 
     Returns:
-        The newest unexpired artifact of the commit's name (and the leg's,
-        when one is named) kept by a run of that commit.
+        Every unexpired artifact of the commit's name (and the leg's,
+        when one is named) kept by a run of that commit, one or more, in
+        the order of their run ids.
 
     Raises:
         findings.RefusedError: no such artifact, only ones for another commit, or
@@ -84,7 +89,7 @@ def choose(listing: object, sha: str, leg: str = "") -> Choice:
     if not decoded.is_array(entries):
         raise findings.RefusedError("the artifacts listing is not one GitHub writes")
     wanted = name(sha, leg)
-    named: list[tuple[int, int, str]] = []
+    named: list[tuple[str, Candidate]] = []
     for entry in entries:
         if (
             not decoded.is_object(entry)
@@ -98,17 +103,16 @@ def choose(listing: object, sha: str, leg: str = "") -> Choice:
         artifact = decoded.as_int(entry.get("id"), f"the artifact {wanted}'s id")
         run = decoded.as_int(kept.get("id"), f"the artifact {wanted}'s run id")
         head = decoded.as_str(kept.get("head_sha"), f"the artifact {wanted}'s run head")
-        named.append((artifact, run, head))
+        named.append((head, Candidate(run, artifact)))
     if not named:
         raise findings.RefusedError(f"no unexpired gate artifact {wanted}")
-    ours = [(artifact, run) for artifact, run, head in named if head == sha]
+    ours = sorted(candidate for head, candidate in named if head == sha)
     if not ours:
-        others = ", ".join(sorted({head for _, _, head in named}))
+        others = ", ".join(sorted({head for head, _ in named}))
         raise findings.RefusedError(
             f"the artifact {wanted} was kept by a run of {others}, not {sha}"
         )
-    artifact, run = max(ours)
-    return Choice(artifact, run)
+    return ours
 
 
 def judge(run: object, sha: str) -> str:

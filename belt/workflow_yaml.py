@@ -35,8 +35,11 @@ never read as empty.
   YAML (#3442).
 
 A file is read as the belt reads any text (`decoded.text_file`): one
-that is not UTF-8 is refused in the same words, and a CRLF or a lone CR
-ends a line. yq is given that text, so no comment ends in a CR.
+that is not UTF-8 is refused in the same words, and a CRLF ends a line.
+yq is given that text, so no comment ends in a CR. YAML ends a line at a
+lone CR, U+0085, U+2028 and U+2029 too, and git does not, so a text that
+holds one is refused by git's line (#3566): the line yq numbers is then
+the line the belt reads.
 
 stdlib plus the yq binary on PATH.
 """
@@ -257,21 +260,45 @@ class RunsOn:
     labels: list[str]
 
 
-def _text(path: Path | str) -> str:
-    """Read a file's text, as yq is given it.
+def _agreed(text: str, subject: str) -> str:
+    """Refuse a text whose lines YAML and git count two ways (#3566).
 
     Returns:
         The text.
 
     Raises:
+        UndecodableError: it holds a character that ends a line in YAML
+            alone, named with git's line; the subject is the caller's.
+
+    """
+    found = BREAK.search(text)
+    if found is None:
+        return text
+    line = len(decoded.lines(text[: found.end()]))
+    raise decoded.UndecodableError(
+        f"line {line} holds a U+{ord(found[0]):04X}, which ends a line in YAML"
+        " and not in git",
+        subject=subject,
+    )
+
+
+def text_file(path: Path | str) -> str:
+    """Read a workflow's or an action's text, as yq is given it.
+
+    Returns:
+        The text, in which a line YAML's readers number is git's.
+
+    Raises:
         UndecodableError: the file cannot be read, in the system's
-            words, or is not UTF-8; the subject is the file.
+            words, is not UTF-8, or holds what `_agreed` refuses; the
+            subject is the file.
 
     """
     try:
-        return decoded.text_file(Path(path))
+        text = decoded.text_file(Path(path))
     except OSError as err:
         raise decoded.UndecodableError(str(err), subject=str(path)) from None
+    return _agreed(text, str(path))
 
 
 def _only[T](answers: list[T]) -> T:
@@ -333,7 +360,7 @@ def _every[T](
     printed = _answer(["-o=json", "-I=0", expression, "-"], text.encode(), subject)
     try:
         answers = [decoded.load_json(line) for line in decoded.lines(printed)]
-        return narrow(answers, decoded.lines(text))
+        return narrow(answers, decoded.lines(text) or [""])
     except decoded.UndecodableError as err:
         raise decoded.UndecodableError(str(err), subject=subject) from None
 
@@ -352,7 +379,7 @@ def _yq[T](
     """
     return _every(
         expression,
-        _text(path),
+        text_file(path),
         str(path),
         lambda answers, lines: narrow(_only(answers), lines),
     )
@@ -368,7 +395,7 @@ def document(path: Path | str) -> dict[str, object]:
         The file's top-level mapping, keys in file order.
 
     """
-    return _document(_text(path), str(path))
+    return _document(text_file(path), str(path))
 
 
 def load_document(source: bytes) -> dict[str, object]:
@@ -382,7 +409,7 @@ def load_document(source: bytes) -> dict[str, object]:
         The top-level mapping, keys in the order written.
 
     """
-    return _document(decoded.load_text(source), "")
+    return _document(_agreed(decoded.load_text(source), ""), "")
 
 
 def _document(text: str, subject: str) -> dict[str, object]:
@@ -612,7 +639,7 @@ def _block(lines: list[str], header: int, value: str) -> range:
         The numbers of its lines.
 
     """
-    kept = next(line for line in value.split("\n") if line.strip())
+    kept = next(line for line in decoded.lines(value) if line.strip())
     first = next(n for n in range(header, len(lines)) if lines[n].strip())
     margin = _indent(lines[first]) - _indent(kept)
     ends = (
@@ -645,6 +672,8 @@ SCALAR = re.compile(
     re.VERBOSE,
 )
 OPENS = re.compile(r"(?<!\S)#")
+# What ends a line for yq and not for git.
+BREAK = re.compile(r"[\r\x85\u2028\u2029]")
 
 
 def _found(lines: list[str], scalars: list[object]) -> list[Remark]:
@@ -716,7 +745,7 @@ def _remarks(answer: object, lines: list[str]) -> list[Remark]:
     theirs = _said(
         line
         for i, comment in enumerate(decoded.as_array(read.get("comments"), "comments"))
-        for line in decoded.as_str(comment, f"comments[{i}]").split("\n")
+        for line in decoded.lines(decoded.as_str(comment, f"comments[{i}]"))
     )
     if ours != theirs:
         raise decoded.UndecodableError(
@@ -789,7 +818,7 @@ def uses(path: Path | str) -> list[Uses]:
         One record per job or step that has one, in file order.
 
     """
-    return _every(USES, _text(path), str(path), _uses)
+    return _every(USES, text_file(path), str(path), _uses)
 
 
 def _comment(line: str, said: str) -> str:

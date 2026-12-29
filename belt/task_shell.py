@@ -353,7 +353,7 @@ def opens(source: str) -> bool:
         is neither blank nor a comment is strict mode.
 
     """
-    first, *rest = source.split("\n")
+    first, *rest = decoded.lines(source) or [""]
     return first == SHEBANG and next(filter(counted, rest), None) == STRICT
 
 

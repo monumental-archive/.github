@@ -290,7 +290,8 @@ def texts(source: bytes, path: str) -> dict[str, list[list[bytes]]]:
         file's order.
 
     """
-    lines = source.splitlines()
+    # By `ast`'s rule, whose numbers slice them.
+    lines = decoded.universal_lines(source)
     found: dict[str, list[list[bytes]]] = defaultdict(list)
 
     def read(body: list[ast.stmt], owner: str) -> None:

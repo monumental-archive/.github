@@ -14,3 +14,8 @@ def test_blank_and_comment_lines_do_not_count_heredocs_do() -> None:
     )
     [run] = read_runs(text)
     assert shell_ceiling.weight(run.source) == COUNTED_LINES
+
+
+def test_a_shell_line_ends_at_a_newline_alone() -> None:
+    """A U+2028 or a form feed in a string makes no second line (#3566)."""
+    assert shell_ceiling.weight("echo 'a\u2028b\fc'\n") == 1

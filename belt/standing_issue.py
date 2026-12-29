@@ -150,6 +150,7 @@ import json
 import os
 import re
 import subprocess
+import textwrap
 from collections import Counter
 from dataclasses import dataclass
 from itertools import groupby
@@ -412,7 +413,7 @@ def annotation(line: bytes, at: int) -> str:
     """
     item = decoded.as_object(decoded.load_json(line), f"annotation {at}")
     message = decoded.as_str(item.get("message"), f"annotation {at}: message")
-    return " ".join(message.splitlines())
+    return " ".join(message.split())
 
 
 def written_on(repo: str, number: int, name: str) -> tuple[str, ...]:
@@ -748,11 +749,11 @@ def one_line(text: str) -> str:
     """Write a field of a record as one line of the body, HTML escaped.
 
     Returns:
-        The text with its line breaks as spaces and `<`, `>`, `&` and
+        The text, each run of whitespace a space and `<`, `>`, `&` and
         quotes escaped, so it can open no comment, tag or line.
 
     """
-    return html.escape(" ".join(text.splitlines()))
+    return html.escape(" ".join(text.split()))
 
 
 def listed_finding(item: finding_records.Finding, *, detail: bool) -> str:
@@ -767,8 +768,7 @@ def listed_finding(item: finding_records.Finding, *, detail: bool) -> str:
     if not (detail and item.detail):
         return f"{line}\n"
     block = f"<details><summary>detail</summary>\n\n{fenced('\n'.join(item.detail))}"
-    indented = "\n".join(f"  {x}" if x else "" for x in block.splitlines())
-    return f"{line}\n\n{indented}\n\n  </details>\n"
+    return f"{line}\n\n{textwrap.indent(block, '  ')}\n\n  </details>\n"
 
 
 def task_of(numbered: tuple[int, Listed]) -> str:
