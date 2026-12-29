@@ -92,17 +92,19 @@ def test_a_count_is_read_or_refused(text: str) -> None:
 @given(
     st.lists(UNIT, unique=True, min_size=1, max_size=8),
     st.integers(1, 5),
-    st.dictionaries(UNIT, st.floats(0, 1e6), max_size=4),
+    st.none() | st.dictionaries(UNIT, st.floats(0, 1e6), max_size=4),
 )
 def test_every_shards_own_reports_are_whole(
-    units: list[str], n: int, times: dict[str, float]
+    units: list[str], n: int, times: dict[str, float] | None
 ) -> None:
     """Each shard deals and reports for itself; `union` reads them whole."""
     out = io.StringIO()
     with tempfile.TemporaryDirectory() as scratch, pytest.MonkeyPatch.context() as env:
         reports = Path(scratch, "reports")
         kept = Path(scratch, "times.json")
-        kept.write_text(json.dumps({"test:a": times}))
+        # The default branch may have kept none yet.
+        if times is not None:
+            kept.write_text(json.dumps({"test:a": times}))
         env.setenv(shard.REPORTS, str(reports))
         env.setenv(shard.TASK, "test:a")
         env.setenv(shard.TIMES, str(kept))
@@ -228,7 +230,7 @@ def test_a_report_is_judged_or_refused(document: object) -> None:
         Path(scratch, f"x{shard.RAN}").write_text(json.dumps(document))
         try:
             with contextlib.redirect_stdout(io.StringIO()):
-                assert shard.hold(Path(scratch), {"a": 1}) == 0
+                shard.hold(Path(scratch), {"a": 1})
         except decoded.UndecodableError:
             assert document != GOOD
         except ExceptionGroup as group:

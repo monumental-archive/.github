@@ -387,11 +387,8 @@ def planned(text: str) -> tuple[str, int]:
     return task, int(shards)
 
 
-def hold(directory: Path, counts: dict[str, int]) -> int:
+def hold(directory: Path, counts: dict[str, int]) -> None:
     """Hold every shard's report in a directory to the tasks planned.
-
-    Returns:
-        0 when every planned task's shards are its whole population.
 
     Raises:
         ExceptionGroup: a refusal per defect of the union, each status 1.
@@ -406,7 +403,6 @@ def hold(directory: Path, counts: dict[str, int]) -> int:
     sharded = sorted(t for t, n in counts.items() if n > 1)
     named = ", ".join(sharded) or "none sharded"
     print(f"shard: every shard's share is its whole population: {named}")
-    return 0
 
 
 class Args(argparse.Namespace):
@@ -461,4 +457,5 @@ def main(argv: list[str]) -> int:
     )
     if args.mode == "name":
         return name(args.variable)
-    return hold(Path(args.directory), dict(args.counts))
+    hold(Path(args.directory), dict(args.counts))
+    return 0

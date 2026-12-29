@@ -1076,6 +1076,14 @@ def test_the_plan_reads_the_belts_own_tasks(
             "belt gate-shard: error: the task is empty",
         ),
         (
+            ["run", "lint", "lint:typos", "1", "1", "true"],
+            "belt gate-shard: error: lint:typos of 1 is no row of the lint leg",
+        ),
+        (
+            ["run", "lint", "lint-platform:rust", "1", "2", "true"],
+            "belt gate-shard: error: lint-platform:rust of 2 is no row of the lint leg",
+        ),
+        (
             ["run", "test", "test", "1", "1", ""],
             (
                 "belt gate-shard run: error: argument FIRST: invalid choice: ''"

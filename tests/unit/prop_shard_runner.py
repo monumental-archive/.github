@@ -20,7 +20,6 @@ import json
 import os
 import re
 import tempfile
-import tomllib
 from pathlib import Path
 
 import pytest
@@ -29,8 +28,8 @@ from hypothesis import strategies as st
 
 from belt import decoded, findings, pytest_env, shard, shard_runner
 from tests.support.answering import Answer, Call, answering
+from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
-from tests.support.refusals import Refused, outcome
 
 PATH = st.from_regex(r"[a-z]{1,3}(/[a-z]{1,3}){0,2}", fullmatch=True)
 NAME = st.text(st.characters(exclude_categories=["Cs"]), min_size=1, max_size=6)
@@ -105,7 +104,7 @@ def test_a_filterset_names_exactly_the_tests(units: list[tuple[str, str]]) -> No
     assert said.count(" | ") == len(units) - 1
     # What the profile's config holds is that same text.
     line = f"default-filter = {shard_runner.quoted(said)}"
-    assert tomllib.loads(line) == {"default-filter": said}
+    assert decoded.load_toml(line.encode()) == {"default-filter": said}
 
 
 # R: nextest's listing.
@@ -182,9 +181,9 @@ def test_a_vitest_listing_is_its_files_or_refused(
     entries: list[object] = [{"file": str(root / file)} for file in files]
     source = json.dumps([*entries, *([] if odd is None else [odd])]).encode()
     found = outcome(lambda: shard_runner.vitest_files(source))
-    if isinstance(found, Refused):
+    if isinstance(found, findings.RefusedError):
         assert odd is not None
-        assert "is not vitest's listing" in found.lines[0]
+        assert "is not vitest's listing" in str(found)
         return
     own = {os.path.normpath(file) for file in files}
     extra = {"file"} if decoded.is_object(odd) else set[str]()
@@ -291,8 +290,9 @@ def handed(
         return Path(done.env[shard_runner.SHARE]).read_text().splitlines()
     if name == "nextest":
         config = done.command[done.command.index("--tool-config-file") + 1]
-        profile = tomllib.loads(Path(config.removeprefix("org:")).read_text())
-        org = profile["profile"]["org"]
+        written = decoded.toml_file(Path(config.removeprefix("org:")))
+        profiles = decoded.as_object(written["profile"], "profile")
+        org = decoded.as_object(profiles["org"], "the profile")
         assert ("junit" in org) is (shard.REPORTS in os.environ)
         found = re.findall(
             r"& test\(=((?:[^\\,)]|\\u\{[0-9a-f]+\})*)\)", org["default-filter"]
@@ -370,10 +370,10 @@ def test_a_runner_that_lists_nothing_is_refused(
         patched.setattr(pytest_env, "python", interpreter)
         refused = outcome(lambda: shard_runner.share(COMMANDS[name], 1, 2, {}))
     if status:
-        assert isinstance(refused, Refused)
-        assert f"failed (exit {status})" in refused.lines[0]
-        assert decoded.shown_text(said) in tools.err
-    elif not isinstance(refused, Refused):
+        assert isinstance(refused, findings.RefusedError)
+        assert f"failed (exit {status})" in str(refused)
+        assert tools.err == 2 * decoded.shown_text(said)
+    elif not isinstance(refused, findings.RefusedError):
         # Any words are the packages `go list` names.
         assert (status, name) == (0, "go test")
         assert said.split()
@@ -398,6 +398,8 @@ def test_a_command_no_runner_shares_is_refused(command: list[str]) -> None:
         return
     with pytest.raises(findings.RefusedError, match="runs no runner"):
         shard_runner.share(command, 1, 2, {})
+    with pytest.raises(findings.RefusedError, match="only one the belt can pack"):
+        shard_runner.pack(command, "build.tar")
 
 
 @given(st.lists(PATH, max_size=3))

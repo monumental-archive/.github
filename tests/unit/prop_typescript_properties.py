@@ -18,6 +18,7 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import dataclasses
 import json
+import operator
 import os
 import tempfile
 from contextlib import chdir
@@ -28,13 +29,13 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, pnpm_lock, shard, tracked
+from belt import decoded, findings, pnpm_lock, shard, tracked
 from belt import typescript_properties as tp
 from tests.support import shared as support
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
+from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
-from tests.support.refusals import Refused, outcome
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -83,8 +84,8 @@ RESULT = st.fixed_dictionaries(
 def test_a_report_is_its_files_and_counts_or_refused(report: object) -> None:
     """Each named file's count of tests; what vitest leaves out is none."""
     got = outcome(lambda: tp.report_runs(report))
-    if isinstance(got, Refused):
-        assert isinstance(got.refusals[0], decoded.UndecodableError)
+    if isinstance(got, findings.RefusedError):
+        assert isinstance(got, decoded.UndecodableError)
         return
     results = decoded.as_object(report, "report").get("testResults") or []
     want: dict[str, int] = {}
@@ -102,7 +103,7 @@ def test_a_listing_is_its_files_or_refused(files: list[str], odd: object) -> Non
     entries: list[object] = [{"file": file} for file in files]
     listing = [*entries, *([] if odd is None else [odd])]
     got = outcome(lambda: tp.listed_files(listing))
-    if isinstance(got, Refused):
+    if isinstance(got, findings.RefusedError):
         assert odd is not None
         return
     whole = {os.path.realpath(file) for file in files}
@@ -132,7 +133,8 @@ def test_every_record_is_read_whole_and_in_one_order(
     source = "".join(f"{json.dumps(record)}\n" for record in records)
     got = tp.recorded(source.encode())
     read = [dataclasses.asdict(record) for record in got]
-    assert sorted(read, key=repr) == sorted(records, key=repr)
+    in_order = operator.itemgetter("file", "test", "examples", "runs", "seed")
+    assert sorted(read, key=in_order) == sorted(records, key=in_order)
     keys = [(record.file, record.test, record.examples) for record in got]
     assert keys == sorted(keys)
     for record in got:
@@ -149,9 +151,9 @@ def test_every_record_is_read_whole_and_in_one_order(
 def test_any_record_is_read_or_refused_by_its_number(record: object) -> None:
     """A field of another shape: the decoder's refusal, no other end."""
     got = outcome(lambda: tp.recorded(json.dumps(record).encode()))
-    if isinstance(got, Refused):
-        assert isinstance(got.refusals[0], decoded.UndecodableError)
-        assert got.lines[0].startswith("property record 1")
+    if isinstance(got, findings.RefusedError):
+        assert isinstance(got, decoded.UndecodableError)
+        assert str(got).startswith("property record 1")
         return
     assert len(got) == 1
 
@@ -162,30 +164,38 @@ class Vitest(NamedTuple):
 
     # The files its own config collects, each a second run with no seed.
     collects: list[str]
-    # Of the property files: those it runs, records, or runs short.
+    # Of the property files: those it does not run, does not record, or
+    # records with `field` not as it was dealt.
     skips: list[str]
     unrecorded: list[str]
-    short: list[str]
-    # How its two starts end, and what it leaves of its report.
-    listing: Answer
-    status: int
+    broken: list[str]
+    field: str
+    # What it leaves of its listing and its report, and how each start ends:
+    # no status is a vitest that cannot be started.
+    listed: bytes | None
+    listing: int | None
     report: bytes | None
+    status: int | None
 
 
 FILES = ["a.prop.test.ts", "b/c.prop.test.mts"]
 SOME = st.lists(st.sampled_from(FILES), unique=True)
 FEW = st.just(list[str]()) | SOME
+LEFT = st.just(b"whole") | st.none() | st.binary(max_size=4)
+STATUS = st.sampled_from([0, 0, 0, 0, 1, 134, None])
 VITEST = st.builds(
     Vitest,
     FEW,
     FEW,
     FEW,
     FEW,
-    st.builds(Answer, st.sampled_from([0, 0, 0, 1]), st.binary(max_size=4)),
-    st.sampled_from([0, 0, 0, 1, 134]),
-    st.just(b"whole") | st.none() | st.binary(max_size=4),
+    st.sampled_from(["runs", "seed", "interrupted"]),
+    LEFT,
+    STATUS,
+    LEFT,
+    STATUS,
 )
-QUIET = Vitest([], [], [], [], Answer(), 0, b"whole")
+QUIET = Vitest([], [], [], [], "runs", b"whole", 0, b"whole", 0)
 
 
 def vitest(does: Vitest) -> Callable[[Call], Answer]:
@@ -199,37 +209,62 @@ def vitest(does: Vitest) -> Callable[[Call], Answer]:
     def named(file: str) -> str:
         return str(Path.cwd() / file)
 
+    def ending(status: int | None) -> Answer:
+        if status is None:
+            raise PermissionError(13, "Permission denied")
+        return Answer(status, b"said\n")
+
+    def leave(path: str, left: bytes | None, whole: object) -> None:
+        if left is not None:
+            held = json.dumps(whole).encode() if left == b"whole" else left
+            Path(path).write_bytes(held)
+
     def answer(call: Call) -> Answer:
         assert call.program == "vitest"
         if call.argv[1] == "list":
             listed = [{"file": named(file)} for file in does.collects]
-            Path(call.after("--json")).write_text(json.dumps(listed))
-            return does.listing
+            leave(call.after("--json"), does.listed, listed)
+            return ending(does.listing)
         ran = [file for file in call.argv if file in FILES and file not in does.skips]
         runs = int(call.env["ORG_PROPERTY_RUNS"])
         with Path(call.env["ORG_PROPERTY_RECORDS"]).open("a") as records:
             for file in ran:
                 if file in does.unrecorded:
                     continue
+                broken = file in does.broken
                 record = {
                     "file": named(file),
                     "test": "holds",
-                    "runs": runs - (file in does.short),
-                    "seed": int(call.env["ORG_PROPERTY_SEED"]),
-                    "interrupted": False,
+                    "runs": runs - (broken and does.field == "runs"),
+                    "seed": int(call.env["ORG_PROPERTY_SEED"])
+                    + (broken and does.field == "seed"),
+                    "interrupted": broken and does.field == "interrupted",
                     "examples": "0f",
                     "failed": does.status == 1,
                     "path": None,
                 }
                 records.write(f"{json.dumps(record)}\n")
-        if does.report is not None:
-            results = [{"name": named(f), "assertionResults": [{}]} for f in ran]
-            whole = json.dumps({"testResults": results}).encode()
-            left = whole if does.report == b"whole" else does.report
-            Path(call.env["ORG_PROPERTY_REPORT"]).write_bytes(left)
-        return Answer(does.status)
+        results = [{"name": named(f), "assertionResults": [{}]} for f in ran]
+        leave(call.env["ORG_PROPERTY_REPORT"], does.report, {"testResults": results})
+        return ending(does.status)
 
     return answer
+
+
+def collects_nothing(does: Vitest) -> bool:
+    """Say whether the gate may run the files: no other run collects them.
+
+    Returns:
+        True for a listing vitest ended well and that names none of them.
+
+    """
+    if does.listing != 0 or does.listed is None:
+        return False
+    if does.listed == b"whole":
+        return not does.collects
+    listed = does.listed
+    held = outcome(lambda: tp.listed_files(decoded.load_json(listed)))
+    return not isinstance(held, findings.RefusedError)
 
 
 def reads(report: bytes | None) -> bool:
@@ -244,7 +279,7 @@ def reads(report: bytes | None) -> bool:
     if report == b"whole":
         return True
     held = outcome(lambda: tp.report_runs(decoded.load_json(report)))
-    return not isinstance(held, Refused)
+    return not isinstance(held, findings.RefusedError)
 
 
 LOCK = "packages:\n\n  fast-check@4.9.0:\n    x\n\n  vitest@4.1.12:\n    x\n"
@@ -261,6 +296,14 @@ SHARD = st.sampled_from(["", "1/1", "1/3", "3/3", "4/3", "x"])
 )
 @example(name="gate", does=QUIET, seed=None, named="", config=True)
 @example(name="audit", does=QUIET, seed="7", named="3/3", config=False)
+@example(name="audit", does=QUIET._replace(status=1), seed="7", named="", config=False)
+@example(
+    name="audit",
+    does=QUIET._replace(broken=FILES, field="interrupted"),
+    seed="7",
+    named="",
+    config=False,
+)
 def test_a_run_is_green_only_where_every_property_held(
     *, name: str, does: Vitest, seed: str | None, named: str, config: bool
 ) -> None:
@@ -288,10 +331,14 @@ def test_a_run_is_green_only_where_every_property_held(
     if malformed:
         assert (done.status, starts) == (support.USAGE, [])
         return
-    if name == "gate" and (does.listing.status or does.collects):
-        assert (done.status, starts) == (1, ["list"])
+    if name == "gate" and not collects_nothing(does):
+        unstarted = does.listing is None
+        assert (done.status, starts) == (126 if unstarted else 1, ["list"])
         return
     assert starts == (["list", "run"] if name == "gate" else ["run"])
+    if does.status is None:
+        assert done.status == 126
+        return
     if does.status:
         assert done.status == does.status
         finished = "did not finish" not in done.err
@@ -300,7 +347,7 @@ def test_a_run_is_green_only_where_every_property_held(
     clean = does.report == b"whole" and not {
         *does.skips,
         *does.unrecorded,
-        *does.short,
+        *does.broken,
     }
     assert done.status == (0 if clean else 1)
     assert (f"{label}: every property file held\n" in done.out) is clean

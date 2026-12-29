@@ -402,7 +402,8 @@ def run_out(argv: list[str], env: Mapping[str, str] = os.environ) -> bytes:
         tool_run.unstarted(err, argv[0])
     if done.returncode != 0:
         # pytest reports a collection error on its standard output.
-        sys.stderr.write(decoded.shown_text(done.stdout + done.stderr))
+        sys.stderr.write(decoded.shown_text(done.stdout))
+        sys.stderr.write(decoded.shown_text(done.stderr))
         raise findings.RefusedError(
             f"`{' '.join(argv)}` failed (exit {done.returncode}),"
             " so the share cannot be listed"

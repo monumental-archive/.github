@@ -18,6 +18,7 @@ import contextlib
 import io
 import json
 import math
+import signal
 import tempfile
 from pathlib import Path
 from xml.sax.saxutils import quoteattr
@@ -296,6 +297,7 @@ def test_the_go_reader_copies_and_times(
         if package:
             word = line.split()[-1].decode()
             want[package] = None if word == "(cached)" else float(word[:-1])
+    left: list[str] = []
     with (
         tempfile.TemporaryDirectory() as scratch,
         Path(scratch, "in").open("wb+") as source,
@@ -308,7 +310,7 @@ def test_the_go_reader_copies_and_times(
         patched.setattr(shard_times, "STDIN", source.fileno())
         patched.setattr(shard_times, "STDOUT", sink.fileno())
         # This process's own signals stay as they are.
-        patched.setattr(shard_times, "IGNORED", frozenset[str]())
+        patched.setattr(signal, "signal", lambda each, _: left.append(each.name))
         times = Path(scratch, "times.json")
         assert shard_times.main(["go", str(times)]) == 0
         assert Path(scratch, "copy").read_bytes() == output
@@ -316,3 +318,5 @@ def test_the_go_reader_copies_and_times(
         assert shard_times.go_report(times) == {
             package: seconds for package, seconds in want.items() if seconds is not None
         }
+    # A signal that ends go test leaves the reader to read its last lines.
+    assert set(left) == shard_times.IGNORED & signal.Signals.__members__.keys()

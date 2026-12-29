@@ -22,6 +22,7 @@ import platform
 import re
 import shutil
 import tempfile
+from functools import partial
 from pathlib import Path
 from typing import NamedTuple
 
@@ -29,12 +30,12 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded
+from belt import decoded, findings
 from belt import gate_cache_key as gk
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
+from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
-from tests.support.refusals import Refused, outcome
 
 VERSION = st.from_regex(r"20[0-9]{2}\.[0-9]{1,2}\.[0-9]{1,2}", fullmatch=True)
 PERIOD = gk.PERIOD_SECONDS
@@ -88,7 +89,7 @@ def test_an_answer_that_is_not_mises_is_refused(source: bytes) -> None:
         got = gk.answered(source)
     except decoded.UndecodableError:
         return
-    assert json.dumps(str(got.data)) in json.dumps(json.loads(source))
+    assert json.dumps(str(got.data)) in json.dumps(decoded.load_json(source))
 
 
 @given(WORD | JSON, st.text(max_size=20) | JSON)
@@ -267,7 +268,7 @@ def test_the_toolchain_is_each_tools_own_words_or_a_refusal(
         patched.setattr(platform, "system", lambda: image.system)
         got = outcome(lambda: gk.toolchain(env))
     if None in entries.values():
-        assert isinstance(got, Refused)
+        assert isinstance(got, findings.RefusedError)
         return
     assert got == "".join(f"{name}\0{said}\n" for name, said in entries.items())
 
@@ -342,67 +343,124 @@ def test_every_output_is_read_back_as_written(outputs: dict[str, str]) -> None:
         assert handed_on(path.read_text(newline="")) == outputs
 
 
-@given(
-    cache=st.sampled_from([["tool", "mise-v2"], ["built"], ["cargo"]]),
-    kept=st.sets(st.sampled_from(["cargo-x", "go-y", "aqua-z"])),
-    env=ENV,
-    # What mise calls its version, the machine, and the clock.
-    on=st.tuples(
-        WORD | JSON,
-        st.sampled_from(["x86_64", "AMD64", "arm64", "riscv64"]),
-        st.floats(0, 1e10),
-    ),
+RUST = b"rustc 1.97.1\nrelease: 1.97.1\n"
+
+
+class Runner(NamedTuple):
+    """The gate's runner as a cache's step meets it."""
+
+    env: dict[str, str]
+    # The tools its mise has installed, and what that mise calls its version.
+    kept: set[str]
+    version: object
+    machine: str
+    now: float
+    # What is wrong with it, if anything.
+    wrong: str
+
+    def step(self, *argv: str) -> tuple[int, dict[str, str], Path]:
+        """Run a step on it.
+
+        Returns:
+            Its status, the outputs it wrote, and mise's data directory.
+
+        """
+        with tempfile.TemporaryDirectory() as scratch:
+            data, out = Path(scratch, "data"), Path(scratch, "out")
+            for name in self.kept:
+                (data / "installs" / name).mkdir(parents=True)
+
+            def which(command: str) -> str | None:
+                return "/image/cc" if (command, self.wrong) == ("cc", "cc") else None
+
+            with (
+                answering(partial(self.answer, data), GITHUB_OUTPUT=str(out)),
+                pytest.MonkeyPatch.context() as patched,
+            ):
+                for name in ("ImageOS", "MISE_ENV"):
+                    patched.setenv(name, self.env.get(name, ""))
+                patched.setattr(platform, "system", lambda: "Linux")
+                patched.setattr(platform, "machine", lambda: self.machine)
+                patched.setattr(shutil, "which", which)
+                patched.chdir(scratch)
+                done = ended("cache", lambda: gk.main([*argv], now=self.now))
+            written = handed_on(out.read_text()) if out.exists() else {}
+        return done.status, written, data
+
+    def answer(self, data: Path, call: Call) -> Answer:
+        """Answer a tool of the runner's.
+
+        Returns:
+            What it prints.
+
+        Raises:
+            PermissionError: it is the one that does not start.
+
+        """
+        if call.program == self.wrong:
+            raise PermissionError(13, "Permission denied")
+        if call.program == "mise":
+            assert call.env["MISE_OFFLINE"] == "1"
+            said = {"version": self.version, "dirs": {"data": str(data)}}
+            # It ends 1 where a pinned tool is not installed yet.
+            return Answer(1, json.dumps(said).encode())
+        if call.program == "git":
+            return Answer(out=b"mise.toml\0" if self.wrong == "config gone" else b"")
+        return Answer(out=RUST)
+
+    @property
+    def released(self) -> bool:
+        """Say whether its mise starts and names a release."""
+        named = self.version
+        release = isinstance(named, str) and re.match(r"\d{4}\.\d+\.\d+ ", named)
+        return bool(release) and self.wrong != "mise"
+
+
+RUNNER = st.builds(
+    Runner,
+    ENV,
+    st.sets(st.sampled_from(["cargo-x", "go-y", "aqua-z"])),
+    WORD | st.just("mise 2026.1.1 x") | JSON,
+    st.sampled_from(["x86_64", "AMD64", "arm64", "riscv64"]),
+    st.floats(0, 1e10),
+    st.sampled_from(["", "", "", "mise", "cc", "config gone"]),
 )
-def test_a_step_writes_its_outputs_or_refuses(
-    *,
-    cache: list[str],
-    kept: set[str],
-    env: dict[str, str],
-    on: tuple[object, str, float],
-) -> None:
-    """Each cache's outputs and no other, for a machine and a mise it knows."""
-    named, machine, now = on
-    rust = b"rustc 1.97.1\nrelease: 1.97.1\n"
-    with tempfile.TemporaryDirectory() as scratch:
-        data, out = Path(scratch, "data"), Path(scratch, "out")
-        for name in kept:
-            (data / "installs" / name).mkdir(parents=True)
-        doctor = json.dumps({"version": named, "dirs": {"data": str(data)}}).encode()
 
-        def told(call: Call) -> Answer:
-            if call.program == "mise":
-                assert call.env["MISE_OFFLINE"] == "1"
-                # mise ends 1 where a pinned tool is not installed yet.
-                return Answer(1, doctor)
-            return Answer(out=rust if call.program == "rustc" else b"")
 
-        def absent(command: str) -> None:
-            del command
+@given(RUNNER)
+def test_the_tool_cache_is_named_for_the_runner_or_refused(runner: Runner) -> None:
+    """Its key, its prefix and its paths, for a machine and a mise it knows."""
+    status, written, data = runner.step("tool", "mise-v2")
+    if (
+        not runner.released
+        or runner.machine == "riscv64"
+        or runner.wrong == "config gone"
+    ):
+        assert (status, written) == (1, {})
+        return
+    assert (status, set(written)) == (0, {"key", "prefix", "paths"})
+    assert written["key"].startswith(written["prefix"])
+    assert written["paths"].split("\n") == [
+        f"{data}/installs/cargo-*",
+        f"{data}/installs/go-*",
+    ]
 
-        with (
-            answering(told, **env, GITHUB_OUTPUT=str(out)),
-            pytest.MonkeyPatch.context() as patched,
-        ):
-            for name in {"ImageOS", "MISE_ENV"} - env.keys():
-                patched.delenv(name, raising=False)
-            patched.setattr(platform, "system", lambda: "Linux")
-            patched.setattr(platform, "machine", lambda: machine)
-            patched.setattr(shutil, "which", absent)
-            done = ended("tool cache", lambda: gk.main(cache, now=now))
-        written = handed_on(out.read_text()) if out.exists() else {}
-    released = isinstance(named, str) and re.match(r"\d{4}\.\d+\.\d+ ", named)
-    if cache == ["cargo"]:
-        assert done.status == 0
-        assert written["digest"] == hashlib.sha256(rust).hexdigest()
-        assert set(written) == {"digest", "inputs"}
-    elif not released or (cache[0] == "tool" and machine == "riscv64"):
-        assert (done.status, written) == (1, {})
-    elif cache == ["built"]:
-        assert written == {"built": "true" if kept - {"aqua-z"} else "false"}
-    else:
-        assert set(written) == {"key", "prefix", "paths"}
-        assert written["key"].startswith(written["prefix"])
-        assert written["paths"].split("\n") == [
-            f"{data}/installs/cargo-*",
-            f"{data}/installs/go-*",
-        ]
+
+@given(RUNNER)
+def test_a_job_built_a_tool_where_mise_keeps_one(runner: Runner) -> None:
+    """A tool of a compiler's backend, and no other; no mise is a refusal."""
+    status, written, _ = runner.step("built")
+    kept = "true" if runner.kept - {"aqua-z"} else "false"
+    want = (0, {"built": kept}) if runner.released else (1, {})
+    assert (status, written) == want
+
+
+@given(RUNNER)
+def test_the_cargo_caches_name_the_compiler_and_the_inputs(runner: Runner) -> None:
+    """Both outputs, or a refusal where one cannot be read."""
+    status, written, _ = runner.step("cargo")
+    if runner.wrong in {"cc", "config gone"}:
+        assert (status, written) == (1, {})
+        return
+    assert (status, set(written)) == (0, {"digest", "inputs"})
+    assert written["digest"] == hashlib.sha256(RUST).hexdigest()

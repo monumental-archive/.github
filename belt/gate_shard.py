@@ -1509,6 +1509,10 @@ def main(argv: list[str]) -> int:
     asked = args.named if args.mode == "deal" else args.at
     if asked is not None and asked > args.of:
         parser.error(f"shard {asked} is past {args.of}")
+    # The lint leg's rows: a shard of the lints, and clippy alone.
+    lint = args.mode == "run" and args.leg == "lint" and args.task != "ci:lint"
+    if lint and (args.task, args.of) != (CLIPPY, 1):
+        parser.error(f"{args.task} of {args.of} is no row of the lint leg")
     if shutil.which("mise") is None:
         raise findings.RefusedError("mise is not on PATH")
     if args.mode == "belt-lints":
