@@ -124,6 +124,27 @@ def test_the_belts_reader_stands_in_it(
     assert "GIT_CONFIG_GLOBAL" not in os.environ
 
 
+def test_no_stated_name_leads_git_to_another_repository(
+    history: histories.History, tmp_path: Path
+) -> None:
+    """GIT_DIR and GIT_INDEX_FILE name another one, which is left as it was."""
+    other = histories.History(tmp_path / "other")
+    [theirs] = other.commit(histories.Commit(files={"theirs": "x"}))
+    other.refs({"HEAD": theirs})
+    other.track(theirs)
+    stated = {
+        "GIT_DIR": str(other.store),
+        "GIT_INDEX_FILE": str(other.store / "index"),
+    }
+    with histories.standing(history.root, stated):
+        [ours] = history.commit(histories.Commit(files={"ours": "x"}))
+        history.track(ours)
+    assert other.git("rev-parse", "refs/planted/0").decode() == f"{theirs}\n"
+    assert other.git("ls-files") == b"theirs\n"
+    assert history.git("rev-parse", "refs/planted/0").decode() == f"{ours}\n"
+    assert history.git("ls-files") == b"ours\n"
+
+
 def test_an_origin_is_the_repository_or_the_url_named(
     history: histories.History,
 ) -> None:

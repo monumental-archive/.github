@@ -28,6 +28,8 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
+from tests.support import shared as support
+
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
     from pathlib import Path
@@ -82,7 +84,7 @@ class History:
         (self.store / "config").write_bytes(os.fsencode(config))
 
     def git(self, *args: str, stdin: bytes | None = None) -> bytes:
-        """Run git in the repository.
+        """Run git in the repository, whatever `GIT_*` name the row states.
 
         Returns:
             Its standard output.
@@ -90,7 +92,11 @@ class History:
         """
         command = ["git", "-C", str(self.root), *args]
         return subprocess.run(
-            command, input=stdin, capture_output=True, check=True
+            command,
+            input=stdin,
+            env=support.environment(),
+            capture_output=True,
+            check=True,
         ).stdout
 
     def commit(self, *commits: Commit) -> list[str]:
