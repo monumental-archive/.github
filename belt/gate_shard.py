@@ -1006,7 +1006,7 @@ def conda_programs(env: Mapping[str, str]) -> list[str]:
             if name.startswith("conda:")
             for install in decoded.as_array(installs, name)
         ]
-        homes = [Path(decoded.as_str(path, "install_path")) for path in paths]
+        homes = [decoded.as_path(path, "install_path") for path in paths]
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
             f"`{' '.join(CURRENT)}` printed no listing of tools: {err}"
@@ -1323,6 +1323,26 @@ def print_deal(of: int, at: int | None) -> int:
     return 0
 
 
+def planned_row(entry: object) -> tuple[str, str, str, int]:
+    """Read what the union needs of one row of the plan's.
+
+    Returns:
+        Its leg, its platform, its task and the task's shards.
+
+    Raises:
+        UndecodableError: one of them is missing, or is not of its kind.
+
+    """
+    row = decoded.as_object(entry, "a row")
+    leg = decoded.as_str(row.get("leg"), "a row's leg")
+    platform = decoded.as_str(row.get("platform"), "a row's platform")
+    task = decoded.as_str(row.get("task"), "a row's task")
+    of = decoded.as_int(row.get("of"), "a row's of")
+    if of < 1:
+        raise decoded.UndecodableError(f"a row's of is {of}, no count of shards")
+    return leg, platform, task, of
+
+
 def planned() -> dict[str, dict[str, int]]:
     """Read the rows the plan job laid out, as the coverage job is handed them.
 
@@ -1339,20 +1359,14 @@ def planned() -> dict[str, dict[str, int]]:
         raise findings.RefusedError(f"{ROWS} is not set: the plan job's rows output")
     try:
         document = decoded.load_json(handed.encode())
-        rows = decoded.as_object(document, "the matrix").get("include")
-        shards: dict[str, dict[str, int]] = {}
-        for entry in decoded.as_array(rows, "include"):
-            row = decoded.as_object(entry, "a row")
-            leg = decoded.as_str(row.get("leg"), "a row's leg")
-            platform = decoded.as_str(row.get("platform"), "a row's platform")
-            task = decoded.as_str(row.get("task"), "a row's task")
-            of = decoded.as_int(row.get("of"), "a row's of")
-            if of < 1:
-                raise decoded.UndecodableError(f"a row's of is {of}, no count of shards")
-            if leg != "lint":
-                shards.setdefault(platform, {})[task] = of
+        listed = decoded.as_object(document, "the matrix").get("include")
+        rows = [planned_row(entry) for entry in decoded.as_array(listed, "include")]
     except decoded.UndecodableError as err:
         raise findings.RefusedError(str(err), subject=ROWS) from err
+    shards: dict[str, dict[str, int]] = {}
+    for leg, platform, task, of in rows:
+        if leg != "lint":
+            shards.setdefault(platform, {})[task] = of
     return shards
 
 

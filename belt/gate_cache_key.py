@@ -192,7 +192,7 @@ class Mise(NamedTuple):
 
     version: str
     # Its data directory, the one the cache holds (#3303).
-    data: str
+    data: Path
 
 
 def answered(source: bytes) -> Mise:
@@ -207,7 +207,7 @@ def answered(source: bytes) -> Mise:
     """
     answer = decoded.as_object(decoded.load_json(source), "the answer")
     dirs = decoded.as_object(answer.get("dirs"), "dirs")
-    data = decoded.as_str(dirs.get("data"), "dirs.data")
+    data = decoded.as_path(dirs.get("data"), "dirs.data")
     named = decoded.as_str(answer.get("version"), "version")
     released = RELEASED.match(named)
     if released is None:
@@ -240,7 +240,7 @@ def reported() -> Mise:
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
             f"{asked} did not name mise's version and data directory: {err}",
-            os.fsdecode(done.stderr).splitlines(),
+            decoded.shown_text(done.stderr).splitlines(),
         ) from err
 
 
@@ -263,7 +263,7 @@ class Facts(NamedTuple):
     # The digest of the repository's mise configs and locks.
     config: str
     # mise's data directory, which the cache is of.
-    data: str
+    data: Path
 
 
 def names(name: str, env: Mapping[str, str], facts: Facts) -> dict[str, str]:
@@ -285,7 +285,7 @@ def names(name: str, env: Mapping[str, str], facts: Facts) -> dict[str, str]:
     }
 
 
-def built_paths(data: str) -> list[str]:
+def built_paths(data: Path) -> list[str]:
     """Spell where mise keeps the tools a compiler built (#3460).
 
     Returns:
@@ -295,14 +295,14 @@ def built_paths(data: str) -> list[str]:
     return [f"{data}/installs/{backend}-*" for backend in BUILT]
 
 
-def built(data: str) -> bool:
+def built(data: Path) -> bool:
     """Say whether an entry would hold a tool.
 
     Returns:
         True where the data directory has one that was built.
 
     """
-    installs = Path(data) / "installs"
+    installs = data / "installs"
     return any(any(installs.glob(f"{backend}-*")) for backend in BUILT)
 
 
@@ -380,7 +380,8 @@ def rustc_verbose(env: Mapping[str, str] | None = None) -> str:
         raise findings.RefusedError(str(err)) from err
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"rustc -vV exited {done.returncode}: {os.fsdecode(done.stderr).strip()}",
+            f"rustc -vV exited {done.returncode}:"
+            f" {decoded.shown_text(done.stderr).strip()}",
         )
     return printed("rustc -vV", done.stdout)
 
@@ -502,7 +503,8 @@ def compiler_identity(command: str) -> str:
     done = subprocess.run([real, "--version"], capture_output=True)
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"{asked} exited {done.returncode}: {os.fsdecode(done.stderr).strip()}",
+            f"{asked} exited {done.returncode}:"
+            f" {decoded.shown_text(done.stderr).strip()}",
         )
     return f"{real}\n{printed(asked, done.stdout)}"
 
@@ -614,11 +616,24 @@ def write_outputs(out: dict[str, str]) -> None:
     One of several lines stands between delimiters, as GitHub reads it.
     """
     lines = "".join(
-        f"{k}<<{NAME}\n{v}\n{NAME}\n" if "\n" in v else f"{k}={v}\n"
+        f"{k}<<{delimiter(v)}\n{v}\n{delimiter(v)}\n" if "\n" in v else f"{k}={v}\n"
         for k, v in out.items()
     )
     with Path(inputs.required("GITHUB_OUTPUT")).open("a") as fh:
         fh.write(lines)
+
+
+def delimiter(value: str) -> str:
+    """Name what ends an output's value: a line the value does not hold.
+
+    Returns:
+        NAME, with as many dashes after it as that takes.
+
+    """
+    end = NAME
+    while end in value.split("\n"):
+        end += "-"
+    return end
 
 
 def cargo(env: Mapping[str, str]) -> int:

@@ -116,6 +116,7 @@ from belt import (
     pytest_env,
     pytest_run,
     shard,
+    tool_run,
 )
 
 if TYPE_CHECKING:
@@ -392,12 +393,16 @@ def run_out(argv: list[str], env: Mapping[str, str] = os.environ) -> bytes:
 
     Raises:
         findings.RefusedError: it failed, naming the command.
+            `tool_run.unstarted`'s when it cannot be started.
 
     """
-    done = subprocess.run(pinned.resolved(argv), capture_output=True, env=env)
+    try:
+        done = subprocess.run(pinned.resolved(argv), capture_output=True, env=env)
+    except OSError as err:
+        tool_run.unstarted(err, argv[0])
     if done.returncode != 0:
         # pytest reports a collection error on its standard output.
-        sys.stderr.write((done.stdout + done.stderr).decode(errors="replace"))
+        sys.stderr.write(decoded.shown_text(done.stdout + done.stderr))
         raise findings.RefusedError(
             f"`{' '.join(argv)}` failed (exit {done.returncode}),"
             " so the share cannot be listed"
@@ -455,7 +460,7 @@ def vitest_files(listing: bytes) -> list[str]:
         for index, entry in enumerate(entries):
             where = f"listing[{index}]"
             file = decoded.as_object(entry, where).get("file")
-            path = Path(decoded.as_str(file, f"{where}.file")).resolve()
+            path = decoded.as_path(file, f"{where}.file").resolve()
             files.add(path.relative_to(root, walk_up=True).as_posix())
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
@@ -555,11 +560,11 @@ def unpacked(archive: str, env: Mapping[str, str]) -> list[str]:
         The arguments `cargo nextest list` and `run` take for it.
 
     """
-    target = decoded.as_str(
+    target = decoded.as_path(
         cargo_workspace.workspace(env=env).get("target_directory"),
         "cargo metadata's target_directory",
     )
-    where = ["--extract-to", str(Path(target).parent), "--extract-overwrite"]
+    where = ["--extract-to", str(target.parent), "--extract-overwrite"]
     return ["--archive-file", archive, *where]
 
 

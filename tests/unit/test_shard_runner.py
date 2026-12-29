@@ -1479,7 +1479,17 @@ def test_a_listing_that_fails_is_said_whole(
         "`vitest list --filesOnly --json` failed (exit 1), so the share cannot be"
         " listed"
     )
-    assert capfd.readouterr() == ("", "� listed\nvitest broke\n")
+    assert capfd.readouterr() == ("", "\\xff listed\nvitest broke\n")
+
+
+def test_a_runner_that_is_not_there_is_refused_by_name() -> None:
+    """A command whose program no PATH holds: the shell's status, no traceback."""
+    with pytest.raises(findings.RefusedError) as refused:
+        shard_runner.run_out(["no-such-runner", "list"], {"PATH": ""})
+    assert (refused.value.subject, refused.value.status) == (
+        "no-such-runner",
+        support.NOT_FOUND,
+    )
 
 
 @pytest.mark.parametrize(
@@ -1518,6 +1528,9 @@ def test_a_nextest_listing_out_of_shape_is_refused_by_name(
         pytest.param(b"{}", "the listing is not a list", id="listing"),
         pytest.param(b"[3]", "listing[0] is not an object", id="entry"),
         pytest.param(b"[{}]", "listing[0].file is not a string", id="file"),
+        pytest.param(
+            rb'[{"file": "a\u0000b"}]', "listing[0].file is not a path", id="path"
+        ),
     ],
 )
 def test_a_vitest_listing_out_of_shape_is_refused_by_name(

@@ -56,7 +56,7 @@ def facts(version: str = "2026.11.6", now: float = WHEN) -> gate_cache_key.Facts
         The facts.
 
     """
-    return gate_cache_key.Facts(version, "linux-x64", now, HASH, DATA)
+    return gate_cache_key.Facts(version, "linux-x64", now, HASH, Path(DATA))
 
 
 # The key has the action's parts, in its order.
@@ -129,7 +129,7 @@ def test_the_data_directory_is_the_one_mise_reports(
     monkeypatch.setenv("PATH", str(tmp_path))
     answer = json.dumps({"version": VERSION, "dirs": {"data": data}})
     doctor(store, tmp_path, answer, status=status)
-    assert gate_cache_key.reported() == ("2026.11.6", data)
+    assert gate_cache_key.reported() == ("2026.11.6", Path(data))
 
 
 @pytest.mark.parametrize(
@@ -139,6 +139,7 @@ def test_the_data_directory_is_the_one_mise_reports(
         ("[]", "the answer is not an object"),
         ("{}", "dirs is not an object"),
         ('{"dirs": {}}', "dirs.data is not a string"),
+        (r'{"dirs": {"data": "a\u0000b"}}', "dirs.data is not a path"),
         ('{"dirs": {"data": "/d"}}', "version is not a string"),
         (
             '{"dirs": {"data": "/d"}, "version": "mise 2026.11.6 x"}',
@@ -150,6 +151,7 @@ def test_the_data_directory_is_the_one_mise_reports(
         "a list",
         "no directories",
         "no data directory",
+        "a data directory that is no path",
         "no version",
         "a version that is none",
     ],
@@ -317,6 +319,17 @@ def outputs(written: str) -> dict[str, str]:
     return out
 
 
+def test_a_value_that_holds_the_delimiter_is_written_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its own line would end it: GitHub reads up to the first such line."""
+    out = tmp_path / "out"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    name = gate_cache_key.NAME
+    gate_cache_key.write_outputs({"paths": f"a\n{name}\nb"})
+    assert out.read_text() == f"paths<<{name}-\na\n{name}\nb\n{name}-\n"
+
+
 # The workflow reads three outputs.
 def test_writes_the_outputs(runner: Path) -> None:
     """key, prefix and paths land in GITHUB_OUTPUT, and nothing else."""
@@ -340,7 +353,7 @@ def data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "data"
 
     def reported() -> gate_cache_key.Mise:
-        return gate_cache_key.Mise("2026.11.6", str(path))
+        return gate_cache_key.Mise("2026.11.6", path)
 
     monkeypatch.setattr(gate_cache_key, "reported", reported)
     return path

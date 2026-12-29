@@ -3289,8 +3289,20 @@ def test_any_other_tool_adds_nothing_to_the_rows_path(
         ('{"conda:jp2": {}}', "conda:jp2 is not a list"),
         ('{"conda:jp2": [1]}', "conda:jp2 is not an object"),
         ('{"conda:jp2": [{}]}', "install_path is not a string"),
+        (
+            r'{"conda:jp2": [{"install_path": "a\u0000b"}]}',
+            "install_path is not a path",
+        ),
     ],
-    ids=["failed", "nothing", "a list", "no installs", "no install", "no path"],
+    ids=[
+        "failed",
+        "nothing",
+        "a list",
+        "no installs",
+        "no install",
+        "no path",
+        "a path that is none",
+    ],
 )
 def test_a_mise_that_cannot_list_the_tools_is_refused(
     answer: str | None, said: str, gate: Gate, track: support.Track

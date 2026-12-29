@@ -8,21 +8,35 @@ generated environments and pins:
   mise version or the config digest change.
 - Refusal (R): `answered` reads any answer of mise's and gives the
   version and the data directory it holds, or its refusal.
+- Judgment (J): whatever each tool of the runner prints and however it
+  ends, the digests and the outputs are of its own words, or it is
+  refused by name; an output is read back as it was written (#3663).
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import hashlib
 import json
+import platform
+import re
+import shutil
+import tempfile
+from pathlib import Path
 
+import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded
+from belt import decoded, findings
 from belt import gate_cache_key as gk
+from tests.support.answering import Answer, Call, answering
+from tests.support.ended import ended
+from tests.support.prop_json import JSON
 
 VERSION = st.from_regex(r"20[0-9]{2}\.[0-9]{1,2}\.[0-9]{1,2}", fullmatch=True)
 PERIOD = gk.PERIOD_SECONDS
+DATA = Path("/data")
 
 
 ENV: st.SearchStrategy[dict[str, str]] = st.fixed_dictionaries(
@@ -38,7 +52,7 @@ ENV: st.SearchStrategy[dict[str, str]] = st.fixed_dictionaries(
 @given(ENV, VERSION, st.integers(0, 1000))
 def test_prefix_and_period(env: dict[str, str], version: str, period: int) -> None:
     """The prefix leads; the period's first and last second agree."""
-    start = gk.Facts(version, "linux-x64", period * PERIOD, "c0", "/data")
+    start = gk.Facts(version, "linux-x64", period * PERIOD, "c0", DATA)
     end = start._replace(now=(period + 1) * PERIOD - 1)
     one = gk.names("tools", env, start)
     assert one["key"].startswith(one["prefix"])
@@ -48,7 +62,7 @@ def test_prefix_and_period(env: dict[str, str], version: str, period: int) -> No
 @given(ENV, VERSION, st.sampled_from(["version", "config", "period"]))
 def test_each_input_moves_the_key(env: dict[str, str], version: str, what: str) -> None:
     """Change one input, a different key."""
-    facts = gk.Facts(version, "linux-x64", 0.0, "c0", "/data")
+    facts = gk.Facts(version, "linux-x64", 0.0, "c0", DATA)
     before = gk.names("tools", env, facts)["key"]
     if what == "version":
         facts = facts._replace(version=version + "1")
@@ -60,14 +74,6 @@ def test_each_input_moves_the_key(env: dict[str, str], version: str, what: str) 
 
 
 # Any answer: the version and the directory it holds, or the refusal.
-JSON = st.recursive(
-    st.none() | st.booleans() | st.integers() | st.text(max_size=20),
-    lambda held: (
-        st.lists(held, max_size=3)
-        | st.dictionaries(st.text(max_size=8), held, max_size=3)
-    ),
-    max_leaves=6,
-)
 WORD = VERSION.map(lambda v: f"{v} linux-x64 (2026-12-23)")
 
 
@@ -80,7 +86,7 @@ def test_an_answer_that_is_not_mises_is_refused(source: bytes) -> None:
         got = gk.answered(source)
     except decoded.UndecodableError:
         return
-    assert got.data in source.decode()
+    assert json.dumps(str(got.data)) in json.dumps(json.loads(source))
 
 
 @given(WORD | JSON, st.text(max_size=20) | JSON)
@@ -93,6 +99,263 @@ def test_an_answer_gives_what_it_holds_or_its_refusal(
         got = gk.answered(source)
     except decoded.UndecodableError:
         return
-    assert got.data == data
+    assert isinstance(data, str)
+    assert got.data == Path(data)
     assert isinstance(version, str)
     assert version.startswith(f"{got.version} ")
+
+
+# What each tool of the runner answers, and what the key makes of it (#3663).
+RELEASE = st.sampled_from([
+    b"rustc 1.97.1\nrelease: 1.97.1\n",
+    b"rustc\r\nrelease: 1.97.1\r\n",
+    b"binary: rustc\n",
+    b"release: \xff\n",
+    b"",
+])
+STATUS = st.sampled_from([0, 0, 0, 1, 101])
+SAID = st.sampled_from([
+    b"cc 15.1\n",
+    b"\nlate\n",
+    b" \n",
+    b"",
+    b"a\xff\n",
+]) | st.binary(max_size=6)
+ANSWER = st.builds(Answer, STATUS, SAID, SAID)
+
+
+def text_of(answer: Answer) -> str | None:
+    """Read what a tool printed, where it ended well and printed text.
+
+    Returns:
+        The text, its line ends read as a file's, or None.
+
+    """
+    if answer.status:
+        return None
+    try:
+        return decoded.load_text(answer.out)
+    except decoded.UndecodableError:
+        return None
+
+
+@given(st.builds(Answer, STATUS, RELEASE | SAID, SAID) | st.none())
+def test_a_compiler_is_named_by_its_release_or_refused(answer: Answer | None) -> None:
+    """The digest of all it printed, where a line of it names the release."""
+
+    def told(call: Call) -> Answer:
+        assert call.argv == ["rustc", "-vV"]
+        if answer is None:
+            raise FileNotFoundError(2, "No such file or directory")
+        return answer
+
+    with answering(told) as tools:
+        done = ended("coverage:check", lambda: gk.main(["digest"]))
+    assert tools.programs() == ["rustc"]
+    said = None if answer is None else text_of(answer)
+    if said is None or not re.search(r"(?m)^release: \S+$", said):
+        assert (done.status, done.out) == (1, "")
+        return
+    whole = hashlib.sha256(said.encode()).hexdigest()
+    assert (done.status, done.out, done.err) == (0, f"{whole[:16]}\n", "")
+
+
+NAMES = ("cc", "c++", "clang", "ldd", "xcrun")
+
+
+@given(
+    system=st.sampled_from(["Linux", "Darwin"]),
+    there=st.sets(st.sampled_from([*NAMES, "gcc-15"])),
+    answers=st.fixed_dictionaries(dict.fromkeys([*NAMES, "gcc-15"], ANSWER)),
+    env=st.fixed_dictionaries(
+        {},
+        optional={
+            "CC": st.sampled_from(["", "gcc-15"]),
+            "CXX": st.sampled_from(["", "gcc-15"]),
+            "CLANG_PATH": st.sampled_from(["", "clang"]),
+        },
+    ),
+)
+def test_the_toolchain_is_each_tools_own_words_or_a_refusal(
+    *, system: str, there: set[str], answers: dict[str, Answer], env: dict[str, str]
+) -> None:
+    """Absent where no tool is there; else its path and all that it printed."""
+
+    def which(command: str) -> str | None:
+        name = Path(command).name
+        return f"/image/{name}" if name in there else None
+
+    def told(call: Call) -> Answer:
+        return answers[call.program]
+
+    def compiler(command: str | None) -> str | None:
+        """Name a compiler as the key does; None where it is refused."""
+        found = None if command is None else which(command)
+        if found is None:
+            return gk.ABSENT
+        said = text_of(answers[Path(found).name])
+        return None if said is None else f"{found}\n{said}"
+
+    def driver() -> tuple[bool, str | None]:
+        """Say whether clang can be looked for, and what was found."""
+        if named := env.get("CLANG_PATH"):
+            return True, named
+        if system == "Linux":
+            return True, which("clang")
+        if "xcrun" not in there or answers["xcrun"].status:
+            return True, None
+        said = text_of(answers["xcrun"])
+        return said is not None, (said or "").strip() or None
+
+    looked, clang = driver()
+    libc: str | None = gk.ABSENT
+    if "ldd" in there and not answers["ldd"].status:
+        said = text_of(answers["ldd"])
+        libc = None if said is None else said.splitlines()[0] if said.strip() else libc
+    entries = {
+        "cc": compiler(env.get("CC") or "cc"),
+        "c++": compiler(env.get("CXX") or "c++"),
+        "clang": compiler(clang) if looked else None,
+        "libc": libc,
+    }
+    with answering(told), pytest.MonkeyPatch.context() as patched:
+        patched.setattr(shutil, "which", which)
+        patched.setattr(platform, "system", lambda: system)
+        if None in entries.values():
+            with pytest.raises(findings.RefusedError):
+                gk.toolchain(env)
+            return
+        assert gk.toolchain(env) == "".join(
+            f"{name}\0{identity}\n" for name, identity in entries.items()
+        )
+
+
+FILE = st.sampled_from(["mise.toml", "mise.lock", "a/Cargo.toml", "Cargo.lock"])
+SHA = st.from_regex(r"[0-9a-f]{40}", fullmatch=True)
+
+
+@given(st.dictionaries(FILE, st.binary(max_size=12), max_size=4), SHA, SHA)
+def test_the_configs_digest_moves_with_all_but_the_belts_commit(
+    files: dict[str, bytes], old: str, new: str
+) -> None:
+    """The belt's ref names no tool; any other byte of any file does."""
+    include = "git::https://x.git//mise/include/base.toml?ref="
+
+    def listed(call: Call) -> Answer:
+        assert call.program == "git"
+        return Answer(out=b"".join(name.encode() + b"\0" for name in files))
+
+    def digest(root: Path, ref: str, extra: bytes = b"") -> str:
+        for name, content in files.items():
+            (root / name).parent.mkdir(exist_ok=True)
+            (root / name).write_bytes(content + f"{include}{ref}".encode() + extra)
+        return gk.config_digest(root)
+
+    with tempfile.TemporaryDirectory() as scratch, answering(listed):
+        root = Path(scratch)
+        first = digest(root, old)
+        assert digest(root, new) == first
+        assert (digest(root, new, b"#") == first) is (not files)
+        spelt = gk.contents(root, "*")
+        assert spelt == b"".join(
+            name.encode()
+            + b"\0"
+            + hashlib.sha256((root / name).read_bytes()).hexdigest().encode()
+            + b"\n"
+            for name in sorted(files)
+        )
+
+
+def handed_on(written: str) -> dict[str, str]:
+    """Read GITHUB_OUTPUT as the runner does.
+
+    Returns:
+        Each output: `name=value`, or the lines up to its own delimiter.
+
+    """
+    out: dict[str, str] = {}
+    lines = iter(written.split("\n")[:-1])
+    for line in lines:
+        name, sign, rest = re.split(r"(=|<<)", line, maxsplit=1)
+        out[name] = "\n".join(iter(lines.__next__, rest)) if sign == "<<" else rest
+    return out
+
+
+VALUE = st.lists(st.text(max_size=4) | st.just(gk.NAME), min_size=1, max_size=4).map(
+    "\n".join
+)
+
+
+@given(st.dictionaries(st.sampled_from(["key", "prefix", "paths"]), VALUE))
+def test_every_output_is_read_back_as_written(outputs: dict[str, str]) -> None:
+    """Any lines, the delimiter's own among them."""
+    with tempfile.TemporaryDirectory() as scratch, pytest.MonkeyPatch.context() as env:
+        path = Path(scratch, "out")
+        env.setenv("GITHUB_OUTPUT", str(path))
+        gk.write_outputs(outputs)
+        with path.open(newline="") as written:
+            assert handed_on(written.read()) == outputs
+
+
+@given(
+    cache=st.sampled_from([["tool", "mise-v2"], ["built"], ["cargo"]]),
+    kept=st.sets(st.sampled_from(["cargo-x", "go-y", "aqua-z"])),
+    env=ENV,
+    named=WORD | JSON,
+    machine=st.sampled_from(["x86_64", "AMD64", "arm64", "riscv64"]),
+    now=st.floats(0, 1e10),
+)
+def test_a_step_writes_its_outputs_or_refuses(
+    *,
+    cache: list[str],
+    kept: set[str],
+    env: dict[str, str],
+    named: object,
+    machine: str,
+    now: float,
+) -> None:
+    """Each cache's outputs and no other, for a machine and a mise it knows."""
+    rust = b"rustc 1.97.1\nrelease: 1.97.1\n"
+    with tempfile.TemporaryDirectory() as scratch:
+        data, out = Path(scratch, "data"), Path(scratch, "out")
+        for name in kept:
+            (data / "installs" / name).mkdir(parents=True)
+        doctor = json.dumps({"version": named, "dirs": {"data": str(data)}}).encode()
+
+        def told(call: Call) -> Answer:
+            if call.program == "mise":
+                assert call.env["MISE_OFFLINE"] == "1"
+                # mise ends 1 where a pinned tool is not installed yet.
+                return Answer(1, doctor)
+            return Answer(out=rust if call.program == "rustc" else b"")
+
+        def absent(command: str) -> None:
+            del command
+
+        with (
+            answering(told, **env, GITHUB_OUTPUT=str(out)),
+            pytest.MonkeyPatch.context() as patched,
+        ):
+            for name in {"ImageOS", "MISE_ENV"} - env.keys():
+                patched.delenv(name, raising=False)
+            patched.setattr(platform, "system", lambda: "Linux")
+            patched.setattr(platform, "machine", lambda: machine)
+            patched.setattr(shutil, "which", absent)
+            done = ended("tool cache", lambda: gk.main(cache, now=now))
+        written = handed_on(out.read_text()) if out.exists() else {}
+    released = isinstance(named, str) and re.match(r"\d{4}\.\d+\.\d+ ", named)
+    if cache == ["cargo"]:
+        assert done.status == 0
+        assert written["digest"] == hashlib.sha256(rust).hexdigest()
+        assert set(written) == {"digest", "inputs"}
+    elif not released or (cache[0] == "tool" and machine == "riscv64"):
+        assert (done.status, written) == (1, {})
+    elif cache == ["built"]:
+        assert written == {"built": "true" if kept - {"aqua-z"} else "false"}
+    else:
+        assert set(written) == {"key", "prefix", "paths"}
+        assert written["key"].startswith(written["prefix"])
+        assert written["paths"].split("\n") == [
+            f"{data}/installs/cargo-*",
+            f"{data}/installs/go-*",
+        ]

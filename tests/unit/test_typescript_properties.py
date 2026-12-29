@@ -1129,7 +1129,7 @@ def test_a_file_outside_the_working_directory_is_named_from_it(
     (tmp_path / "repo").mkdir()
     monkeypatch.chdir(tmp_path / "repo")
     outside = tmp_path / "other" / "a.prop.test.ts"
-    assert tp.relative(str(outside)) == "../other/a.prop.test.ts"
+    assert tp.relative(outside) == "../other/a.prop.test.ts"
 
 
 @pytest.fixture
@@ -1389,6 +1389,30 @@ def test_a_misshapen_record_is_refused_by_name(field: str, kind: str) -> None:
     with pytest.raises(decoded.UndecodableError) as refused:
         tp.recorded(source.encode())
     assert str(refused.value) == f"property record 2: {field} is not {kind}"
+
+
+@pytest.mark.parametrize(
+    ("read", "where"),
+    [
+        (
+            lambda name: tp.report_runs({"testResults": [{"name": name}]}),
+            "testResults[0].name",
+        ),
+        (lambda name: tp.listed_files([{"file": name}]), "listing[0].file"),
+        (
+            lambda name: tp.recorded(json.dumps(FIELDS | {"file": name}).encode()),
+            "property record 1: file",
+        ),
+    ],
+    ids=["report", "listing", "record"],
+)
+def test_a_file_no_path_can_name_is_refused(
+    read: Callable[[str], object], where: str
+) -> None:
+    """A NUL in a name another program wrote: refused by where it stands."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        read("a\0b")
+    assert str(refused.value) == f"{where} is not a path"
 
 
 def test_a_record_that_is_no_object_is_refused_by_name() -> None:

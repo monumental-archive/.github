@@ -3,6 +3,8 @@
 The example rows over the runner and its stand-in pytest are
 `test_property_runner.py`'s; these are the properties.
 
+- Judgment (J): a run holds only where the collection and the run both
+  did, and the audit's seed is the one given or a fresh one, said (#3663).
 - Refusal (R): any argument list that names no profile and a file is
   a usage error, exit 2, never a traceback.
 - Invariance (V): for any n, the shards 1/n to n/n partition the files:
@@ -15,6 +17,9 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import sys
+import tempfile
+import types
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -25,6 +30,7 @@ from hypothesis import strategies as st
 from belt import findings, launcher, tree
 from belt.testing import property_runner
 from tests.support import shared as support
+from tests.support.ended import ended
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -69,12 +75,27 @@ def sharded(spec: str) -> bool:
     return spec not in {"", "1/1"}
 
 
-# The command line every run takes.
-@given(st.integers(1, 16), st.integers(1, 6))
-def test_every_run_takes_the_belt_config_and_its_plugin(count: int, files: int) -> None:
-    """Every belt run's arguments, the plugin, the profile; workers capped."""
+# The command line every run takes, each part drawn there or left out.
+@given(
+    profile=st.sampled_from(sorted(property_runner.LABELS)),
+    count=st.none() | st.integers(0, 16),
+    files=st.integers(1, 6),
+    seed=st.none() | st.integers(0, 2**64),
+    report=st.none() | st.just(Path("reports/x.pytest.xml")),
+)
+def test_every_run_takes_the_belt_config_and_its_plugin(
+    *,
+    profile: str,
+    count: int | None,
+    files: int,
+    seed: int | None,
+    report: Path | None,
+) -> None:
+    """The belt's own arguments, then a seed, workers and a report where named."""
     names = [Path(f"prop_{i}.py") for i in range(files)]
-    argv = property_runner.arguments("gate", names, seed=None, count=count, report=None)
+    argv = property_runner.arguments(
+        profile, names, seed=seed, count=count, report=report
+    )
     assert argv[:6] == [
         "-c",
         str(tree.MISE / "pytest.toml"),
@@ -84,9 +105,85 @@ def test_every_run_takes_the_belt_config_and_its_plugin(count: int, files: int) 
         f"pythonpath={tree.ROOT}",
     ]
     assert argv[6:8] == ["-p", property_runner.PLUGIN]
-    assert "--hypothesis-profile=gate" in argv
-    assert argv[-files:] == [str(n) for n in names]
-    assert argv[argv.index("-n") + 1] == str(min(count, files))
+    want = [f"--hypothesis-profile={profile}", "-q"]
+    if seed is not None:
+        want += [f"--hypothesis-seed={seed}", "--durations=10"]
+    if count is not None:
+        # At least one worker, at most a file each.
+        want += ["-n", str(min(max(count, 1), files))]
+    if report is not None:
+        want += ["--junitxml", str(report), "-o", "junit_family=xunit1"]
+    assert argv[8:] == [*want, *(str(name) for name in names)]
+
+
+class Plugin(types.ModuleType):
+    """The plugin as the runner reads it after a collection: its refusals."""
+
+    def __init__(self, refused: list[str]) -> None:
+        """Hold what the collection refused."""
+        super().__init__(property_runner.PLUGIN)
+        self.REFUSED = refused
+
+
+LINE = st.from_regex(r"[a-z]{1,4}\.py: [a-z]{1,8}", fullmatch=True)
+
+
+# A whole run: what the collection says, what the run says, and the seed.
+@given(
+    profile=st.sampled_from(sorted(property_runner.LABELS)),
+    named=st.none() | st.text(max_size=4) | st.integers(0, 2**64).map(str),
+    refused=st.lists(LINE, max_size=2),
+    ends=st.tuples(st.integers(0, 5), st.integers(0, 5)),
+)
+@example(profile="audit", named="²", refused=[], ends=(0, 1))
+def test_a_run_holds_only_what_collected_and_held(
+    *, profile: str, named: str | None, refused: list[str], ends: tuple[int, int]
+) -> None:
+    """0 where both ended 0 with no refusal; each other end said by name."""
+    label = property_runner.LABELS[profile]
+    calls: list[list[str]] = []
+
+    def stand_in(argv: list[str]) -> int:
+        calls.append(argv)
+        return ends[len(calls) - 1]
+
+    def storage(*, prefix: str) -> str:
+        return f"/scratch/{prefix}x"
+
+    environ = {} if named is None else {property_runner.SEED: named}
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setitem(sys.modules, property_runner.PLUGIN, Plugin(refused))
+        patched.setattr(sys, "dont_write_bytecode", sys.dont_write_bytecode)
+        patched.setattr(tempfile, "mkdtemp", storage)
+        # What a run sets for the workers it starts is put back.
+        for name in (property_runner.STORAGE, "PYTHONDONTWRITEBYTECODE"):
+            patched.setenv(name, "")
+        done = ended(
+            label,
+            lambda: property_runner.run(
+                profile, [Path("prop_x.py")], environ, pytest_main=stand_in
+            ),
+        )
+    collected, held = ends
+    clean = not refused and collected == 0
+    assert done.status == (0 if clean and held == 0 else 1)
+    assert "--collect-only" in calls[0]
+    assert len(calls) == (2 if clean else 1)
+    if refused:
+        assert done.err == "".join(f"{label}: {line}\n" for line in refused)
+    elif collected:
+        said = f"pytest could not collect the files (exit {collected})"
+        assert done.err == f"{label}: {said}\n"
+    seeds = [word for word in calls[-1] if word.startswith("--hypothesis-seed=")]
+    if profile == "gate" or not clean:
+        assert seeds == []
+        return
+    [seed] = seeds
+    number = seed.partition("=")[2]
+    if named is not None and named.isdecimal():
+        assert int(number) == int(named)
+    assert f"seed {number} (reproduce: {property_runner.SEED}={number})" in done.out
+    assert (f"seed {number} — commit" in done.err) is (held != 0)
 
 
 @given(st.text(max_size=4))
