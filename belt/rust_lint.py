@@ -120,7 +120,7 @@ def clippy_pass(argv: Sequence[str], env: Mapping[str, str]) -> tuple[int, list[
     ) as proc:
         for raw in proc.stdout or ():
             line = raw.decode(errors="backslashreplace")
-            workflow_command.say(line.rstrip("\n"))
+            workflow_command.say(line.removesuffix("\n"))
             kept.append(line)
     return proc.returncode, kept
 

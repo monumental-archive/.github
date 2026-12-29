@@ -170,8 +170,10 @@ def main(argv: list[str]) -> int:
             ],
         )
         return EXIT_RED
+    # One SHA is pinned, or none: a second is a violation above.
+    release = names[0] if names else "none"
     workflow_command.say(
         f"lint:template-pins: {len(shas)} pins at one ancestor SHA, scorecard calls"
-        f" no reusable, released as {' '.join(names)}"
+        f" no reusable, released as {release}"
     )
     return 0

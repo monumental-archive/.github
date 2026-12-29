@@ -187,6 +187,21 @@ def test_canon_action_pin_passes(pins: Pins, capfd: pytest.CaptureFixture[str]) 
     assert out.splitlines() == [expected]
 
 
+def test_templates_that_pin_nothing_say_so(
+    pins: Pins, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A template that calls nothing of the canon's: no pin, and no release."""
+    pins.plant(SCORECARD, "on: push\njobs: {}\n")
+    assert template_pins.main([]) == 0
+    assert capfd.readouterr() == (
+        (
+            "lint:template-pins: 0 pins at one ancestor SHA, scorecard calls no"
+            " reusable, released as none\n"
+        ),
+        "",
+    )
+
+
 def test_both_canon_actions_on_one_released_sha_pass(
     pins: Pins, capfd: pytest.CaptureFixture[str]
 ) -> None:
