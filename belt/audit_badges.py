@@ -248,8 +248,8 @@ def ask(agent: str, *args: str) -> Answer:
 
     Returns:
         The answer; its code is curl's `000`, or empty, when nothing came
-        or curl ended early, or could not be started: it is not there, or
-        the question holds a NUL. An answer whose cache age cannot be read says so.
+        or curl could not be started: it is not there, or the question holds
+        a NUL. An answer whose cache age cannot be read says so.
 
     """
     command = [
@@ -276,11 +276,7 @@ def ask(agent: str, *args: str) -> Answer:
         # A header field may hold any byte (RFC 9110, 5.5), each a character.
         headers = Path(dump.name).read_bytes().decode("latin-1")
     body, _, status = done.stdout.rpartition(b"\n")
-    try:
-        code = decoded.load_text(status)
-    except decoded.UndecodableError:
-        # curl writes the status last: it ended inside the body.
-        return Answer(code="", body=b"")
+    code = decoded.shown_text(status)
     try:
         stale, age = cache_age(headers)
     except decoded.UndecodableError as err:

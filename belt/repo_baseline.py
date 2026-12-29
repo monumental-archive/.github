@@ -49,7 +49,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-import binascii
 import difflib
 import enum
 import functools
@@ -140,7 +139,7 @@ def gh(
         )
     except ValueError as err:
         return Answer(1, b"", str(err))
-    complaint = done.stderr.decode(errors="replace").splitlines()
+    complaint = decoded.shown_text(done.stderr).splitlines()
     return Answer(done.returncode, done.stdout, complaint[0] if complaint else "")
 
 
@@ -187,7 +186,7 @@ def pretty(value: object) -> list[str]:
         sort_keys=True,
         indent=2,
         ensure_ascii=False,  # pragma: no mutate -- None is as false
-    ).splitlines()
+    ).split("\n")
 
 
 def differences(want: list[str], have: list[str]) -> list[str]:
@@ -398,7 +397,7 @@ def file_bytes(repo: str, path: str) -> tuple[Read, bytes | None]:
         return read, None
     try:
         return read, base64.b64decode("".join(encoded.split()), validate=True)
-    except binascii.Error as err:
+    except ValueError as err:
         findings.finding(
             "", f"cannot read {what}: {name} did not decode", [f"base64 said: {err}"]
         )
@@ -619,11 +618,13 @@ class Baseline:
         }
         self.labels = [
             decoded.as_object(label, "a baseline label")
-            for label in decoded.as_array(baseline["labels"], "labels")
+            for label in decoded.as_array(baseline.get("labels"), "labels")
         ]
         self.retired = [
             decoded.as_str(name, "a retired label")
-            for name in decoded.as_array(baseline["retired_labels"], "retired_labels")
+            for name in decoded.as_array(
+                baseline.get("retired_labels"), "retired_labels"
+            )
         ]
         # Each environment's policies, as GitHub takes them, by the ref
         # each admits.
@@ -638,7 +639,9 @@ class Baseline:
             for name, rows in load(ENVIRONMENTS).items()
         }
         self.queue = load(QUEUE)
-        self.queue_name = decoded.as_str(self.queue["name"], "merge-queue.json: name")
+        self.queue_name = decoded.as_str(
+            self.queue.get("name"), "merge-queue.json: name"
+        )
 
     def labels_for(self, repo: str) -> list[dict[str, object]] | None:
         """List the labels a repository carries, one per name.

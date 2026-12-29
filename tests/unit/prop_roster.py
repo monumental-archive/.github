@@ -21,10 +21,11 @@ from pathlib import Path
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import decoded, findings, launcher, roster, tracked
+from belt import decoded, findings, roster, tracked
 from belt.stele_findings import POLICY
 from tests.support import prop_gh
 from tests.support.answering import Answer, answering
+from tests.support.ended import ended
 from tests.support.prop_json import JSON
 
 NAME = st.text(min_size=1, max_size=5)
@@ -115,7 +116,7 @@ def test_a_listing_reconciles_by_name(names: set[str], data: st.DataObject) -> N
         (root / POLICY).write_bytes(document)
         with answering(lambda _call: Answer(0)):
             before = findings.written()
-            status = launcher.ended(lambda: roster.reconcile(listing, root))
+            status, _, _ = ended("t", lambda: roster.reconcile(listing, root))
             written = findings.written() - before
     seen = {name for name in listing if name.strip()}
     assert written == len(seen ^ names)

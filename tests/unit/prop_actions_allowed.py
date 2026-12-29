@@ -14,15 +14,15 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import os
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import actions_allowed as aa
-from belt import decoded, findings, identity, launcher
+from belt import decoded, findings, identity
 from tests.support import prop_gh
 from tests.support.answering import Answer, Call, answering
+from tests.support.ended import ended
 from tests.support.prop_json import JSON
 
 OWNER = "monumental-archive"
@@ -74,10 +74,10 @@ def expected(out: bytes) -> aa.Live | str:
 
 
 @given(prop_gh.answers(prop_gh.single(DOCUMENT)))
-def test_the_setting_is_read_as_answered(answer: prop_gh.Answer) -> None:
+def test_the_setting_is_read_as_answered(answer: Answer) -> None:
     """The three keys as they stand, or the refusal that says why not."""
     read: aa.Live | str
-    with answering(lambda _call: answer, PATH=os.environ["PATH"]) as tools:
+    with answering(lambda _call: answer) as tools:
         try:
             read = aa.live_setting(OWNER)
         except findings.RefusedError as refused:
@@ -159,12 +159,9 @@ def test_the_command_names_each_difference(
             return Answer(tracked, b"", b"fatal: no")
         return Answer(0, printed)
 
-    with (
-        pytest.MonkeyPatch.context() as patched,
-        answering(answer, PATH=os.environ["PATH"]) as tools,
-    ):
+    with pytest.MonkeyPatch.context() as patched, answering(answer) as tools:
         patched.setattr(aa, "patterns", lambda: [*aa.GITHUB_OWNED, *own])
-        status = launcher.ended(lambda: aa.main([]))
+        status, _, err = ended("t", lambda: aa.main([]))
     if tracked:
         assert status == (0 if tracked == 1 else 1)
         assert [call.program for call in tools.calls] == ["git"]
@@ -174,7 +171,7 @@ def test_the_command_names_each_difference(
         "github_owned_allowed is false": owned is not True,
         "verified_allowed is true": verified is not False,
     }
-    assert {words for words in named if words in tools.err} == {
+    assert {words for words in named if words in err} == {
         words for words, differs in named.items() if differs
     }
     assert status == (1 if any(named.values()) else 0)

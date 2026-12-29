@@ -19,7 +19,6 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import base64
 import json
-import os
 import re
 import tempfile
 import time
@@ -32,9 +31,10 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import audit_badges as ab
-from belt import decoded, launcher
+from belt import decoded
 from tests.support import prop_gh
 from tests.support.answering import Answer, Call, answering
+from tests.support.ended import ended
 from tests.support.prop_json import JSON
 
 if TYPE_CHECKING:
@@ -149,7 +149,7 @@ def test_a_path_leads_to_its_value(
 
 
 @given(prop_gh.answers(prop_gh.single(JSON)))
-def test_a_body_is_an_object_or_refused(answer: prop_gh.Answer) -> None:
+def test_a_body_is_an_object_or_refused(answer: Answer) -> None:
     """The object it holds, or the loader's refusal."""
     try:
         whole = decoded.load_json(answer.out)
@@ -335,7 +335,7 @@ def walked(world: World) -> tuple[ab.Walk, str]:
             agent="a walk",
             fresh="fresh=1",
         )
-        with answering(world, PATH=os.environ["PATH"], MISE_TASK_NAME="t") as tools:
+        with answering(world, MISE_TASK_NAME="t") as tools:
             walk.repo(REPO)
         return walk, tools.out
 
@@ -764,20 +764,20 @@ def test_the_command_is_green_where_every_shield_holds(
         if kind == "holds":
             world.github[f"repos/{OWNER}/{repo}/contents/LICENSE"] = b"{}"
     printed = st.just("".join(f"{repo}\n" for repo in repos).encode())
-    came = data.draw(prop_gh.served(printed) | prop_gh.failed(printed))
-    listing = Answer(came.status, came.out, came.err)
+    listing = data.draw(prop_gh.served(printed) | prop_gh.failed(printed))
     environ = {"GITHUB_REPOSITORY_OWNER": OWNER} if start.owner else {}
-    path = os.environ["PATH"] if start.gh else ""
-    with answering(answered(world, start, listing), PATH=path, **environ) as tools:
-        status = launcher.ended(lambda: ab.main([]))
+    if not start.gh:
+        environ["PATH"] = ""
+    with answering(answered(world, start, listing), **environ):
+        status, out, err = ended("t", lambda: ab.main([]))
     kinds = set(repos.values())
     if start.canon == 1:
         assert status == 0
-        assert tools.out.endswith("not the canon, skipped\n")
+        assert out.endswith("not the canon, skipped\n")
         return
     ready = start.canon == start.floors == 0 and start.gh and start.owner
-    clean = came.status == 0 and "holds" in kinds and kinds <= {"holds", "none"}
-    assert (status == 0) == (ready and clean), tools.err
-    if ready and came.status == 0:
+    clean = listing.status == 0 and "holds" in kinds and kinds <= {"holds", "none"}
+    assert (status == 0) == (ready and clean), err
+    if ready and listing.status == 0:
         named = {repo for repo, kind in repos.items() if kind not in {"none", "holds"}}
-        assert named == set(re.findall(r"(\w+)\((?:static|badge)", tools.err))
+        assert named == set(re.findall(r"(\w+)\((?:static|badge)", err))

@@ -36,8 +36,8 @@ TAG = "audit:signer-surface"
 SURFACE = "security/signing-surface.toml"
 
 # The allowlist arms: URL-shaped case patterns, each alone at the head
-# of its line, closed by the case statement's `)`.
-ARM = re.compile(r"^\s+(https://[^)]+)\)", re.MULTILINE)
+# of its own indented line, closed by the case statement's `)`.
+ARM = re.compile(r"^[ \t]+(https://[^)]+)\)", re.MULTILINE)
 
 
 def gh_raw(workflow: str) -> str:

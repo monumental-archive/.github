@@ -20,7 +20,6 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import json
-import os
 import re
 import tempfile
 from dataclasses import dataclass
@@ -31,10 +30,11 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import decoded, findings, launcher
+from belt import decoded, findings
 from belt import security_config as sc
 from tests.support import prop_gh
 from tests.support.answering import Answer, Call, answering
+from tests.support.ended import ended
 from tests.support.prop_json import JSON
 from tests.support.security_config import CFG, DEFAULTS, LISTING
 
@@ -114,10 +114,10 @@ BLANK = st.sampled_from([b"", b" \n"])
     prop_gh.answers(prop_gh.paged(ROWS) | prop_gh.single(JSON) | BLANK),
     st.sampled_from(["pages", "one"]),
 )
-def test_a_read_is_its_document_or_its_status(answer: prop_gh.Answer, how: str) -> None:
+def test_a_read_is_its_document_or_its_status(answer: Answer, how: str) -> None:
     """The body, its pages as one list; else 204, or the status gh said."""
     read: tuple[int, object] | None
-    with answering(lambda _call: answer, PATH=os.environ["PATH"]):
+    with answering(lambda _call: answer):
         try:
             read = sc.gh_fetch("x/y", paginate=how == "pages")
         except decoded.UndecodableError as err:
@@ -129,7 +129,7 @@ def test_a_read_is_its_document_or_its_status(answer: prop_gh.Answer, how: str) 
     assert said.startswith("x/y: ") == (read is None)
 
 
-def expected(answer: prop_gh.Answer, how: str) -> tuple[int, object] | None:
+def expected(answer: Answer, how: str) -> tuple[int, object] | None:
     """Say what a read of an answer gives.
 
     Returns:
@@ -395,7 +395,7 @@ def audited(
     with (
         tempfile.TemporaryDirectory() as scratch,
         pytest.MonkeyPatch.context() as patched,
-        answering(answered, PATH=os.environ["PATH"], MISE_TASK_NAME="t") as tools,
+        answering(answered),
     ):
         for name, content in inputs.items():
             path = Path(scratch) / name
@@ -403,8 +403,8 @@ def audited(
             path.write_bytes(content)
         patched.chdir(scratch)
         before = findings.written()
-        status = launcher.ended(lambda: sc.main([]))
-        return status, findings.written() - before, tools.out
+        status, out, _ = ended("t", lambda: sc.main([]))
+        return status, findings.written() - before, out
 
 
 @given(ORG, st.data())

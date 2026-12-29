@@ -37,6 +37,7 @@ import pytest
 
 from belt import audit_badges, decoded, findings, identity, launcher, pinned, tracked
 from tests.support import shared as support
+from tests.support.answering import answering
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -329,7 +330,7 @@ def test_404_is_a_shield_over_nothing_and_the_walk_goes_on(
     )
 
 
-def test_a_status_that_is_not_utf8_is_read_replaced(
+def test_a_status_that_is_not_utf8_is_shown_escaped(
     scorecard_read: ScorecardRead,
 ) -> None:
     """The status curl writes out is read whatever its bytes: unanswered."""
@@ -339,7 +340,7 @@ def test_a_status_that_is_not_utf8_is_read_replaced(
     assert done.returncode == 1, done.stderr
     assert done.stderr.splitlines()[0] == (
         "audit:badges: shield defects: alpha(scorecard: api.scorecard.dev,"
-        " about alpha, did not answer — HTTP \ufffd, a question unanswered,"
+        " about alpha, did not answer — HTTP \\xff, a question unanswered,"
         " not an absence)"
     )
 
@@ -2180,12 +2181,15 @@ def test_the_defects_finding_says_how_to_clear_it(gh_read: GhRead) -> None:
     )
 
 
-def test_a_repository_name_gh_cannot_decode_is_still_walked(gh_read: GhRead) -> None:
-    """Undecodable bytes are replaced, never the walk's end."""
-    (gh_read.stubs / "gh.answers").write_bytes(
-        b"orgs/*/repos\t0\t\xff\nrepos/*/readme\t1\t\n"
+def test_a_listing_that_is_no_text_is_refused(gh_read: GhRead) -> None:
+    """No population is taken from bytes that are not UTF-8 (#3667)."""
+    (gh_read.stubs / "gh.answers").write_bytes(b"orgs/*/repos\t0\ta\xff\n")
+    gh_read.judged(
+        1,
+        [],
+        "audit:badges: could not read the listing of the org's repositories:"
+        " not UTF-8: byte 1 cannot be decoded",
     )
-    gh_read.judged(1, ["audit:badges: �: no README, nothing asserted"])
 
 
 @pytest.mark.parametrize(
@@ -2411,13 +2415,15 @@ def test_no_curl_is_an_empty_answer(
     )
 
 
-def test_what_gh_prints_is_decoded_with_replacement(
+def test_what_gh_prints_is_refused_where_it_is_no_text(
     asking: Asking, store: standins.Store
 ) -> None:
-    """An undecodable byte from gh is replaced, never an error."""
+    """The question is named, and the byte (#3667)."""
     store.plant(asking.asked.parent / "bin" / "gh", ASK_GH)
     asking.answer("a\\xff")
-    assert audit_badges.gh("api", "x") == "a�"
+    with pytest.raises(decoded.UndecodableError) as caught:
+        audit_badges.gh("api", "x")
+    assert str(caught.value) == "gh api x: not UTF-8: byte 1 cannot be decoded"
 
 
 def test_the_heads_time_is_its_last_field(
@@ -2452,3 +2458,68 @@ def test_the_closing_line_is_flushed(
     assert out.getvalue().splitlines()[-1] == (
         "audit:badges: 2 shield(s) checked, all agree with their issuers"
     )
+
+
+@pytest.mark.parametrize(
+    ("header", "name"),
+    [
+        ("Age: {}", "Age"),
+        ("Cache-Control: max-age={}", "Cache-Control"),
+        ("Cache-Control: s-maxage={}, max-age=1", "Cache-Control"),
+    ],
+)
+def test_a_number_too_long_to_read_is_refused(header: str, name: str) -> None:
+    """5,000 digits: the header is named, in place of a ValueError (#3667)."""
+    with pytest.raises(decoded.UndecodableError) as caught:
+        audit_badges.cache_age(f"HTTP/2 200\r\n{header.format('9' * 5000)}\r\n")
+    assert str(caught.value) == f"the {name} header states a number of 5000 digits"
+
+
+def test_an_age_that_cannot_be_read_is_a_question_unanswered(gh_read: GhRead) -> None:
+    """The walk goes on, and the finding says why the answer is not taken (#3667)."""
+    gh_read.org((200, '{"score": 5.0}'), (200, '{"score": 5.0}'))
+    (gh_read.stubs / "alpha.headers").write_text(f"Age: {'9' * 5000}\r\n")
+    done = gh_read.run_audit()
+    assert done.returncode == 1
+    assert (
+        "alpha(scorecard: api.scorecard.dev, about alpha, did not answer — HTTP 200,"
+        " its cache age could not be read: the Age header states a number of 5000"
+        " digits, a question unanswered, not an absence)"
+    ) in done.stderr
+    assert "beta: scorecard 5.0" in done.stdout
+
+
+def test_a_url_is_listed_as_it_is_written() -> None:
+    """A `&` in a query is no character reference (#3667)."""
+    url = "https://img.shields.io/badge/a-b-blue?style=flat&logo=rust"
+    body = f"[![a]({url})](LICENSE)"
+    assert audit_badges.shields(body) == [url]
+    assert audit_badges.link_target(body, url) == "LICENSE"
+
+
+def test_a_shield_with_a_title_has_its_link() -> None:
+    """The title after the URL is no part of either (#3667)."""
+    body = '[![a](https://x/b "a title")](./docs/a.md#part)'
+    assert audit_badges.link_target(body, "https://x/b") == "docs/a.md"
+
+
+def test_a_link_in_a_comment_is_not_the_shield_s() -> None:
+    """The live shield's link is read, not a deferred one's above it (#3667)."""
+    body = "<!-- [![a](https://x/b)](old.md) -->\n[![a](https://x/b)](new.md)"
+    assert audit_badges.link_target(body, "https://x/b") == "new.md"
+
+
+def test_a_question_no_process_can_be_given_is_unanswered() -> None:
+    """A NUL a README holds: no answer from either, never a traceback (#3667)."""
+    with answering(support.answers_none):
+        assert audit_badges.gh("api", "x\0") is None
+        assert audit_badges.ask("a walk", "https://x/\0").code == ""
+
+
+def test_a_head_of_no_time_a_number_holds_is_judged(gh_read: GhRead) -> None:
+    """A date past every float is no reason to end the walk (#3667)."""
+    gh_read.wear(CODECOV)
+    gh_read.answer(("repos/*/commits/*", 0, "abc1234\t1e999"))
+    (gh_read.stubs / "main.code").write_text("200")
+    (gh_read.stubs / "main.body").write_text(COVERED.replace("abc1234", "0ld0000"))
+    gh_read.judged(0, ["audit:badges: alpha: codecov holds 90.5% for alpha at 0ld0000"])

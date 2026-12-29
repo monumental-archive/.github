@@ -40,7 +40,6 @@ finding or any CANNOT_JUDGE.
 
 import argparse
 import json
-import os
 import re
 import subprocess
 from dataclasses import dataclass
@@ -190,7 +189,7 @@ def gh_fetch(endpoint: str, *, paginate: bool) -> tuple[int, object]:
     except ValueError:
         return (0, None)
     if result.returncode != 0:
-        match = re.search(r"\(HTTP (\d{3})\)", os.fsdecode(result.stderr))
+        match = re.search(r"\(HTTP (\d{3})\)", decoded.shown_text(result.stderr))
         return (int(typed_std.required(match, 1)) if match else 0, None)
     if not result.stdout.strip():
         return (HTTP_NO_CONTENT, None)
