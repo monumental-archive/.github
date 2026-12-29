@@ -130,7 +130,7 @@ def artifact() -> Path:
     )
 
 
-def check(candidates: Path) -> tuple[dict[str, bytes], str]:
+def check(candidates: Path) -> tuple[dict[str, bytes], str] | None:
     """Hold the artifact's locks to their shape and read its summary.
 
     An entry that is no lock at a lock's path is proposal.check's refusal.
@@ -139,13 +139,13 @@ def check(candidates: Path) -> tuple[dict[str, bytes], str]:
 
     Returns:
         The artifact's locks, their bytes by repository path, in path
-        order, and the audit's words for them; none of either when none
-        was handed over.
+        order, and the audit's words for them; None when no lock was
+        handed over.
 
     """
     files = proposal.check(candidates, lock_path_refusal)
     if not files:
-        return files, ""
+        return None
     summary = lock_idempotent.summary(candidates)
     return files, proposal.handed_text(summary, "the lock audit's summary")
 
@@ -264,11 +264,12 @@ def plan_mode() -> int:
     repo = inputs.required("GITHUB_REPOSITORY")
     default = inputs.required("DEFAULT_BRANCH")
     proposal.make_absent(candidates)
-    locks, _ = check(candidates)
-    if not locks and audit != "success":
+    handed = check(candidates)
+    if handed is None and audit != "success":
         print("the audit handed over no lock and did not pass: no proposal is touched")
         proposal.write_outputs(outputs, writes=False)
         return 0
+    locks = {} if handed is None else handed[0]
     head = forge.head(repo, default)
     files = proposal.unheld(locks, proposal.blobs(repo, head))
     writes = proposal.writes(repo, BRANCH, files)
@@ -293,11 +294,12 @@ def propose_mode() -> int:
     """
     candidates = artifact()
     at = proposal.job()
-    files, said = check(candidates)
-    if files:
-        proposal.propose(at, proposal.Proposal(BRANCH, TITLE, body(said), files))
-    else:
+    handed = check(candidates)
+    if handed is None:
         proposal.withdraw(at, BRANCH)
+    else:
+        files, said = handed
+        proposal.propose(at, proposal.Proposal(BRANCH, TITLE, body(said), files))
     return 0
 
 
