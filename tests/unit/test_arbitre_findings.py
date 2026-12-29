@@ -488,6 +488,33 @@ def test_a_missing_file_is_refused_by_name(
     refused(adapter.file, err, WORKFLOW)
 
 
+def test_a_uri_is_read_as_the_file_it_names(
+    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """arbitre's own report of a file whose name its URI has to encode."""
+    named = ".github/workflows/a b%20é#.yml"
+    (adapter.dir / named).write_text(
+        "on: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n"
+        "      - uses: actions/checkout@v4\n"
+    )
+    adapter.enter(monkeypatch, adapter.make_env(ORG_FINDINGS=str(adapter.file)))
+    command = [*arbitre.COMMAND, "--no-online", "--select=unpinned-uses"]
+    status = arbitre_findings.recorded([*command, "--format=sarif", named])
+    _out, err = capfd.readouterr()
+    assert status == arbitre.REPORTED, err
+    assert [(each["subject"], each["message"]) for each in records(adapter.file)] == [
+        (named, "unpinned-uses: - uses: actions/checkout@v4")
+    ]
+
+
+def test_a_uri_no_file_can_have_is_refused() -> None:
+    """A NUL, which the system takes in no path."""
+    item = at({"artifactLocation": {"uri": "%00"}, "region": {"startLine": 1}})
+    with pytest.raises(arbitre_findings.NotAReportError) as refused_by:
+        arbitre_findings.read_report(sarif(item).encode())
+    assert refused_by.value.subject == "\0"
+
+
 def test_a_file_that_is_not_utf8_is_refused_by_name(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -617,6 +644,17 @@ def test_no_arbitre_is_refused_by_name(
     assert status == 1, err
     assert f"{TASK}: arbitre is not on PATH" in err
     refused(adapter.file, err)
+
+
+def test_an_arbitre_that_cannot_be_started_is_refused(tmp_path: Path) -> None:
+    """In the system's words: a PATH may end in a file, or hold one not run."""
+    (tmp_path / "file").touch()
+    with pytest.raises(findings.RefusedError) as refused_by:
+        arbitre_findings.started([str(tmp_path / "file" / "arbitre")])
+    assert (str(refused_by.value), refused_by.value.subject) == (
+        "Not a directory",
+        "arbitre",
+    )
 
 
 def test_no_arbitre_is_refused_where_it_is_found(tmp_path: Path) -> None:

@@ -189,6 +189,78 @@ def test_a_toolchain_with_no_mise_to_ask_is_refused(image: Path) -> None:
     )
 
 
+def test_a_mise_that_cannot_be_started_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In the system's words, where PATH ends in a file."""
+    (tmp_path / "file").touch()
+    monkeypatch.setenv("PATH", str(tmp_path / "file"))
+    with pytest.raises(findings.RefusedError) as refused:
+        pinned.toolchain("cargo")
+    assert (str(refused.value), refused.value.subject) == ("Not a directory", "mise")
+
+
+@pytest.mark.parametrize(
+    ("answer", "said", "subject"),
+    [
+        pytest.param(
+            "exit 0", "mise names no cargo that this repository pins", "", id="no path"
+        ),
+        pytest.param(
+            "printf '/pin/\\377\\n'",
+            "not UTF-8: byte 5 cannot be decoded",
+            "mise",
+            id="not UTF-8",
+        ),
+    ],
+)
+def test_an_answer_that_names_no_path_is_refused(
+    answer: str,
+    said: str,
+    subject: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    store: standins.Store,
+) -> None:
+    """Though mise ended with 0: an empty path would be started as a command."""
+    store.plant(tmp_path / "mise", f"#!/bin/sh\n{answer}\n")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(findings.RefusedError) as refused:
+        pinned.toolchain("cargo")
+    assert (str(refused.value), refused.value.subject) == (said, subject)
+
+
+def test_mises_words_are_shown_whatever_their_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> None:
+    """A byte that is not UTF-8 is written as its escape."""
+    store.plant(tmp_path / "mise", "#!/bin/sh\nprintf 'no \\377' >&2\nexit 1\n")
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(findings.RefusedError) as refused:
+        pinned.toolchain("cargo")
+    assert refused.value.detail[0] == "no \\xff"
+
+
+@pytest.mark.parametrize("pins", [True, False])
+@pytest.mark.usefixtures("image")
+def test_another_tree_is_held_to_its_own_pin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, pins: bool
+) -> None:
+    """Asked in that tree, and refused on its label; `sh` is no toolchain's."""
+    if pins:
+        monkeypatch.setenv("PINNED", "/pin/cargo")
+    refused = []
+    try:
+        pinned.held("cargo", tmp_path / "other", os.environ, "v1")
+    except findings.RefusedError as err:
+        refused = [(str(err), err.subject)]
+    said = "mise names no cargo that this repository pins"
+    assert refused == ([] if pins else [(said, "v1")])
+    pinned.held("sh", tmp_path / "other", os.environ, "v1")
+    asked = (tmp_path / "asked").read_text()
+    assert asked == f"-C {tmp_path / 'other'} which cargo\n"
+
+
 @pytest.mark.usefixtures("image")
 def test_missing_collects_a_toolchains_refusal_too(
     monkeypatch: pytest.MonkeyPatch,

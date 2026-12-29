@@ -18,9 +18,9 @@ did not answer would otherwise leave its action unjudged and the run
 green. The names go on one command line, never split: a split list is two
 reports.
 Each result of each run goes through belt/findings.py: the subject is
-the result's artifact URI, the message `<ruleId>: <the file's line at
-region.startLine, trimmed>` (the owner's ruling on #1955), read here
-from that file, the detail its `message.text` and
+the file the result's artifact URI names, the message `<ruleId>: <the
+file's line at region.startLine, trimmed>` (the owner's ruling on #1955),
+read here from that file, the detail its `message.text` and
 `line <region.startLine>`. The line is never in the subject or the
 message, so an edit above a finding does not make it a new one. Then
 `<task>: arbitre: <n> finding(s)` goes to stdout.
@@ -41,8 +41,9 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import unquote
 
-from belt import arbitre, decoded, findings
+from belt import arbitre, decoded, findings, tool_run
 from belt.skipped import Skip, skipped
 
 if TYPE_CHECKING:
@@ -85,31 +86,35 @@ def message(rule: str, line: str) -> str:
     return f"{rule}: {line.strip()}"
 
 
-def source(uri: str, line: int, where: str) -> str:
-    """Read the line a result points at, from the file its URI names.
+def source(path: str, line: int, where: str) -> str:
+    """Read the line a result points at, from its file.
 
     Returns:
         The line, as the file holds it.
 
     Raises:
-        UndecodableError: no such file, or no such line in it.
+        UndecodableError: no such file, no path a file can have, or no such
+            line in it.
 
     """
     try:
-        lines = decoded.text_file(Path(uri)).splitlines()
-    except (OSError, decoded.UndecodableError) as err:
-        raise decoded.UndecodableError(f"{where}: {err}", subject=uri) from err
+        lines = decoded.text_file(Path(path)).splitlines()
+    except (OSError, ValueError) as err:
+        raise decoded.UndecodableError(f"{where}: {err}", subject=path) from err
     if not 1 <= line <= len(lines):
-        raise decoded.UndecodableError(f"{where}: {uri} has no line {line}")
+        raise decoded.UndecodableError(f"{where}: {path} has no line {line}")
     return lines[line - 1]
 
 
 def found(item: object, where: str) -> Found:
     """Read one SARIF result.
 
+    A URI is in the form of RFC 3986 (SARIF 2.1.0, 3.10.1), so percent-encoded:
+    `a%20b.yml` names `a b.yml`.
+
     Returns:
-        Its first location's artifact URI; `<ruleId>: <the line it
-        points at>`; and its `message.text` and `line <startLine>`.
+        The file its first location's artifact URI names; `<ruleId>: <the
+        line it points at>`; and its `message.text` and `line <startLine>`.
 
     Raises:
         UndecodableError: the result is not of the shape read here.
@@ -130,10 +135,11 @@ def found(item: object, where: str) -> Found:
         physical.get("artifactLocation"), f"{at}: artifactLocation"
     )
     uri = decoded.as_str(artifact.get("uri"), f"{at}: artifactLocation.uri")
+    path = unquote(uri, errors="surrogateescape")
     region = decoded.as_object(physical.get("region"), f"{at}: region")
     line = decoded.as_int(region.get("startLine"), f"{at}: region.startLine")
     rule = decoded.as_str(result.get("ruleId"), f"{where}: ruleId")
-    return Found(uri, message(rule, source(uri, line, at)), (text, f"line {line}"))
+    return Found(path, message(rule, source(path, line, at)), (text, f"line {line}"))
 
 
 def decode(output: bytes) -> tuple[Found, ...]:
@@ -187,7 +193,8 @@ def started(command: Sequence[str]) -> subprocess.CompletedProcess[bytes]:
         Its status and stdout.
 
     Raises:
-        findings.RefusedError: arbitre is not on PATH.
+        findings.RefusedError: arbitre is not on PATH; one that is and cannot
+            be started is `tool_run.unstarted`'s refusal.
 
     """
     try:
@@ -196,6 +203,8 @@ def started(command: Sequence[str]) -> subprocess.CompletedProcess[bytes]:
         )
     except FileNotFoundError as err:
         raise findings.RefusedError("arbitre is not on PATH") from err
+    except OSError as err:
+        tool_run.unstarted(err, "arbitre")
 
 
 def recorded(command: list[str]) -> int:
