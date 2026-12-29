@@ -561,6 +561,17 @@ def test_a_branch_s_name_is_quoted_in_the_address(forge: stub_forge.Forge) -> No
     ]
 
 
+def test_a_repository_with_no_owner_is_the_forge_s_to_refuse(
+    forge: stub_forge.Forge,
+) -> None:
+    """Asked for as it is given; it ended in a `ValueError` (#3650)."""
+    asked = f"repos/under-test/pulls?state=open&base=main&head=under-test:{BRANCH}"
+    (forge.state / "refuse").write_text(f"GET {asked}\n")
+    with pytest.raises(findings.RefusedError, match=r"^could not list the pull"):
+        proposal.open_pull("under-test", "main", BRANCH)
+    assert forge.calls() == [f"GET {asked}"]
+
+
 def test_an_unsigned_commit_is_named_and_the_branch_never_moved(
     forge: stub_forge.Forge,
 ) -> None:
