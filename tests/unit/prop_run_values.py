@@ -10,6 +10,8 @@ over the workflows and actions of tests/support/prop_workflows.py.
   holds them.
 - Invariance (V): a folded block of plain lines weighs as many lines as
   the file holds.
+- Coverage (C): `linted` leaves no script that bash or sh runs unjudged
+  under that shell, and judges none twice for an alias.
 - Invariance (V): `runs_from` reads any value beside any lines, and leaves
   out the one that holds no command.
 
@@ -45,6 +47,27 @@ def test_values_read_back(workflow: Workflow) -> None:
     ]
     with workflow.planted() as path:
         assert list(run_values.runs(path)) == expected
+
+
+@given(workflows())
+def test_every_script_is_linted_under_each_shell(workflow: Workflow) -> None:
+    """Each value written out, and an alias only where no other is its script's."""
+    with workflow.planted() as path:
+        found = list(run_values.linted(path))
+    shell = [
+        run
+        for run in run_values.runs_from(workflow.lines, workflow.runs)
+        if run_values.shell_family(run)
+    ]
+    assert {(run.text, run.shell) for run in found} == {
+        (run.text, run.shell) for run in shell
+    }
+    assert [run for run in found if not run.alias] == [
+        run for run in shell if not run.alias
+    ]
+    for i, run in enumerate(found):
+        above = {(one.text, one.shell) for one in found[:i]}
+        assert not run.alias or (run.text, run.shell) not in above
 
 
 # Any value the parser can hand over: one of blanks alone among them.

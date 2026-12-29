@@ -303,7 +303,7 @@ def header(path: Path) -> Task:
         The task's definition, without the file itself.
 
     """
-    lines = (HEADER.match(line) for line in decoded.text_file(path).splitlines())
+    lines = (HEADER.match(line) for line in decoded.lines(decoded.text_file(path)))
     text = "\n".join(line[1] for line in lines if line is not None)
     return decoded.load_toml(text.encode())
 
@@ -388,7 +388,7 @@ def toolchain_tasks() -> set[str]:
     return {
         name
         for name, task in belt_tasks().items()
-        if TOOLCHAIN in decoded.text_file(ROOT / str(task["file"])).splitlines()
+        if TOOLCHAIN in decoded.lines(decoded.text_file(ROOT / str(task["file"])))
     }
 
 

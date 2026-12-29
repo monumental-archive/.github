@@ -40,7 +40,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import findings, pinned, selections, tracked
+from belt import decoded, findings, pinned, selections, tracked
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -95,7 +95,7 @@ def locate(manifest: str) -> Path:
     if done.returncode != 0:
         raise findings.RefusedError(
             f"cargo locate-project failed for {manifest}",
-            (done.stderr + done.stdout).strip().splitlines(),
+            decoded.lines((done.stderr + done.stdout).strip()),
         )
     return Path(done.stdout.strip()).resolve()
 

@@ -95,7 +95,7 @@ from belt import decoded, findings, inputs, tracked, workflow_command
 # The queue's branch for one entry. The base branch may hold slashes;
 # the entry's own segment is the last one.
 QUEUE_REF = re.compile(
-    r"^refs/heads/gh-readonly-queue/.+/pr-(?P<number>[1-9][0-9]*)-[0-9a-f]{40,64}$"
+    r"refs/heads/gh-readonly-queue/.+/pr-(?P<number>[1-9][0-9]*)-[0-9a-f]{40,64}"
 )
 # The pull request each squash landed, as GitHub ends its subject, one
 # subject a line. A title may name others: GitHub's own is the last.
@@ -108,6 +108,19 @@ class Group(NamedTuple):
     base: str
     head: str
     ref: str
+
+
+def spelled(value: object) -> str | None:
+    """Take an event's field that a git command is to hold.
+
+    JSON can spell a NUL, and no argument can hold one, so a string with one
+    names no commit and no branch.
+
+    Returns:
+        The string; None for what is not one, or not one git can be handed.
+
+    """
+    return value if isinstance(value, str) and "\0" not in value else None
 
 
 def event(subject: str) -> tuple[str, dict[str, object]]:
@@ -167,8 +180,8 @@ def group() -> Group:
         )
     fields: list[str] = []
     for key in ("base_sha", "head_sha", "head_ref"):
-        value = found.get(key)
-        if not isinstance(value, str):
+        value = spelled(found.get(key))
+        if value is None:
             raise findings.RefusedError(
                 f"the event in {path} has no merge_group.{key}, so the merge"
                 " group is unverified",
@@ -190,8 +203,8 @@ def before() -> str:
 
     """
     path, pushed = event("the push's base")
-    found = pushed.get("before")
-    if not isinstance(found, str):
+    found = spelled(pushed.get("before"))
+    if found is None:
         raise findings.RefusedError(
             f"the event in {path} has no before, so the push's base is unknown",
             annotate=True,
@@ -213,13 +226,14 @@ def target() -> str:
     found: object = opened
     for key in ("pull_request", "base", "ref"):
         found = found.get(key) if decoded.is_object(found) else None
-    if not isinstance(found, str):
+    branch = spelled(found)
+    if branch is None:
         raise findings.RefusedError(
             f"the event in {path} has no pull_request.base.ref, so the pull"
             " request's base is unknown",
             annotate=True,
         )
-    return found
+    return branch
 
 
 def left(branch: str) -> str:
@@ -294,16 +308,17 @@ def head() -> str:
     return "HEAD"
 
 
-def git(*args: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+def git(*args: str, env: dict[str, str]) -> subprocess.CompletedProcess[bytes]:
     """Ask `origin`, under an environment that holds the token.
 
-    What is asked of the checkout goes through `tracked` (#3063).
+    What is asked of the checkout goes through `tracked` (#3063). What git
+    prints is bytes: a remote's own words are in any encoding.
 
     Returns:
         The run.
 
     """
-    return subprocess.run(["git", *args], env=env, capture_output=True, text=True)
+    return subprocess.run(["git", *args], env=env, capture_output=True)
 
 
 def number_of(ref: str) -> str:
@@ -316,7 +331,7 @@ def number_of(ref: str) -> str:
         findings.RefusedError: The ref is not a merge-queue ref.
 
     """
-    match = QUEUE_REF.match(ref)
+    match = QUEUE_REF.fullmatch(ref)
     if match is None:
         raise findings.RefusedError(
             f"the merge group's head_ref {ref!r} is not a merge-queue ref"
@@ -357,7 +372,8 @@ def authorized(token: str | None) -> dict[str, str]:
     env = dict(os.environ)
     if token:
         basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
-        count = int(env.get("GIT_CONFIG_COUNT", "0"))
+        # Set and empty is a count of none, as git reads it.
+        count = int(env.get("GIT_CONFIG_COUNT") or "0")
         env["GIT_CONFIG_COUNT"] = str(count + 1)
         env[f"GIT_CONFIG_KEY_{count}"] = (
             "http.extraheader"  # pragma: no mutate -- git reads a config key's section and name without case, so HTTP.EXTRAHEADER is this key
@@ -387,7 +403,8 @@ def fetch_head(number: str, token: str | None) -> str:
     if done.returncode != 0:
         raise findings.RefusedError(
             f"fetching pull request #{number}'s head (refs/pull/{number}/head)"
-            f" from origin failed, so the group is unverified: {done.stderr.strip()}",
+            " from origin failed, so the group is unverified:"
+            f" {decoded.shown_text(done.stderr).strip()}",
             annotate=True,
         )
     head = tracked.commit(ref)
@@ -417,10 +434,14 @@ def current_heads(numbers: list[str], token: str | None) -> list[str]:
     if done.returncode != 0:
         raise findings.RefusedError(
             "asking origin for the heads of the pull requests the base landed"
-            f" failed, so the group is unverified: {done.stderr.strip()}",
+            " failed, so the group is unverified:"
+            f" {decoded.shown_text(done.stderr).strip()}",
             annotate=True,
         )
-    return [line.split()[0] for line in done.stdout.splitlines()]
+    # git matches a ref by its end too: a branch named refs/pull/<n>/head is listed.
+    lines = decoded.lines(decoded.load_text(done.stdout))
+    listed = (line.split("\t") for line in lines)
+    return [head for head, ref in listed if ref in refs]
 
 
 def joined(base: str, head: str, token: str | None) -> str:

@@ -31,6 +31,7 @@ from tests.support import prop_workflows as drawn
 from tests.support import release_phases as fixtures
 from tests.support import trees
 from tests.support.ended import ended
+from tests.support.lost_comments import refusal
 from tests.support.prop_damaged import broken
 from tests.support.prop_json import JSON
 
@@ -66,7 +67,13 @@ def test_a_marker_is_the_job_ids_below_it(workflow: Workflow) -> None:
         else:
             phases[job] = phase
     with workflow.planted() as path:
-        assert release_phases.markers(str(path)) == (phases, strays)
+        why = refusal(workflow)
+        if not why:
+            assert release_phases.markers(str(path)) == (phases, strays)
+            return
+        with pytest.raises(decoded.UndecodableError) as refused:
+            release_phases.markers(str(path))
+    assert str(refused.value) == why
 
 
 @given(drawn.NEEDS | JSON)

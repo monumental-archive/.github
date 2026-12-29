@@ -168,8 +168,8 @@ def check(raw: str, snapshot: str) -> list[findings.RefusedError]:
     if want == generated:
         return []
     for line in difflib.unified_diff(
-        want.splitlines(keepends=True),
-        generated.splitlines(keepends=True),
+        decoded.ended_lines(want),
+        decoded.ended_lines(generated),
         fromfile=snapshot,
         tofile="generated",
     ):

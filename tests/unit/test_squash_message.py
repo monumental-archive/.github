@@ -187,6 +187,20 @@ def test_body_with_carriage_returns(
     assert step_harness.checked() == "fix: x (#812)\n\nFirst line.\n\nSecond.\n\n"
 
 
+def test_a_body_that_is_not_utf_8_is_handed_on_as_it_is(
+    step_harness: StepHarness,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The environment's bytes reach the canon and stele unchanged (#3653)."""
+    step_harness.enter(monkeypatch, "fix: x", "\udce9t\udce9")
+    status = launcher.ended(lambda: squash_message.main([]))
+    assert (step_harness.tmp / "checked-message").read_bytes() == (
+        b"fix: x (#812)\n\n\xe9t\xe9\n"
+    )
+    assert (status, *capfd.readouterr()) == (0, PASSES, "")
+
+
 def test_empty_body_composes_the_subject_alone(
     step_harness: StepHarness,
     capfd: pytest.CaptureFixture[str],

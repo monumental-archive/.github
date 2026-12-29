@@ -27,13 +27,13 @@ import pytest
 
 from belt import biome_rules, findings, launcher, typed_std
 from tests.support import dropping_host
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     import urllib.request
     from collections.abc import Callable
     from pathlib import Path
 
-    from tests.support import shared as support
     from tests.support import standins
 
 TASK = "audit:biome-rules"
@@ -272,8 +272,8 @@ def unnamed_domains(*domains: str) -> list[str]:
 def test_no_biome_is_red(planted: Planted, capfd: pytest.CaptureFixture[str]) -> None:
     """No biome to ask: red by name."""
     planted.biome.unlink()
-    said = f"{TASK}: biome --version cannot start: No such file or directory\n"
-    assert run(capfd) == (1, "", said)
+    said = f"{TASK}: biome: No such file or directory\n"
+    assert run(capfd) == (support.NOT_FOUND, "", said)
 
 
 def test_a_failing_version_is_red(

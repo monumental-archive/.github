@@ -59,7 +59,7 @@ from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import findings, limits
+from belt import decoded, findings, limits
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -146,7 +146,7 @@ def members(leader: int) -> list[int]:
 
     """
     found = []
-    for line in ps("-A", "-o", "pid=,stat=").splitlines():
+    for line in decoded.lines(ps("-A", "-o", "pid=,stat=")):
         pid, state = line.split()
         with suppress(ProcessLookupError, PermissionError):
             if not state.startswith("Z") and os.getsid(int(pid)) == leader:

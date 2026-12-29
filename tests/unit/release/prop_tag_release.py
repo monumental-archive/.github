@@ -38,7 +38,7 @@ COMMIT = "a" * 40
 SUBJECT = "chore: release v1.1.0"
 # What the tag-mint App is told when a push would change a workflow.
 REFUSED = b"remote: refusing to allow a GitHub App to create or update workflow `x`\n"
-LINE = st.text(st.characters(exclude_categories=("Cs", "Cc", "Zl", "Zp")), max_size=12)
+LINE = st.text(st.characters(codec="utf-8", exclude_characters="\r\n"), max_size=12)
 TAG = st.builds("v{}.{}.0".format, st.integers(0, 9), st.integers(0, 9))
 STATUS = st.sampled_from([0, 0, 0, 0, 1, 4])
 

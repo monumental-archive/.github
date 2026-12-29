@@ -103,7 +103,7 @@ def masked(log: str) -> list[str]:
     """
     kept = [
         TOKEN_SHAPED.sub("<redacted>", line)
-        for line in log.splitlines()
+        for line in decoded.lines(log)
         if not CREDENTIAL_LINE.search(line)
     ]
     return kept[-LOG_TAIL:]

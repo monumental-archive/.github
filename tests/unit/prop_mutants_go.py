@@ -7,7 +7,8 @@ generated Go files and gomu results:
   file's text reads back as its path, line, mark, mutator, column,
   original, written text and reason, and names its own line as the site
   when code precedes it, the first line below that is not a record alone
-  when it stands alone; a line without one reads as nothing.
+  when it stands alone; a line without one reads as nothing. Every
+  character a comment can hold is one of its line (#3566).
 - Round trip (T): the word that spells a mutant's text holds no
   whitespace and decodes back to the text, for any text, so no two
   texts share one.
@@ -35,7 +36,16 @@ from belt.typed_std import group, required
 SEGMENT = st.from_regex(r"[a-z][a-z0-9_.-]{0,6}", fullmatch=True)
 PATH = st.lists(SEGMENT, min_size=1, max_size=3).map(lambda p: "/".join(p) + ".go")
 KIND = st.from_regex(r"[A-Z][A-Za-z]{2,10}", fullmatch=True)
-REASON = st.from_regex(r"[a-z][a-z ,.]{0,30}", fullmatch=True).map(str.strip)
+# What a comment can hold: any character but the newline that ends it,
+# those another tool ends a line at drawn often (#3566).
+COMMENT = st.text(
+    st.one_of(
+        st.sampled_from("ab \r\v\f\x1c\x1d\x1e\x85\u2028\u2029"),
+        st.characters(codec="utf-8", exclude_characters="\n"),
+    ),
+    max_size=12,
+)
+REASON = COMMENT.map(lambda said: f"a{said}".rstrip())
 CODE = st.sampled_from(["", "\t", "\tx := a + b ", "\treturn n "])
 COLUMN = st.integers(1, 200)
 # A mutant's text, as a record spells it.
@@ -47,7 +57,8 @@ MARK = st.sampled_from(mg.Mark)
 # What a record says: its site's line, its mark, and its mutant's name there.
 PLACED = st.tuples(st.integers(1, 200), MARK, NAME)
 Placed = tuple[int, mg.Mark, mg.Name]
-Line = tuple[str, mg.Mark, mg.Name, str] | None
+# A record after its code, or the comment of a line that holds none.
+Line = tuple[str, mg.Mark, mg.Name, str] | str
 
 
 WORDED = re.compile(r"\\(?:u(?P<code>[0-9a-f]{4})|(?P<sign>.))")
@@ -82,19 +93,21 @@ def test_a_word_decodes_to_its_text(text: str) -> None:
 @given(
     PATH,
     st.lists(
-        st.one_of(st.none(), st.tuples(CODE, MARK, NAME, REASON)),
+        st.one_of(COMMENT, st.tuples(CODE, MARK, NAME, REASON)),
         max_size=8,
     ),
 )
 def test_records_read_back(path: str, lines: list[Line]) -> None:
     """Every field and its site; a plain line is no record."""
     text = "".join(
-        "\tx++\n"
-        if line is None
+        f"\tx++ // {line}\n"
+        if isinstance(line, str)
         else f"{line[0]}{line[1]} {line[2].spelled} {line[3]}\n"
         for line in lines
     )
-    held = [n for n, line in enumerate(lines, 1) if line is None or line[0].strip()]
+    held = [
+        n for n, line in enumerate(lines, 1) if isinstance(line, str) or line[0].strip()
+    ]
     ends = [*held, len(lines) + 1]
     assert mg.records_in(path, text) == [
         mg.Record(
@@ -107,7 +120,7 @@ def test_records_read_back(path: str, lines: list[Line]) -> None:
             line[3],
         )
         for n, line in enumerate(lines, 1)
-        if line is not None
+        if not isinstance(line, str)
     ]
 
 

@@ -167,7 +167,7 @@ def read_record(path: str) -> dict[str, Installable] | None:
     keyed: dict[str, str] = {}
     by_extension: dict[str, set[str]] = {}
     problems: list[str] = []
-    for lineno, line in enumerate(text.splitlines(), 1):
+    for lineno, line in enumerate(decoded.lines(text), 1):
         stripped = line.strip()
         if stripped.startswith("#"):
             key, sep, value = stripped.removeprefix("#").partition(":")
