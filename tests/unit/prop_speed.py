@@ -358,10 +358,11 @@ def test_each_tree_is_built_with_its_own(
 
     def which(
         command: str, _env: Mapping[str, str], *at: str
-    ) -> subprocess.CompletedProcess[str]:
+    ) -> subprocess.CompletedProcess[bytes]:
         assert command == "cargo"
-        pinned = pins[0] if at[1] == str(release) else pins[1]
-        return subprocess.CompletedProcess([], int(not pinned), "", "")
+        named = pins[0] if at[1] == str(release) else pins[1]
+        path = b"/pin/cargo\n" if named else b""
+        return subprocess.CompletedProcess([], int(not named), path, b"")
 
     with trees.standing({}), pytest.MonkeyPatch.context() as patched:
         patched.setenv("OWN", "1")
