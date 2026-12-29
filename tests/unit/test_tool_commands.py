@@ -21,7 +21,6 @@ The tool is recorded, not run: what it does with the files is its own,
 and the rows that run the real tool are in each command's own file.
 """
 
-import os
 from typing import TYPE_CHECKING, NamedTuple, Protocol
 
 import pytest
@@ -33,18 +32,16 @@ from belt import (
     machete,
     markdown_fix,
     markdown_lint,
-    pinned,
     python_fix,
     python_lint,
     toml_fix,
-    tool_run,
     typos,
     yaml_lint,
 )
 from belt.tree import MISE
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable
     from pathlib import Path
 
     from tests.support import shared as support
@@ -199,16 +196,6 @@ EVERY = {
 }
 COMMANDS = ROWS | EVERY
 
-type Calls = list[tuple[list[str], list[str]]]
-
-
-class Record(Protocol):
-    """The tool's stand-in: the statuses its calls end with, in turn."""
-
-    def __call__(self, *statuses: int) -> Calls:
-        """Record each call made, ending it with the next status."""
-        ...
-
 
 class Ran(Protocol):
     """A task's command, run in a tree that tracks some files."""
@@ -218,36 +205,6 @@ class Ran(Protocol):
     ) -> int:
         """Run the command; its status."""
         ...
-
-
-@pytest.fixture
-def record(monkeypatch: pytest.MonkeyPatch) -> Record:
-    """Give a row the stand-in for the tool: `tool_run.over`, recorded.
-
-    A pinned tool is looked up as its bare name; belt/pinned.py's own rows
-    hold the lookup.
-
-    Returns:
-        The recorder: the statuses each call ends with, in turn, in; each
-        call's command and files, as they are made, out.
-
-    """
-
-    def recorded(*statuses: int) -> Calls:
-        calls = []
-
-        def over(
-            command: list[str], files: list[str], env: Mapping[str, str] = os.environ
-        ) -> int:
-            assert env is os.environ
-            calls.append((command, files))
-            return statuses[len(calls) - 1]
-
-        monkeypatch.setattr(tool_run, "over", over)
-        monkeypatch.setattr(pinned, "tool", lambda name, _environment: name)
-        return calls
-
-    return recorded
 
 
 @pytest.fixture
@@ -282,7 +239,7 @@ def ran(
 
 @pytest.mark.parametrize("task", COMMANDS)
 def test_none_of_its_files_is_the_task_s_skip(
-    task: str, ran: Ran, record: Record, capfd: pytest.CaptureFixture[str]
+    task: str, ran: Ran, record: support.Record, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The task's own line, 0, and the tool never started."""
     calls = record()
@@ -292,7 +249,7 @@ def test_none_of_its_files_is_the_task_s_skip(
 
 @pytest.mark.parametrize("task", COMMANDS)
 def test_the_tool_is_handed_the_tracked_files_of_its_kind(
-    task: str, ran: Ran, record: Record, capfd: pytest.CaptureFixture[str]
+    task: str, ran: Ran, record: support.Record, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Its arguments and config, the tracked files; then its closing line."""
     row = COMMANDS[task]
@@ -306,7 +263,7 @@ def test_the_tool_is_handed_the_tracked_files_of_its_kind(
     "task", [t for t in COMMANDS if t not in {"lint:markdown", "lint:python"}]
 )
 def test_the_tool_s_red_is_the_command_s_status(
-    task: str, ran: Ran, record: Record, capfd: pytest.CaptureFixture[str]
+    task: str, ran: Ran, record: support.Record, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The tool's own status, not xargs', and no closing line (#2706).
 
@@ -319,7 +276,7 @@ def test_the_tool_s_red_is_the_command_s_status(
 
 
 def test_a_red_rumdl_is_lint_markdown_s_refusal(
-    ran: Ran, record: Record, capfd: pytest.CaptureFixture[str]
+    ran: Ran, record: support.Record, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The report is rumdl's own; the task's one finding names the fixer."""
     record(2)
@@ -342,7 +299,7 @@ def test_each_red_ruff_check_is_said_and_lint_python_is_red_once(
     statuses: tuple[int, int],
     said: list[str],
     ran: Ran,
-    record: Record,
+    record: support.Record,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Both checks run whatever the first found; one red, 1 (#2500)."""
@@ -353,7 +310,7 @@ def test_each_red_ruff_check_is_said_and_lint_python_is_red_once(
 
 
 def test_no_editorconfig_is_refused_before_the_checker(
-    ran: Ran, record: Record, capfd: pytest.CaptureFixture[str]
+    ran: Ran, record: support.Record, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Without it every check passes vacuously (#403): 1, the checker unstarted."""
     calls = record()
