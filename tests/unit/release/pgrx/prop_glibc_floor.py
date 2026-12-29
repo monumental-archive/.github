@@ -83,13 +83,14 @@ def rendered(symbols: list[tuple[str, str]]) -> str:
     return "\n".join([head, *rows, ""])
 
 
+# Symbols that need nothing of glibc.
+OTHERS = st.lists(st.tuples(NAME, OTHER), max_size=3)
 # One library: the symbols that need glibc, and those that do not.
 type Library = tuple[list[tuple[str, tuple[int, ...]]], list[tuple[str, str]]]
 LIBRARY = st.tuples(
     st.lists(st.tuples(NAME, VERSION), min_size=1, max_size=4),
-    st.lists(st.tuples(NAME, OTHER), max_size=3),
+    OTHERS,
 )
-UNVERSIONED = st.tuples(st.just([]), st.lists(st.tuples(NAME, OTHER), max_size=3))
 
 
 def judged(packaged: list[Library], floor: tuple[int, ...]) -> tuple[int, str, str]:
@@ -153,13 +154,13 @@ def test_refused_exactly_when_a_library_is_above_the_floor(
         assert judged(packaged, floor) == (0, within, "")
 
 
-@given(st.lists(LIBRARY, max_size=2), UNVERSIONED, VERSION)
-@example([], ([], [("my_GLIBC_999.999", "")]), (2, 36))
+@given(st.lists(LIBRARY, max_size=2), OTHERS, VERSION)
+@example([], [("my_GLIBC_999.999", "")], (2, 36))
 def test_a_library_with_no_glibc_version_is_refused(
-    before: list[Library], bare: Library, floor: tuple[int, ...]
+    before: list[Library], others: list[tuple[str, str]], floor: tuple[int, ...]
 ) -> None:
     """Whatever its symbols are called, and whatever is packaged beside it."""
-    status, out, err = judged([*before, bare], floor)
+    status, out, err = judged([*before, ([], others)], floor)
     assert (status, out) == (1, "")
     assert err.startswith(
         f"::error::glibc-floor: {len(before)}.so has no versioned glibc symbol,"
