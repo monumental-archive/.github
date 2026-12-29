@@ -306,6 +306,22 @@ def built(data: str) -> bool:
     return any(any(installs.glob(f"{backend}-*")) for backend in BUILT)
 
 
+def printed(command: str, output: bytes) -> str:
+    """Read what a compiler printed, as text.
+
+    Returns:
+        The text.
+
+    Raises:
+        findings.RefusedError: it is not UTF-8, naming the command.
+
+    """
+    try:
+        return decoded.load_text(output)
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(f"`{command}` printed text that is {err}") from err
+
+
 RELEASE = re.compile(r"^release: \S+$", re.MULTILINE)
 
 
@@ -359,14 +375,14 @@ def rustc_verbose(env: Mapping[str, str] | None = None) -> str:
     """
     asked = [pinned.toolchain("rustc"), "-vV"]
     try:
-        done = subprocess.run(asked, capture_output=True, text=True, env=env)
+        done = subprocess.run(asked, capture_output=True, env=env)
     except OSError as err:
         raise findings.RefusedError(str(err)) from err
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"rustc -vV exited {done.returncode}: {done.stderr.strip()}",
+            f"rustc -vV exited {done.returncode}: {os.fsdecode(done.stderr).strip()}",
         )
-    return done.stdout
+    return printed("rustc -vV", done.stdout)
 
 
 # The cargo inputs a tracked file can carry (#2045): the manifests and
@@ -482,12 +498,13 @@ def compiler_identity(command: str) -> str:
     if found is None:
         return ABSENT
     real = os.path.realpath(found)
-    done = subprocess.run([real, "--version"], capture_output=True, text=True)
+    asked = f"{command} --version"
+    done = subprocess.run([real, "--version"], capture_output=True)
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"{command} --version exited {done.returncode}: {done.stderr.strip()}",
+            f"{asked} exited {done.returncode}: {os.fsdecode(done.stderr).strip()}",
         )
-    return f"{real}\n{done.stdout}"
+    return f"{real}\n{printed(asked, done.stdout)}"
 
 
 def clang_driver(env: Mapping[str, str]) -> str | None:
@@ -504,10 +521,10 @@ def clang_driver(env: Mapping[str, str]) -> str | None:
         return shutil.which("clang")
     if shutil.which("xcrun") is None:
         return None
-    done = subprocess.run(["xcrun", "--find", "clang"], capture_output=True, text=True)
+    done = subprocess.run(["xcrun", "--find", "clang"], capture_output=True)
     if done.returncode != 0:
         return None
-    return done.stdout.strip() or None
+    return printed("xcrun --find clang", done.stdout).strip() or None
 
 
 def libc_identity() -> str:
@@ -520,10 +537,11 @@ def libc_identity() -> str:
     """
     if shutil.which("ldd") is None:
         return ABSENT
-    done = subprocess.run(["ldd", "--version"], capture_output=True, text=True)
-    if done.returncode != 0 or not done.stdout.strip():
+    done = subprocess.run(["ldd", "--version"], capture_output=True)
+    if done.returncode != 0:
         return ABSENT
-    return done.stdout.splitlines()[0]
+    said = printed("ldd --version", done.stdout)
+    return said.splitlines()[0] if said.strip() else ABSENT
 
 
 def toolchain(env: Mapping[str, str]) -> str:

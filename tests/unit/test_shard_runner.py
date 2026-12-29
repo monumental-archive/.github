@@ -1530,6 +1530,25 @@ def test_a_vitest_listing_out_of_shape_is_refused_by_name(
     assert str(caught.value) == said
 
 
+@pytest.mark.parametrize(
+    "command", [["pytest"], ["go", "test"]], ids=["pytest", "go test"]
+)
+def test_a_listing_that_is_not_utf8_is_refused(
+    command: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name no text spells: the decoder's refusal, never a traceback."""
+
+    def listing(argv: list[str], env: Mapping[str, str]) -> bytes:
+        del argv, env
+        return b"a\xff\n"
+
+    monkeypatch.setattr(pytest_env, "python", lambda: sys.executable)
+    monkeypatch.setattr(shard_runner, "run_out", listing)
+    with pytest.raises(decoded.UndecodableError) as caught:
+        shard_runner.share(command, 1, 2)
+    assert str(caught.value) == "not UTF-8: byte 1 cannot be decoded"
+
+
 def test_a_file_above_the_root_is_named_from_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

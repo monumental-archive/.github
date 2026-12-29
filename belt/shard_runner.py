@@ -671,7 +671,7 @@ def go_test(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
     flags, patterns = go_parted(run.rest[:end])
     build = [w for flag in flags if go_name(flag[0]) in GO_BUILD for w in flag]
     listing = [*run.head, "list", *build, *(patterns or ["."])]
-    every = sorted(run_out(listing, env).decode().split())
+    every = sorted(decoded.load_text(run_out(listing, env)).split())
     mine = shard.dealt(every, k, n)
     shard.report("go test", " ".join(patterns or ["."]), every, mine)
     if not mine:
@@ -748,10 +748,8 @@ def pytest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
         "--verbosity=-1",
         *("-o", "verbosity_test_cases=-1"),
     ])
-    files = {listed(line) for line in run_out(listing, env).decode().splitlines()} - {
-        ""
-    }
-    every = sorted(files)
+    lines = decoded.load_text(run_out(listing, env)).splitlines()
+    every = sorted({listed(line) for line in lines} - {""})
     mine = shard.dealt(every, k, n)
     shard.report("pytest", " ".join(run.rest), every, mine)
     if not mine:

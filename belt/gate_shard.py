@@ -1323,14 +1323,15 @@ def print_deal(of: int, at: int | None) -> int:
     return 0
 
 
-def planned() -> list[dict[str, object]]:
+def planned() -> dict[str, dict[str, int]]:
     """Read the rows the plan job laid out, as the coverage job is handed them.
 
     Returns:
-        The rows `plan` printed in its `rows` output.
+        Each platform's tasks that run units, each with its shards.
 
     Raises:
-        findings.RefusedError: nothing was handed, or no such output.
+        findings.RefusedError: nothing was handed, or no `rows` output of
+            `plan`'s.
 
     """
     handed = os.environ.get(ROWS)
@@ -1339,11 +1340,20 @@ def planned() -> list[dict[str, object]]:
     try:
         document = decoded.load_json(handed.encode())
         rows = decoded.as_object(document, "the matrix").get("include")
-        return [
-            decoded.as_object(row, "a row") for row in decoded.as_array(rows, "include")
-        ]
+        shards: dict[str, dict[str, int]] = {}
+        for entry in decoded.as_array(rows, "include"):
+            row = decoded.as_object(entry, "a row")
+            leg = decoded.as_str(row.get("leg"), "a row's leg")
+            platform = decoded.as_str(row.get("platform"), "a row's platform")
+            task = decoded.as_str(row.get("task"), "a row's task")
+            of = decoded.as_int(row.get("of"), "a row's of")
+            if of < 1:
+                raise decoded.UndecodableError(f"a row's of is {of}, no count of shards")
+            if leg != "lint":
+                shards.setdefault(platform, {})[task] = of
     except decoded.UndecodableError as err:
         raise findings.RefusedError(str(err), subject=ROWS) from err
+    return shards
 
 
 def untimed(directory: Path) -> list[str]:
@@ -1388,18 +1398,12 @@ def union(directory: str) -> int:
             report and each union that is not whole, naming its platform.
 
     """
-    shards: dict[str, dict[str, int]] = {}
-    for row in planned():
-        if row["leg"] != "lint":
-            counts = shards.setdefault(str(row["platform"]), {})
-            counts[str(row["task"])] = int(str(row["of"]))
     red: list[str] = []
-    for platform, counts in shards.items():
+    for platform, counts in planned().items():
         reports = Path(directory) / platform
         red += [f"{platform}: {line}" for line in untimed(reports)]
-        shares = [f"{task}={n}" for task, n in sorted(counts.items())]
         try:
-            shard.main(["union", str(reports), *shares])
+            shard.hold(reports, counts)
         except ExceptionGroup as group:
             red += [f"{platform}: {refusal}" for refusal in group.exceptions]
     if red:

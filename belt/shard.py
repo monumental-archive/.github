@@ -387,6 +387,28 @@ def planned(text: str) -> tuple[str, int]:
     return task, int(shards)
 
 
+def hold(directory: Path, counts: dict[str, int]) -> int:
+    """Hold every shard's report in a directory to the tasks planned.
+
+    Returns:
+        0 when every planned task's shards are its whole population.
+
+    Raises:
+        ExceptionGroup: a refusal per defect of the union, each status 1.
+
+    """
+    red = union(load(directory), counts)
+    if red:
+        raise ExceptionGroup(
+            "a shard's share is not its population",
+            [findings.RefusedError(line) for line in red],
+        )
+    sharded = sorted(t for t, n in counts.items() if n > 1)
+    named = ", ".join(sharded) or "none sharded"
+    print(f"shard: every shard's share is its whole population: {named}")
+    return 0
+
+
 class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
@@ -422,9 +444,6 @@ def main(argv: list[str]) -> int:
         0 when every planned task's shards are its whole population, or
         the name is read; 2 for a malformed command line.
 
-    Raises:
-        ExceptionGroup: a refusal per defect of the union, each status 1.
-
     """
     parser = argparse.ArgumentParser(
         prog="belt shard",
@@ -442,14 +461,4 @@ def main(argv: list[str]) -> int:
     )
     if args.mode == "name":
         return name(args.variable)
-    directory, counts = args.directory, dict(args.counts)
-    red = union(load(Path(directory)), counts)
-    if red:
-        raise ExceptionGroup(
-            "a shard's share is not its population",
-            [findings.RefusedError(line) for line in red],
-        )
-    sharded = sorted(t for t, n in counts.items() if n > 1)
-    named = ", ".join(sharded) or "none sharded"
-    print(f"shard: every shard's share is its whole population: {named}")
-    return 0
+    return hold(Path(args.directory), dict(args.counts))

@@ -1473,7 +1473,11 @@ class Gate:
             if line.startswith("rows=")
         ]
         self.monkeypatch.setenv(gate_shard.ROWS, rows)
-        return gate_shard.planned()
+        handed = decoded.as_object(decoded.load_json(rows.encode()), "the matrix")
+        return [
+            decoded.as_object(row, "a row")
+            for row in decoded.as_array(handed["include"], "include")
+        ]
 
     def belt(self, files: dict[str, str] | None = None) -> None:
         """Have the belt be these task files, by path, each a header; or none."""
@@ -2296,8 +2300,32 @@ def test_the_union_holds_the_rows_it_is_handed(
         ("[]", "the matrix is not an object"),
         ("{}", "include is not a list"),
         ('{"include": [1]}', "a row is not an object"),
+        ('{"include": [{}]}', "a row's leg is not a string"),
+        ('{"include": [{"leg": "test"}]}', "a row's platform is not a string"),
+        (
+            '{"include": [{"leg": "test", "platform": "p"}]}',
+            "a row's task is not a string",
+        ),
+        (
+            '{"include": [{"leg": "test", "platform": "p", "task": "t", "of": "2"}]}',
+            "a row's of is not an integer",
+        ),
+        (
+            '{"include": [{"leg": "test", "platform": "p", "task": "t", "of": 0}]}',
+            "a row's of is 0, no count of shards",
+        ),
     ],
-    ids=["no document", "no matrix", "no rows", "no row"],
+    ids=[
+        "no document",
+        "no matrix",
+        "no rows",
+        "no row",
+        "no leg",
+        "no platform",
+        "no task",
+        "no number",
+        "no shard",
+    ],
 )
 def test_rows_that_are_no_plan_are_refused(
     handed: str, error: str, monkeypatch: pytest.MonkeyPatch

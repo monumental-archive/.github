@@ -1153,6 +1153,32 @@ def test_a_clang_that_cannot_report_is_red(
     assert "clang --version exited 3" in err
 
 
+@pytest.mark.parametrize(
+    ("name", "said"),
+    [
+        ("rustc", "rustc -vV"),
+        ("cc", "cc --version"),
+        ("xcrun", "xcrun --find clang"),
+        ("ldd", "ldd --version"),
+    ],
+)
+def test_a_tool_that_prints_no_text_is_red_by_name(
+    toolchain: Cargo,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    name: str,
+    said: str,
+) -> None:
+    """Bytes that are not UTF-8: refused by the command, never a traceback."""
+    system_is(monkeypatch, "Darwin")
+    toolchain.stub(name, r"printf 'a\377\n'")
+    status = launcher.ended(lambda: gate_cache_key.main(CARGO))
+    _out, err = capfd.readouterr()
+    assert status == 1
+    assert not toolchain.out.read_text()
+    assert f"`{said}` printed text that is not UTF-8: byte 1 cannot be decoded" in err
+
+
 # Each toolchain entry, read where the step reads it (#2066).
 def test_a_compiler_is_its_real_path_and_its_version(toolchain: Cargo) -> None:
     """A `cc` that is a link names the file it resolves to, then `--version`."""

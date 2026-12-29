@@ -41,6 +41,7 @@ stdlib only.
 
 import argparse
 import json
+import math
 import os
 import re
 import signal
@@ -122,14 +123,17 @@ def seconds(case: dict[str, str], key: str) -> float:
         Its seconds.
 
     Raises:
-        UndecodableError: it has none, or it is not a number.
+        UndecodableError: it has none, or it is no finite number, which
+            the kept times could not hold.
 
     """
     try:
-        return float(case["time"])
+        taken = float(case["time"])
     except KeyError, ValueError:
-        msg = f"testcase {key} has no time"
-        raise decoded.UndecodableError(msg) from None
+        taken = math.nan
+    if not math.isfinite(taken):
+        raise decoded.UndecodableError(f"testcase {key} has no time")
+    return taken
 
 
 def pytest_report(path: Path) -> Times:
