@@ -687,8 +687,51 @@ def near(place: str) -> st.SearchStrategy[tuple[str, bytes]]:
 def test_a_run_mints_once_or_refuses(
     world: World, wrong: tuple[str, bytes] | None
 ) -> None:
-    """One creation, one publish, one DOI said, and no token given away."""
-    ran = run(world, wrong)
+    """The laws of a run, whatever else it does."""
+    there = None if wrong is None else wrong[0]
+    hold(world, there, run(world, wrong))
+
+
+# Every near answer, and each status that is a failure, of each place.
+NEAREST = [
+    (place, value) for place in PLACES for value in [*NEAR.get(place, []), 404, 500]
+]
+
+
+# V: the run that would mint, but for one answer near the right one.
+@given(
+    st.builds(
+        World,
+        st.just("MIT OR Apache-2.0"),
+        st.booleans(),
+        st.sampled_from(["0.9.0", "0.9.0", "1.0.0"]),
+        st.sampled_from([False]),
+        st.just([(False, 7)]),
+        st.booleans(),
+    ),
+    st.sampled_from(NEAREST),
+)
+def test_a_near_answer_never_passes_for_the_right_one(
+    world: World, near_: tuple[str, object]
+) -> None:
+    """A published record that states other licences is never a green run."""
+    place, value = near_
+    wire = (
+        hosting.respond(value)
+        if isinstance(value, int)
+        else hosting.respond(200, written(value))
+    )
+    ran = run(world, (place, wire))
+    hold(world, place, ran)
+    if place in {"record", "vocabulary"}:
+        assert ran.status is None
+
+
+def hold(world: World, there: str | None, ran: Ran) -> None:
+    """Hold a run to its laws; `there` is the place that answered otherwise.
+
+    One creation, one publish, one DOI said, and no token given away.
+    """
     assert "secret" not in ran.refusal
     assert posts(ran, "create", "newversion") <= 1
     assert posts(ran, "publish") <= 1
@@ -697,7 +740,6 @@ def test_a_run_mints_once_or_refuses(
         # A place that answers another host's links is asked there.
         if one.origin == f"{BASE}:443" and place_of(one) in READS:
             assert "authorization" not in one.headers
-    there = None if wrong is None else wrong[0]
     if world.concept and world.latest == "1.0.0" and there != "latest":
         assert posts(ran, *PLACES) == 0
     if not world.concept and world.titled and there != "titles":
@@ -710,9 +752,9 @@ def test_a_run_mints_once_or_refuses(
         }
         deleted = {one.target for one in ran.asked if one.method == "DELETE"}
         assert deleted - {"/api/deposit/depositions/101/files/f"} <= stale
-        if wrong is None and world.latest != "1.0.0":
+        if there is None and world.latest != "1.0.0":
             assert stale <= deleted
-    if wrong is None:
+    if there is None:
         # A lost answer to a first mint has no concept to be read back from.
         blocked = world.titled or world.lost
         assert (ran.status == 0) == (world.concept or not blocked), ran.refusal
