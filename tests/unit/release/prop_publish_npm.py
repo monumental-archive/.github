@@ -25,7 +25,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, findings
+from belt import decoded, findings, workflow_command
 from belt.release import publish_npm as publish
 from tests.support.answering import Answer, Call, answering
 from tests.support.outcome import outcome
@@ -123,7 +123,7 @@ def said_of(log: bytes | None) -> str:
     if log is None:
         return ""
     masked = publish.masked(decoded.shown_text(log))
-    return "".join(f"{line}\n" for line in masked)
+    return "".join(f"{workflow_command.plain(line)}\n" for line in masked)
 
 
 def debug_log(out: str) -> str | None:

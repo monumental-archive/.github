@@ -24,7 +24,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import audit_drafts, findings
+from belt import audit_drafts, decoded, findings
 from tests.support import answering, prop_gh
 from tests.support.ended import Ended, ended
 from tests.support.prop_json import JSON
@@ -223,7 +223,7 @@ def test_the_unexplained_drafts_are_named(org: list[Repository]) -> None:
         for name, release in drafts
         if release.unexplained
     ]
-    lines = said.err.splitlines()
+    lines = decoded.lines(said.err)
     assert [line for line in lines if "no draft-record" in line] == unexplained
     assert [line for line in lines if "unreadable is never clean" in line] == [
         f"{TASK}: could not list {name}'s releases — unreadable is never clean"

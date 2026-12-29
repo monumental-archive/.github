@@ -128,7 +128,7 @@ def became_public(draft: Draft) -> tuple[list[str], list[str]]:
         raise findings.RefusedError(
             "REGISTRIES is evidence of a publish run: it needs KIND=burn and RUN_URL"
         )
-    for line in draft.registries.splitlines():
+    for line in decoded.lines(draft.registries):
         if not line:
             continue
         name, equals, result = line.rpartition("=")

@@ -16,6 +16,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import itertools
 import tempfile
 from pathlib import Path
 
@@ -23,21 +24,24 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings
+from belt import findings, workflow_command
 from belt.release import derive_release
 from tests.support.answering import Answer, answering
 from tests.support.outcome import outcome
+from tests.support.workflow_command import read_back
 
 # What a variable of the environment can hold.
 VALUE = st.text(st.characters(codec="utf-8", exclude_characters="\0"), max_size=8)
 SLUG = st.from_regex(r"[A-Za-z0-9-]{1,6}/[A-Za-z0-9._-]{1,8}", fullmatch=True)
 STATUS = st.just(0) | st.integers(1, 255)
-# A line of stele's: every character that ends no line.
+# A line of stele's: every character but the one that ends it, and the CR
+# that is part of an end before one, which JSON escapes.
 LINE = st.builds(
     "{}{}".format,
     st.sampled_from(["facts=", "epoch=", "licence: ", " facts=", ""]),
     st.text(
-        st.characters(codec="utf-8", exclude_categories=["Cc", "Zl", "Zp"]),
+        st.sampled_from("\x85\u2028\x0c")
+        | st.characters(codec="utf-8", exclude_characters="\n\r"),
         max_size=12,
     ),
 )
@@ -74,7 +78,7 @@ def lacking(env: dict[str, str], *names: str) -> bool:
         "GITHUB_REPOSITORY": "o/r",
         "GITHUB_SERVER_URL": "https://h",
     },
-    ['facts={"d":"a"}'],
+    ['facts={"d":"a\x85b"}'],
     0,
 )
 def test_each_line_is_an_output_or_is_printed(
@@ -103,8 +107,10 @@ def test_each_line_is_an_output_or_is_printed(
     others = [line for line in lines if line not in stated]
     if status:
         stated = others = []
-    assert written == "".join(f"{line}\n" for line in stated)
-    assert printed == "".join(f"{line}\n" for line in others)
+    # Of a name given twice the last value stands, as the runner has it.
+    outputs = dict(line.split("=", 1) for line in stated)
+    assert dict(read_back(written)) == outputs
+    assert printed == "".join(f"{workflow_command.plain(line)}\n" for line in others)
 
 
 @given(st.binary())
@@ -145,7 +151,10 @@ def test_the_vex_is_named_by_the_basename_or_the_repository(
     (call,) = tools.calls
     named = env.get("SBOM_BASENAME") or env["GITHUB_REPOSITORY"].split("/")[1]
     base = f"dist/{named.removeprefix('.')}-{env['VERSION']}"
-    assert call.after("--release-view") == f"{base}.spdx.json"
-    assert call.after("--out") == f"{base}.vex.openvex.json"
-    assert call.after("--repo") == env["GITHUB_REPOSITORY"]
-    assert call.after("--released") == env["SBOM_CREATED"]
+    # A value drawn can be an option's own name, so each is read beside its own.
+    assert {
+        ("--release-view", f"{base}.spdx.json"),
+        ("--out", f"{base}.vex.openvex.json"),
+        ("--repo", env["GITHUB_REPOSITORY"]),
+        ("--released", env["SBOM_CREATED"]),
+    } <= {*itertools.pairwise(call.argv)}

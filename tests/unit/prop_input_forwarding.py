@@ -6,8 +6,9 @@ generated trees of workflows that call each other:
 - V: each input and secret of a called workflow with no marker is named, but
   in a file that declares a default, and each universal one a call does not
   pass is, at that call; nothing else is.
-- R: a file yq cannot parse is refused by its name beside every finding of
-  the others, and a workflow of any shape is judged or refused.
+- R: a file yq cannot parse, or loses a comment of, is refused by its name
+  beside every finding of the others, and a workflow of any shape is judged
+  or refused.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -24,6 +25,7 @@ from belt.publish_stub import inner
 from tests.support import prop_workflows as drawn
 from tests.support import trees
 from tests.support.ended import ended
+from tests.support.lost_comments import refusal
 from tests.support.prop_damaged import broken
 
 if TYPE_CHECKING:
@@ -155,11 +157,14 @@ def passes(job: dict[str, object], one: Declared) -> bool:
 def test_each_universal_key_is_forwarded(
     tree: dict[str, Workflow], broken: dict[str, str]
 ) -> None:
-    """The refused file, then each unmarked declaration, then each call."""
+    """The refused files, then each unmarked declaration, then each call."""
     tree = dict(sorted(tree.items()))
     flows = {f"{FLOWS}/{name}": held.source for name, held in tree.items()}
     with trees.standing({**flows, **broken}):
         said = ended(TASK, lambda: input_forwarding.main([]))
+    skipped = "workflows" if not flows and not broken else ""
+    lost = {name: why for name, held in tree.items() if (why := refusal(held))}
+    tree = {name: held for name, held in tree.items() if name not in lost}
     calls = [
         (name, job, held, str(held["uses"]).removeprefix("$/.github/workflows/"))
         for name, workflow in tree.items()
@@ -167,7 +172,9 @@ def test_each_universal_key_is_forwarded(
         if str(held["uses"]).startswith("$/.github/workflows/")
     ]
     called = {callee for *_, callee in calls}
-    want = [
+    want = [f"{FLOWS}/{name}: {why}" for name, why in lost.items()]
+    refused = len(want)
+    want += [
         f"{one.kind} {one.name} in {name} carries no forwarding marker"
         for name, workflow in tree.items()
         if name in called
@@ -188,15 +195,15 @@ def test_each_universal_key_is_forwarded(
     ]
     found = said.err.split(f"{TASK}: ")[1:]
     if broken:
-        assert found.pop(0).startswith(f"{FLOWS}/c.yml: ")
+        assert found.pop(refused).startswith(f"{FLOWS}/c.yml: ")
     assert [each.removesuffix("\n") for each in found] == want
     if want or broken:
         assert (said.status, said.out) == (1, "")
     elif calls:
         assert said.out.startswith(f"{TASK}: every universal input is forwarded")
     else:
-        why = "local reusable-workflow callers" if tree else "workflows"
-        assert said == (0, f"{TASK}: no {why}, skipped\n", "")
+        skipped = skipped or "local reusable-workflow callers"
+        assert said == (0, f"{TASK}: no {skipped}, skipped\n", "")
 
 
 @given(DOCUMENTS.flatmap(broken))

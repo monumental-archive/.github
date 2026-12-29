@@ -120,6 +120,10 @@ def draw_flow(draw: st.DrawFn, digests: list[str]) -> Flow:
         for _ in range(draw(st.integers(0, 3)))
     ]
     end = draw(st.sampled_from(["\n", "\r\n", "\r"]))
+    if end == "\r":
+        # Alone it ends no line: the file is one, and holds them all.
+        between = Piece("text", "", end)
+        lines = [[piece for line in lines for piece in (*line, between)]]
     text = end.join("".join(piece.text for piece in line) for line in lines)
     text += draw(st.sampled_from([end, ""]))
     # Most of the trees are read, or the judging is seldom reached.
@@ -152,7 +156,7 @@ def literals(tree: dict[str, Flow]) -> list[str]:
     """
     return [
         f"{f'{name}:' if len(tree) > 1 else ''}{number}:"
-        + "".join(piece.text for piece in line)
+        + "".join(piece.text for piece in line).replace("\r", "\\r")
         for name, flow in tree.items()
         for number, line in enumerate(flow.lines, 1)
         if any(piece.kind == "literal" for piece in line)

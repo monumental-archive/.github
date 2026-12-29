@@ -72,9 +72,9 @@ def facts(env: Mapping[str, str]) -> int:
     if done.returncode != 0:
         return done.returncode
     outputs: dict[str, str] = {}
-    for line in decoded.load_text(done.stdout).splitlines():
-        name, _, value = line.partition("=")
-        if name in OUTPUTS:
+    for line in decoded.lines(decoded.load_text(done.stdout)):
+        name, equals, value = line.partition("=")
+        if equals and name in OUTPUTS:
             outputs[name] = value
         else:
             workflow_command.say(line)

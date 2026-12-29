@@ -105,7 +105,7 @@ def test_the_version_a_held_lefthook_config_names_is_kept(
     held = "\n".join(lines) + last
     master = scaffold("lefthook.yml")
     named = [line for line in lines if line.startswith("    ref: v")]
-    (own,) = [line for line in master.splitlines() if "ref: v" in line]
+    (own,) = [line for line in decoded.lines(master) if "ref: v" in line]
     want = master.replace(own, named[0]) if named else master
     assert canon_files.versioned(master, held) == want
     assert canon_files.versioned(master, want) == want

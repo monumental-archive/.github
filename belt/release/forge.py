@@ -88,7 +88,7 @@ class RefusedError(findings.RefusedError):
             True when a line of the answer matches `pattern`.
 
         """
-        return any(re.search(pattern, line) for line in self.answer.splitlines())
+        return any(re.search(pattern, line) for line in decoded.lines(self.answer))
 
 
 class MovedError(RuntimeError):
@@ -156,9 +156,9 @@ def api(what: str, *args: str, stdin: bytes | None = None) -> str:
     if done.returncode != 0:
         answer = decoded.shown_text(done.stdout)
         message = f"could not {what}"
-        said = [line for line in answer.splitlines() if _SAID.match(line)]
+        said = [line for line in decoded.lines(answer) if _SAID.match(line)]
         raise RefusedError(message, answer, said)
-    lines = printed(what, done).splitlines()
+    lines = decoded.lines(printed(what, done))
     body = lines[lines.index("") + 1 :] if "" in lines else []
     return output("\n".join(body))
 

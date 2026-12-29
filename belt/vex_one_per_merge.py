@@ -59,19 +59,20 @@ def changed(revisions: str) -> list[str]:
     deletion is not listed, since it leaves nothing to sign.
 
     Returns:
-        The decision paths, in git's order.
+        The decision paths, spelled as the files are, in git's order.
 
     """
     command = [
         "diff",
         "--name-only",
+        "-z",
         "--no-renames",
         "--diff-filter=AM",
         revisions,
         "--",  # pragma: no mutate -- git reads an argument holding a glob as a pathspec, so DECISIONS is one with or without the separator
         DECISIONS,
     ]
-    return tracked.answer("list the decisions changed", command).decode().split()
+    return tracked.split(tracked.answer("list the decisions changed", command))
 
 
 def count() -> int:

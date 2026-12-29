@@ -42,7 +42,7 @@ import subprocess
 from pathlib import Path
 from typing import Protocol
 
-from belt import findings, pinned, tracked, workflow_command
+from belt import decoded, findings, pinned, tracked, workflow_command
 from belt.skipped import skipped
 
 IDENTITY = "security/identity.toml"
@@ -95,7 +95,7 @@ class Network:
         )
         if done.returncode != 0:
             return None
-        return [line for line in done.stdout.splitlines() if line]
+        return [line for line in decoded.lines(done.stdout) if line]
 
     @staticmethod
     def repo_tags(owner: str, repo: str) -> set[str]:
@@ -111,7 +111,7 @@ class Network:
             capture_output=True,
             text=True,
         )
-        found = (TAG_REF.search(line) for line in done.stdout.splitlines())
+        found = (TAG_REF.search(line) for line in decoded.lines(done.stdout))
         return {m.group(1) for m in found if m is not None}
 
     @staticmethod

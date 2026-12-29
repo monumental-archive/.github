@@ -24,6 +24,7 @@ from belt import cold_attested, decoded
 from tests.support import prop_workflows as drawn
 from tests.support import trees
 from tests.support.ended import ended
+from tests.support.lost_comments import refusal
 from tests.support.prop_damaged import broken
 
 if TYPE_CHECKING:
@@ -134,13 +135,17 @@ def judged(workflow: Workflow, *, action: bool) -> list[tuple[int, str]]:
 
 @given(st.dictionaries(st.sampled_from([FLOW, ACTION]), FILES))
 def test_each_cache_and_each_marker_is_judged(tree: dict[str, Workflow]) -> None:
-    """Every finding on its line, a file's by line."""
+    """Every finding on its line, a file's by line, or the first refused."""
     tree = dict(sorted(tree.items()))
     with trees.standing({name: held.source for name, held in tree.items()}):
         said = ended(TASK, lambda: cold_attested.main([]))
     if not tree:
         assert said == (0, f"{TASK}: no workflows or actions, skipped\n", "")
         return
+    for name, workflow in tree.items():
+        if why := refusal(workflow):
+            assert said == (2, "", f"{TASK}: {name}: {why}\n")
+            return
     want = [
         f"{TASK}: {name}:{line}: {message}\n"
         for name, workflow in tree.items()

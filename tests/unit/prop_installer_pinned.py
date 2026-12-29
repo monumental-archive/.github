@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import installer_pinned
+from belt import decoded, installer_pinned
 from belt.publish_stub import inner
 from tests.support import prop_workflows as drawn
 from tests.support import trees
@@ -73,7 +73,7 @@ def test_each_step_pins_the_one_version(tree: dict[str, Workflow]) -> None:
     pins = [f"{place}: {pin}" for place, pin in versions if pin in PINS]
     findings = said.err.split(f"{TASK}: ")[1:]
     if bad:
-        first = findings.pop(0).split("\n")[0]
+        first = decoded.lines(findings.pop(0))[0]
         assert first == f"mise-action without a mise version pin: {' '.join(bad)}"
     if len({pin.partition(": ")[2] for pin in pins}) > 1:
         _, *named = findings.pop(0).rstrip("\n").split("\n  ")

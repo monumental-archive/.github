@@ -22,14 +22,16 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import json
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from belt import decoded, stele_findings, workflow_yaml
 from belt import plan_producers as pp
-from belt import stele_findings, workflow_yaml
 from tests.support import prop_workflows as drawn
 from tests.support import trees
 from tests.support.ended import ended
+from tests.support.lost_comments import refusal
 from tests.support.prop_damaged import broken
 from tests.support.prop_json import JSON
 
@@ -135,6 +137,11 @@ MARKERS = st.sampled_from(["plan-producer: a sbom-a-", "plan-producer: a", "why"
 def test_a_leg_is_all_the_file_says(workflow: drawn.Workflow) -> None:
     """A line of comment is one of `comments`; every other word is stated."""
     with workflow.planted() as path:
+        if why := refusal(workflow):
+            with pytest.raises(decoded.UndecodableError) as refused:
+                pp.leg(path)
+            assert str(refused.value) == why
+            return
         leg = pp.leg(path)
     jobs = workflow_yaml.jobs(workflow.document).values()
     assert leg.steps == [step for job in jobs for step in workflow_yaml.steps(job)]

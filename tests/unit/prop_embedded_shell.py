@@ -119,14 +119,26 @@ def judged(run: run_values.Run) -> bool:
     return run.style != run_values.FOLDED and SCRIPTS[run.text.rstrip("\n")] is False
 
 
+def scripts(workflow: Workflow) -> list[run_values.Run]:
+    """List the values the lint judges.
+
+    Returns:
+        Each that runs under bash or sh, an alias only where no value above
+        it is the same script under the same shell.
+
+    """
+    found: list[run_values.Run] = []
+    for run in run_values.runs_from(workflow.lines, workflow.runs):
+        above = any((one.text, one.shell) == (run.text, run.shell) for one in found)
+        if run_values.shell_family(run) and not (run.alias and above):
+            found.append(run)
+    return found
+
+
 @given(FILES)
 def test_the_fixer_leaves_nothing_it_can_write(workflow: Workflow) -> None:
     """Each finding by its line, then what is left when the blocks are written."""
-    found = [
-        run
-        for run in run_values.runs_from(workflow.lines, workflow.runs)
-        if run_values.shell_family(run) and not run.alias
-    ]
+    found = scripts(workflow)
     bad = [run for run in found if judged(run)]
     blocks = [run for run in bad if run.style == run_values.LITERAL]
     disabled = [run for run in found if "disable=" in run.text]

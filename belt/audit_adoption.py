@@ -72,7 +72,7 @@ def workflows(owner: str, repo: str) -> set[str] | None:
     )
     if done.returncode != 0:
         return None
-    return set(done.stdout.splitlines())
+    return set(decoded.lines(done.stdout))
 
 
 def excused(rows: list[str], repo: str, artifact: str) -> bool:
@@ -292,7 +292,7 @@ def main(argv: list[str]) -> int:
     owner = preconditions()
     pop = derive(owner)
     canon = identity.field("repo")
-    rows = decoded.text_file(Path(OPTOUT)).splitlines() if tracked.has(OPTOUT) else []
+    rows = decoded.lines(decoded.text_file(Path(OPTOUT))) if tracked.has(OPTOUT) else []
     walk = Walk()
     seen: dict[str, set[str]] = {}
     for member in pop.members:

@@ -550,7 +550,7 @@ def lcov_percent(report: Path) -> str:
     except OSError:
         return ""
     counts = {"LF": 0, "LH": 0}
-    for line in text.splitlines():
+    for line in decoded.lines(text):
         if count := LINE_COUNT.fullmatch(line):
             counts[count.group(1)] += int(count.group(2))
     found, hit = counts["LF"], counts["LH"]
@@ -643,9 +643,9 @@ def go_leg(leg: Leg) -> list[str]:
         words[COVER_TOTAL].removesuffix("%")
         for words in (
             line.split()
-            for line in read([go, "tool", "cover", f"-func={profile}"])
-            .decode()
-            .splitlines()
+            for line in decoded.lines(
+                read([go, "tool", "cover", f"-func={profile}"]).decode()
+            )
         )
         if len(words) > COVER_TOTAL and words[0].startswith("total:")
     ]
@@ -832,7 +832,7 @@ def rust_branches_leg() -> list[str]:
                 '  [env] FUZZ_TOOLCHAIN = "nightly-YYYY-MM-DD"',
             ],
         )
-    installed = quiet([pinned.toolchain("rustup"), "toolchain", "list"]).splitlines()
+    installed = decoded.lines(quiet([pinned.toolchain("rustup"), "toolchain", "list"]))
     if not any(line.startswith(toolchain) for line in installed):
         raise findings.RefusedError(
             f"FUZZ_TOOLCHAIN='{toolchain}' is declared but not installed",
@@ -906,7 +906,7 @@ def py_report(python: str, *args: str) -> None:
             say(out)
         return
     missing = next(
-        (m.group(1) for m in map(NO_SOURCE.match, out.splitlines()) if m), None
+        (m.group(1) for m in map(NO_SOURCE.match, decoded.lines(out)) if m), None
     )
     if missing is None:
         say(out)

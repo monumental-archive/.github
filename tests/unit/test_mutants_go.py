@@ -1197,6 +1197,21 @@ def test_a_record_above_the_line_explains_its_mutant_and_is_counted(
     assert planted.run_leg() == Ran(0, summary_line((2, 1, 0, 0, 0, 1)), "")
 
 
+@pytest.mark.parametrize("inside", ["-", "\f", "\x85", "\u2028", "\r"])
+def test_a_character_in_a_comment_moves_no_record(inside: str) -> None:
+    """Go counts newlines alone, so the record's line is gomu's (#3566)."""
+    source = (
+        f"package p\n\n// a {inside} b\nfunc f(x, y int) bool {{\n"
+        "\t//mutants:equivalent conditional_binary 11 < <= why\n"
+        "\treturn x < y\n}\n"
+    )
+    records = mutants_go.records_in("a.go", decoded.load_text(source.encode()))
+    mutant = mutants_go.Mutant("a.go", 6, 11, "conditional_binary", "<", "<=", 1, 2)
+    verdict = mutants_go.classify([mutants_go.Result(mutant, "SURVIVED", "", "")])
+    mutants_go.explain(mutants_go.sound(records, {"a.go"}), verdict, None)
+    assert ([r.site for r in records], verdict.survived, verdict.red) == ([6], [], [])
+
+
 def test_a_trailing_record_explains_its_own_line(planted: Planted) -> None:
     """Code before the comment: the record's site is its own line."""
     planted.above(trailing=f" {SAME}")

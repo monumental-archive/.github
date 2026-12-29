@@ -437,3 +437,20 @@ def test_a_tag_that_is_not_utf8_is_refused(
     read_the_latest_release.enter(monkeypatch, os.fsdecode(b"v1\xff"))
     with pytest.raises(findings.RefusedError, match="not UTF-8"):
         repro_resolve.main([])
+
+
+@pytest.mark.parametrize("checksums", ["a  b", "CHECKSUMS_EOF\ntag=v9\n"])
+def test_the_checksums_end_where_the_list_does(
+    checksums: str,
+    read_the_latest_release: ReadTheLatestRelease,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The runner reads the whole list back, whatever its last line (#3651)."""
+    read_the_latest_release.enter(monkeypatch, checksums=checksums)
+    assert launcher.ended(lambda: repro_resolve.main([])) == 0
+    assert read_the_latest_release.written() == [
+        ("checksums", checksums.removesuffix("\n")),
+        ("manifest", ""),
+        ("tag", "v1.2.3"),
+        ("version", "1.2.3"),
+    ]

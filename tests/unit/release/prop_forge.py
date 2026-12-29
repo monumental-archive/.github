@@ -42,8 +42,9 @@ REPO = st.builds("{}/{}".format, NAME, NAME)
 OID = st.from_regex(r"[0-9a-f]{40}", fullmatch=True)
 WHAT = "read the thing"
 ENDPOINT = "repos/org/repo/releases"
-# A line of an answer: no character any rule reads as a line's end.
-LINE = st.text(st.characters(exclude_categories=("Cs", "Cc", "Zl", "Zp")), max_size=20)
+# A line of an answer: any character but a newline, and a carriage return,
+# which is no part of a line that ends in one before a newline.
+LINE = st.text(st.characters(codec="utf-8", exclude_characters="\r\n"), max_size=20)
 # The lines gh names a refusal by, however the server spells the case.
 NAMING = st.builds(
     "{}{}".format,
@@ -261,7 +262,7 @@ def test_a_branch_is_placed(head: str, oid: str) -> None:
 def test_only_a_commit_is_an_answer(answer: str) -> None:
     """Whatever else the forge says is refused by the call's name."""
     empty = not answer.strip("\n")
-    for read, what in (
+    reads: tuple[tuple[Callable[[], str], str], ...] = (
         (lambda: forge.head("org/repo", "next"), "read the head of next"),
         (
             lambda: forge.merge_base("org/repo", "main", "next"),
@@ -271,7 +272,8 @@ def test_only_a_commit_is_an_answer(answer: str) -> None:
             lambda: forge.signed_commit("org/repo", COMMIT),
             "create the release commit on next",
         ),
-    ):
+    )
+    for read, what in reads:
         with answering.answering(said(answer, "true")):
             try:
                 got = read()

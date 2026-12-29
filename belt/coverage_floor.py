@@ -353,7 +353,7 @@ def fields(text: str) -> Fields:
 
     """
     split = Fields({}, {}, {})
-    for raw in text.splitlines():
+    for raw in decoded.lines(text):
         line = raw.strip()
         if not line:
             continue
@@ -546,7 +546,7 @@ def shared_left(text: str) -> list[str]:
     """
     bare = [
         line.strip()
-        for line in text.splitlines()
+        for line in decoded.lines(text)
         if line.strip() and number(line.split()[0]) is not None
     ]
     return [f"states a bare floor line {line!r}: {SHARED_LEFT}" for line in bare]
@@ -564,7 +564,7 @@ def fuzz_left(text: str) -> list[str]:
 
     """
     named: list[str] = []
-    for raw in text.splitlines():
+    for raw in decoded.lines(text):
         for word in leg_words(raw.strip()):
             if LEFT_FUZZ.fullmatch(word) and word not in named:
                 named.append(word)
@@ -603,7 +603,7 @@ def dropped_of(text: str) -> tuple[dict[str, str], list[str]]:
     """
     dropped: dict[str, str] = {}
     problems: list[str] = []
-    for raw in text.splitlines():
+    for raw in decoded.lines(text):
         line = raw.strip()
         if not line.startswith("#"):
             continue
@@ -633,7 +633,7 @@ def legs(text: str) -> tuple[list[tuple[str, Decimal]], list[str]]:
     """
     measured: list[tuple[str, Decimal]] = []
     problems: list[str] = []
-    for raw in text.splitlines():
+    for raw in decoded.lines(text):
         line = raw.strip()
         if not line:
             continue
