@@ -85,7 +85,7 @@ def read_lcov(text: str) -> Lcov:
     out: Lcov = {}
     # The records of the file open, from its SF to its end_of_record.
     current: Hits | None = None
-    for raw in text.splitlines():
+    for raw in decoded.lines(text):
         record, _, value = raw.partition(":")
         if record == "SF":
             current = out.setdefault(value.replace("\\", "/"), ({}, {}))

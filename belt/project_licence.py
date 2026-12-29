@@ -32,6 +32,7 @@ from belt.decoded import (
     as_array,
     as_object,
     is_strings,
+    lines,
     text_file,
     toml_file,
 )
@@ -84,7 +85,7 @@ def declared(states: str) -> str:
         The rest of the first `licence` line, or "" when there is none.
 
     """
-    for line in states.splitlines():
+    for line in lines(states):
         key, _, rest = line.strip().partition(" ")
         if key == "licence":
             return rest.strip()

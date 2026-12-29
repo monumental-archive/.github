@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 
 from belt import (
     cargo_workspace,
+    decoded,
     findings,
     gate_surface,
     pgrx_env,
@@ -217,7 +218,7 @@ def installed_components(toolchain: str | None = None) -> list[str]:
         )
     except findings.RefusedError:
         return []
-    return done.stdout.splitlines() if done.returncode == 0 else []
+    return decoded.lines(done.stdout) if done.returncode == 0 else []
 
 
 def has(components: list[str], name: str) -> bool:

@@ -80,7 +80,7 @@ def read_debt(path: Path) -> tuple[list[Entry], list[str]]:
     errors: list[str] = []
     seen: set[tuple[str, str]] = set()
     text = decoded.text_file(path)
-    for n, raw in enumerate(text.splitlines(), 1):
+    for n, raw in enumerate(decoded.lines(text), 1):
         if not raw.strip() or raw.startswith("#"):
             continue
         entry = parse_entry(raw, n)

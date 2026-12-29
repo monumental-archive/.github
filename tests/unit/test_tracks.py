@@ -437,8 +437,8 @@ def test_a_cell(value: object, want: str) -> None:
             id="no end: the rest dropped",
         ),
         pytest.param(
-            "<!-- tracks:m:begin -->\r\nold\n<!-- tracks:m:end -->\n",
-            "<!-- tracks:m:begin -->\r\nold\n\n<!-- tracks:m:end -->\n",
+            "<!-- tracks:m:begin --> \nold\n<!-- tracks:m:end -->\n",
+            "<!-- tracks:m:begin --> \nold\n\n<!-- tracks:m:end -->\n",
             id="a marker matches its whole line only",
         ),
     ],

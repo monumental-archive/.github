@@ -439,8 +439,8 @@ def current_heads(numbers: list[str], token: str | None) -> list[str]:
             annotate=True,
         )
     # git matches a ref by its end too: a branch named refs/pull/<n>/head is listed.
-    lines = decoded.load_text(done.stdout).split("\n")
-    listed = (line.split("\t") for line in lines if line)
+    lines = decoded.lines(decoded.load_text(done.stdout))
+    listed = (line.split("\t") for line in lines)
     return [head for head, ref in listed if ref in refs]
 
 
