@@ -527,6 +527,20 @@ def test_two_packages_programs_of_one_name_are_told_apart() -> None:
     }
 
 
+def test_two_programs_that_are_one_file_are_refused(tmp_path: Path) -> None:
+    """Cargo 1.97.1 warns of it, and reports one path for both packages."""
+    program = tmp_path / "tool"
+    program.write_text("the second's\n")
+    covered = [rust_build.Package(each, each, ["tool"]) for each in ("one", "two")]
+    built = {("one", "tool"): program, ("two", "tool"): program}
+    with pytest.raises(findings.RefusedError) as refused:
+        rust_build.stage(covered, built, tmp_path / "stage")
+    assert (str(refused.value), refused.value.annotate) == (
+        "two packages both build a binary named tool",
+        True,
+    )
+
+
 @pytest.mark.parametrize(
     ("line", "why"),
     [

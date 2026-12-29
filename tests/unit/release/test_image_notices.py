@@ -26,7 +26,7 @@ THIRD_PARTY = "/usr/share/licenses/tool/THIRD-PARTY-LICENSES"
 EMPTY = "it holds no file"
 
 # Beside it: `root`, the image's files; `fails`, the one verb it refuses;
-# `calls`, what it was asked, a line a call.
+# `mute`, where a copy it refuses says nothing; `calls`, what it was asked, a line a call.
 STUB = """#!/bin/sh
 here=${0%/*}
 echo "$*" >> "${here}/calls"
@@ -39,6 +39,7 @@ case $2 in
   cp)
     path=${3#c0ffee:}
     if [ ! -e "${here}/root${path}" ]; then
+      [ ! -e "${here}/mute" ] || exit 1
       why="Could not find the file ${path} in container c0ffee"
       echo "Error response from daemon: ${why}" >&2
       exit 1
@@ -164,6 +165,16 @@ def test_an_image_without_a_directory_is_refused_by_name(
     want = refusal({directory: absent(directory) for directory in lacking})
     assert capfd.readouterr() == ("", want)
     assert docker.calls()[-1] == ["container", "rm", "--volumes", "c0ffee"]
+
+
+def test_a_copy_docker_refuses_without_a_word_is_a_lack(
+    docker: Docker, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Its status alone says the directory was not read."""
+    shutil.rmtree(docker.at(OWN))
+    (docker.bin_dir / "mute").touch()
+    assert launcher.ended(lambda: image_notices.main([IMAGE])) == 1
+    assert capfd.readouterr() == ("", refusal({OWN: "docker exited 1"}))
 
 
 def test_an_image_with_no_crate_owes_its_own_texts_alone(

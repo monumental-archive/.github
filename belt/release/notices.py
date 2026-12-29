@@ -32,7 +32,9 @@ a notice's name is carried, anywhere in a package's source, at its own
 path: a package holds other projects' code below its root, with that
 code's own notice (libmimalloc-sys has Microsoft's at
 `c_src/mimalloc/v2/LICENSE`), and nothing here decides which of its code
-is compiled. That carries more than is owed, a fixture's licence and a
+is compiled. A file a manifest names outside the package, as a crate of a
+workspace names the workspace's, has no path in it: it is carried at the
+package's root under its own name, where `cargo package` puts it. That carries more than is owed, a fixture's licence and a
 `licenses.rs` among it, and leaves none out.
 
 A package with no licence file is one the repository being released
@@ -46,6 +48,7 @@ whose only match is a `licenses.rs` has none.
 Imported, never run; stdlib only.
 """
 
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -134,23 +137,40 @@ def own(stage: Path) -> None:
         write(Path(path).read_bytes(), stage / path)
 
 
-def shipped(package: Package) -> list[Path]:
-    """Name every licence and notice file in a package's source.
+def placed(licence_file: Path) -> Path:
+    """Say where in its package the file a manifest names is carried.
+
+    Returns:
+        Its own path; its name alone, at the root, where that path leaves
+        the package.
+
+    """
+    path = Path(os.path.normpath(licence_file))
+    return Path(path.name) if path.is_absolute() or ".." in path.parts else path
+
+
+def shipped(package: Package) -> dict[Path, Path]:
+    """Find every licence and notice file of a package.
 
     Returns:
         Each file with such a name or under a directory of one, and the
-        one its manifest names, relative to the source, in order.
+        one its manifest names, by the path it is carried at. A file in
+        the source stands where one from outside would be carried, as in
+        a crate cargo packages.
 
     """
-    inside = [path.relative_to(package.source) for path in package.source.rglob("*")]
+    inside = {
+        path.relative_to(package.source): path for path in package.source.rglob("*")
+    }
     named = {
-        path
-        for path in inside
+        path: file
+        for path, file in inside.items()
         if any(part.lower().startswith(BEGINS) for part in path.parts)
     }
     if package.licence_file:
-        named.add(package.licence_file)
-    return sorted(path for path in named if (package.source / path).is_file())
+        path = placed(package.licence_file)
+        named[path] = inside.get(path, package.source / package.licence_file)
+    return {path: file for path, file in named.items() if file.is_file()}
 
 
 def own_text(package: Package, path: Path) -> bool:
@@ -162,7 +182,7 @@ def own_text(package: Package, path: Path) -> bool:
 
     """
     at_root = path.parts[0].lower().startswith(BEGINS)
-    named = path == package.licence_file
+    named = package.licence_file is not None and path == placed(package.licence_file)
     return (at_root or named) and path.suffix.lower() not in SOURCE
 
 
@@ -182,7 +202,7 @@ def carry(packages: Iterable[Package], directory: Path) -> None:
     for package in packages:
         ours = f"{package.name}@{package.version}"
         found = shipped(package)
-        texts = {str(path): package.source / path for path in found}
+        texts = {str(path): file for path, file in found.items()}
         if not any(own_text(package, path) for path in found):
             tracked_at = f"{THIRD_PARTY}/{ours}/"
             mine = [path for path in kept if path.startswith(tracked_at)]

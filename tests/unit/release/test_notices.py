@@ -218,6 +218,33 @@ def test_the_file_a_manifest_names_is_carried(
     }
 
 
+@pytest.mark.parametrize("outside", ["../LICENSE-X", "docs/../../LICENSE-X", "/"])
+def test_a_file_named_outside_the_package_is_carried_at_its_root(
+    repo: Callable[[dict[str, str]], Path], tmp_path: Path, outside: str
+) -> None:
+    """Cargo 1.97.1 gives a workspace's `license-file` to a member as `../<file>`."""
+    repo({})
+    texts.unpacked(tmp_path / "workspace", "LICENSE-X", "a/docs/README.md")
+    named = tmp_path / "workspace/LICENSE-X" if outside == "/" else Path(outside)
+    package = notices.Package("a", "1.0.0", tmp_path / "workspace/a", named)
+    notices.carry([package], tmp_path / "out")
+    assert texts.names(tmp_path / "out") == {"a@1.0.0/LICENSE-X": "LICENSE-X\n"}
+
+
+def test_a_package_s_own_file_stands_over_one_outside_of_its_name(
+    repo: Callable[[dict[str, str]], Path], tmp_path: Path
+) -> None:
+    """As in the crate cargo packages, which keeps the copy at the root."""
+    repo({})
+    texts.unpacked(tmp_path / "workspace", "terms.txt")
+    source = tmp_path / "workspace" / "a"
+    source.mkdir()
+    (source / "terms.txt").write_text("a's own\n")
+    package = notices.Package("a", "1.0.0", source, Path("../terms.txt"))
+    notices.carry([package], tmp_path / "out")
+    assert texts.names(tmp_path / "out") == {"a@1.0.0/terms.txt": "a's own\n"}
+
+
 def test_a_package_with_no_file_takes_the_tracked_ones(
     repo: Callable[[dict[str, str]], Path], tmp_path: Path
 ) -> None:

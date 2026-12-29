@@ -9,9 +9,9 @@ The name is the repository's, after the owner, with a leading dot
 stripped: the .github repository would otherwise get a hidden-file
 basename, so its asset is visible and predictable.
 
-Two refusals of the archive. The second build must equal the first byte
+Three refusals of the archive. The second build must equal the first byte
 for byte, or the archive is not reproducible and nothing downstream can
-check it. And the archive must list more than half as many entries as
+check it. It must read as a gzipped tar. And it must list more than half as many entries as
 the tree tracks: a smoke test that it holds the tagged tree, not an
 empty or truncated stream.
 
@@ -19,6 +19,7 @@ Exit status: 0 built, 1 refused, git's own refusal among them.
 """
 
 import argparse
+import gzip
 import hashlib
 import tarfile
 from pathlib import Path
@@ -40,6 +41,25 @@ def archive(base: str, version: str, out: Path) -> str:
     return hashlib.sha256(out.read_bytes()).hexdigest()
 
 
+def entries(shipped: Path) -> int:
+    """Count what an archive lists.
+
+    Returns:
+        How many entries it has, directories among them.
+
+    Raises:
+        findings.RefusedError: it does not read as a gzipped tar.
+
+    """
+    try:
+        with tarfile.open(shipped, "r:gz") as tar:
+            return len(tar.getmembers())
+    except (tarfile.TarError, EOFError, gzip.BadGzipFile) as error:
+        raise findings.RefusedError(
+            f"the archive does not read: {error}", annotate=True
+        ) from error
+
+
 def build() -> str:
     """Build, rebuild, compare and count.
 
@@ -49,7 +69,8 @@ def build() -> str:
         The notice line for the step's log.
 
     Raises:
-        findings.RefusedError: the builds differ, or the archive is too short.
+        findings.RefusedError: the builds differ, or the archive is too
+            short; one that does not read is `entries`'s.
 
     """
     version = inputs.required("VERSION")
@@ -65,8 +86,7 @@ def build() -> str:
         raise findings.RefusedError(
             f"source archive is not deterministic ({a} vs {b})", annotate=True
         )
-    with tarfile.open(shipped) as tar:
-        count = len(tar.getmembers())
+    count = entries(shipped)
     files = len(tracked.tracked())
     if 2 * count <= files:
         raise findings.RefusedError(

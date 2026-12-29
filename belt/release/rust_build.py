@@ -381,7 +381,8 @@ def stage(
         How many were staged.
 
     Raises:
-        findings.RefusedError: nothing to ship, or a binary was not produced.
+        findings.RefusedError: nothing to ship, a binary was not produced,
+            or two are one file, the second built over the first.
 
     """
     wanted = [(p.id, b) for p in covered for b in p.bins]
@@ -390,12 +391,18 @@ def stage(
             "no bin targets in scope — nothing to ship", annotate=True
         )
     stage_dir.mkdir(parents=True, exist_ok=True)
+    made: set[Path] = set()
     for each in wanted:
         if each not in built:
             raise findings.RefusedError(
                 f"expected binary {each[1]} was not produced", annotate=True
             )
         staged = stage_dir / built[each].name
+        if staged in made:
+            raise findings.RefusedError(
+                f"two packages both build a binary named {each[1]}", annotate=True
+            )
+        made.add(staged)
         shutil.copyfile(built[each], staged)
         staged.chmod(0o755)
     return len(wanted)

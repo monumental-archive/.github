@@ -14,7 +14,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from belt import pinned
+from belt import findings, pinned
 from belt.release import notices
 
 # One line per package `go list` names: its module's, or an empty one for
@@ -53,15 +53,33 @@ def modules(shipment: notices.Shipment) -> list[notices.Package]:
     Returns:
         Each module once, in name order, at the version go.mod resolves.
 
+    Raises:
+        findings.RefusedError: the target is not named so, or go names no
+            directory for a module, as of one in a `vendor/`, which holds
+            the packages a build needs and not the module whole.
+
     """
-    goos, goarch = shipment.target.split("-")
+    goos, _, goarch = shipment.target.partition("-")
+    if not goos or not goarch:
+        raise findings.RefusedError(
+            f"{shipment.target!r} is not <goos>-<goarch>", annotate=True
+        )
     query = ["list", "-deps", "-f", MODULE, *shipment.packages]
     found: set[notices.Package] = set()
-    for line in answer(*query, GOOS=goos, GOARCH=goarch).splitlines():
+    # A directory is the last field, and any character but a newline may be
+    # in its name.
+    for line in answer(*query, GOOS=goos, GOARCH=goarch).split("\n"):
         if line:
-            main, name, version, source = line.split("\t")
-            if main == "false":
-                found.add(notices.Package(name, version, Path(source)))
+            main, name, version, source = line.split("\t", 3)
+            if main == "true":
+                continue
+            if not source:
+                raise findings.RefusedError(
+                    f"go names no directory for {name}@{version}, whose licence"
+                    " files are owed",
+                    annotate=True,
+                )
+            found.add(notices.Package(name, version, Path(source)))
     return sorted(found)
 
 

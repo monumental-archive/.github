@@ -129,6 +129,49 @@ def test_a_failing_go_ends_the_listing_with_its_status(
     assert capfd.readouterr().err == "go: no go.mod\n"
 
 
+def refused(target: str = SHIPMENT.target) -> tuple[str, bool]:
+    """List a command's modules, which is refused.
+
+    Returns:
+        The refusal's words, and whether it is annotated.
+
+    """
+    with pytest.raises(findings.RefusedError) as refusal:
+        notices_go.modules(notices.Shipment(SHIPMENT.packages, target))
+    return str(refusal.value), refusal.value.annotate
+
+
+@pytest.mark.usefixtures("go_log")
+def test_a_module_go_names_no_directory_for_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """As go 1.27.5 prints one of a `vendor/`: never read as the repository."""
+    monkeypatch.setenv("STUB_LISTED", "false\texample.com/dep\tv1.0.0\t\n")
+    assert refused() == (
+        "go names no directory for example.com/dep@v1.0.0, whose licence files"
+        " are owed",
+        True,
+    )
+
+
+@pytest.mark.parametrize("target", ["linux", "linux-", "-arm64", ""])
+def test_a_target_that_names_no_platform_is_refused(go_log: Path, target: str) -> None:
+    """Before go is asked, which would answer for this machine."""
+    assert refused(target) == (f"{target!r} is not <goos>-<goarch>", True)
+    assert not go_log.exists()
+
+
+def test_a_module_s_directory_may_have_any_name(
+    go_log: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tab or a line separator in it is a part of its name."""
+    assert not go_log.exists()
+    monkeypatch.setenv("STUB_LISTED", "false\tx.org/d\tv1.0.0\t/a\tb\u2028c\n")
+    assert notices_go.modules(SHIPMENT) == [
+        notices.Package("x.org/d", "v1.0.0", Path("/a\tb\u2028c"))
+    ]
+
+
 @pytest.mark.usefixtures("source")
 def test_a_go_artifact_s_notices_are_the_modules_and_the_toolchain_s(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
