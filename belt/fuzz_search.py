@@ -2,7 +2,9 @@
 
 belt/fuzz_search_rust.py (audit:fuzz) and belt/fuzz_search_go.py
 (audit:go-fuzz) both keep a find by this one rule, and report a run's
-length one way.
+length one way. The guided pass over the Python properties
+(belt/testing/property_runner.py, #3671) reads its budget here and keeps
+nothing.
 
 The search never writes a find into the tracked corpus. A find is a
 candidate, and a candidate is kept only when it raises its target's
@@ -56,8 +58,8 @@ CRASHES = ("crash-", "timeout-", "oom-")
 # The lines of a log a crash's finding quotes, at most (#2120).
 QUOTED = 40
 
-# Each target's whole budget in seconds, the belt's and no repository's
-# (#1899).
+# Each target's whole budget in seconds, and each guided pass's over the
+# Python properties, the belt's and no repository's (#1899, #3671).
 BUDGET = 1800
 
 PROPOSAL = "refs/remotes/origin/fuzz-corpus"
@@ -93,7 +95,7 @@ RUST_NEW = re.compile(r"^\s*([0-9]{1,19})\s+#[0-9]+\s+NEW(?:\s|$)")
 
 
 def budget(passes: int = 1) -> int:
-    """Share each target's whole budget out over a search's passes.
+    """Share a search's whole budget out over its passes.
 
     A pass of no seconds has no end: libFuzzer and Go each read 0 as no
     limit.
