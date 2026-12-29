@@ -21,10 +21,10 @@ The properties import the repository's own helpers, which the gate's
 `test` runs on `python3`; an environment on an interpreter of its own
 would test them on a different Python, silently. The runner,
 belt/testing/property_runner.py, imports pytest and Hypothesis, which
-this interpreter does not have: it is started on the environment's, with the
-files, and its status is this command's. The audit's coverage-guided pass
-(#3671) is the runner's too, over the files its shard holds. ORG_SHARD=k/n reaches it in
-the environment (#1631, #2160).
+this interpreter does not have: it is started on the environment's,
+with the files, and its status is this command's. The audit's
+coverage-guided pass (#3671) is the runner's too, over the files its
+shard holds. ORG_SHARD=k/n reaches it in the environment (#1631, #2160).
 
     belt python-properties gate|audit
 

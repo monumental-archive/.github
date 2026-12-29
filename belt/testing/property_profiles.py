@@ -1,10 +1,10 @@
 """The belt's Hypothesis profiles and its collection refusals (#1332, #2177).
 
 The pytest plugin `belt property-runner` runs every property file
-under (`-p belt.testing.property_profiles`): each process pytest starts, every
-pytest-xdist worker and every HypoFuzz worker included, imports it before
-any file, so the profiles are registered wherever a property runs. They live here and
-nowhere else, so no repository sets its own bounds:
+under (`-p belt.testing.property_profiles`): each process pytest starts,
+every pytest-xdist worker and every HypoFuzz worker included, imports it
+before any file, so the profiles are registered wherever a property runs.
+They live here and nowhere else, so no repository sets its own bounds:
 
 - `gate`: `derandomize=True`, so each test's examples are derived from
   the test itself and two runs execute the same examples; a bounded
@@ -18,9 +18,8 @@ nowhere else, so no repository sets its own bounds:
   failing input the guided pass saved and for nothing else. A test with
   none saved is a skip, in Hypothesis's words "told to run no test cases".
 
-No profile has a deadline or the `too_slow` health check: both
-measure wall time, and wall time on a shared runner is not a property of
-the code.
+No profile has a deadline or the `too_slow` health check: both measure
+wall time, and wall time on a shared runner is not a property of the code.
 
 At collection the plugin records, by name, a file that holds no
 Hypothesis test, and a test that restates any of the profile's four

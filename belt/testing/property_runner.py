@@ -12,6 +12,7 @@ The runner of `test:python-properties` (the gate) and
 - `audit`: a random seed, printed before anything runs and taken from
   ORG_PROPERTY_SEED when set, so a failure reproduces exactly; a larger
   `max_examples`; no example database, no deadline.
+- `fuzz` and `replay`: the two halves of the audit's guided pass, below.
 
 THE AUDIT THEN SEARCHES BY COVERAGE (#3671), whatever the random run found.
 HypoFuzz, which is part of Hypothesis, runs the same files on every core
@@ -25,7 +26,7 @@ the search's. A fuzzer that ended before its budget searched less than it
 was asked to, and is red where the replay does not say why; so is one that
 spent its budget before it reached a test, which saved nothing at all.
 
-Neither profile has a deadline or the `too_slow` health check: both
+No profile has a deadline or the `too_slow` health check: both
 measure wall time, and wall time on a shared runner is not a property of
 the code. A determinism that depends on the machine's load is not one.
 

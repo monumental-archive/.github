@@ -16,11 +16,11 @@
 # run each shard searches its own files for the whole budget.
 #
 # WHERE A FINDING LANDS: the output prints the seed first and, on a
-# failure of either run, Hypothesis's shrunk falsifying example. That example is
-# committed as an explicit `@example` row on the property, with its
-# fix, and the gate replays it from then on — the committed corpus
-# keeps it found, as `testdata/fuzz/` does for Go. ORG_PROPERTY_SEED
-# reruns the exact random search; the guided one has no seed. The cron
-# never pushes.
+# failure of either run, Hypothesis's shrunk falsifying example. That
+# example is committed as an explicit `@example` row on the property,
+# with its fix, and the gate replays it from then on — the committed
+# corpus keeps it found, as `testdata/fuzz/` does for Go.
+# ORG_PROPERTY_SEED reruns the exact random search; the guided one has
+# no seed. The cron never pushes.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." python-properties audit

@@ -13,6 +13,7 @@ import json
 import os
 import random
 import sys
+import time
 import types
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -354,8 +355,8 @@ def test_the_fuzzer_runs_the_files_on_every_core(
 NEVER_ENDS = """
 printf '%s\\n' "${PYTHONPATH}" "${HYPOTHESIS_STORAGE_DIRECTORY}" \
   "${ORG_FINDINGS-unset}" > "${TREE_PIDS}.env"
-mkdir "${HYPOTHESIS_STORAGE_DIRECTORY}/examples"
 sleep 600 & note "$!"
+mkdir "${HYPOTHESIS_STORAGE_DIRECTORY}/examples"
 exec sleep 600
 """
 
@@ -384,10 +385,18 @@ def test_a_fuzzer_that_never_ends_is_ended_and_what_it_saved_replayed(
 
     It was given the tree on its path and this run's storage directory, and
     none of the belt's own variables. What this process had printed is out
-    before the fuzzer writes.
+    before the fuzzer writes. The clock reaches the budget once the tool has
+    written all it writes, so no machine is too slow for the row.
     """
+
+    def clock() -> float:
+        storage = Path(os.environ[property_runner.STORAGE])
+        return 9.0 if (storage / "examples").is_dir() else 0.0
+
+    waiting = types.SimpleNamespace(monotonic=clock, sleep=time.sleep)
+    monkeypatch.setattr(property_runner, "time", waiting)
     monkeypatch.setattr(property_runner, "fuzzer", lambda _: [tool.tool(NEVER_ENDS)])
-    monkeypatch.setenv("FUZZ_SECONDS", "2")
+    monkeypatch.setenv("FUZZ_SECONDS", "9")
     monkeypatch.setenv("ORG_FINDINGS", str(tool.folder / "findings"))
     stub = Pytest((0, []), (0, []), (0, []))
     labelled("audit")
@@ -395,7 +404,7 @@ def test_a_fuzzer_that_never_ends_is_ended_and_what_it_saved_replayed(
     status = property_runner.run("audit", [Path("prop_x.py")], {}, pytest_main=stub)
     assert (status, tool.left(), stub.answers) == (0, [], [])
     assert any(
-        seen.endswith(f"{AUDIT_LABEL}: guided pass, 2s over 1 file(s)\n")
+        seen.endswith(f"{AUDIT_LABEL}: guided pass, 9s over 1 file(s)\n")
         for seen in out.at
     )
     assert Path(f"{tool.pids}.env").read_text().splitlines() == [
