@@ -23,9 +23,9 @@ there never fights a belt formatter, it states the same fact where every
 editor can read it.
 
 This makes that advisory rather than aspirational. For every dial in
-`mise/tsc-flags.txt` — the same file `lint:types` and `lint:tsc-flags`
-read, never a second list — a repository's config must state it and must
-not state it WEAKER. Absent fails, because absent is the defect. Stricter
+`mise/tsc-flags.txt` — the same file `lint:types` passes to the compiler,
+never a second list — a repository's config must state it and must not
+state it WEAKER. Absent fails, because absent is the defect. Stricter
 stays legal and is never inspected: a repo may name dials the org does
 not, and the hazard here is one-directional.
 
@@ -39,8 +39,7 @@ config never mentions, which is what makes "absent" detectable at all.
 
 The projects and the resolving are belt/tsconfig.py's (#2133): every
 tracked tsconfig.json outside vendor/ is judged, and one tsc cannot
-parse is refused before it is judged, because `--showConfig` alone
-prints the keys it could read from one and exits 0. A refused config
+parse is refused before it is judged, in tsc's words. A refused config
 does not stop the others being judged: each config's refusals are
 written as it is judged, and the run ends on one more refusal counting
 the configs checked.

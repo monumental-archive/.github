@@ -9,11 +9,11 @@ row here, and every refusal row asserts its message, word for word,
 against the wording the workflow carried. previous_release.py's rows
 call its `main` in this process (#1698).
 
-The debug-split and glibc rows run the real binutils over a small real
-shared library built here, so they need `cc`, `readelf`, `objcopy` and
-`strip` (GNU, ELF), and the archive rows GNU tar. Those are Linux's, and
-the rows run there; a Linux machine without one is red by its name, never
-a skip that reads like a pass (#364).
+The debug-split rows run the real binutils over a small real shared
+library built here, so they need `cc`, `readelf`, `objcopy` and `strip`
+(GNU, ELF), and the archive rows GNU tar. Those are Linux's, and the rows
+run there; a Linux machine without one is red by its name, never a skip
+that reads like a pass (#364).
 
 The law that no tracked script finds a predecessor as "latest" reads
 the canon's tree, and is tests/repo/release/test_pgrx_build.py's.
@@ -27,7 +27,6 @@ import subprocess
 import sys
 import tarfile
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 import pytest
@@ -914,7 +913,7 @@ def test_an_unknown_phase_is_refused(container_scripts: ContainerScripts) -> Non
 
 
 # --------------------------------------------------------------------
-# debug-split.sh and glibc-floor.sh: real binutils over a real library.
+# debug-split.sh: real binutils over a real library.
 # --------------------------------------------------------------------
 
 SOURCE = """\
@@ -922,21 +921,18 @@ SOURCE = """\
 int demo_one(const char *s) { return (int)strlen(s); }
 int demo_two(int a) { return a * 2; }
 """
-NO_LIBC = "int demo_one(int a) { return a + 1; }\n"
 
 
-def build_library(
-    path: Path, source: str, *, libc: bool = True, dep: bool = True
-) -> None:
-    """Compile `source` into a shared library at `path`, with debug info.
+def build_library(path: Path, *, dep: bool = True) -> None:
+    """Compile SOURCE into a shared library at `path`, with debug info.
 
     `dep` adds a non-allocated `.dep-v0` section, the shape
     cargo-auditable's linker section has.
     """
     src = path.with_suffix(".c")
-    src.write_text(source)
-    flags = ["-g", "-O0", "-shared", "-fPIC"] + ([] if libc else ["-nostdlib"])
-    subprocess.run([support.tool("cc"), *flags, "-o", str(path), str(src)], check=True)
+    src.write_text(SOURCE)
+    flags = ["-g", "-O0", "-shared", "-fPIC", "-o", str(path), str(src)]
+    subprocess.run([support.tool("cc"), *flags], check=True)
     src.unlink()
     if dep:
         payload = path.with_suffix(".dep")
@@ -1003,7 +999,7 @@ class DebugSplit:
         self.pkgroot = self.root / "pkgroot"
         self.so = self.pkgroot / REL
         self.so.parent.mkdir(parents=True)
-        build_library(self.so, SOURCE)
+        build_library(self.so)
 
     def split(
         self, shim: tuple[str, str] | None = None
@@ -1078,7 +1074,7 @@ def test_a_good_split(debug_split: DebugSplit) -> None:
 @LINUX
 def test_no_dep_section_is_refused(debug_split: DebugSplit) -> None:
     """A library cargo-auditable never reached (#1274)."""
-    build_library(debug_split.so, SOURCE, dep=False)
+    build_library(debug_split.so, dep=False)
     result = debug_split.split()
     assert result.returncode == 1
     assert (
@@ -1116,93 +1112,6 @@ def test_no_library_is_refused(debug_split: DebugSplit) -> None:
         f"::error::debug-split.sh: no shared library under {debug_split.pkgroot} to"
         f" split\n"
     ) == result.stderr
-
-
-class GlibcFloor:
-    """glibc-floor.sh over a real library, against floors either side."""
-
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
-        """Make an empty package root.
-
-        The script reads a readelf that will not start as a library with
-        no symbol, so a missing one is asked for here, by name.
-        """
-        self.make_env = env
-        support.tool("readelf")
-        self.pkgroot = Path(str(tmp_path)) / "pkgroot"
-        self.lib = self.pkgroot / "usr" / "lib" / "demo_ext.so"
-        self.lib.parent.mkdir(parents=True)
-
-    def floor(self, floor: str) -> subprocess.CompletedProcess[str]:
-        """Run the assertion at `floor`.
-
-        Returns:
-            The completed process.
-
-        """
-        return run(
-            [BASH, str(PGRX / "glibc-floor.sh"), str(self.pkgroot), floor],
-            {},
-            make_env=self.make_env,
-        )
-
-
-@pytest.fixture
-def glibc_floor(tmp_path: Path, env: support.Env) -> GlibcFloor:
-    """Give each row its own GlibcFloor.
-
-    Returns:
-        The row's GlibcFloor.
-
-    """
-    return GlibcFloor(tmp_path, env=env)
-
-
-@LINUX
-def test_within_the_floor(glibc_floor: GlibcFloor) -> None:
-    """Every versioned symbol at or under a floor far above them."""
-    build_library(glibc_floor.lib, SOURCE, dep=False)
-    result = glibc_floor.floor("99.0")
-    assert result.returncode == 0, result.stdout
-    assert re.search(
-        r"^::notice::glibc ceiling GLIBC_\d+\.\d+ within floor 99\.0\n$",
-        result.stdout,
-    )
-
-
-@LINUX
-def test_above_the_floor_is_refused(glibc_floor: GlibcFloor) -> None:
-    """A symbol newer than the floor fails the release, not dlopen."""
-    build_library(glibc_floor.lib, SOURCE, dep=False)
-    result = glibc_floor.floor("1.0")
-    assert result.returncode == 1
-    assert re.search(
-        r"^::error::glibc-floor.sh: demo_ext\.so needs GLIBC_\d+\.\d+, above the"
-        r" 1\.0 floor"
-        r" the class guarantees\n$",
-        result.stderr,
-    )
-
-
-@LINUX
-def test_no_versioned_symbols(glibc_floor: GlibcFloor) -> None:
-    """A library that takes nothing from glibc has nothing to assert."""
-    build_library(glibc_floor.lib, NO_LIBC, libc=False, dep=False)
-    result = glibc_floor.floor("2.36")
-    assert result.returncode == 0, result.stdout
-    assert (
-        result.stdout
-        == "::notice::no versioned glibc symbols (static or unusual link)\n"
-    )
-
-
-# The one glibc row that needs no binutils.
-def test_glibc_floor_no_library_no_library_is_refused(env: support.Env) -> None:
-    """A package with no library has no floor to prove: a red."""
-    with TemporaryDirectory() as d:
-        result = run([BASH, str(PGRX / "glibc-floor.sh"), d, "2.36"], {}, make_env=env)
-    assert result.returncode == 1
-    assert result.stderr == "::error::glibc-floor.sh: no shared library packaged\n"
 
 
 # --------------------------------------------------------------------

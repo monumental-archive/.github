@@ -186,7 +186,6 @@ RULES = {
     "trivy": (
         "lint:trivy: misconfiguration and committed-secret scan of the tracked files."
     ),
-    "tsc-flags": "every type-checking option of the pinned tsc is ruled",
     "tsconfig-dials": "the org's TypeScript level",
     "types-lint": "the org's TypeScript type check",
     "typescript-properties-lint": (
@@ -776,6 +775,18 @@ Hold the belt a repository includes to the canon commit its gate pins (#3459).
 
 positional arguments:
   ref         the commit the gate stub pins the canon at
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "glibc-floor": """\
+usage: belt glibc-floor [-h] PKGROOT FLOOR
+
+Hold a packaged pgrx library to the glibc its class promises
+
+positional arguments:
+  PKGROOT
+  FLOOR
 
 options:
   -h, --help  show this help message and exit
