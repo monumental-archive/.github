@@ -329,8 +329,8 @@ jobs:
           CANON_PATH: ${{ steps.canon.outputs.path }}
         run: |
           set -euo pipefail
-          jq -r '.evidence.sourceVerdictBundle // empty' "${CANON_PATH}/slsa/policy.json" \
-            | python -I "${CANON_PATH:?}" step-output text asset
+          asset=$(jq -r '.evidence.sourceVerdictBundle // empty' "${CANON_PATH}/slsa/policy.json")
+          python -I "${CANON_PATH:?}" step-output text asset <<< "${asset}"
 
       # The tag's source verdict (stele#468): proven, signed under this
       # workflow's identity and self-proved by `stele emit source-vsa`,

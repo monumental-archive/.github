@@ -195,14 +195,14 @@ jobs:
             org_finding_annotated "" "stele is not on the runner — it is a belt tool"
             exit 1
           }
-          stele derive facts \
+          out=$(stele derive facts \
             --archetype continuous \
             --repo "${GITHUB_REPOSITORY}" \
             --server-url "${GITHUB_SERVER_URL}" \
             --git-dir . \
             --title "${IMAGE_TITLE}" \
-            --description "${IMAGE_DESCRIPTION}" \
-            | python -I "${CANON_PATH:?}" step-output lines facts epoch
+            --description "${IMAGE_DESCRIPTION}")
+          python -I "${CANON_PATH:?}" step-output lines facts epoch <<< "${out}"
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
         if: ${{ always() }}
