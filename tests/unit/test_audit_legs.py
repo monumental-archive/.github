@@ -443,9 +443,9 @@ def test_two_targets_of_one_leg_are_refused(
 def test_a_go_target_is_read_by_go_s_rule_for_a_name(planted: Planted) -> None:
     """Letters of any script; a lower-case one after `Fuzz` is no target (#3664).
 
-    `go test -list` of go 1.27.5 names the first three and not the last two.
+    `go test -list` of go 1.27.5 names the three and passes over the others.
     """
-    names = ("Fuzz\u00c9", "Fuzz\u01c5x", "Fuzz_1", "Fuzz\u00e9", "Fuzzy")
+    names = ("Fuzzy", "Fuzz\u00c9", "Fuzz\u00e9", "Fuzz\u01c5x", "Fuzz_1")
     tests = "".join(f"func {name}(f *testing.F) {{}}\n" for name in names)
     planted({"go.mod": "module x\n", "x_test.go": f"package x\n\n{tests}"})
     targets: list[str] = [t["target"] for t in audit_legs.fuzz_targets()]

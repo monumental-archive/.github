@@ -176,7 +176,8 @@ SAID = st.one_of(
 class Searched:
     """One target: what it starts from, and what each of its steps does."""
 
-    seed: set[int]
+    # None is a target with no tracked corpus.
+    seed: set[int] | None
     old: Corpus
     finds: Corpus
     before: set[str]
@@ -186,8 +187,10 @@ class Searched:
     merging: int
     replaying: int
     exporting: int
+    # Whether the stage has a file where the target's inputs would go.
+    blocked: bool
 
-    def crashes(self) -> list[str]:
+    def found(self) -> list[str]:
         """Name the crashes this run wrote.
 
         Returns:
@@ -197,29 +200,57 @@ class Searched:
         wrote = self.wrote - self.before
         return sorted(n for n in wrote if n.startswith(("crash", "timeout", "oom")))
 
-    def failed(self) -> str | None:
-        """Name the step that failed, as the closing finding does.
+    def crashes(self) -> list[str]:
+        """Name the crashes that can be staged.
 
         Returns:
-            What follows the target's name; None where nothing it names did.
+            The names, in order.
+
+        """
+        return [] if self.blocked else self.found()
+
+    def ended(self) -> str | None:
+        """Name the step that ended the target, as the closing finding does.
+
+        Returns:
+            What follows the target's name; None where its finds are judged.
 
         """
         if self.searching and not self.crashes():
             return ""
-        if self.merging:
+        if self.merging or (self.seed is None and not self.old):
             return "(merge)"
-        return "(measure)" if self.replaying or self.exporting else None
+        unmeasured = self.seed is None or self.replaying or self.exporting
+        return "(measure)" if unmeasured or (self.blocked and self.raising()) else None
 
-    def kept(self) -> Corpus:
+    def failed(self) -> list[str]:
+        """Name every step that failed, a crash that cannot be staged first.
+
+        Returns:
+            What follows the target's name for each, in the run's order.
+
+        """
+        unstaged = ["(stage)"] * (len(self.found()) - len(self.crashes()))
+        step = self.ended()
+        return unstaged if step is None else [*unstaged, step]
+
+    def raising(self) -> Corpus:
         """Judge the old inputs and then the finds, as the rule says.
 
         Returns:
-            Each input kept; none where a step failed.
+            Each input the rule keeps.
 
         """
-        if self.failed() is not None:
-            return {}
-        return kept(self.seed, self.old, self.finds, 30, RUST)
+        return kept(self.seed or set(), self.old, self.finds, 30, RUST)
+
+    def kept(self) -> Corpus:
+        """Name the inputs that are kept.
+
+        Returns:
+            `raising`'s; none where a step ended the target.
+
+        """
+        return self.raising() if self.ended() is None else {}
 
     def staged(self) -> dict[str, bytes]:
         """Name what the search is to stage of the target.
@@ -234,7 +265,7 @@ class Searched:
 
 SEARCHED = st.builds(
     Searched,
-    seed=COVERS,
+    seed=st.one_of(COVERS, COVERS, COVERS, st.none()),
     old=CORPUS | st.just(dict[str, set[int]]()),
     finds=CORPUS,
     before=ARTIFACTS,
@@ -244,6 +275,7 @@ SEARCHED = st.builds(
     merging=STATUS,
     replaying=STATUS,
     exporting=STATUS,
+    blocked=st.sampled_from([False, False, False, True]),
 )
 
 
@@ -262,9 +294,10 @@ class Run:
             Each path to its content.
 
         """
-        seeds = {f"fuzz/corpus/{t}/{SEED}": s.seed for t, s in self.targets.items()}
         return {"fuzz/Cargo.toml": b"", "src/lib.rs": b""} | {
-            path: content(lines) for path, lines in seeds.items()
+            f"fuzz/corpus/{target}/{SEED}": content(searched.seed)
+            for target, searched in self.targets.items()
+            if searched.seed is not None
         }
 
     def fuzz(self, target: str, first: Path, second: Path, flag: str) -> Answer:
@@ -372,7 +405,7 @@ def told(name: str, searched: Searched, printed: tuple[str, str]) -> None:
     summary = f"- `{name}` (fuzz-{name.replace('_', '-')}): corpus "
     lines = [line for line in out.split("\n") if line.startswith(summary)]
     kept_ = f"{len(searched.kept())} input(s) kept, {len(crashes)} crash(es); "
-    assert [kept_ in line for line in lines] == [True] * (searched.failed() is None)
+    assert [kept_ in line for line in lines] == [True] * (searched.ended() is None)
 
 
 TARGETS = st.dictionaries(
@@ -388,12 +421,14 @@ def test_a_search_stages_what_the_rule_keeps_and_what_crashed(
     chosen = {name: targets[name] for name in targets if one in {None, name}}
     run = Run(targets, {})
     env = {} if one is None else {"FUZZ_TARGET": one}
+    full = {f"fuzz/corpus/{name}": b"" for name in targets if targets[name].blocked}
     with trees.standing(run.files()), tempfile.TemporaryDirectory() as stage:
+        plant(Path(stage), full)
         status, out, err = run.ended([], Path(stage), **env)
         staged, after = held(Path(stage)), held(Path())
     ignored = (".git/", "fuzz/artifacts/")
     assert {x: after[x] for x in after if not x.startswith(ignored)} == run.files()
-    assert staged == {
+    assert staged == full | {
         f"fuzz/corpus/{name}/{file}": written
         for name, searched in chosen.items()
         for file, written in searched.staged().items()
@@ -403,7 +438,7 @@ def test_a_search_stages_what_the_rule_keeps_and_what_crashed(
     failed = "".join(
         f" {name}{step}"
         for name, searched in chosen.items()
-        if (step := searched.failed()) is not None
+        for step in searched.failed()
     )
     red = failed or any(searched.crashes() for searched in chosen.values())
     assert status == (1 if red or (one and not chosen) else 0)
@@ -428,6 +463,9 @@ def test_a_build_measures_each_target_or_names_the_one_that_fails(
         leg = f"fuzz-{name.replace('_', '-')}"
         steps = {
             f"{name}: cargo fuzz build failed (above)": searched.searching,
+            f"{leg}: fuzz target '{name}' has no committed corpus — a\n"
+            "  measurement that reads nothing must not decide what the search keeps"
+            " (lint:fuzz-build names the remedy)": searched.seed is None,
             f"{leg}: cargo fuzz coverage failed replaying the committed corpus"
             " (above)": searched.replaying,
             f"{name}: its corpus could not be measured (above)": searched.exporting,
@@ -435,7 +473,7 @@ def test_a_build_measures_each_target_or_names_the_one_that_fails(
         red = next((words for words in steps if steps[words]), None)
         if red is not None:
             break
-        figure = format(len(searched.seed) * 100 / 30, RUST)
+        figure = format(len(searched.seed or ()) * 100 / 30, RUST)
         built.append(f"{name} built, and its corpus reaches {figure}%")
     assert out == "".join(f"audit:fuzz: {line}\n" for line in built)
     assert (status, err) == ((1, f"audit:fuzz: {red}\n") if red else (0, ""))

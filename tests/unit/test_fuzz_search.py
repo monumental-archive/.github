@@ -2075,13 +2075,17 @@ def test_a_package_go_cannot_place_is_not_searched(search_case: SearchCase) -> N
 
 
 def test_a_package_outside_its_module_is_not_searched(search_case: SearchCase) -> None:
-    """It cannot be measured in its module: named, never run (#3664)."""
+    """It cannot be measured in its module: each named, never run (#3664)."""
     search_case.go()
-    search_case.env["STUB_GO_DIR"] = f"{search_case.tree}-2/internal/policy"
+    search_case.env |= {
+        "STUB_GO_DIR": f"{search_case.tree}-2/internal/policy",
+        "STUB_GO_TARGETS": "FuzzA FuzzLoad",
+    }
     result = search_case.run_task("audit:go-fuzz")
     assert result.returncode == 1, result.stdout
     assert (
         "audit:go-fuzz: failing target(s):"
+        " example.com/x/internal/policy.FuzzA(list)"
         " example.com/x/internal/policy.FuzzLoad(list)\n"
     ) in result.stderr
     assert not any(c.startswith("test -fuzz") for c in search_case.log("go"))
@@ -2195,6 +2199,16 @@ def test_a_nightly_not_installed_is_red(search_case: SearchCase) -> None:
         "  it rides the rust pin in mise.rust.toml so it installs before tasks run,"
         " never mid-run\n"
     )
+
+
+def test_a_listing_rustup_fails_after_says_nothing() -> None:
+    """The nightly and rust-src are both printed, and neither is believed."""
+    listed = Answer(1, f"{NIGHTLY}\nrust-src\n".encode())
+    with (
+        answering(lambda _: listed, FUZZ_TOOLCHAIN=NIGHTLY),
+        pytest.raises(findings.RefusedError, match=r" is declared but not installed$"),
+    ):
+        fuzz_search_rust.nightly()
 
 
 def test_a_nightly_without_rust_src_is_red(search_case: SearchCase) -> None:

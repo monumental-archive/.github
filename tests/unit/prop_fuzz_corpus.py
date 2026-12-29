@@ -249,6 +249,8 @@ def test_a_workspace_that_does_not_resolve_is_red_in_cargo_s_words(
 class Built:
     """A harness that is right: how each cargo step ends, and its targets."""
 
+    # The probe of the lockfile, which ends the lint 1 whatever its status.
+    probe: int
     build: int
     listing: int
     # Each target's seeds, and how its replay ends and what it prints.
@@ -263,7 +265,7 @@ class Built:
         """
         match call.argv[1:]:
             case ["metadata", *_]:
-                return Answer()
+                return Answer(self.probe)
             case ["fuzz", "build", *_]:
                 return Answer(status=self.build)
             case ["fuzz", "list"]:
@@ -316,6 +318,7 @@ class Built:
 
 BUILT = st.builds(
     Built,
+    probe=STATUS,
     build=STATUS,
     listing=STATUS,
     targets=st.dictionaries(TARGET, st.tuples(SEEDS, STATUS, LINES), max_size=3),
@@ -347,6 +350,9 @@ def test_the_lint_is_red_by_the_name_of_what_failed(
     stopped = built.build or built.listing
     if not tracked:
         wanted = (0, "lint:fuzz-build: no fuzz/, skipped\n", "")
+    elif built.probe:
+        said = "lint:fuzz-build: the workspace does not resolve — cargo says:\n\n"
+        wanted = (1, "", said)
     elif stopped:
         wanted = (stopped, "", "")
     elif red:

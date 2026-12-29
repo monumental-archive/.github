@@ -19,7 +19,6 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import json
 import posixpath
 import unicodedata
 
@@ -281,5 +280,6 @@ def test_each_job_is_answered_once_in_order(
         assert launcher.ended(lambda: audit_legs.main([workflow])) == 0
     printed = tools.out.removesuffix("\n").split("\n") if tools.out else []
     if entries is not None:
-        assert json.loads(printed.pop().removeprefix("targets=")) == entries
+        listed = printed.pop().removeprefix("targets=").encode()
+        assert decoded.load_json(listed) == entries
     assert printed == wanted

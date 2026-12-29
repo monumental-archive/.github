@@ -337,8 +337,9 @@ def go(leg: str, module: str, package: str, name: str, log: Path) -> str:
             stdout=subprocess.PIPE,
         )
     # A failed report reads as no total: the profile then decides nothing.
-    report = decoded.load_text(cover.stdout) if cover.returncode == 0 else ""
-    total = TOTAL.search(report)
+    total = None
+    if cover.returncode == 0:
+        total = TOTAL.search(decoded.load_text(cover.stdout))
     if total is None:
         raise findings.RefusedError(
             f"{leg}: could not read a total from the Go profile — a",

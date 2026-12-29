@@ -31,6 +31,7 @@ from hypothesis import strategies as st
 from belt import decoded, findings, fuzz_measure, gate_cache_key
 from tests.support import trees
 from tests.support.answering import Answer, Call, answering
+from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
 from tests.support.prop_log import LINE, LINES, log, text
 
@@ -117,11 +118,8 @@ def parsed(exported: bytes) -> object:
         The document; None where it is none.
 
     """
-    try:
-        document: object = json.loads(exported)
-    except ValueError:
-        return None
-    return document
+    document = outcome(lambda: decoded.load_json(exported))
+    return None if isinstance(document, findings.RefusedError) else document
 
 
 HOST = st.from_regex(r"[a-z0-9_]{1,6}(-[a-z0-9]{1,5}){0,3}", fullmatch=True)

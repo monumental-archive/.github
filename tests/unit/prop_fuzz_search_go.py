@@ -288,9 +288,13 @@ class Searched:
     finds: Corpus
     plain: Pass
     race: Pass
+    # How `go list -deps`, and then the replay, end.
+    listing: int
     measuring: int
+    # Whether the stage has a file where the target's inputs would go.
+    blocked: bool
 
-    def crashes(self) -> list[str]:
+    def found(self) -> list[str]:
         """Name the inputs the two passes failed on.
 
         Returns:
@@ -299,16 +303,34 @@ class Searched:
         """
         return sorted(self.plain.crashes | self.race.crashes)
 
-    def kept(self, linked: int) -> Corpus:
+    def crashes(self) -> list[str]:
+        """Name the failing inputs that can be staged.
+
+        Returns:
+            The names, in order.
+
+        """
+        return [] if self.blocked else self.found()
+
+    def raising(self, linked: int) -> Corpus:
         """Judge the old inputs and then the finds, as the rule says.
 
         Returns:
-            Each input kept; none where nothing can be measured.
+            Each input the rule keeps; none where nothing can be measured.
 
         """
-        if self.measuring:
+        if self.listing or self.measuring:
             return {}
         return kept(self.seed, self.old, self.finds, linked, GO)
+
+    def kept(self, linked: int) -> Corpus:
+        """Name the inputs that are kept.
+
+        Returns:
+            `raising`'s; none where they cannot be staged.
+
+        """
+        return {} if self.blocked else self.raising(linked)
 
     def staged(self, linked: int) -> dict[str, bytes]:
         """Name what the search is to stage of the target.
@@ -321,7 +343,7 @@ class Searched:
         inputs = self.kept(linked).items()
         return crashes | {name: content(lines) for name, lines in inputs}
 
-    def failed(self) -> list[str]:
+    def failed(self, linked: int) -> list[str]:
         """Name the steps that failed with nothing staged to say so.
 
         Returns:
@@ -329,9 +351,15 @@ class Searched:
 
         """
         passes = {"plain": self.plain, "race": self.race}
-        steps = [] if self.crashes() else [s for s in passes if passes[s].status]
+        red = [step for step, ran in passes.items() if ran.status or ran.crashes]
+        steps = ["stage"] * (len(self.found()) - len(self.crashes()))
+        steps += [] if self.crashes() else red
         unread = any(b"1.2.3s" in x for p in passes.values() for x in p.printed)
-        return [*steps, *(["measure"] if self.measuring or unread else [])]
+        # An input left among the seeds fails the replay.
+        stuck = self.blocked and (self.found() or self.raising(linked))
+        if self.listing or self.measuring or unread or stuck:
+            steps.append("measure")
+        return steps
 
 
 SEARCHED = st.builds(
@@ -341,7 +369,9 @@ SEARCHED = st.builds(
     finds=CORPUS,
     plain=PASS,
     race=PASS,
+    listing=STATUS,
     measuring=STATUS,
+    blocked=st.sampled_from([False, False, False, True]),
 )
 SEEDS = "p/testdata/fuzz"
 
@@ -353,6 +383,8 @@ class Run:
     targets: dict[str, Searched]
     linked: int
     root: Path
+    # The target searched now: `go list -deps` names its package alone.
+    now: list[str]
 
     def files(self) -> dict[str, bytes]:
         """Name what the repository tracks.
@@ -376,6 +408,7 @@ class Run:
         name = call.after("-fuzz").strip("^$")
         searched = self.targets[name]
         assert Path.cwd() != self.root
+        self.now[:] = [name]
         cache = Path(call.env["GOCACHE"], "fuzz/x.org/p", name)
         finds = {find: content(lines) for find, lines in searched.finds.items()}
         plant(cache, finds)
@@ -391,7 +424,9 @@ class Run:
         """
         name = call.after("-run").strip("^$")
         corpus = list(Path(SEEDS, name).iterdir())
-        assert not [file for file in corpus if file.name in {"c1", "c2"}]
+        if any(file.name in {"c1", "c2"} for file in corpus):
+            assert self.targets[name].blocked
+            return Answer(1)
         share = len(covered(corpus)) * 100 / self.linked
         Path(call.after("-coverprofile")).write_text(format(share, GO))
         return Answer(self.targets[name].measuring)
@@ -414,6 +449,8 @@ class Run:
                 printed = "\n".join(self.targets)
             case ["go", "list", "-f", *_]:
                 printed = f"{self.root}/p"
+            case ["go", "list", "-deps", *_]:
+                return Answer(self.targets[self.now[0]].listing, b"x.org/p\n")
             case ["go", "tool", "cover", *_]:
                 figure = Path(call.after("-func")).read_text()
                 printed = f"total:\t(statements)\t{figure}%"
@@ -424,6 +461,9 @@ class Run:
     def ended(self, stage: Path, one: str | None) -> tuple[int, str, str]:
         """End the search of the tree, or of the one target.
 
+        The summary's file is named from the repository, and the search
+        runs in a copy of it.
+
         Returns:
             Its status, and what it printed on the two streams.
 
@@ -433,21 +473,23 @@ class Run:
             "ORG_FINDINGS": "",
             "FUZZ_SECONDS": "8",
             "ORG_FUZZ_CANDIDATES": str(stage),
+            "ORG_FUZZ_SUMMARY": "summary.md",
         } | ({} if one is None else {"FUZZ_TARGET": one})
         with answering(self.answer, **env) as tools:
             status = launcher.ended(lambda: fuzz_search_go.main([]))
         return status, tools.out, tools.err
 
 
-def told(name: str, searched: Searched, count: int, printed: tuple[str, str]) -> None:
+def told(name: str, searched: Searched, linked: int, printed: tuple[str, str]) -> None:
     """Hold what a run printed of one target: its crashes and its summary."""
     out, err = printed
     crashes = [f"{SEEDS}/{name}/crash-{n}" for n in searched.crashes()]
     assert all(f"audit:go-fuzz: {path}: {name} in" in err for path in crashes)
     summary = f"- `{name}` in x.org/p (fuzz-p-{name[-1].lower()}): corpus "
     lines = [line for line in out.split("\n") if line.startswith(summary)]
+    count = len(searched.kept(linked))
     kept_ = f"{count} input(s) kept, {len(crashes)} crash(es);"
-    measured = "measure" not in searched.failed()
+    measured = "measure" not in searched.failed(linked)
     assert [kept_ in line for line in lines] == [True] * measured
 
 
@@ -460,21 +502,27 @@ def test_a_search_stages_what_the_rule_keeps_and_what_crashed(
 ) -> None:
     """And nothing else; the repository is untouched, and each failure named."""
     chosen = {name: targets[name] for name in targets if one in {None, name}}
-    tree = Run(targets, linked, Path()).files()
+    tree = Run(targets, linked, Path(), []).files()
+    full = {f"{SEEDS}/{name}": b"" for name in targets if targets[name].blocked}
     with trees.standing(tree) as root, tempfile.TemporaryDirectory() as scratch:
         stage = Path(scratch) / "stage"
-        status, out, err = Run(targets, linked, root).ended(stage, one)
+        plant(stage, full)
+        status, out, err = Run(targets, linked, root, []).ended(stage, one)
         staged, after = held(stage), held(root)
+    summary = [x for x in out.split("\n") if x.startswith("- `")]
+    assert after.pop("summary.md", b"") == "".join(f"{x}\n" for x in summary).encode()
     assert {x: after[x] for x in after if not x.startswith(".git/")} == tree
-    assert staged == {
+    assert staged == full | {
         f"{SEEDS}/{name}/{file}": written
         for name, searched in chosen.items()
         for file, written in searched.staged(linked).items()
     }
     for name, searched in chosen.items():
-        told(name, searched, len(searched.kept(linked)), (out, err))
+        told(name, searched, linked, (out, err))
     failed = "".join(
-        f" x.org/p.{name}({step})" for name in chosen for step in chosen[name].failed()
+        f" x.org/p.{name}({step})"
+        for name, searched in chosen.items()
+        for step in searched.failed(linked)
     )
     red = failed or any(searched.crashes() for searched in chosen.values())
     assert status == (1 if red or (one and not chosen) else 0)
@@ -490,7 +538,7 @@ def test_a_tree_with_no_module_is_skipped_or_refuses_the_target(
 ) -> None:
     """A target named there is red by its name; else the skip says why."""
     with trees.standing({}) as root:
-        status, out, err = Run({}, 30, root).ended(root / "stage", one)
+        status, out, err = Run({}, 30, root, []).ended(root / "stage", one)
     skip = "audit:go-fuzz: no go.mod tracked, skipped\n"
     assert (status, out) == ((1, "") if one else (0, skip))
     why = "audit:go-fuzz: FUZZ_TARGET 'FuzzA' is no fuzz target of this tree (no go.mod"
