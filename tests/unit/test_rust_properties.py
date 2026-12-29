@@ -370,10 +370,14 @@ def test_the_test_task_status_is_the_task_status(status: int, tree: Planter) -> 
     landed = (
         "audit:rust-properties: seed 9 — ORG_PROPERTY_SEED=9 mise run test"
         " reproduces it and\n"
-        "  writes proptest's line into the *.proptest-regressions file beside"
-        " the test;\n"
-        "  commit that line with the fix, and every `test` run, the gate's"
-        " included, replays it first\n"
+        "  writes proptest's line into <file>.proptest-regressions beside"
+        " a test under tests/,\n"
+        "  or proptest-regressions/<the test's path under src>.txt at the"
+        " crate's root for a test under src/;\n"
+        "  commit that line with the fix: it is a seed, and every `test` run,"
+        " the gate's included, replays it first\n"
+        "  while the test keeps its path and its strategy; an input that has"
+        " to keep holding is a test of its own\n"
     )
     assert got.stderr == (landed if status else "")
 

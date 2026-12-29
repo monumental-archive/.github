@@ -3,12 +3,15 @@
 The properties of `test_coverage_figures.py`'s fixed rows, over
 generated forge answers:
 
-- C: `choose` never picks an artifact a run of another commit kept, or
-  one named for another commit, or an expired one: whatever it picks is
-  in the listing, named for the commit, unexpired, kept by a run of
-  that commit, and the newest such. An entry it was asked for whose
-  run, ids or run head do not decode is refused, never passed over
-  (#1676).
+- C: `choose` names no artifact a run of another commit kept, none
+  named for another commit and no expired one, and it names every other:
+  each in the listing, named for the commit, unexpired and kept by a run
+  of that commit, in the order of their run ids (#3640). An entry it was
+  asked for whose run, ids or run head do not decode is refused, never
+  passed over (#1676).
+- J: `derive_coverage_floor.read`, the caller, on a listing of several
+  artifacts of one name, any ids and any run states, reads one exactly
+  when some run passes, and the one it reads is a passing run's (#3640).
 - F: `figures` answers only leg lines: every line it returns is one,
   and it returns every non-blank line it was given.
 - R: on any JSON document, any run and any bytes, each decision answers
@@ -18,14 +21,25 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import contextlib
+import io
+import json
 import re
 from typing import TYPE_CHECKING
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import decoded, findings
+from belt import decoded, findings, pinned
 from belt.release import coverage_figures as figures
+from belt.release import derive_coverage_floor
+from tests.unit.release.test_coverage_figures import (
+    artifact,
+    listing,
+    run_record,
+    zipped,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -57,6 +71,15 @@ ENTRY = st.fixed_dictionaries(
         | JSON,
     },
 )
+# A run in any state GitHub gives one, of this commit or another.
+RUN = st.builds(
+    run_record,
+    SHAS,
+    event=st.sampled_from(["merge_group", "push", "pull_request", "schedule"]),
+    status=st.sampled_from(["queued", "in_progress", "completed"]),
+    conclusion=st.sampled_from([None, "success", "failure", "cancelled"]),
+)
+ID = st.integers(min_value=1)
 LEG = st.from_regex(r"[a-z][a-z-]{0,12} [0-9]{1,3}(\.[0-9]{1,2})?", fullmatch=True)
 
 
@@ -94,24 +117,89 @@ def whole(value: object) -> bool:
     return True
 
 
-# C: only this commit's unexpired artifact, the newest of them; an
+# C: every unexpired artifact of this commit's and no other; an
 # asked-for entry whose ids do not decode refuses.
 @given(st.lists(ENTRY, max_size=6))
 def test_the_choice(entries: Sequence[object]) -> None:
-    """The pick is the newest eligible entry, or a refusal when none is."""
+    """Every eligible entry by its run's id, or a refusal when none is."""
     read = [got for got in map(asked, entries) if got is not None]
     broken = any(
         not whole(ident) or not whole(run) or not isinstance(head, str)
         for ident, run, head in read
     )
-    ids = [ident for ident, _, head in read if head == SHA]
+    ours = [(run, ident) for ident, run, head in read if head == SHA]
     try:
-        choice = figures.choose({"artifacts": list(entries)}, SHA)
+        got = figures.choose({"artifacts": list(entries)}, SHA)
     except findings.RefusedError:
-        assert broken or not ids, "an eligible artifact was refused"
+        assert broken or not ours, "an eligible artifact was refused"
         return
     assert not broken, "an asked-for entry whose ids do not decode was read"
-    assert max(decoded.as_int(ident, "id") for ident in ids) == choice.artifact
+    assert [(kept.run, kept.artifact) for kept in got] == sorted(
+        (decoded.as_int(run, "run"), decoded.as_int(ident, "id")) for run, ident in ours
+    )
+
+
+def passes(run: dict[str, object]) -> bool:
+    """Say whether a run's figures may be read, by the rule's own words.
+
+    Returns:
+        True for a merge-group or push run of SHA that completed
+        successfully.
+
+    """
+    return (
+        run["head_sha"] == SHA
+        and run["event"] in {"merge_group", "push"}
+        and (run["status"], run["conclusion"]) == ("completed", "success")
+    )
+
+
+# J: read exactly when some run passes. Each artifact holds its own id as
+# its figure, so what comes back says which one was read.
+@given(
+    st.dictionaries(ID, RUN, max_size=4).flatmap(
+        lambda runs: st.tuples(
+            st.just(runs),
+            st.dictionaries(ID, st.sampled_from(sorted(runs)), max_size=5)
+            if runs
+            else st.just({}),
+        )
+    )
+)
+def test_a_read_when_some_run_passes(
+    drawn: tuple[dict[int, dict[str, object]], dict[int, int]],
+) -> None:
+    """The lowest passing run's figures, or none where no run passes."""
+    runs, kept = drawn
+    entries = [
+        artifact(SHA, str(runs[run]["head_sha"]), ident=ident, run=run)
+        for ident, run in kept.items()
+    ]
+    api = "repos/o/r/actions"
+    answers = {
+        f"{api}/artifacts?name={figures.name(SHA)}&per_page=100": json.dumps(
+            listing(*entries)
+        ).encode(),
+        **{
+            f"{api}/runs/{run}": json.dumps(record).encode()
+            for run, record in runs.items()
+        },
+        **{
+            f"{api}/artifacts/{ident}/zip": zipped(f"python {ident}\n")
+            for ident in kept
+        },
+    }
+    with (
+        pytest.MonkeyPatch.context() as patched,
+        contextlib.redirect_stderr(io.StringIO()),
+    ):
+        patched.setenv("GITHUB_REPOSITORY", "o/r")
+        patched.setenv("GH_TOKEN", "any")
+        patched.setattr(pinned, "tool", str)
+        patched.setattr(derive_coverage_floor, "forge", answers.__getitem__)
+        got = derive_coverage_floor.read(SHA)
+    passing = sorted((run, ident) for ident, run in kept.items() if passes(runs[run]))
+    assert got == (f"python {passing[0][1]}\n" if passing else "")
 
 
 # F: what comes back is leg lines, all of them.

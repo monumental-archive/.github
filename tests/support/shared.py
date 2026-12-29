@@ -392,6 +392,19 @@ class Track(Protocol):
         ...
 
 
+# Each start of a tool through `tool_run.over`: its command, and the files
+# it was handed.
+type Calls = list[tuple[list[str], list[str]]]
+
+
+class Record(Protocol):
+    """The `record` fixture: the statuses the tool's starts end with, in turn."""
+
+    def __call__(self, *statuses: int) -> Calls:
+        """Record each call made, ending it with the next status."""
+        ...
+
+
 class Rustc(Protocol):
     """The `rustc` fixture: plant the stand-in compiler in a directory."""
 
