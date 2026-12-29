@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, override
 
 import pytest
 
-from belt import findings, launcher
+from belt import decoded, findings, launcher
 from belt.release.pgrx import previous_release as previous
 from tests.support import archives
 from tests.support import shared as support
@@ -295,6 +295,14 @@ def test_the_listing_is_one_paginated_call(forge: Forge) -> None:
         [("v1.1.0", CELL), ("v1.1.0", "checksums.txt")],
     )
     assert forge.calls() == [API_CALL]
+
+
+def test_a_listing_that_is_not_utf_8_is_refused(forge: Forge) -> None:
+    """In the reader's words, never a UnicodeDecodeError (#3656)."""
+    forge.listing.write_bytes(b"v1\t\xff\n")
+    with pytest.raises(decoded.UndecodableError) as refused:
+        previous.listing(REPO)
+    assert str(refused.value) == "not UTF-8: byte 3 cannot be decoded"
 
 
 @pytest.mark.usefixtures("forge")

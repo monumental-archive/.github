@@ -314,6 +314,7 @@ def crate_version(crate_dir: str) -> str:
 
     Returns:
         The version `cargo pkgid` names, or "" when cargo cannot say.
+        An answer that is not UTF-8 is `load_text`'s refusal.
 
     """
     done = subprocess.run(
@@ -324,13 +325,12 @@ def crate_version(crate_dir: str) -> str:
             f"{crate_dir}/Cargo.toml",
         ],
         stdout=subprocess.PIPE,
-        text=True,
     )
     if done.returncode != 0:
         return ""
     # `path+file:///…/crate#1.2.3` or `…#name@1.2.3`: the version is
     # after the last `#` or `@`.
-    return re.sub(r".*[@#]", "", done.stdout.strip())
+    return re.sub(r".*[@#]", "", decoded.load_text(done.stdout).strip())
 
 
 def check() -> None:

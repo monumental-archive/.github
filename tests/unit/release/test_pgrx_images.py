@@ -234,6 +234,29 @@ def test_a_tarball_without_its_notices(
     )
 
 
+def test_a_member_named_image_is_not_shipped(workspace: Path) -> None:
+    """Only what is copied reaches the image, whatever the tarball holds (#3656)."""
+    members = {**cell("17"), "image/stray": b"", "image/lib/stray.so": b""}
+    for arch in ("amd64", "arm64"):
+        (workspace / plant("17", arch)).write_bytes(archives.packed(members))
+    assert stage("17") == 0
+    assert not [*(workspace / "staged").glob("*/image/**/stray*")]
+
+
+@pytest.mark.parametrize("notices", ["LICENSES", "THIRD-PARTY-LICENSES"])
+def test_a_notice_that_links_to_nothing_is_refused(
+    workspace: Path, capfd: pytest.CaptureFixture[str], notices: str
+) -> None:
+    """A notice that is not there would not ship: refused, the link named (#3656)."""
+    shown = plant("17", "amd64")
+    link = f"{notices}/half/COPYING"
+    (workspace / shown).write_bytes(archives.packed(cell("17"), {link: "gone.txt"}))
+    assert stage("17") == 1
+    assert capfd.readouterr().err == (
+        f"::error::pgrx-images: {shown}: {link} is a link to nothing\n"
+    )
+
+
 def test_the_notices_are_filed_under_the_control_files_name(workspace: Path) -> None:
     """The extension is its control file's name, not the crate directory's."""
     control = "pkgroot/usr/share/postgresql/17/extension/edtf_postgres.control"

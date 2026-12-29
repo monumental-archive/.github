@@ -65,7 +65,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import archives, findings, pinned, workflow_command
+from belt import archives, decoded, findings, pinned, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable
@@ -221,9 +221,11 @@ def listing(repo: str) -> tuple[int, list[tuple[str, str]]]:
     """List every non-draft release's assets, one call for all of them.
 
     Returns:
-        `gh`'s status, and `(tag, asset)` per asset. A repository with no
+        `gh`'s status, and `(tag, asset)` per asset, none where it
+        failed. A repository with no
         release answers an empty listing, not an error, so a non-zero
-        status is a failed read and never a first publish.
+        status is a failed read and never a first publish. A listing that
+        is not UTF-8 is `load_text`'s refusal.
 
     """
     result = subprocess.run(
@@ -236,9 +238,10 @@ def listing(repo: str) -> tuple[int, list[tuple[str, str]]]:
             LISTING_JQ,
         ],
         stdout=subprocess.PIPE,
-        text=True,
     )
-    return result.returncode, parse_listing(result.stdout)
+    if result.returncode != 0:
+        return result.returncode, []
+    return 0, parse_listing(decoded.load_text(result.stdout))
 
 
 def parse_listing(text: str) -> list[tuple[str, str]]:

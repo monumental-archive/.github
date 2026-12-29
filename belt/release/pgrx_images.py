@@ -18,7 +18,7 @@ attests, so the image has one byte path.
 
 For each of amd64 and arm64 it extracts
 `<tarballs>/<name>-<version>-pg<major>-linux-<arch>.tar.gz` into
-`staged/<arch>/` and copies the Debian tree the tarball installs,
+`staged/<arch>/tarball/` and copies the Debian tree the tarball installs,
 `pkgroot/usr/lib/postgresql/<major>/lib` and
 `pkgroot/usr/share/postgresql/<major>/extension`, into
 `staged/<arch>/image/lib` and `staged/<arch>/image/share/extension`.
@@ -33,6 +33,7 @@ Refusals, each on stderr as an error workflow command and exit 1:
 - a missing tarball: the extension build did not produce that cell;
 - a tarball without its `lib` or `extension` directory, or without
   either directory of notices;
+- a notice that is a link to nothing: it would not be shipped;
 - a tarball whose `extension` directory does not hold one control file.
 
 THE RECIPE'S DOCKERFILE. The Dockerfile for one of the consumer
@@ -126,8 +127,9 @@ def stage_arch(tarball: Path, pg: str, arch_dir: Path, shown: str) -> None:
     propagates.
 
     Raises:
-        findings.RefusedError: the tarball is missing, or lacks `lib`,
-            `extension` or a directory of notices.
+        findings.RefusedError: the tarball is missing, lacks `lib`,
+            `extension` or a directory of notices, or holds a notice that
+            is a link to nothing.
 
     """
     if not tarball.is_file():
@@ -135,18 +137,27 @@ def stage_arch(tarball: Path, pg: str, arch_dir: Path, shown: str) -> None:
             f"missing {shown} — the extension build did not produce this cell",
             annotate=True,
         )
-    archives.extract(tarball, arch_dir)
+    # Beside the image, so nothing but what is copied can reach it.
+    unpacked = arch_dir / "tarball"
+    archives.extract(tarball, unpacked)
     lib = Path("pkgroot/usr/lib/postgresql") / pg / "lib"
     share = Path("pkgroot/usr/share/postgresql") / pg / "extension"
     for rel in (lib, share, *NOTICES):
-        if not (arch_dir / rel).is_dir():
+        if not (unpacked / rel).is_dir():
             raise findings.RefusedError(f"{shown} has no {rel}", annotate=True)
-    image = arch_dir / "image"
-    shutil.copytree(arch_dir / lib, image / "lib", symlinks=True)
-    shutil.copytree(arch_dir / share, image / "share" / "extension", symlinks=True)
-    licences = image / "usr" / "share" / "licenses" / extension_name(arch_dir / share)
     for rel in NOTICES:
-        shutil.copytree(arch_dir / rel, licences / rel)
+        for notice in sorted((unpacked / rel).rglob("*")):
+            if not notice.exists():
+                raise findings.RefusedError(
+                    f"{shown}: {notice.relative_to(unpacked)} is a link to nothing",
+                    annotate=True,
+                )
+    image = arch_dir / "image"
+    shutil.copytree(unpacked / lib, image / "lib", symlinks=True)
+    shutil.copytree(unpacked / share, image / "share" / "extension", symlinks=True)
+    licences = image / "usr" / "share" / "licenses" / extension_name(unpacked / share)
+    for rel in NOTICES:
+        shutil.copytree(unpacked / rel, licences / rel)
 
 
 class Cell(NamedTuple):
