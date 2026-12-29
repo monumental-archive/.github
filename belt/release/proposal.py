@@ -59,6 +59,7 @@ import os
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+from urllib.parse import quote
 
 from belt import decoded, findings, inputs
 from belt.release import forge
@@ -132,6 +133,16 @@ def entry_refusal(entry: Path, path: str, refusal: Callable[[str], str]) -> str:
     return refusal(path)
 
 
+def make_absent(candidates: Path) -> None:
+    """Make the artifact's directory where the download made none.
+
+    A download whose pattern matched nothing makes no directory. Whatever
+    else is at the path, a file or a link, is `check`'s to refuse.
+    """
+    if not os.path.lexists(candidates):
+        candidates.mkdir(parents=True)
+
+
 def check(candidates: Path, refusal: Callable[[str], str]) -> dict[str, bytes]:
     """Hold every entry of the artifact to the caller's path rule.
 
@@ -142,7 +153,8 @@ def check(candidates: Path, refusal: Callable[[str], str]) -> dict[str, bytes]:
     Raises:
         findings.RefusedError: the directory is not one, does not list,
             or holds an entry that is not a regular file at a path
-            `refusal` accepts, every such entry named.
+            `refusal` accepts, or that cannot be read, every such entry
+            named.
 
     """
     if not candidates.is_dir() or candidates.is_symlink():
@@ -162,12 +174,37 @@ def check(candidates: Path, refusal: Callable[[str], str]) -> dict[str, bytes]:
         why = entry_refusal(entry, path, refusal)
         if why:
             refusals.append(f"refused {path}: {why}")
-        else:
+            continue
+        try:
             files[path] = entry.read_bytes()
+        except OSError:
+            refusals.append(f"refused {path}: a file that cannot be read")
     if refusals:
         msg = "the artifact is refused whole; nothing is committed"
         raise findings.RefusedError(msg, refusals)
     return files
+
+
+def handed_text(file: Path, what: str) -> str:
+    """Read a text file handed over with an artifact, never through a link.
+
+    `what` is what the file is, as a refusal names it.
+
+    Returns:
+        Its text.
+
+    Raises:
+        findings.RefusedError: it is no regular file, or cannot be read.
+
+    """
+    if file.is_symlink() or not file.is_file():
+        msg = f"{file} is not {what}; nothing is committed"
+        raise findings.RefusedError(msg)
+    try:
+        return decoded.text_file(file)
+    except decoded.UnreadableError:
+        msg = f"{file} cannot be read; nothing is committed"
+        raise findings.RefusedError(msg) from None
 
 
 def write_outputs(outputs: Path, **said: bool) -> None:
@@ -211,11 +248,18 @@ def blob(repo: str, path: str, oid: str) -> bytes:
     Returns:
         The blob `oid`, which `path` names in what a refusal says.
 
+    Raises:
+        findings.RefusedError: the forge's answer is not base64.
+
     """
     said = forge.api(
         f"read {path}, blob {oid}", f"repos/{repo}/git/blobs/{oid}", "--jq", ".content"
     )
-    return base64.b64decode(said)
+    try:
+        return base64.b64decode("".join(said.split()), validate=True)
+    except ValueError:
+        msg = f"the forge's answer for {path}, blob {oid}, is not base64"
+        raise findings.RefusedError(msg) from None
 
 
 def blob_id(text: bytes) -> str:
@@ -304,10 +348,11 @@ def open_pull(repo: str, default: str, branch: str) -> str:
         Its number, or the empty string when none is open.
 
     """
-    owner, _ = repo.split("/")
+    owner, _, _ = repo.partition("/")
     return forge.api(
         f"list the pull requests open from {branch}",
-        f"repos/{repo}/pulls?state=open&base={default}&head={owner}:{branch}",
+        f"repos/{repo}/pulls?state=open&base={quote(default)}"
+        f"&head={owner}:{quote(branch)}",
         "--jq",
         ".[].number",
     )
