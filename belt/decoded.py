@@ -4,18 +4,21 @@ Every input is a typed value or one named refusal, `UndecodableError`,
 a kind of `findings.RefusedError`.
 JSON is read strictly (RFC 8259, with I-JSON's unique keys, RFC 7493):
 bytes that are not UTF-8, a syntax error, a duplicate key, `NaN` or
-`Infinity`, a number that does not fit a finite float, and nesting
-deeper than MAX_DEPTH are each refused. The depth is this module's own
-bound, counted before decoding: the interpreter's stack is not the same
-on every machine (100,000 open brackets overflow it on macOS and not on
-the runner), and a document must read the same everywhere. TOML
+`Infinity`, a number that does not fit a finite float, a string or a
+key that holds a lone surrogate, and nesting deeper than MAX_DEPTH are
+each refused. The depth is this module's own bound, counted before
+decoding: the interpreter's stack is not the same on every machine
+(100,000 open brackets overflow it on macOS and not on the runner), and
+a document must read the same everywhere. TOML
 refuses the same bytes, its own errors and nesting too deep for its
 pure-Python reader, whose limit is the same everywhere; its `nan` and
 `inf` are TOML and stay. Plain text is the bytes decoded as UTF-8, the
 same bytes refused, a CRLF read as LF and every other character kept.
 Every file the belt reads as text is read through `text_file`, so a
 file that is not UTF-8 is refused in one wording wherever it is met,
-and a CRLF file reads as an LF one (#2638).
+and a CRLF file reads as an LF one (#2638). A failed tool's words,
+which the belt repeats and reads nothing from, are `shown_text`'s,
+which refuses nothing (#3685).
 
 A line ends at a newline and at nothing else, as git, Go and rustc
 count it (#3566): a form feed, a U+2028 or a carriage return that
@@ -45,17 +48,23 @@ written in a document this reads.
 
 A decoded value is `object`, never `Any`: a caller narrows it with the
 readers here (`is_object`, `as_object`, ...) into its own dataclass, so
-a wrong shape is refused where it is read, by name. There is no reader
-for a helper's own record: each helper decodes its shape itself.
+a wrong shape is refused where it is read, by name. A string that names
+a file is read with `as_path`, which refuses one no path can hold.
+There is no reader for a helper's own record: each helper decodes its
+shape itself.
 
 Stdlib and the refusal (`belt/findings.py`) only; a module of the belt
 package, imported as `from belt import decoded` (#2177).
 """
 
+import contextlib
 import io
 import json
 import math
+import os
+import re
 import tomllib
+from pathlib import Path
 from typing import TYPE_CHECKING, TypeIs
 from xml.parsers import expat
 
@@ -63,11 +72,12 @@ from belt import findings
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
-    from pathlib import Path
 
 # The deepest JSON nesting load_json reads. The deepest document the
 # canon reads today, a CycloneDX SBOM's nested components, is under 40.
 MAX_DEPTH = 512
+# Half of a pair, which a JSON escape can spell alone and UTF-8 cannot carry.
+SURROGATE = re.compile(r"[\ud800-\udfff]")
 
 
 class UndecodableError(findings.RefusedError, ValueError):
@@ -160,6 +170,21 @@ def universal_lines(source: bytes) -> list[bytes]:
     return lines(source.replace(b"\r\n", b"\n").replace(b"\r", b"\n"))
 
 
+def shown_text(source: bytes) -> str:
+    """Decode a tool's words that are only shown, such as why it failed.
+
+    Nothing is refused, so the tool's own words are never lost to their
+    encoding: a byte that is not UTF-8 is its backslash escape, as a
+    finding is written (belt/findings.py, #1984). What the belt reads an
+    answer from goes through `load_text`.
+
+    Returns:
+        The text, its lines read as `load_text` reads them.
+
+    """
+    return source.decode(errors="backslashreplace").replace("\r\n", "\n")
+
+
 def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
     """Build one JSON object, refusing a key it holds twice.
 
@@ -202,6 +227,33 @@ def _finite(text: str) -> float:
     if not math.isfinite(value):
         raise UndecodableError(f"{text} does not fit a finite number")
     return value
+
+
+def _carried(document: object) -> None:
+    """Refuse a string or a key that holds a lone surrogate.
+
+    JSON can spell one as an escape (RFC 8259, section 8.2), and nothing
+    can print it, write it or pass it to a program.
+
+    Raises:
+        UndecodableError: a string or a key holds one, named by the steps
+            to it from the document, `$`.
+
+    """
+    rest: list[tuple[tuple[str | int, ...], object]] = [((), document)]
+    while rest:
+        steps, value = rest.pop()
+        if isinstance(value, str) and SURROGATE.search(value):
+            where = "".join(f"[{json.dumps(step)}]" for step in steps)
+            raise UndecodableError(f"${where} holds a lone surrogate")
+        if is_object(value):
+            rest += [
+                ((*steps, key), held)
+                for key, inner in value.items()
+                for held in (key, inner)
+            ]
+        elif is_array(value):
+            rest += [((*steps, at), inner) for at, inner in enumerate(value)]
 
 
 def within_depth(chars: Iterable[str]) -> None:
@@ -265,6 +317,7 @@ def load_json(source: bytes) -> object:
         # A syntax error (json's own message, kept as it is) or an
         # integer past the interpreter's digit limit.
         raise UndecodableError(str(exc)) from None
+    _carried(value)
     return value
 
 
@@ -465,6 +518,25 @@ def as_str(value: object, where: str) -> str:
     return value
 
 
+def as_path(value: object, where: str) -> Path:
+    """Narrow a decoded value to the path it names.
+
+    Returns:
+        The path, as it was written.
+
+    Raises:
+        UndecodableError: it is not a string, or no path can hold it, for
+            a NUL or a character the file system's encoding cannot carry,
+            naming `where`.
+
+    """
+    named = as_str(value, where)
+    with contextlib.suppress(UnicodeEncodeError):
+        if b"\0" not in os.fsencode(named):
+            return Path(named)
+    raise UndecodableError(f"{where} is not a path")
+
+
 def as_bool(value: object, where: str) -> bool:
     """Narrow a decoded value to a boolean.
 
@@ -502,9 +574,13 @@ def as_number(value: object, where: str) -> float:
         The number, as a float.
 
     Raises:
-        UndecodableError: it is not one, naming `where`.
+        UndecodableError: it is not one, or is an integer no finite float
+            holds, naming `where`.
 
     """
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise UndecodableError(f"{where} is not a number")
-    return float(value)
+    try:
+        return float(value)
+    except OverflowError:
+        raise UndecodableError(f"{where} does not fit a finite number") from None
