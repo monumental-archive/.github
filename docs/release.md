@@ -1329,7 +1329,8 @@ such a name, and the one a crate's manifest names as its
 other projects' code below its root with that code's own notice. A
 `license-file` outside the crate, as a workspace's own is to its members,
 is carried at the crate's root under its own name, where `cargo package`
-puts it, and a file of that name already there stands. Nothing
+puts it. A file of that name already there stands, as cargo has it, with
+a warning where the two are not one text. Nothing
 reads them to say which licence they are, or whether their code is
 compiled, so a fixture's licence is carried too.
 

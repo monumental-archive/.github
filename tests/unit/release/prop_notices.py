@@ -21,6 +21,7 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import contextlib
+import io
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -222,8 +223,19 @@ def test_each_package_s_files_are_carried_or_it_is_refused(
             for index, source in enumerate(packages)
         ]
         stage = beside / "stage"
-        end = ending(lambda: notices.carry(given_packages, stage / "out"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            end = ending(lambda: notices.carry(given_packages, stage / "out"))
         written = texts.names(stage)
+    # Each text a package's own file or directory stands in the place of.
+    hidden = [
+        source
+        for source in packages
+        if (named := source.licence_file or "").startswith(("../", "src/../"))
+        and named.rpartition("/")[2] == source.beside
+        and any(f"{file}/".startswith(f"{source.beside}/") for file in source.files)
+    ]
+    assert out.getvalue().count("::warning::") == len(hidden)
     assert end.said == [
         f"{ours} ships no licence file, and this repository tracks none for it"
         f" at THIRD-PARTY-LICENSES/{ours}/"

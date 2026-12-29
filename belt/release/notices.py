@@ -53,7 +53,7 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import findings, tracked, tree
+from belt import findings, tracked, tree, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -150,14 +150,24 @@ def placed(licence_file: Path) -> Path:
     return Path(path.name) if path.is_absolute() or ".." in path.parts else path
 
 
+def same(own: Path, outside: Path) -> bool:
+    """Say whether what a package has is the text of a file outside it.
+
+    Returns:
+        True for a file of the same bytes, itself among them.
+
+    """
+    return own.is_file() and own.read_bytes() == outside.read_bytes()
+
+
 def shipped(package: Package) -> dict[Path, Path]:
     """Find every licence and notice file of a package.
 
     Returns:
         Each file with such a name or under a directory of one, and the
-        one its manifest names, by the path it is carried at. A file in
-        the source stands where one from outside would be carried, as in
-        a crate cargo packages.
+        one its manifest names, by the path it is carried at. What the
+        source has where one from outside would go stands, with a warning
+        where that is not the same text, as `cargo package` has it.
 
     """
     inside = {
@@ -171,7 +181,13 @@ def shipped(package: Package) -> dict[Path, Path]:
     if package.licence_file:
         path = placed(package.licence_file)
         outside = Path(os.path.normpath(package.source / package.licence_file))
-        named[path] = inside.get(path, outside)
+        own = inside.get(path)
+        named[path] = own or outside
+        if own and outside.is_file() and not same(own, outside):
+            workflow_command.warning(
+                f"{package.name}@{package.version} names {package.licence_file} as"
+                f" its licence file, and has a {path} of its own: that is carried"
+            )
     return {path: file for path, file in named.items() if file.is_file()}
 
 
