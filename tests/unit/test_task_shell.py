@@ -404,6 +404,14 @@ def test_a_task_file_with_no_shebang_is_red_by_name(
     )
 
 
+def test_an_empty_task_file_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A file of no line has no shebang: named, never a crash (#3566)."""
+    assert opened(planted, "") == 1
+    assert f"lint:task-shell: mise-tasks/lint/x{UNOPENED}" in capfd.readouterr().err
+
+
 @pytest.mark.parametrize(
     "shebang",
     [

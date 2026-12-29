@@ -344,7 +344,7 @@ def _every[T](
     printed = _answer(["-o=json", "-I=0", expression, "-"], text.encode(), subject)
     try:
         answers = [decoded.load_json(line) for line in decoded.lines(printed)]
-        return narrow(answers, text.removesuffix("\n").split("\n"))
+        return narrow(answers, decoded.lines(text) or [""])
     except decoded.UndecodableError as err:
         raise decoded.UndecodableError(str(err), subject=subject) from None
 
@@ -623,7 +623,7 @@ def _block(lines: list[str], header: int, value: str) -> range:
         The numbers of its lines.
 
     """
-    kept = next(line for line in value.split("\n") if line.strip())
+    kept = next(line for line in decoded.lines(value) if line.strip())
     first = next(n for n in range(header, len(lines)) if lines[n].strip())
     margin = _indent(lines[first]) - _indent(kept)
     ends = (
@@ -729,7 +729,7 @@ def _remarks(answer: object, lines: list[str]) -> list[Remark]:
     theirs = _said(
         line
         for i, comment in enumerate(decoded.as_array(read.get("comments"), "comments"))
-        for line in decoded.as_str(comment, f"comments[{i}]").split("\n")
+        for line in decoded.lines(decoded.as_str(comment, f"comments[{i}]"))
     )
     if ours != theirs:
         raise decoded.UndecodableError(

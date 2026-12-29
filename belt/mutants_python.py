@@ -324,7 +324,7 @@ def source_paths(keys: dict[str, str]) -> list[str]:
         Each source path.
 
     """
-    return [line for line in keys.get("source_paths", "").split("\n") if line]
+    return [line for line in decoded.lines(keys.get("source_paths", "")) if line]
 
 
 def module_of(path: str) -> str:
