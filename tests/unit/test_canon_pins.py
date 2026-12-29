@@ -485,6 +485,24 @@ def test_a_yaml_file_gone_from_the_disk_is_refused(planted: Planted) -> None:
     assert (refused.value.subject, refused.value.status) == ("a.yml", 2)
 
 
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ("include = \n", "Invalid value (at line 1, column 11)"),
+        ("include = 1\n", "include is not a list"),
+    ],
+)
+def test_a_mise_config_that_does_not_decode_is_refused(
+    planted: Planted, text: str, said: str
+) -> None:
+    """As a YAML file that does not parse is: its subject, status 2 (#3655)."""
+    planted.plant("mise.toml", text)
+    with pytest.raises(findings.RefusedError) as refused:
+        canon_pins.main([])
+    assert str(refused.value) == said
+    assert (refused.value.subject, refused.value.status) == ("mise.toml", 2)
+
+
 def test_the_refusal_is_the_launchers_finding(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:

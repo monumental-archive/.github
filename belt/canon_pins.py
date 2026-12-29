@@ -37,7 +37,7 @@ Usage:
 A YAML file is read through belt/workflow_yaml.py, which refuses one yq
 cannot parse; a lefthook or a Renovate config is read as bytes, as grep
 reads it. Exit 0 with one line, 1 with every offender named, 2 on a
-usage error or a file that cannot be read. Stdlib, and yq on PATH.
+usage error or a file that cannot be read or decoded. Stdlib, and yq on PATH.
 """
 
 from __future__ import annotations
@@ -208,9 +208,21 @@ class Lint:
             self.bad.append(f"{name}(preset reference must carry #vX.Y.Z)")
 
     def mise(self, name: str) -> None:
-        """Count a mise config's canon entries; name what each remote one lacks."""
+        """Count a mise config's canon entries; name what each remote one lacks.
+
+        Raises:
+            findings.RefusedError: the config does not decode, named as its
+                subject, status EXIT_ERROR.
+
+        """
         text = read(Path(name))
-        for entry, path, ref in mise_config.remote_entries(Path(name), self.canon):
+        try:
+            entries = mise_config.remote_entries(Path(name), self.canon)
+        except decoded.UndecodableError as err:
+            raise findings.RefusedError(
+                str(err), subject=err.subject, status=EXIT_ERROR
+            ) from err
+        for entry, path, ref in entries:
             if not path:
                 self.bad.append(
                     f"{name}({entry} is a remote include, and not the canon's)"

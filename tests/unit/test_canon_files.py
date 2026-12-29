@@ -228,6 +228,12 @@ def test_a_workflow_with_no_inputs_is_its_master(tree: Tree, name: str) -> None:
             'smoke-test = "scripts/a: b"\n',
             {"smoke-test": "scripts/a: b"},
         ),
+        # An input is no part of the master, whatever it holds (#3655).
+        (
+            "continuous.yml",
+            'smoke-test = "echo $default-branch"\n',
+            {"smoke-test": "echo $default-branch"},
+        ),
         ("level.yml", 'tracks = "source"\n', {"tracks": "source"}),
         (
             "publish.yml",
@@ -333,6 +339,14 @@ def test_sections_below_the_marker_are_kept(tree: Tree) -> None:
     assert tree.run("lint")[0] == 0
 
 
+def test_a_marker_that_is_the_last_line_needs_no_line_break(tree: Tree) -> None:
+    """A file whose last line is the marker has one, however it ends (#3655)."""
+    tree.plant(".editorconfig", f"root = false\n\n{canon_files.MARKER}")
+    tree.adopt(EMPTY)
+    want = f"{scaffold('.editorconfig')}\n{canon_files.MARKER}\n"
+    assert tree.read(".editorconfig") == want
+
+
 @pytest.mark.parametrize(
     "held", ["root = true\n", f"root = true\n# {canon_files.MARKER}, or not\n"]
 )
@@ -404,6 +418,8 @@ SECTION = "## Code standard\n"
             id="before a higher heading",
         ),
         pytest.param(f"Ours.\n\n{SECTION}Old.\n", "Ours.\n\n", "", id="last"),
+        pytest.param(f"Ours.\n\n{SECTION}Old.", "Ours.\n\n", "", id="last line cut"),
+        pytest.param(f"Ours.\n\n{SECTION.strip()}", "Ours.\n\n", "", id="heading cut"),
         pytest.param(
             "# CLAUDE.md\n\nOurs.\n", "# CLAUDE.md\n\nOurs.\n\n", "", id="none"
         ),

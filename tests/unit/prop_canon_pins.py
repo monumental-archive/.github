@@ -1,0 +1,245 @@
+"""canon_pins.py, the canon's references, on files nobody wrote down.
+
+The properties of `test_canon_pins.py`'s fixed rows (#3655), a surface at a
+time, over generated files:
+
+- V: a lefthook config that names the canon is counted, and is an offender
+  exactly when no line of it is a `ref:` of a version.
+- V: a Renovate config that names the canon is counted; it is an offender
+  where no reference carries a version, and none where every one does.
+- V: each entry of a mise config is judged by itself: a path of the canon's
+  is counted, and is an offender where its commit is not the one the gate
+  stubs pin, and where its line does not end in its version; any other
+  entry from another tree is one.
+- R: any bytes are read on each of the three or refused by name, and a file
+  that is not there is.
+
+Run by `test:python-properties` under the belt's Hypothesis profile;
+the ordinary suite (`mise run test`) never imports this file.
+"""
+
+import contextlib
+import tempfile
+from typing import TYPE_CHECKING, NamedTuple
+
+import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
+
+from belt import canon_pins, findings, identity
+from tests.support import shared as support
+from tests.unit.release.prop_caller_pins import toml_string
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+SHA = st.from_regex(r"[0-9a-f]{40}", fullmatch=True)
+VERSION = st.from_regex(r"v[0-9]{1,2}\.[0-9]\.[0-9]", fullmatch=True)
+BLANKS = st.text(" \t", max_size=3)
+# A line of anything, UTF-8 or not.
+NOISE = st.binary(max_size=8).map(lambda line: line.replace(b"\n", b""))
+SURFACES = ("lefthook", "renovate", "mise")
+
+
+def checked(surface: str, content: bytes, gates: set[str]) -> canon_pins.Lint:
+    """Judge one file on one surface, under the gate stubs' commits.
+
+    Returns:
+        The lint, holding what it counted and its offenders, the file's
+        name left off each.
+
+    """
+    lint = canon_pins.Lint(identity.repository())
+    lint.gates = gates
+
+    def judge(path: Path) -> None:
+        check: dict[str, Callable[[str], None]] = {
+            "lefthook": lint.lefthook,
+            "renovate": lint.renovate,
+            "mise": lint.mise,
+        }
+        check[surface](str(path))
+        lint.bad = [each.removeprefix(str(path)) for each in lint.bad]
+
+    support.from_file(judge, content)
+    return lint
+
+
+class Line(NamedTuple):
+    """A line of a lefthook config, and the version its `ref:` names."""
+
+    text: bytes
+    version: str = ""
+
+
+def draw_ref(draw: st.DrawFn) -> Line:
+    """Write a line that names a ref, or nearly.
+
+    Returns:
+        The line.
+
+    """
+    key = draw(st.sampled_from(["ref", "ref", "ref", "xref", "# ref", "- ref"]))
+    blanks = draw(BLANKS), draw(BLANKS)
+    if draw(st.booleans()):
+        version = draw(VERSION)
+        text = f"{blanks[0]}{key}:{blanks[1]}{version}"
+        return Line(text.encode(), version if key == "ref" else "")
+    ref = draw(st.sampled_from(["main", "vnext", "1.2.3"]))
+    return Line(f"{blanks[0]}{key}:{blanks[1]}{ref}".encode())
+
+
+@given(
+    lines=st.lists(st.composite(draw_ref)() | NOISE.map(Line), max_size=4),
+    named=st.booleans(),
+    at=st.integers(0, 4),
+)
+def test_a_lefthook_config_refs_a_version(
+    *, lines: list[Line], named: bool, at: int
+) -> None:
+    """Counted where it names the canon, and red with no line that does."""
+    written = [line.text for line in lines]
+    if named:
+        written.insert(at, f"  - git_url: github.com/{identity.repository()}".encode())
+    lint = checked("lefthook", b"\n".join(written), set())
+    tagged = any(line.version for line in lines)
+    red = ["(lefthook canon remote must ref a v* tag, not a branch)"]
+    assert (lint.found, lint.bad) == (int(named), red if named and not tagged else [])
+
+
+@given(
+    st.lists(
+        VERSION.map("#{}".format) | st.sampled_from(["", "#main", "#vnext", "//x"]),
+        max_size=3,
+    ),
+    NOISE,
+)
+def test_a_renovate_config_names_a_version(refs: list[str], noise: bytes) -> None:
+    """Counted once where it names the canon; red where nothing is versioned."""
+    named = [f'"github>{identity.repository()}{ref}"' for ref in refs]
+    content = f'{{"extends": [{", ".join(named)}]}}'.encode() + noise
+    lint = checked("renovate", content, set())
+    assert lint.found == bool(refs)
+    versioned = [ref[2:3].isdecimal() for ref in refs]
+    if all(versioned):
+        assert not lint.bad
+    elif not any(versioned):
+        assert lint.bad == ["(preset reference must carry #vX.Y.Z)"]
+
+
+class Entry(NamedTuple):
+    """An entry of a mise config, what ends its line, and whose it is."""
+
+    text: str
+    tail: str
+    path: str
+    ref: str
+    remote: bool
+
+
+def draw_entry(draw: st.DrawFn, commits: list[str], path: str) -> Entry:
+    """Write one entry, a path of the canon's or another tree's.
+
+    Returns:
+        The entry.
+
+    """
+    canon = f"git::https://github.com/{identity.repository()}.git//{path}"
+    ref = draw(st.sampled_from(commits))
+    kind = draw(st.sampled_from(["canon", "canon", "canon", "bare", "other", "local"]))
+    tail = draw(VERSION.map("# {}".format) | st.sampled_from(["", "# main", "# v1"]))
+    if kind == "canon":
+        return Entry(f"{canon}?ref={ref}", tail, path, ref, remote=True)
+    if kind == "bare":
+        return Entry(canon, tail, path, "", remote=True)
+    if kind == "local":
+        return Entry(path, tail, "", "", remote=False)
+    other = draw(
+        st.sampled_from([
+            f"git::https://github.com/o/r.git//{path}?ref={ref}",
+            f"zip::https://x/{path}",
+            f"{{{{ env.X }}}}/{path}",
+            f"{canon}?ref={{{{ env.X }}}}",
+        ])
+    )
+    return Entry(other, tail, "", "", remote=True)
+
+
+def draw_config(draw: st.DrawFn) -> tuple[bytes, list[Entry], set[str]]:
+    """Write a mise config, an entry a line.
+
+    Returns:
+        Its bytes, its entries in order, and the commits the gates pin.
+
+    """
+    commits = draw(st.lists(SHA, min_size=1, max_size=2, unique=True))
+    gates = set(draw(st.sampled_from([commits[:1], commits[:1], commits, []])))
+    include, tasks = (
+        [draw_entry(draw, commits, path) for path in sorted(draw(st.sets(paths)))]
+        for paths in (
+            st.sampled_from(["mise/include/base.toml", "mise/include/rust.toml"]),
+            st.sampled_from(["mise/tasks", "mise-tasks"]),
+        )
+    )
+    lists = [
+        "".join(f"  {toml_string(each.text)}, {each.tail}\n" for each in entries)
+        for entries in (include, tasks)
+    ]
+    text = f"include = [\n{lists[0]}]\n[task_config]\nincludes = [\n{lists[1]}]\n"
+    return text.encode(), [*include, *tasks], gates
+
+
+@given(st.composite(draw_config)())
+def test_each_entry_of_a_mise_config_is_judged(
+    drawn: tuple[bytes, list[Entry], set[str]],
+) -> None:
+    """Counted where it is the canon's, and each thing it lacks named."""
+    content, entries, gates = drawn
+    lint = checked("mise", content, gates)
+    bad: list[str] = []
+    for each in entries:
+        if not each.remote:
+            continue
+        if not each.path:
+            bad.append(f"({each.text} is a remote include, and not the canon's)")
+            continue
+        if gates != {each.ref}:
+            pinned = each.ref or "no commit"
+            bad.append(f"({each.path} at {pinned}, not the gate stub's)")
+        if not each.ref or each.tail.count(".") != 2:
+            bad.append(f"({each.path} without '# vX.Y.Z')")
+    assert lint.bad == bad
+    assert lint.found == sum(bool(each.path) for each in entries)
+
+
+# R: a finding or a refusal, never a traceback.
+@given(st.sampled_from(SURFACES), st.binary(max_size=60))
+@example("mise", b"include = 1")
+@example("mise", b"\xff")
+def test_any_bytes_are_read_or_refused(surface: str, content: bytes) -> None:
+    """Nothing in them names the canon, so nothing is counted."""
+    with contextlib.suppress(findings.RefusedError):
+        assert not checked(surface, content, set()).found
+
+
+@given(st.sampled_from(["include", "task_config"]), st.text() | st.integers())
+def test_a_mise_config_of_another_shape_is_refused(key: str, value: str | int) -> None:
+    """By its name, ending 2, as a file that cannot be read is."""
+    written = toml_string(value) if isinstance(value, str) else str(value)
+    with pytest.raises(findings.RefusedError) as refused:
+        checked("mise", f"{key} = {written}\n".encode(), set())
+    assert refused.value.subject
+    assert refused.value.status == 2
+
+
+@given(st.sampled_from(SURFACES))
+def test_a_file_that_is_not_there_is_refused(surface: str) -> None:
+    """By its name, ending 2."""
+    lint = canon_pins.Lint(identity.repository())
+    with tempfile.TemporaryDirectory() as scratch:
+        path = f"{scratch}/none"
+        checks = {"lefthook": lint.lefthook, "renovate": lint.renovate}
+        with pytest.raises(findings.RefusedError) as refused:
+            checks.get(surface, lint.mise)(path)
+    assert (refused.value.subject, refused.value.status) == (path, 2)

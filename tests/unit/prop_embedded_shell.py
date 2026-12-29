@@ -27,35 +27,42 @@ if TYPE_CHECKING:
     from tests.unit.prop_run_values import Drawn
 
 
-def formatter(*, change: bool) -> Callable[[str], str | None]:
-    """Stand in for shfmt: echo the script, or append a marker line.
+def formatter(answers: dict[str, str]) -> Callable[[str], str | None]:
+    """Stand in for shfmt, answering each script as it is drawn to.
 
     Returns:
-        A formatter for es.rewritten.
+        A formatter for es.rewritten: a script with a marker line put
+        after it, the script itself, or None for one it cannot parse.
 
     """
 
-    def run(source: str) -> str:
-        return source + "echo formatted\n" if change else source
+    def run(source: str) -> str | None:
+        return {
+            "changed": source + "echo formatted\n",
+            "same": source,
+            "unparsed": None,
+        }[answers[source]]
 
     return run
 
 
 # The writer puts back exactly what the formatter gives, where it was.
-@given(workflow(), st.sampled_from(["same", "changed"]))
-def test_rewrite_round_trip(drawn: Drawn, how: str) -> None:
-    """Unchanged scripts, unchanged lines; changed ones, where they were."""
+@given(workflow(), st.data())
+def test_rewrite_round_trip(drawn: Drawn, data: st.DataObject) -> None:
+    """Changed scripts where they were; one unchanged or not parsed as it was."""
     lines, expected, answered = drawn
     found = [
         r for r in run_values.runs_from(lines, answered) if run_values.shell_family(r)
     ]
-    count, after = es.rewritten(lines, found, formatter(change=how == "changed"))
+    hows = st.sampled_from(["same", "changed", "unparsed"])
+    answers = {run.source: data.draw(hows) for run in found}
+    count, after = es.rewritten(lines, found, formatter(answers))
     # A block's text ends in a line break; a single-line value's never.
-    blocks = [v[3] in {"bash", "sh"} and v[1].endswith("\n") for v in expected]
-    if how == "same":
-        assert (count, after) == (0, lines)
-        return
-    assert count == sum(blocks)
+    changed = [
+        v[3] in {"bash", "sh"} and v[1].endswith("\n") and answers[v[1]] == "changed"
+        for v in expected
+    ]
+    assert count == sum(changed)
     marked = [i for i, line in enumerate(after) if "echo formatted" in line]
     assert len(marked) == count
     kept = [line for line in after if "echo formatted" not in line]
