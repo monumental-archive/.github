@@ -282,16 +282,6 @@ class Held:
                 return ended("propose", call)
 
 
-def outputs(text: str) -> dict[str, str]:
-    """Read what a step wrote to its GITHUB_OUTPUT.
-
-    Returns:
-        Each output's value by its name.
-
-    """
-    return dict(line.split("=", 1) for line in text.splitlines())
-
-
 FILES: st.SearchStrategy[dict[str, bytes]] = st.dictionaries(st.text(), st.binary())
 
 
