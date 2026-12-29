@@ -40,6 +40,7 @@ Hypothesis is imported by `prop_*.py` files alone (`belt/python_properties.py`),
 so what two of them share lives in one.
 """
 
+import codecs
 import json
 import re
 import subprocess
@@ -159,13 +160,14 @@ class Workflow:
         """Ask yq which of the file's comments it does not read.
 
         yq is given the text the belt gives it, a CRLF read as a line feed:
-        a CR it is left would be the end of what a comment says.
+        a CR it is left would be the end of what a comment says. A byte order
+        mark is taken off: behind one yq loses a comment it reads without.
 
         Returns:
             What each says, in file order; a `#` alone says nothing.
 
         """
-        text = self.source.replace(b"\r\n", b"\n")
+        text = self.source.removeprefix(codecs.BOM_UTF8).replace(b"\r\n", b"\n")
         asked = [pinned.tool("yq"), "-o=json", "-I=0", COMMENTS, "-"]
         answer = decoded.load_json(subprocess.check_output(asked, input=text))
         read = [
@@ -1146,3 +1148,13 @@ def test_a_drawn_file_reads_back_as_its_document(workflow: Workflow) -> None:
     """The promise: yq reads the mapping drawn, keys in the order drawn."""
     with workflow.planted() as path:
         assert key_of(workflow_yaml.document(path)) == key_of(workflow.document)
+
+
+def test_a_byte_order_mark_costs_no_comment(tmp_path: Path) -> None:
+    """Given the mark, yq loses the first of these, and the belt gives none."""
+    path = tmp_path / "w.yml"
+    path.write_bytes(codecs.BOM_UTF8 + b"---\n# one\n\na:\n  - b\n# two\n")
+    remarks = workflow_yaml.remarks(path)
+    assert [remark.text for remark in remarks] == ["one", "two"]
+    held = Workflow(path.read_bytes(), [], {}, [], [], remarks, [], [], [])
+    assert held.lost() == []
