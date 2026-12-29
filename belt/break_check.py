@@ -155,7 +155,7 @@ def features(document: object, crate: str) -> list[str]:
 
     """
     raw = decoded.as_object(document, "the metadata")
-    members = set(decoded.as_array(raw.get("workspace_members", []), "members"))
+    members = decoded.as_array(raw.get("workspace_members", []), "members")
     keys: list[str] = []
     for index, value in enumerate(decoded.as_array(raw.get("packages"), "packages")):
         package = decoded.as_object(value, f"packages[{index}]")
