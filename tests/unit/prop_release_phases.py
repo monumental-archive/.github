@@ -19,6 +19,7 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import dataclasses
+import json
 from typing import TYPE_CHECKING
 
 import pytest
@@ -30,7 +31,8 @@ from tests.support import prop_workflows as drawn
 from tests.support import release_phases as fixtures
 from tests.support import trees
 from tests.support.ended import ended
-from tests.support.prop_workflow_shapes import BROKEN, ODD, SHAPE, written
+from tests.support.prop_damaged import broken
+from tests.support.prop_json import JSON
 
 if TYPE_CHECKING:
     from tests.support.prop_workflows import Workflow
@@ -67,7 +69,7 @@ def test_a_marker_is_the_job_ids_below_it(workflow: Workflow) -> None:
         assert release_phases.markers(str(path)) == (phases, strays)
 
 
-@given(drawn.NEEDS | ODD)
+@given(drawn.NEEDS | JSON)
 def test_needs_reads_as_the_ids_written(needs: object) -> None:
     """One, a list, or none; anything else is refused by its place."""
     job = {"needs": needs}
@@ -95,7 +97,7 @@ CONDITIONS = {
 }
 
 
-@given(st.sampled_from(list(CONDITIONS)) | ODD)
+@given(st.sampled_from(list(CONDITIONS)) | JSON)
 def test_an_if_that_tests_commit_point_is_one(condition: object) -> None:
     """Said of the string alone, whatever else the condition holds."""
     tests = isinstance(condition, str) and CONDITIONS.get(condition, False)
@@ -183,7 +185,7 @@ STATES = {
     "intact": fixtures.GOOD,
     "stub": fixtures.GOOD.replace("workflow_call:", "push:"),
     "unmarked": fixtures.GOOD.replace("  # phase: admit\n", ""),
-    "unread": BROKEN,
+    "unread": "on: [push\n",
 }
 
 
@@ -212,9 +214,9 @@ def test_each_orchestrator_is_judged_by_itself(states: dict[str, str]) -> None:
     assert said.status == (2 if "unread" in read else int(bool(red)))
 
 
-@given(SHAPE)
+@given(drawn.DOCUMENT.flatmap(broken))
 def test_any_shape_is_judged_or_refused(shape: object) -> None:
     """Never a traceback, and what is said of the file names it."""
-    with trees.standing({fixtures.PUBLISH: written(shape)}):
+    with trees.standing({fixtures.PUBLISH: json.dumps(shape)}):
         said = ended(TASK, lambda: release_phases.main([]))
     assert said.status == 0 or fixtures.PUBLISH in said.err

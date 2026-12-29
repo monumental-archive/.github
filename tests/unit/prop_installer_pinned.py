@@ -12,6 +12,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import json
 from typing import TYPE_CHECKING
 
 from hypothesis import given
@@ -21,7 +22,7 @@ from belt import decoded, installer_pinned
 from tests.support import prop_workflows as drawn
 from tests.support import trees
 from tests.support.ended import ended
-from tests.support.prop_workflow_shapes import SHAPE, placed, written
+from tests.support.prop_damaged import broken
 
 if TYPE_CHECKING:
     from tests.support.prop_workflows import Workflow
@@ -48,19 +49,13 @@ INPUTS = st.dictionaries(
     st.sampled_from(["version", "version", "cache"]), VERSIONS, max_size=2
 )
 STEPS = drawn.steps(REFERENCES, INPUTS)
+DOCUMENTS = st.one_of(drawn.of_jobs(drawn.built(STEPS)), drawn.action(STEPS))
 
 
-@given(
-    placed(
-        drawn.workflows(
-            st.one_of(drawn.of_jobs(drawn.built(STEPS)), drawn.action(STEPS))
-        ),
-        FLOW,
-        ACTION,
-    )
-)
+@given(st.dictionaries(st.sampled_from([FLOW, ACTION]), drawn.workflows(DOCUMENTS)))
 def test_each_step_pins_the_one_version(tree: dict[str, Workflow]) -> None:
     """The steps with no pin are one finding, two versions another."""
+    tree = dict(sorted(tree.items()))
     with trees.standing({name: held.source for name, held in tree.items()}):
         said = ended(TASK, lambda: installer_pinned.main([]))
     if not tree:
@@ -89,9 +84,9 @@ def test_each_step_pins_the_one_version(tree: dict[str, Workflow]) -> None:
     assert (said.status, said.out) == ((1, "") if bad else (0, f"{TASK}: ok\n"))
 
 
-@given(st.sampled_from([FLOW, ACTION]), SHAPE)
+@given(st.sampled_from([FLOW, ACTION]), DOCUMENTS.flatmap(broken))
 def test_any_shape_is_judged_or_refused(name: str, shape: object) -> None:
     """Never a traceback, and a finding names the file."""
-    with trees.standing({name: written(shape)}):
+    with trees.standing({name: json.dumps(shape)}):
         said = ended(TASK, lambda: installer_pinned.main([]))
     assert said.status == 0 or name in said.err

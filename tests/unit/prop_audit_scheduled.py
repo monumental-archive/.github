@@ -15,22 +15,24 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import functools
+import json
 from typing import TYPE_CHECKING
 
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import audit_scheduled, identity
+from belt import audit_scheduled
 from tests.support import prop_toml, trees
 from tests.support import prop_workflows as drawn
 from tests.support.ended import ended
-from tests.support.prop_workflow_shapes import SHAPE, placed, written
+from tests.support.prop_damaged import broken
 
 if TYPE_CHECKING:
     from tests.support.prop_workflows import Workflow
 
 TASK = "lint:audit-scheduled"
 FLOWS = ".github/workflows"
+CANON = "monumental-archive/.github"
 # None is a task of the belt's.
 OWN = ("audit:own", "audit:own-long", "audit:p")
 COMMANDS: st.SearchStrategy[object] = st.sampled_from([
@@ -42,7 +44,7 @@ COMMANDS: st.SearchStrategy[object] = st.sampled_from([
     "echo ok",
 ])
 CALLS = st.sampled_from([
-    f"{identity.repository()}/.github/workflows/repo-own-audits.yml@v1",
+    f"{CANON}/.github/workflows/repo-own-audits.yml@v1",
     "$/.github/workflows/repo-own-audits.yaml",
     "o/r/.github/workflows/repo-own-audits.yml@v1",
     "$/.github/workflows/own-audits.yml",
@@ -61,7 +63,7 @@ def collects(workflow: Workflow) -> bool:
         True when one does, in the canon's own spelling or another's.
 
     """
-    canon = f"{identity.repository()}/.github/workflows/repo-own-audits.yml@"
+    canon = f"{CANON}/.github/workflows/repo-own-audits.yml@"
     return any(
         used.reference.startswith((canon, "$/.github/workflows/repo-own-audits.y"))
         for used in workflow.uses
@@ -87,14 +89,16 @@ def started(workflow: Workflow) -> set[str]:
 @given(
     own=st.sets(st.sampled_from(OWN)),
     files=st.booleans(),
-    tree=placed(
-        drawn.workflows(drawn.of_jobs(JOBS)), f"{FLOWS}/a.yml", f"{FLOWS}/b.yaml"
+    tree=st.dictionaries(
+        st.sampled_from([f"{FLOWS}/a.yml", f"{FLOWS}/b.yaml"]),
+        drawn.workflows(drawn.of_jobs(JOBS)),
     ),
 )
 def test_each_audit_of_the_repositorys_is_run(
     *, own: set[str], files: bool, tree: dict[str, Workflow]
 ) -> None:
     """Each task no workflow runs is named, wherever the task is defined."""
+    tree = dict(sorted(tree.items()))
     tasks: dict[str, str | bytes] = (
         {f"mise-tasks/{task.replace(':', '/')}": "#!/bin/sh\n" for task in own}
         if files
@@ -148,7 +152,7 @@ def test_each_audit_of_the_belts_is_run(data: st.DataObject) -> None:
     # A longer name is no start of the task.
     commands += [f"{start}-x" for task in tasks for start in audits()[task]]
     steps: list[object] = [{"run": command} for command in commands]
-    flow = written({"jobs": {"a": {"steps": steps}}})
+    flow = json.dumps({"jobs": {"a": {"steps": steps}}})
     with trees.standing({audit_scheduled.BELT: "", f"{FLOWS}/a.yml": flow}):
         said = ended(TASK, lambda: audit_scheduled.main([]))
     if tasks:
@@ -162,9 +166,9 @@ def test_each_audit_of_the_belts_is_run(data: st.DataObject) -> None:
         assert f"{len(audits())} belt audit task(s), every one" in said.out
 
 
-@given(SHAPE)
+@given(drawn.of_jobs(JOBS).flatmap(broken))
 def test_any_shape_is_read_or_refused(shape: object) -> None:
     """Never a traceback, and a refusal names the file."""
-    with trees.standing({f"{FLOWS}/a.yml": written(shape)}):
+    with trees.standing({f"{FLOWS}/a.yml": json.dumps(shape)}):
         said = ended(TASK, lambda: audit_scheduled.main([]))
     assert said.status == 0 or f"{FLOWS}/a.yml" in said.err

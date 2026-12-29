@@ -30,8 +30,8 @@ from belt import stele_findings, workflow_yaml
 from tests.support import prop_workflows as drawn
 from tests.support import trees
 from tests.support.ended import ended
+from tests.support.prop_damaged import broken
 from tests.support.prop_json import JSON
-from tests.support.prop_workflow_shapes import BROKEN, SHAPE, written
 
 CLASS = st.from_regex(r"[a-z]{3,6}-[a-z]{3,6}", fullmatch=True)
 PREFIX = st.from_regex(r"sbom-[a-z]{2,6}-", fullmatch=True)
@@ -170,7 +170,8 @@ LEG = ".github/workflows/build-a.yml"
 
 @given(
     POLICY | st.just("{"),
-    st.sampled_from([None, None, BROKEN]) | SHAPE.map(written),
+    st.sampled_from([None, None, "on: [push\n"])
+    | drawn.DOCUMENT.flatmap(broken).map(json.dumps),
 )
 def test_any_policy_and_shape_are_joined_or_refused(
     policy: str, leg: str | None
@@ -183,7 +184,7 @@ def test_any_policy_and_shape_are_joined_or_refused(
         said = ended("lint:plan-producers", lambda: pp.main([]))
     if policy == "{":
         assert f"{stele_findings.POLICY}: does not read as JSON" in said.err
-    if leg == BROKEN:
+    if leg == "on: [push\n":
         assert f"{LEG}: does not read" in said.err
     if said.status:
         assert said.status == 1

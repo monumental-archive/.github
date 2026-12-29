@@ -13,16 +13,17 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import json
 from typing import TYPE_CHECKING
 
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import identity, release_stub, workflow_yaml
+from belt import release_stub, workflow_yaml
 from tests.support import prop_workflows as drawn
 from tests.support import trees
 from tests.support.ended import ended
-from tests.support.prop_workflow_shapes import SHAPE, placed, written
+from tests.support.prop_damaged import broken
 
 if TYPE_CHECKING:
     from tests.support.prop_workflows import Workflow
@@ -30,29 +31,20 @@ if TYPE_CHECKING:
 TASK = "lint:release-stub"
 RELEASE = ".github/workflows/release.yml"
 PUBLISH = ".github/workflows/publish.yml"
+CANON = "monumental-archive/.github"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
-def references() -> st.SearchStrategy[str]:
-    """Draw what a job calls: the canon's workflow, or nearly.
-
-    Returns:
-        The strategy.
-
-    """
-    whole = [f"{identity.repository()}/{stub}@{SHA}" for stub in (RELEASE, PUBLISH)]
-    return st.sampled_from([
-        *(whole * 3),
-        whole[0][:-1],
-        f"{identity.repository()}/{RELEASE}@main",
-        f"o/r/{RELEASE}@{SHA}",
-    ])
+REFERENCES = st.sampled_from([
+    *[f"{CANON}/{stub}@{SHA}" for stub in (RELEASE, PUBLISH)] * 3,
+    f"{CANON}/{RELEASE}@{SHA[1:]}",
+    f"{CANON}/{RELEASE}@main",
+    f"o/r/{RELEASE}@{SHA}",
+])
+JOBS = drawn.called(REFERENCES) | drawn.built(drawn.steps(REFERENCES))
 
 
-JOBS = drawn.called(references()) | drawn.built(drawn.steps(references()))
-
-
-def broken(name: str, workflow: Workflow) -> bool:
+def unpinned(name: str, workflow: Workflow) -> bool:
     """Say whether a stub calls nothing it should.
 
     Returns:
@@ -64,17 +56,20 @@ def broken(name: str, workflow: Workflow) -> bool:
     if "workflow_call" in (on if isinstance(on, dict | list) else [on]):
         return False
     calls = [job.get("uses") for job in workflow_yaml.jobs(workflow.document).values()]
-    return f"{identity.repository()}/{name}@{SHA}" not in calls
+    return f"{CANON}/{name}@{SHA}" not in calls
 
 
 @given(
-    placed(drawn.workflows(drawn.of_jobs(JOBS)), RELEASE, PUBLISH),
+    st.dictionaries(
+        st.sampled_from([RELEASE, PUBLISH]), drawn.workflows(drawn.of_jobs(JOBS))
+    ),
     st.sampled_from(["tracked", "untracked", "absent"]),
 )
 def test_each_stub_and_the_changelog_is_judged(
     tree: dict[str, Workflow], changelog: str
 ) -> None:
     """One finding for the stubs, one for the changelog."""
+    tree = dict(sorted(tree.items()))
     log = {"CHANGELOG.md": "x\n"}
     with trees.standing(
         {name: held.source for name, held in tree.items()}
@@ -89,7 +84,7 @@ def test_each_stub_and_the_changelog_is_judged(
     bad = [
         f"{name}(missing)" if name not in tree else f"{name}(no pinned org uses)"
         for name in (RELEASE, PUBLISH)
-        if name not in tree or broken(name, tree[name])
+        if name not in tree or unpinned(name, tree[name])
     ]
     want = [f"versioned repo with broken release stubs: {' '.join(bad)}"] if bad else []
     if changelog != "tracked":
@@ -99,13 +94,13 @@ def test_each_stub_and_the_changelog_is_judged(
     assert (said.status, said.out) == ((1, "") if want else (0, f"{TASK}: ok\n"))
 
 
-@given(st.sampled_from([RELEASE, PUBLISH]), SHAPE)
+@given(st.sampled_from([RELEASE, PUBLISH]), drawn.of_jobs(JOBS).flatmap(broken))
 def test_any_shape_is_judged_or_refused(name: str, shape: object) -> None:
     """Never a traceback, and what is said of the stub names it."""
     stubs = {
-        stub: written({"on": "workflow_call", "jobs": {}})
+        stub: json.dumps({"on": "workflow_call", "jobs": {}})
         for stub in (RELEASE, PUBLISH)
     }
-    with trees.standing({**stubs, "CHANGELOG.md": "", name: written(shape)}):
+    with trees.standing({**stubs, "CHANGELOG.md": "", name: json.dumps(shape)}):
         said = ended(TASK, lambda: release_stub.main([]))
     assert said.status == 0 or name in said.err

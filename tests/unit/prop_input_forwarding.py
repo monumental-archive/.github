@@ -13,6 +13,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import json
 from typing import TYPE_CHECKING, NamedTuple
 
 from hypothesis import given
@@ -23,7 +24,7 @@ from belt.publish_stub import inner
 from tests.support import prop_workflows as drawn
 from tests.support import trees
 from tests.support.ended import ended
-from tests.support.prop_workflow_shapes import BROKEN, SHAPE, placed, written
+from tests.support.prop_damaged import broken
 
 if TYPE_CHECKING:
     from tests.support.prop_workflows import Workflow
@@ -143,19 +144,19 @@ def passes(job: dict[str, object], one: Declared) -> bool:
 
 
 @given(
-    placed(
+    st.dictionaries(
+        st.sampled_from(["a.yml", "b.yml"]),
         drawn.workflows(DOCUMENTS, MARKERS)
         | drawn.workflows(DOCUMENTS, MARKERS)
         | drawn.workflows(DOCUMENTS, DEFAULTED),
-        "a.yml",
-        "b.yml",
     ),
-    st.sampled_from([{}, {}, {f"{FLOWS}/c.yml": BROKEN}]),
+    st.sampled_from([{}, {}, {f"{FLOWS}/c.yml": "on: [push\n"}]),
 )
 def test_each_universal_key_is_forwarded(
     tree: dict[str, Workflow], broken: dict[str, str]
 ) -> None:
     """The refused file, then each unmarked declaration, then each call."""
+    tree = dict(sorted(tree.items()))
     flows = {f"{FLOWS}/{name}": held.source for name, held in tree.items()}
     with trees.standing({**flows, **broken}):
         said = ended(TASK, lambda: input_forwarding.main([]))
@@ -198,9 +199,9 @@ def test_each_universal_key_is_forwarded(
         assert said == (0, f"{TASK}: no {why}, skipped\n", "")
 
 
-@given(SHAPE)
+@given(DOCUMENTS.flatmap(broken))
 def test_any_shape_is_judged_or_refused(shape: object) -> None:
     """Never a traceback, and a refusal names the file."""
-    with trees.standing({f"{FLOWS}/a.yml": written(shape)}):
+    with trees.standing({f"{FLOWS}/a.yml": json.dumps(shape)}):
         said = ended(TASK, lambda: input_forwarding.main([]))
     assert said.status == 0 or "a.yml" in said.err

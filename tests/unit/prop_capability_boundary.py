@@ -13,6 +13,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import json
 from typing import TYPE_CHECKING
 
 from hypothesis import given
@@ -22,7 +23,7 @@ from belt import capability_boundary, decoded
 from tests.support import prop_workflows as drawn
 from tests.support import trees
 from tests.support.ended import ended
-from tests.support.prop_workflow_shapes import SHAPE, placed, written
+from tests.support.prop_damaged import broken
 
 if TYPE_CHECKING:
     from tests.support.prop_workflows import Workflow
@@ -79,16 +80,16 @@ def judged(workflow: Workflow) -> str:
 
 
 @given(
-    placed(
+    st.dictionaries(
+        st.sampled_from([f"{FLOWS}/a.yml", f"{FLOWS}/b.yaml"]),
         drawn.workflows(CALLED, MARKERS | drawn.COMMENT),
-        f"{FLOWS}/a.yml",
-        f"{FLOWS}/b.yaml",
     )
 )
 def test_each_unmarked_signer_that_is_called_is_named(
     tree: dict[str, Workflow],
 ) -> None:
     """Every breach in one refusal; one that does not say ends the judging."""
+    tree = dict(sorted(tree.items()))
     with trees.standing({name: held.source for name, held in tree.items()}):
         said = ended(TASK, lambda: capability_boundary.main([]))
     if not tree:
@@ -114,9 +115,9 @@ def test_each_unmarked_signer_that_is_called_is_named(
         assert said == (0, f"{TASK}: ok\n", "")
 
 
-@given(SHAPE)
+@given(CALLED.flatmap(broken))
 def test_any_shape_is_judged_or_refused(shape: object) -> None:
     """Never a traceback, and a refusal names the file."""
-    with trees.standing({f"{FLOWS}/a.yml": written(shape)}):
+    with trees.standing({f"{FLOWS}/a.yml": json.dumps(shape)}):
         said = ended(TASK, lambda: capability_boundary.main([]))
     assert said.status == 0 or f"{FLOWS}/a.yml" in said.err

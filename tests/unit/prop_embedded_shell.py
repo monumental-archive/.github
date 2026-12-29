@@ -18,6 +18,7 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import functools
+import json
 from typing import TYPE_CHECKING
 
 from hypothesis import given
@@ -29,7 +30,7 @@ from belt.shell import DISABLE
 from tests.support import prop_workflows as drawn
 from tests.support import trees
 from tests.support.ended import ended
-from tests.support.prop_workflow_shapes import SHAPE, written
+from tests.support.prop_damaged import broken
 from tests.support.prop_workflows import workflows
 
 if TYPE_CHECKING:
@@ -149,10 +150,10 @@ def test_the_fixer_leaves_nothing_it_can_write(workflow: Workflow) -> None:
         assert after == workflow.source
 
 
-@given(SHAPE)
+@given(drawn.DOCUMENT.flatmap(broken))
 def test_any_shape_is_judged_or_refused(shape: object) -> None:
     """Never a traceback, by either half, and a finding names the file."""
-    with trees.standing({FLOW: written(shape)}):
+    with trees.standing({FLOW: json.dumps(shape)}):
         for argv in ([], ["--write"]):
             said = ended("lint:shell-embedded", functools.partial(es.main, argv))
             assert said.status == 0 or FLOW in said.err

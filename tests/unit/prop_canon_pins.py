@@ -5,8 +5,8 @@ time, over generated files:
 
 - V: a lefthook config that names the canon is counted, and is an offender
   exactly when no line of it is a `ref:` of a version.
-- V: a Renovate config that names the canon is counted; it is an offender
-  where no reference carries a version, and none where every one does.
+- V: a Renovate config that names the canon is counted once, and is an
+  offender where a reference to it carries no version.
 - V: each entry of a mise config is judged by itself: a path of the canon's
   is counted, and is an offender where its commit is not the one the gate
   stubs pin, and where its line does not end in its version; any other
@@ -22,6 +22,7 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import contextlib
+import json
 import re
 import tempfile
 from typing import TYPE_CHECKING, NamedTuple
@@ -30,13 +31,13 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import canon_pins, findings, identity
+from belt import canon_pins, findings
 from belt.publish_stub import inner
 from tests.support import prop_toml, trees
 from tests.support import prop_workflows as drawn
 from tests.support import shared as support
 from tests.support.ended import ended
-from tests.support.prop_workflow_shapes import SHAPE, written
+from tests.support.prop_damaged import broken
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -44,6 +45,7 @@ if TYPE_CHECKING:
 
     from tests.support.prop_workflows import Workflow
 
+CANON = "monumental-archive/.github"
 FULL = "0123456789abcdef0123456789abcdef01234567"
 SHA = st.from_regex(r"[0-9a-f]{40}", fullmatch=True)
 VERSION = st.from_regex(r"v[0-9]{1,2}\.[0-9]\.[0-9]", fullmatch=True)
@@ -61,7 +63,7 @@ def checked(surface: str, content: bytes, gates: set[str]) -> canon_pins.Lint:
         name left off each.
 
     """
-    lint = canon_pins.Lint(identity.repository())
+    lint = canon_pins.Lint(CANON)
     lint.gates = gates
 
     def judge(path: Path) -> None:
@@ -112,7 +114,7 @@ def test_a_lefthook_config_refs_a_version(
     """Counted where it names the canon, and red with no line that does."""
     written = [line.text for line in lines]
     if named:
-        written.insert(at, f"  - git_url: github.com/{identity.repository()}".encode())
+        written.insert(at, f"  - git_url: github.com/{CANON}".encode())
     lint = checked("lefthook", b"\n".join(written), set())
     tagged = any(line.version for line in lines)
     red = ["(lefthook canon remote must ref a v* tag, not a branch)"]
@@ -127,63 +129,47 @@ def test_a_lefthook_config_refs_a_version(
     NOISE,
 )
 def test_a_renovate_config_names_a_version(refs: list[str], noise: bytes) -> None:
-    """Counted once where it names the canon; red where nothing is versioned."""
-    named = [f'"github>{identity.repository()}{ref}"' for ref in refs]
+    """Counted once where it names the canon; red where one has no version."""
+    named = [f'"github>{CANON}{ref}"' for ref in refs]
     content = f'{{"extends": [{", ".join(named)}]}}'.encode() + noise
     lint = checked("renovate", content, set())
     assert lint.found == bool(refs)
     versioned = [ref[2:3].isdecimal() for ref in refs]
-    if all(versioned):
-        assert not lint.bad
-    elif not any(versioned):
-        assert lint.bad == ["(preset reference must carry #vX.Y.Z)"]
+    red = ["(preset reference must carry #vX.Y.Z)"]
+    assert lint.bad == ([] if all(versioned) else red)
 
 
-def references() -> st.SearchStrategy[str]:
-    """Draw what a step or a job uses: the canon's, or near it.
-
-    Returns:
-        The strategy.
-
-    """
-    canon = identity.repository()
-    gate = f"{canon}/.github/workflows/ci.yml"
-    return st.sampled_from([
-        f"{canon}/.github/actions/canon@{FULL}",
-        f"{gate}@{FULL}",
-        f"{gate}@{'b' * 40}",
-        f"{canon}/.github/actions/canon@main",
-        f"{canon}/.github/actions/canon@{FULL[1:]}",
-        f"{canon}-x/.github/actions/canon@main",
-        "actions/checkout@v7",
-    ])
-
-
+GATE = f"{CANON}/.github/workflows/ci.yml"
+REFERENCES = st.sampled_from([
+    f"{CANON}/.github/actions/canon@{FULL}",
+    f"{GATE}@{FULL}",
+    f"{GATE}@{'b' * 40}",
+    f"{CANON}/.github/actions/canon@main",
+    f"{CANON}/.github/actions/canon@{FULL[1:]}",
+    f"{CANON}-x/.github/actions/canon@main",
+    "actions/checkout@v7",
+])
 STEPS = drawn.steps(
-    references(),
-    st.dictionaries(
-        st.just("repository"), st.sampled_from([identity.repository(), "o/r"])
-    ).map(dict[str, object]),
-)
-FILES = drawn.workflows(
-    st.one_of(
-        drawn.of_jobs(drawn.built(STEPS) | drawn.called(references())),
-        drawn.action(STEPS),
+    REFERENCES,
+    st.dictionaries(st.just("repository"), st.sampled_from([CANON, "o/r"])).map(
+        dict[str, object]
     ),
-    st.sampled_from(["v1.2.3", "v1.2.3", "v1.2.3-rc.1", "v1.2", "main"]),
 )
+DOCUMENTS = st.one_of(
+    drawn.of_jobs(drawn.built(STEPS) | drawn.called(REFERENCES)), drawn.action(STEPS)
+)
+VERSIONS = st.sampled_from(["v1.2.3", "v1.2.3", "v1.2.3-rc.1", "v1.2", "main"])
 
 
-@given(FILES)
+@given(drawn.workflows(DOCUMENTS, VERSIONS))
 def test_each_pin_of_a_workflow_is_one_renovate_moves(workflow: Workflow) -> None:
     """Counted, and named where its line or its version is not the one it reads."""
-    canon = identity.repository()
-    lint = canon_pins.Lint(canon)
+    lint = canon_pins.Lint(CANON)
     with workflow.planted() as path:
         lint.yaml(str(path))
         pins, lint.bad = lint.bad, []
         lint.workflow(str(path))
-    named = [each for each in workflow.uses if each.reference.startswith(f"{canon}/")]
+    named = [each for each in workflow.uses if each.reference.startswith(f"{CANON}/")]
     want = []
     for each in named:
         reference = re.escape(each.reference)
@@ -196,19 +182,18 @@ def test_each_pin_of_a_workflow_is_one_renovate_moves(workflow: Workflow) -> Non
     assert [
         each.removeprefix(str(path)).removesuffix(" on one line)") for each in pins
     ] == want
-    gate = f"{canon}/.github/workflows/ci.yml@"
-    assert lint.gates == {e.pin for e in named if e.reference.startswith(gate)}
+    assert lint.gates == {e.pin for e in named if e.reference.startswith(f"{GATE}@")}
     checkouts = sum(
-        inner(each.holder, "with").get("repository") == canon for each in workflow.uses
+        inner(each.holder, "with").get("repository") == CANON for each in workflow.uses
     )
     said = f"{path}({checkouts} canon checkout(s) — use $/.github/actions/canon)"
     assert lint.bad == ([said] if checkouts else [])
 
 
-@given(SHAPE)
+@given(DOCUMENTS.flatmap(broken))
 def test_any_shape_is_judged_or_refused(shape: object) -> None:
     """Never a traceback, and a refusal names the file."""
-    with trees.standing({".github/workflows/a.yml": written(shape)}):
+    with trees.standing({".github/workflows/a.yml": json.dumps(shape)}):
         said = ended("lint:canon-pins", lambda: canon_pins.main([]))
     assert said.status == 0 or ".github/workflows/a.yml" in said.err
 
@@ -230,7 +215,7 @@ def draw_entry(draw: st.DrawFn, commits: list[str], path: str) -> Entry:
         The entry.
 
     """
-    canon = f"git::https://github.com/{identity.repository()}.git//{path}"
+    canon = f"git::https://github.com/{CANON}.git//{path}"
     ref = draw(st.sampled_from(commits))
     kind = draw(st.sampled_from(["canon", "canon", "canon", "bare", "other", "local"]))
     tail = draw(VERSION.map("# {}".format) | st.sampled_from(["", "# main", "# v1"]))
@@ -321,7 +306,7 @@ def test_a_mise_config_of_another_shape_is_refused(key: str, value: object) -> N
 @given(st.sampled_from(SURFACES))
 def test_a_file_that_is_not_there_is_refused(surface: str) -> None:
     """By its name, ending 2."""
-    lint = canon_pins.Lint(identity.repository())
+    lint = canon_pins.Lint(CANON)
     with tempfile.TemporaryDirectory() as scratch:
         path = f"{scratch}/none"
         checks = {"lefthook": lint.lefthook, "renovate": lint.renovate}

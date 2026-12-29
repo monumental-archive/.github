@@ -14,6 +14,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import json
 from typing import TYPE_CHECKING
 
 from hypothesis import given
@@ -23,7 +24,7 @@ from belt import cold_attested, decoded
 from tests.support import prop_workflows as drawn
 from tests.support import trees
 from tests.support.ended import ended
-from tests.support.prop_workflow_shapes import SHAPE, placed, written
+from tests.support.prop_damaged import broken
 
 if TYPE_CHECKING:
     from belt import workflow_yaml
@@ -54,9 +55,8 @@ BY_DEFAULT = {
 }
 CACHE: st.SearchStrategy[object] = st.sampled_from([False, False, True, "false", None])
 STEPS = drawn.steps(REFERENCES, st.dictionaries(st.just("cache"), CACHE))
-FILES = drawn.workflows(
-    st.one_of(drawn.of_jobs(drawn.built(STEPS)), drawn.action(STEPS)), MARKERS
-)
+DOCUMENTS = st.one_of(drawn.of_jobs(drawn.built(STEPS)), drawn.action(STEPS))
+FILES = drawn.workflows(DOCUMENTS, MARKERS)
 
 
 def marked_lines(workflow: Workflow) -> dict[int, tuple[int, int, bool]]:
@@ -132,9 +132,10 @@ def judged(workflow: Workflow, *, action: bool) -> list[tuple[int, str]]:
     return sorted(found)
 
 
-@given(placed(FILES, FLOW, ACTION))
+@given(st.dictionaries(st.sampled_from([FLOW, ACTION]), FILES))
 def test_each_cache_and_each_marker_is_judged(tree: dict[str, Workflow]) -> None:
     """Every finding on its line, a file's by line."""
+    tree = dict(sorted(tree.items()))
     with trees.standing({name: held.source for name, held in tree.items()}):
         said = ended(TASK, lambda: cold_attested.main([]))
     if not tree:
@@ -149,9 +150,9 @@ def test_each_cache_and_each_marker_is_judged(tree: dict[str, Workflow]) -> None
     assert said == (1 if want else 0, out, "".join(want))
 
 
-@given(st.sampled_from([FLOW, ACTION]), SHAPE)
+@given(st.sampled_from([FLOW, ACTION]), DOCUMENTS.flatmap(broken))
 def test_any_shape_is_judged_or_refused(name: str, shape: object) -> None:
     """Never a traceback, and a finding names the file."""
-    with trees.standing({name: written(shape)}):
+    with trees.standing({name: json.dumps(shape)}):
         said = ended(TASK, lambda: cold_attested.main([]))
     assert said.status == 0 or name in said.err

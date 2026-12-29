@@ -24,6 +24,7 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import functools
+import json
 import re
 from typing import TYPE_CHECKING
 
@@ -31,17 +32,18 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import canon_files, decoded, findings, identity, workflow_yaml
+from belt import canon_files, decoded, findings, workflow_yaml
 from belt.project_licence import UnderivedError
 from tests.support import prop_toml, trees
 from tests.support import prop_workflows as drawn
 from tests.support.ended import ended
+from tests.support.prop_damaged import broken
 from tests.support.prop_toml import VALUE
-from tests.support.prop_workflow_shapes import SHAPE, placed, written
 
 if TYPE_CHECKING:
     from tests.support.prop_workflows import Workflow
 
+CANON = "monumental-archive/.github"
 LINE = st.text(st.characters(codec="utf-8", exclude_characters="\r\n"), max_size=8)
 LINES = st.lists(LINE, max_size=4)
 # What ends a file's last line, where an editor did or did not.
@@ -192,8 +194,7 @@ def test_a_workflow_holds_its_tables_inputs_and_the_trees_pin(
     inputs = data.draw(st.composite(draw_inputs)(name))
     master = canon_files.masters()[name]
     values = canon_files.Values(branch, {name: inputs})
-    canon = identity.repository()
-    text = canon_files.stub(name, master, values, canon, pinned)
+    text = canon_files.stub(name, master, values, CANON, pinned)
     document = workflow_yaml.load_document(text.encode())
     want = workflow_yaml.load_document(
         master.replace("$default-branch", branch).encode()
@@ -201,7 +202,7 @@ def test_a_workflow_holds_its_tables_inputs_and_the_trees_pin(
     for job in workflow_yaml.jobs(want).values():
         for held in (job, *workflow_yaml.steps(job)):
             uses = held.get("uses")
-            if pinned and isinstance(uses, str) and uses.startswith(f"{canon}/"):
+            if pinned and isinstance(uses, str) and uses.startswith(f"{CANON}/"):
                 held["uses"] = f"{uses.partition('@')[0]}@{pinned.partition(' ')[0]}"
         if "uses" in job:
             job.pop("with", None)
@@ -449,26 +450,16 @@ def test_a_setting_the_canon_decides_is_its_own(
 FLOWS = ".github/workflows"
 
 
-def calls() -> st.SearchStrategy[str]:
-    """Draw what a job calls: a shared workflow of the canon's, or another.
-
-    Returns:
-        The strategy.
-
-    """
-    shared = f"{identity.repository()}/.github/workflows"
-    return st.sampled_from([
-        f"{shared}/ci.yml@{'a' * 40}",
-        f"{shared}/ci.yaml@main",
-        f"{shared}/repo-records.yml@{'b' * 40}",
-        f"{shared}/repro-check.yml@{'a' * 40}",
-        "o/r/.github/workflows/ci.yml@v1",
-    ])
-
-
-COPIES = drawn.workflows(
-    drawn.of_jobs(drawn.called(calls()) | drawn.built(drawn.steps(calls())))
-)
+SHARED = f"{CANON}/.github/workflows"
+CALLS = st.sampled_from([
+    f"{SHARED}/ci.yml@{'a' * 40}",
+    f"{SHARED}/ci.yaml@main",
+    f"{SHARED}/repo-records.yml@{'b' * 40}",
+    f"{SHARED}/repro-check.yml@{'a' * 40}",
+    "o/r/.github/workflows/ci.yml@v1",
+])
+COPIED = drawn.of_jobs(drawn.called(CALLS) | drawn.built(drawn.steps(CALLS)))
+COPIES = drawn.workflows(COPIED)
 
 
 def pinned(workflow: Workflow) -> str | None:
@@ -478,7 +469,7 @@ def pinned(workflow: Workflow) -> str | None:
         What follows its `@`, the line's end; None where there is none.
 
     """
-    gate = f"{identity.repository()}/.github/workflows/ci."
+    gate = f"{CANON}/.github/workflows/ci."
     lines = [line.lstrip(" ") for line in workflow.lines]
     at = [
         line.partition("@")[2]
@@ -488,17 +479,22 @@ def pinned(workflow: Workflow) -> str | None:
     return at[0] if at else None
 
 
-@given(placed(COPIES, *(f"{FLOWS}/{name}" for name in ("a.yml", "ci.yml", "z.yml"))))
+@given(
+    st.dictionaries(
+        st.sampled_from([f"{FLOWS}/{name}" for name in ("a.yml", "ci.yml", "z.yml")]),
+        COPIES,
+    )
+)
 def test_a_workflow_with_no_table_is_named(tree: dict[str, Workflow]) -> None:
     """A copy of a master's, by its name or its call; and the pin it holds."""
-    canon = identity.repository()
+    tree = dict(sorted(tree.items()))
     with trees.standing({name: held.source for name, held in tree.items()}):
-        pin = canon_files.pin(canon)
+        pin = canon_files.pin(CANON)
         said = ended("lint:canon-files", lambda: canon_files.untabled({}))
     assert pin == next(filter(None, map(pinned, tree.values())), None)
     want = []
     masters = {
-        f"{canon}/.github/workflows/{shared}": name
+        f"{CANON}/.github/workflows/{shared}": name
         for shared, name in (("ci.yml", "ci.yml"), ("repo-records.yml", "records.yml"))
     }
     for name, workflow in tree.items():
@@ -515,9 +511,9 @@ def test_a_workflow_with_no_table_is_named(tree: dict[str, Workflow]) -> None:
     assert [each[: len(head)] for each, head in zip(found, want, strict=True)] == want
 
 
-@given(SHAPE)
+@given(COPIED.flatmap(broken))
 def test_any_shape_is_judged_or_refused(shape: object) -> None:
     """Never a traceback, and what is said of the file names it."""
-    with trees.standing({f"{FLOWS}/a.yml": written(shape)}):
+    with trees.standing({f"{FLOWS}/a.yml": json.dumps(shape)}):
         said = ended("lint:canon-files", lambda: canon_files.untabled({}))
     assert said.status == 0 or f"{FLOWS}/a.yml" in said.err

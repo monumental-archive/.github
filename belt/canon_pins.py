@@ -15,7 +15,7 @@ reference:
   `github.com/<canon>`: some line is `ref: v<digit>…`, a tag, never a
   branch;
   Renovate configs (`renovate.json`, `*/renovate.json`,
-  `.github/renovate.json`) naming `github><canon>`: the reference
+  `.github/renovate.json`) naming `github><canon>`: each reference
   carries `#v<digit>…`;
   every mise config read at the root (`mise.toml`, `mise.<env>.toml`,
   `.config/mise.toml` and the rest): each remote entry of its `include`
@@ -166,7 +166,7 @@ class Lint:
         """Start with nothing counted, for one canon's `owner/repo`."""
         self.canon = canon
         literal = re.escape(canon)
-        self.preset = re.compile(rf"github>{literal}#v[0-9]")
+        self.untagged = re.compile(rf"github>{literal}(?!#v[0-9])")
         # The canon's shared gate, and the commits the tree's stubs pin.
         self.gate = re.compile(rf"{literal}/\.github/workflows/ci\.ya?ml@")
         self.gates: set[str] = set()
@@ -199,12 +199,12 @@ class Lint:
             )
 
     def renovate(self, name: str) -> None:
-        """Count a Renovate config naming the canon; name it when untagged."""
+        """Count a Renovate config naming the canon; name it when one is untagged."""
         text = read(Path(name))
         if f"github>{self.canon}" not in text:
             return
         self.found += 1
-        if not self.preset.search(text):
+        if self.untagged.search(text):
             self.bad.append(f"{name}(preset reference must carry #vX.Y.Z)")
 
     def mise(self, name: str) -> None:

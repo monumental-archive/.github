@@ -367,6 +367,16 @@ def test_an_untagged_preset_is_named(
     assert capfd.readouterr().err.splitlines() == red(f"{bare}{UNTAGGED}")
 
 
+def test_an_untagged_preset_beside_a_tagged_one_is_named(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Each reference of a config carries its version, not one of them (#3655)."""
+    both = f'["github>{CANON}#v1.2.3", "github>{CANON}:default"]\n'
+    config = planted.plant("renovate.json", both)
+    assert canon_pins.main([]) == 1
+    assert capfd.readouterr().err.splitlines() == red(f"{config}{UNTAGGED}")
+
+
 def test_checkouts_are_counted_and_named(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
