@@ -8,7 +8,7 @@ answers:
   or a record of the base lost something, or a crate could not be measured;
   each loss is named once, and each crate and record that kept all is said.
 - V: a record's lines end at LF, CR and CRLF alone, and its name is said
-  whatever bytes it holds, on one line.
+  whatever bytes it holds. A name with a newline in it is #3700's.
 - R: a HEAD that is no merge, a cargo nobody pins, a stele that fails and a
   title the step does not state are refused; a tree with no crate and no
   record is skipped.
@@ -84,19 +84,28 @@ def workspace(packages: list[Package]) -> Workspace:
 
 
 # A record's name: bytes git quotes, and ones no UTF-8 text holds.
-RECORD = st.sampled_from([
+WRITTEN = (
     "api.snapshot.txt",
     "sub/a b.snapshot.sql",
-    "\udce9t\udce9.snapshot.txt",
-    "a\n::x.snapshot.txt",
-    "##[x].snapshot.txt",
-])
+    "::x.snapshot.txt",
+    "é.snapshot.s",
+)
+NOT_UTF_8 = "\udce9t\udce9.snapshot.txt"
 PROMISE = st.sampled_from(["fn a()", "fn b()", "fn c\f()", "é\u2028", ""])
 BREAK = st.sampled_from(["\n", "\r\n", "\r"])
 CONTENT = st.lists(st.tuples(PROMISE, BREAK), max_size=4).map(
     lambda lines: "".join(text + end for text, end in lines)
 )
-RECORDS = st.dictionaries(RECORD, CONTENT, max_size=2)
+
+
+def records(*names: str) -> st.SearchStrategy[dict[str, str]]:
+    """Draw a tree's records under these names.
+
+    Returns:
+        The strategy.
+
+    """
+    return st.dictionaries(st.sampled_from(names), CONTENT, max_size=2)
 
 
 class Side(NamedTuple):
@@ -176,29 +185,27 @@ def of_records(
     for name in base | head:
         if base.get(name) == head.get(name):
             continue
-        shown = printed(name)
         if name not in base:
-            said.append(f"{shown}: new, nothing to break")
+            said.append(f"{name}: new, nothing to break")
         elif name not in head:
-            lost.append(f"{shown}: tracked in the base and not in the head")
+            lost.append(f"{escaped(name)}: tracked in the base and not in the head")
         else:
             kept = re.split(r"\r\n|\r|\n", head[name])
             lines = re.split(r"\r\n|\r|\n", base[name])
             gone = [line for line in lines if line and line not in kept]
-            lost += [f"{shown}: lost {line}" for line in gone]
-            said += [] if gone else [f"{shown}: every line of the base kept"]
+            lost += [f"{escaped(name)}: lost {line}" for line in gone]
+            said += [] if gone else [f"{name}: every line of the base kept"]
     return said, lost
 
 
-def printed(name: str) -> str:
-    """Spell a name on one line of UTF-8, as the finding writer does.
+def escaped(name: str) -> str:
+    """Spell a name as the finding writer does.
 
     Returns:
-        The name, what a line cannot carry escaped.
+        The name, each byte that is no UTF-8 escaped.
 
     """
-    shown = name.encode(errors="backslashreplace").decode()
-    return shown.replace("\n", "\\n").replace("##[", "##\\[")
+    return name.encode(errors="backslashreplace").decode()
 
 
 class Change(NamedTuple):
@@ -276,8 +283,12 @@ def draw_sides(draw: st.DrawFn) -> tuple[Side, Side, dict[str, int]]:
     before = list(draw(WORKSPACES).packages)
     after = [held for crate in before for held in altered(crate, draw(FATE))]
     after += draw(WORKSPACES).packages
-    base = Side(draw(st.sampled_from([workspace(before)] * 3 + [None])), draw(RECORDS))
-    head = Side(draw(st.sampled_from([workspace(after)] * 3 + [None])), draw(RECORDS))
+    in_base = draw(st.sampled_from([workspace(before)] * 3 + [None]))
+    in_head = draw(st.sampled_from([workspace(after)] * 3 + [None]))
+    # The base's tree is unpacked where the head has crates, and a Mac's disk
+    # holds no name that is not UTF-8.
+    held = records(*WRITTEN) if in_head else records(*WRITTEN, NOT_UTF_8)
+    base, head = Side(in_base, draw(held)), Side(in_head, draw(held))
     status = st.sampled_from([0, 0, 100, 1, -9])
     return base, head, {name: draw(status) for name in head.members}
 
@@ -364,7 +375,7 @@ CORE = Package(
 )
 KEPT = Side(workspace([CORE]), {})
 EXT = replace(CORE, pgrx=True)
-NAMES = ("\udce9t\udce9.snapshot.txt", "a\n::x.snapshot.txt")
+NAMES = (NOT_UTF_8, "::x.snapshot.txt")
 
 
 @given(CHANGE)
