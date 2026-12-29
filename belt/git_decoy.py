@@ -33,7 +33,7 @@ import pathlib
 import subprocess
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import findings, tool_run, tracked
+from belt import decoded, findings, tool_run, tracked
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -87,7 +87,7 @@ def git(decoy: pathlib.Path, *args: str) -> str:
     except OSError as err:
         tool_run.unstarted(err, "git")
     if done.returncode != 0:
-        words = os.fsdecode(done.stderr).strip()
+        words = decoded.shown_text(done.stderr).strip()
         msg = f"git {args[0]} failed on the decoy (exit {done.returncode}): {words}"
         raise tracked.GitUnanswerableError(msg)
     return os.fsdecode(done.stdout)
