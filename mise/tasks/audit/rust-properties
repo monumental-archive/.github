@@ -15,12 +15,16 @@
 #
 # WHERE A FINDING LANDS: the log carries the seed and proptest's
 # minimal failing input. `ORG_PROPERTY_SEED=<n> mise run test`
-# reproduces it and writes proptest's own line into the
-# *.proptest-regressions file beside the test; that line is committed
-# with the fix, and every later run of `test`, the gate's included,
-# replays it first (a Rust mutation run replays none, #3374). The cron
-# never pushes. Skips clean, by name, where no tracked Cargo.lock locks
-# proptest; red, naming the lock file, where one does and the repository
-# defines no `test` task.
+# reproduces it and writes proptest's own line into
+# `<file>.proptest-regressions` beside a test under `tests/`, or
+# `proptest-regressions/<the test's path under src>.txt` at the crate's
+# root for a test under `src/`. That line is committed with the fix. It
+# is a seed, not the input: every later run of `test`, the gate's
+# included, replays it first while the test keeps its path and its
+# strategy (a Rust mutation run replays none, #3374), so an input that
+# has to keep holding is a test of its own. The cron never pushes. Skips
+# clean, by name, where no tracked Cargo.lock locks proptest; red,
+# naming the lock file, where one does and the repository defines no
+# `test` task.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." rust-properties audit
