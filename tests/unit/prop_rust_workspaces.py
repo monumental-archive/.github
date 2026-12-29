@@ -49,7 +49,10 @@ def manifest(directory: str) -> str:
 
 @dataclass(frozen=True)
 class Placed:
-    """What cargo says of one manifest: a root's directory, or how it failed."""
+    """What cargo says of one manifest: a root's directory, or how it failed.
+
+    One that ends 0 and is a failure printed what no path can be.
+    """
 
     # A manifest of the tree; None for one outside it.
     root: str | None
@@ -73,7 +76,9 @@ class Tree:
         words: list[str] = []
         for directory in self.kinds:
             path, said = manifest(directory), self.placed[directory]
-            if said.failed:
+            if said.failed and said.failed.status == 0:
+                words.append(f"cargo locate-project names no root for {path}")
+            elif said.failed:
                 words.append(f"cargo locate-project failed for {path}")
             elif said.root is None or self.kinds[said.root] == "link":
                 words.append(f"{path} belongs to a workspace outside this tree: ")
@@ -94,6 +99,7 @@ def draw_tree(draw: st.DrawFn) -> Tree:
         st.binary(max_size=8),
         st.binary(max_size=8) | st.just(NOT_UTF8),
     )
+    failures |= st.sampled_from([Answer(0, b"/a\xff"), Answer(0, b"/a\0b")])
     often = [None, *[*kinds] * 3]
     said = st.builds(
         Placed, st.sampled_from(often), st.none() | st.none() | st.none() | failures

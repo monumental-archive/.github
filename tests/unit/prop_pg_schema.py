@@ -27,6 +27,7 @@ import json
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from hypothesis import example, given
@@ -35,7 +36,11 @@ from hypothesis import strategies as st
 from belt import findings, pgrx_env, pgrx_postgres
 from belt import pg_schema as ps
 from tests.support.answering import Answer, Call, answering
-from tests.support.prop_cargo_metadata import WORKSPACES, Workspace
+from tests.support.outcome import outcome
+from tests.support.prop_cargo_metadata import WORKSPACES, Package, Workspace
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 WORD = st.from_regex(r"[A-Za-z0-9_(),'\"]{1,8}", fullmatch=True)
 STATEMENT = st.lists(WORD, min_size=1, max_size=5)
@@ -160,126 +165,173 @@ def test_nothing_is_found_when_the_two_are_one(
         with answering(lambda _: Answer(tracked)) as tools:
             found = ps.check(str(generated), str(recorded))
     unread = bool(tracked) or snapshot is None or snapshot == b"\xff;"
-    if unread or read(raw) is None:
-        assert len(found) == unread + (read(raw) is None)
+    surface = read(raw)
+    if unread or surface is None:
+        assert len(found) == unread + (surface is None)
         assert tools.out == ""
         return
-    differs = snapshot is not None and snapshot.decode() != read(raw)
+    differs = snapshot != surface.encode()
     assert len(found) == differs
     assert tools.out.startswith("--- ") is differs
 
 
 @dataclass(frozen=True)
-class Drawn:
-    """What each extension's schema and snapshot hold, by the crate's name."""
+class Extension:
+    """One pgrx extension: what cargo makes of it, and what is recorded."""
 
+    package: Package
     # cargo's status, and the schema it wrote.
-    built: dict[str, tuple[int, bytes | None]]
-    snapshots: dict[str, bytes | None]
+    built: int
+    schema: bytes | None
+    snapshot: bytes | None
+
+    @property
+    def path(self) -> str:
+        """Its snapshot's path from the tree's top."""
+        return str(Path(self.package.directory, "schema.snapshot.sql"))
+
+    def red(self, mode: str) -> int:
+        """Say how a command over it ends.
+
+        Returns:
+            cargo's status, else 1 where the snapshot is not held or written.
+
+        """
+        surface = read(self.schema)
+        held = surface is not None
+        if mode == "check" and surface is not None:
+            held = self.snapshot == surface.encode()
+        return self.built or int(not held)
 
 
-def draw_run(draw: st.DrawFn) -> tuple[Workspace, Drawn]:
+@dataclass(frozen=True)
+class Tree:
+    """A workspace, its extensions, and a snapshot that is beside none."""
+
+    workspace: Workspace
+    extensions: dict[str, Extension]
+    stray: bool
+
+    def plant(self) -> None:
+        """Write each snapshot that is there."""
+        for each in self.extensions.values():
+            Path(each.path).parent.mkdir(parents=True, exist_ok=True)
+            if each.snapshot is not None:
+                Path(each.path).write_bytes(each.snapshot)
+
+    def tracked(self, call: Call) -> Answer:
+        """Answer for git: a list, or whether one snapshot is tracked.
+
+        Returns:
+            The files, or git's status.
+
+        """
+        snapshots = {each.path: each.snapshot for each in self.extensions.values()}
+        if "--error-unmatch" in call.argv:
+            return Answer(snapshots[call.argv[-1]] is None)
+        files = ["Cargo.toml"]
+        if "*.sql" in call.argv:
+            files = ["a.sql", *snapshots, *["other/schema.snapshot.sql"] * self.stray]
+        return Answer(out="".join(f"{name}\0" for name in files).encode())
+
+    def answer(self, call: Call) -> Answer:
+        """Answer for git, mise and cargo.
+
+        Returns:
+            What each prints; a schema is written where cargo is told.
+
+        """
+        if call.program == "git":
+            return self.tracked(call)
+        if call.program == "mise":
+            return Answer(out=b"[]")
+        if call.argv[1] == "metadata":
+            return Answer(out=json.dumps(self.workspace.document()).encode())
+        each = self.extensions[call.after("--package")]
+        assert call.argv[1:4] == ["pgrx", "schema", f"pg{each.package.majors[-1]}"]
+        if each.schema is not None:
+            Path(call.after("--out")).write_bytes(each.schema)
+        return Answer(each.built)
+
+
+def draw_tree(draw: st.DrawFn) -> Tree:
     """Draw a workspace, and what is found for each of its extensions.
 
     Returns:
-        The two.
+        The tree: most extensions compile, to the snapshot recorded.
 
     """
     workspace = draw(WORKSPACES)
-    names = [p.name for p in workspace.members if p.majors]
-    # Mostly one that compiles, and a snapshot that matches it.
-    good = b"CREATE FUNCTION f();\n"
-    built = st.tuples(st.sampled_from([0, 0, 0, 101]), st.just(good) | BYTES)
-    return workspace, Drawn(
-        {name: draw(built) for name in names},
-        {name: draw(st.just(good) | BYTES) for name in names},
+    held = st.just(b"CREATE FUNCTION f();\n") | BYTES
+    return Tree(
+        workspace,
+        {
+            package.name: Extension(
+                package, draw(st.sampled_from([0, 0, 0, 101])), draw(held), draw(held)
+            )
+            for package in workspace.members
+            if package.majors
+        },
+        draw(st.sampled_from([False, False, True])),
     )
 
 
-@given(
-    drawn=st.composite(draw_run)(),
-    mode=st.sampled_from(["check", "write"]),
-    stray=st.sampled_from([False, False, True]),
-    tool=st.sampled_from([True, True, True, False]),
-    manifests=st.sampled_from([True, True, True, False]),
-)
-def test_every_extension_is_judged(
-    *,
-    drawn: tuple[Workspace, Drawn],
-    mode: str,
-    stray: bool,
-    tool: bool,
-    manifests: bool,
-) -> None:
-    """Green when every one held; a crate that is no extension is never compiled."""
-    workspace, found = drawn
-    owned = {p.name: p for p in workspace.members if p.majors} if manifests else {}
-    paths = {
-        name: str(Path(package.directory, "schema.snapshot.sql"))
-        for name, package in owned.items()
-    }
-    listed = ["other/schema.snapshot.sql"] if stray else []
+@pytest.fixture(scope="module")
+def postgres() -> Generator[None]:
+    """Have every major of Postgres, which belt/pgrx_env.py's own rows hold.
 
-    def answer(call: Call) -> Answer:
-        if call.argv[:2] == ["git", "ls-files"]:
-            if "--error-unmatch" in call.argv:
-                name = next(n for n, path in paths.items() if path == call.argv[-1])
-                return Answer(found.snapshots[name] is None)
-            files = [*listed, *paths.values(), "a.sql"]
-            if "*.sql" not in call.argv:
-                files = ["Cargo.toml"] if manifests else []
-            return Answer(out="".join(f"{name}\0" for name in files).encode())
-        if call.argv[:2] == ["cargo", "metadata"]:
-            return Answer(out=json.dumps(workspace.document()).encode())
-        if call.program == "mise":
-            return Answer(out=b"[]")
-        assert call.argv[:3] == ["cargo", "pgrx", "schema"]
-        name = call.after("--package")
-        assert call.argv[3] == f"pg{owned[name].majors[-1]}"
-        status, schema = found.built[name]
-        if schema is not None:
-            Path(call.after("--out")).write_bytes(schema)
-        return Answer(status)
+    Yields:
+        Nothing.
 
-    with (
-        tempfile.TemporaryDirectory() as scratch,
-        contextlib.chdir(scratch),
-        pytest.MonkeyPatch.context() as patched,
-    ):
-        if tool:
-            Path("bin").mkdir()
-            Path("bin", "cargo-pgrx").touch(0o755)
-        for name, path in paths.items():
-            Path(path).parent.mkdir(parents=True, exist_ok=True)
-            data = found.snapshots[name]
-            if data is not None:
-                Path(path).write_bytes(data)
+    """
+    with pytest.MonkeyPatch.context() as patched:
         patched.setattr(pgrx_env, "check", lambda *_: {})
         patched.setattr(pgrx_env, "major_env", lambda *_: {})
         patched.setattr(pgrx_postgres, "resolved", lambda *_: [])
-        with answering(answer, PATH=f"{scratch}/bin") as tools:
-            refused = (stray and mode == "check" and not owned) or (
-                bool(owned) and not tool
-            )
-            if refused:
-                with pytest.raises(findings.RefusedError):
-                    ps.main([mode])
-                return
-            status = ps.main([mode])
-        first = 0
-        for name in owned:
-            built, schema = found.built[name]
-            held, surface = found.snapshots[name], read(schema)
-            matched = held is not None and surface is not None
-            if mode == "check":
-                matched = matched and held == (surface or "").encode()
-            else:
-                matched = surface is not None
-                if not built and surface is not None:
-                    assert Path(paths[name]).read_text() == surface
-            first = first or built or int(not matched)
-    assert status == first
+        yield
+
+
+@pytest.mark.usefixtures("postgres")
+@given(
+    tree=st.composite(draw_tree)(),
+    mode=st.sampled_from(["check", "write"]),
+    tool=st.sampled_from([True, True, True, False]),
+)
+def test_every_extension_is_judged(*, tree: Tree, mode: str, tool: bool) -> None:
+    """Green when every one held; a crate that is no extension is never compiled."""
+    owned = [*tree.extensions.values()]
+    stray = tree.stray and mode == "check"
+    with tempfile.TemporaryDirectory() as scratch, contextlib.chdir(scratch):
+        tree.plant()
+        if tool:
+            Path("bin").mkdir()
+            Path("bin", "cargo-pgrx").touch(0o755)
+        with answering(tree.answer, PATH=f"{scratch}/bin") as tools:
+            status = outcome(lambda: ps.main([mode]))
+        if isinstance(status, findings.RefusedError):
+            assert (stray and not owned) or (owned and not tool)
+            return
+        assert tool or not owned
+        assert status == next((red for e in owned if (red := e.red(mode))), 0)
+        for each in owned if mode == "write" else []:
+            surface = read(each.schema)
+            if not each.built and surface is not None:
+                assert Path(each.path).read_text() == surface
     compiled = [c.after("--package") for c in tools.calls if "schema" in c.argv]
-    assert compiled == list(owned)
-    strays = "is beside no pgrx extension" in tools.err
-    assert strays is (stray and mode == "check")
+    assert compiled == [*tree.extensions]
+    assert ("is beside no pgrx extension" in tools.err) is stray
+
+
+@given(mode=st.sampled_from(["check", "write"]), stray=st.booleans())
+def test_a_tree_with_no_cargo_toml_holds_no_snapshot(*, mode: str, stray: bool) -> None:
+    """A tracked one is refused by the check; nothing else is asked."""
+
+    def answer(call: Call) -> Answer:
+        found = stray and "*.sql" in call.argv
+        return Answer(out=b"schema.snapshot.sql\0" if found else b"")
+
+    with answering(answer) as tools:
+        status = outcome(lambda: ps.main([mode]))
+    assert isinstance(status, findings.RefusedError) is (stray and mode == "check")
+    assert isinstance(status, findings.RefusedError) or status == 0
+    assert set(tools.programs()) == {"git"}

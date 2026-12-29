@@ -35,7 +35,7 @@ the equivalent, and it resolves identically on both platforms.
 """
 
 from dataclasses import dataclass
-from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import findings
 from belt.decoded import (
@@ -47,6 +47,9 @@ from belt.decoded import (
     is_array,
     load_json,
 )
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 # The package the belt provisions from. Named here rather than in each
 # task, so a repository's remedy line and the check that produced it can

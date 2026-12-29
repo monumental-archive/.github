@@ -124,10 +124,14 @@ def test_member_order_does_not_matter(
     assert grouped == promised
 
 
-@given(listings(SHOWN))
+@given(listings(SHOWN | st.sampled_from(["nightly-2026-07-20", "", "1"])))
 def test_only_active_installed_toolchains_pin(listing: list[Entry]) -> None:
-    """Pins are the active and installed; absent the active, uninstalled."""
+    """Pins are the active and installed; absent the active, uninstalled.
+
+    A channel's name is neither.
+    """
     pinned, absent = mp.pins(mp.toolchains(listing))
+    listing = [e for e in listing if e["version"].count(".") == VERSION_PARTS - 1]
     served = {mp.parse_version(e["version"]) for e in prop_mise_listing.pinned(listing)}
     assert set(pinned) == served
     waiting = prop_mise_listing.pinned(listing, installed=False)

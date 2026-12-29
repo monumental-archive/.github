@@ -29,9 +29,10 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings, tracked
+from belt import decoded, findings, tracked
 from belt.release import check_go_stamps as stamps
 from tests.support.answering import Answer, Call, answering
+from tests.support.prop_damaged import broken
 
 BINARY = Path("staged/tool")
 HEAD = "<HEAD>"
@@ -226,7 +227,17 @@ def test_accepted_exactly_when_stamped_with_head(drawn: tuple[str, str, bool]) -
 
 
 # R: any bytes are accepted or refused by name.
-@given(st.text().map(str.encode) | st.binary(), st.text(max_size=40))
+@given(
+    st.text().map(str.encode)
+    | st.binary()
+    | st
+    .tuples(SHA, MODULE_PATH, st.lists(SETTING, max_size=2))
+    .map(lambda d: decoded.load_json(render(d[0], "false", d[1], [], d[2]).encode()))
+    .flatmap(broken)
+    .map(json.dumps)
+    .map(str.encode),
+    st.text(max_size=40),
+)
 def test_refuses_by_name_only(info: bytes, head: str) -> None:
     """The check raises nothing but its own refusal, which names the binary."""
     refused = verdict(info, head)

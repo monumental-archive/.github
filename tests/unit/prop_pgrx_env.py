@@ -85,8 +85,16 @@ def test_a_command_is_what_it_printed_or_refused(ends: Answer | int) -> None:
     with answering(answer):
         if isinstance(ends, int) or ends.status:
             for read in (pe.captured, pe.told):
-                with pytest.raises(findings.RefusedError, match=r"^tool "):
+                with pytest.raises(findings.RefusedError) as refused:
                     read(["tool", "word"], {})
+                if isinstance(ends, int):
+                    want = 127 if ends == errno.ENOENT else 126
+                    assert (refused.value.subject, refused.value.status) == (
+                        "tool",
+                        want,
+                    )
+                else:
+                    assert str(refused.value) == f"tool word exited {ends.status}"
             return
         assert pe.captured(["tool", "word"], {}) == ends.out
         text = outcome(lambda: pe.told(["tool", "word"], {}))

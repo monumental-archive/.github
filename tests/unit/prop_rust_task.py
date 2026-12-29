@@ -20,6 +20,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import errno
 import json
 import os
 import platform
@@ -56,6 +57,21 @@ def test_a_command_is_its_status_and_its_bytes(
     assert tools.calls[1].env == (own if given_env is None else given_env)
 
 
+@given(st.sampled_from([errno.ENOENT, errno.ENOTDIR, errno.EACCES, errno.ENOEXEC]))
+def test_a_command_that_cannot_start_is_refused_by_name(why: int) -> None:
+    """Whatever the system's reason: 127 where it is not there, else 126."""
+
+    def answer(_: Call) -> Answer:
+        raise OSError(why, "planted")
+
+    with answering(answer):
+        for start in (rust_task.run, rust_task.output):
+            with pytest.raises(findings.RefusedError) as refused:
+                start(["tool"])
+            want = 127 if why == errno.ENOENT else 126
+            assert (refused.value.subject, refused.value.status) == ("tool", want)
+
+
 @given(st.none() | st.lists(st.tuples(GAP, WORD), max_size=4), st.just("") | GAP)
 def test_features_are_the_words_given_else_every_one(
     words: list[tuple[str, str]] | None, end: str
@@ -82,9 +98,8 @@ def test_a_crate_is_built_in_the_callers_environment(
     with answering(lambda _: Answer(), **had):
         built = rust_task.built_as(crate)
     if harness:
-        had = had | {
-            "RUSTFLAGS": f"{flags} --cfg fuzzing" if flags else "--cfg fuzzing"
-        }
+        added = "--cfg fuzzing"
+        had["RUSTFLAGS"] = f"{flags} {added}" if flags else added
     assert built == had | NO_DEBUG
 
 

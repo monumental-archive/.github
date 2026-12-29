@@ -42,7 +42,7 @@ CHECK = st.builds(
 )
 
 
-@dataclass(frozen=True)
+@dataclass
 class Root:
     """One workspace: how each step over it ends."""
 
@@ -56,6 +56,13 @@ class Root:
     register: int
 
     @property
+    def readies(self) -> bool:
+        """Whether the machine is readied for an extension of its plan."""
+        if self.fetch or self.account or self.plan is None:
+            return False
+        return any(check.major for check, _ in self.plan)
+
+    @property
     def status(self) -> int:
         """The status of the first step that is red, 0 for none."""
         if self.fetch:
@@ -64,18 +71,30 @@ class Root:
             return self.account.status or 1
         if self.plan is None:
             return 1
-        if self.register and any(check.major for check, _ in self.plan):
-            return self.register
-        return next((red for _, red in self.plan if red), 0)
+        steps = [self.register if self.readies else 0, *(red for _, red in self.plan)]
+        return next((red for red in steps if red), 0)
 
     @property
-    def compiled(self) -> list[msrv_plan.Check]:
-        """The groups that are compiled: all of the plan's, or none."""
-        if self.fetch or self.account or self.plan is None:
-            return []
-        if self.register and any(check.major for check, _ in self.plan):
-            return []
-        return [check for check, _ in self.plan]
+    def groups(self) -> int:
+        """How many groups are compiled: all of the plan's, or none."""
+        if self.fetch or self.account or (self.readies and self.register):
+            return 0
+        return len(self.plan or [])
+
+    def __post_init__(self) -> None:
+        """Take the plan's groups, for cargo to compile one after another."""
+        self.left = [*(self.plan or [])]
+
+
+def counted(roots: list[Root]) -> str:
+    """Say what a green run compiled, as the command says it.
+
+    Returns:
+        How its closing line opens.
+
+    """
+    groups = sum(root.groups for root in roots)
+    return f"{groups} declared minimum(s) compiled" if groups else "no member publishes"
 
 
 ROOT = st.builds(
@@ -96,95 +115,128 @@ ROOT = st.builds(
 )
 
 
-@given(
-    roots=st.lists(ROOT, max_size=3) | st.none(),
-    tracked=st.sampled_from([True, True, True, True, False]),
-    pins=st.sampled_from([0, 0, 0, 0, 3]),
-    features=st.sampled_from(["", "--features x,y"]),
-)
-def test_every_workspace_is_compiled_or_red(
-    *, roots: list[Root] | None, tracked: bool, pins: int, features: str
-) -> None:
-    """The first red one's status, and every group of the others compiled."""
-    trees = {f"r{index}/Cargo.toml": root for index, root in enumerate(roots or [])}
-    own = features.split() or ["--all-features"]
-    compiles = {name: iter(root.plan or []) for name, root in trees.items()}
-    prepared = {"SDK": "sdk"}
+@dataclass
+class Tree:
+    """The workspaces by their manifests, and the tools and steps over them."""
 
-    def answer(call: Call) -> Answer:
+    roots: dict[str, Root]
+    # Whether a Cargo.toml is tracked, and how mise ends where it lists the pins.
+    tracked: bool
+    pins: int
+    # The feature flags every crate without a major is compiled with.
+    features: list[str]
+
+    def answer(self, call: Call) -> Answer:
+        """Answer for git, mise and cargo.
+
+        Returns:
+            What each prints, and how it ends.
+
+        """
         if call.program == "git":
-            return Answer(out=b"Cargo.toml\0" if tracked else b"")
+            return Answer(out=b"Cargo.toml\0" if self.tracked else b"")
         if call.program == "mise":
             assert call.argv == ["mise", "ls", "rust", "--json"]
-            return Answer(pins, b"[]")
-        name = call.after("--manifest-path")
-        root = trees[name]
+            return Answer(self.pins, b"[]")
+        root = self.roots[call.after("--manifest-path")]
         if call.argv[1] == "fetch":
             return Answer(root.fetch)
         if call.argv[1] == "metadata":
-            assert call.argv[-len(own) :] == own
+            assert call.argv[-len(self.features) :] == self.features
             document = json.dumps(root.workspace.document()).encode()
             return root.account or Answer(out=document)
-        check, red = next(compiles[name])
-        flags = own
+        return self.compile(call, root)
+
+    def compile(self, call: Call, root: Root) -> Answer:
+        """Compile the group cargo is asked for, one the plan has left.
+
+        Returns:
+            How it ends.
+
+        """
+        check, red = root.left.pop(0)
+        flags = self.features
         if check.major is not None:
             flags = ["--no-default-features", "--features", f"pg{check.major}"]
         named = [word for spec in check.specs for word in ("-p", spec)]
-        asked = ["cargo", "check", "--locked", "--manifest-path", name]
+        asked = ["cargo", "check", "--locked", *call.argv[3:5]]
         assert call.argv == [*asked, *flags, *named]
         assert call.env["RUSTUP_TOOLCHAIN"] == check.toolchain
         assert ("RUSTFLAGS" in call.env) is check.harness
         assert call.env.get("MAJOR") == (check.major and str(check.major))
         return Answer(red)
 
-    def resolved() -> list[str]:
-        if roots is None:
-            raise ExceptionGroup("no roots", [findings.RefusedError("no root")])
-        return list(trees)
+    def checks(self, inputs: msrv_plan.Inputs, _: object) -> msrv_plan.Plan:
+        """Give a workspace's plan, or refuse it.
 
-    def checks(inputs: msrv_plan.Inputs, _: object) -> msrv_plan.Plan:
+        Returns:
+            The plan.
+
+        Raises:
+            findings.RefusedError: it has none.
+
+        """
         assert inputs.listing == b"[]"
-        plan = trees[inputs.root].plan
+        plan = self.roots[inputs.root].plan
         if plan is None:
             raise findings.RefusedError("no plan", subject=inputs.root)
         return msrv_plan.Plan(tuple(check for check, _ in plan))
 
-    def register(majors: list[int]) -> tuple[int, dict[str, str]]:
-        root = next(registering)
-        want = {p.majors[-1] for p in root.workspace.members if p.majors}
-        assert majors == sorted(want)
-        return root.register, prepared
+    def register(self, majors: list[int]) -> tuple[int, dict[str, str]]:
+        """Ready the machine for the extensions of the next root that has any.
 
-    registering = iter([
-        root
-        for root in trees.values()
-        if not root.fetch
-        and not root.account
-        and any(check.major for check, _ in root.plan or [])
-    ])
+        Returns:
+            How it ends, and nothing to correct.
+
+        """
+        root = self.registering.pop(0)
+        assert majors == sorted({
+            p.majors[-1] for p in root.workspace.members if p.majors
+        })
+        return root.register, {}
+
+    def __post_init__(self) -> None:
+        """Name the roots whose plan compiles an extension, in order."""
+        self.registering = [root for root in self.roots.values() if root.readies]
+
+
+@given(
+    roots=st.lists(ROOT, max_size=3),
+    tracked=st.sampled_from([True, True, True, True, False]),
+    pins=st.sampled_from([0, 0, 0, 0, 3]),
+    placed=st.sampled_from([True, True, True, True, False]),
+    features=st.sampled_from(["", "--features x,y"]),
+)
+def test_every_workspace_is_compiled_or_red(
+    *, roots: list[Root], tracked: bool, pins: int, placed: bool, features: str
+) -> None:
+    """The first red one's status, and every group of the others compiled."""
+    named = {f"r{index}/Cargo.toml": root for index, root in enumerate(roots)}
+    tree = Tree(named, tracked, pins, features.split() or ["--all-features"])
+
+    def resolved() -> list[str]:
+        if not placed:
+            raise ExceptionGroup("no roots", [findings.RefusedError("no root")])
+        return [*named]
+
     with pytest.MonkeyPatch.context() as patched:
         patched.setattr(rust_workspaces, "resolved", resolved)
-        patched.setattr(msrv_plan, "checks", checks)
-        patched.setattr(rust_task, "register", register)
+        patched.setattr(msrv_plan, "checks", tree.checks)
+        patched.setattr(rust_task, "register", tree.register)
         patched.setattr(pgrx_env, "major_env", lambda major, _: {"MAJOR": major})
-        with answering(answer, CLIPPY_FEATURES=features) as tools:
+        with answering(tree.answer, CLIPPY_FEATURES=features) as tools:
             said = ended(msrv_lint.TASK, lambda: msrv_lint.main([]))
     cargo = [call.argv[1] for call in tools.calls if call.program == "cargo"]
     if not tracked:
         assert (said.status, tools.programs()) == (0, ["git"])
-        return
-    if pins or roots is None:
+    elif pins or not placed:
         assert said.status != 0
         assert cargo == []
-        assert ("no root" in said.err) is (roots is None)
+        assert ("no root" in said.err) is not placed
         assert ("mise ls rust --json exited" in said.err) is bool(pins)
-        return
-    assert said.status == next((r.status for r in roots if r.status), 0)
-    assert cargo.count("fetch") == len(roots)
-    groups = [check for root in roots for check in root.compiled]
-    assert cargo.count("check") == len(groups)
-    if said.status == 0:
-        counted = (
-            f"{len(groups)} declared minimum(s) compiled" if groups else "no member"
-        )
-        assert f"{msrv_lint.TASK}: {counted}" in said.out
+    else:
+        assert said.status == next((r.status for r in roots if r.status), 0)
+        assert cargo.count("fetch") == len(roots)
+        assert cargo.count("check") == sum(r.groups for r in roots)
+        assert all(not r.left for r in roots if r.groups)
+        assert said.status or (f"{msrv_lint.TASK}: {counted(roots)}" in said.out)

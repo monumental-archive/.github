@@ -43,8 +43,7 @@ import os
 import subprocess
 import sys
 from dataclasses import dataclass
-from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from belt import cargo_workspace, findings, pinned, rust_workspaces, selections
 from belt.decoded import (
@@ -58,6 +57,9 @@ from belt.decoded import (
     toml_file,
 )
 from belt.skipped import skipped
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 TASK = "lint:workspace-inherit"
 
