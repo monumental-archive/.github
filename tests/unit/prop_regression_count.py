@@ -30,6 +30,7 @@ the ordinary suite (`mise run test`) never imports this file.
 import contextlib
 import dataclasses
 import os
+import re
 import tempfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -39,8 +40,8 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import tracked
 from belt import regression_count as rc
+from belt import tracked
 from tests.support import histories
 from tests.support.ended import ended
 
@@ -150,10 +151,12 @@ def shown(text: str) -> str:
     """Model how a report writes text git gave it as bytes.
 
     Returns:
-        The text, each byte that is no text replaced.
+        The text, each byte that is no text as its escape.
 
     """
-    return os.fsencode(text).decode(errors="replace")
+    return re.sub(
+        r"[\udc80-\udcff]", lambda byte: rf"\x{ord(byte[0]) - 0xDC00:x}", text
+    )
 
 
 @dataclasses.dataclass(frozen=True)

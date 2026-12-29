@@ -761,10 +761,10 @@ def test_every_path_is_named(repo_case: RepoCase) -> None:
     assert got["fix: tests"] == (rc.TEST_ADDED, "a_test.go, b_test.go")
 
 
-def test_a_path_that_is_not_utf8_is_named_with_a_replacement(
+def test_a_path_that_is_not_utf8_is_named_with_an_escape(
     repo_case: RepoCase,
 ) -> None:
-    """A path that is not UTF-8 is still named, its bad bytes replaced."""
+    """A path that is not UTF-8 is still named, its bad bytes escaped."""
     blob = subprocess.run(
         ["git", "-C", str(repo_case.repo.root), "hash-object", "-w", "--stdin"],
         input="x\n",
@@ -785,7 +785,7 @@ def test_a_path_that_is_not_utf8_is_named_with_a_replacement(
         check=True,
     )
     repo_case.repo.git("commit", "--quiet", "-m", "fix: bytes")
-    assert repo_case.repo.verdicts()["fix: bytes"] == (rc.NO_TEST, "name\ufffd.py")
+    assert repo_case.repo.verdicts()["fix: bytes"] == (rc.NO_TEST, "name\\xff.py")
 
 
 def test_a_patch_that_is_not_utf8_is_read(repo_case: RepoCase) -> None:
@@ -800,7 +800,7 @@ def test_a_patch_that_is_not_utf8_is_read(repo_case: RepoCase) -> None:
     assert repo_case.repo.verdicts()["fix: move the pin"][0] == rc.NOT_CODE
 
 
-def test_a_subject_that_is_not_utf8_is_read_with_a_replacement(
+def test_a_subject_that_is_not_utf8_is_read_with_an_escape(
     repo_case: RepoCase,
 ) -> None:
     """A byte that is no text in a commit's message: named, never a traceback.
@@ -817,7 +817,7 @@ def test_a_subject_that_is_not_utf8_is_read_with_a_replacement(
         check=True,
     )
     repo_case.repo.git("reset", "--quiet", "--hard", made.stdout.decode().strip())
-    assert list(repo_case.repo.verdicts()) == ["fix: \ufffd"]
+    assert list(repo_case.repo.verdicts()) == ["fix: \\xff"]
 
 
 def test_a_subject_is_read_whole(repo_case: RepoCase) -> None:

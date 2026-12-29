@@ -300,13 +300,13 @@ def patch_of(repo: pathlib.Path, base: str, sha: str, path: str) -> str:
 
 
 def named(paths: Iterable[str]) -> str:
-    """Name paths in a reason, each byte that is no text replaced.
+    """Name paths in a reason, each byte that is no text as its escape.
 
     Returns:
         The paths, comma-separated, as text any stream can carry.
 
     """
-    return os.fsencode(", ".join(paths)).decode(errors="replace")
+    return os.fsencode(", ".join(paths)).decode(errors="backslashreplace")
 
 
 def judge_paths(
@@ -383,7 +383,7 @@ def fix_commits(
     log = tracked.answer(
         f"walk {rev!r}", [*command, "--end-of-options", rev, "--"], repo
     )
-    records = log.decode(errors="replace").split("\0")
+    records = log.decode(errors="backslashreplace").split("\0")
     for sha, parents, date, subject in (r.split("\x1f", 3) for r in records if r):
         match = FIX_SUBJECT.match(subject)
         if match is None:
