@@ -27,7 +27,14 @@ import pytest
 
 from belt import workflow_yaml
 from tests.repo import support as repo_support
-from tests.support.report_job import TEMPLATES, WORKFLOWS, population, problems
+from tests.support.report_job import (
+    GRANTS,
+    TEMPLATES,
+    WORKFLOWS,
+    population,
+    problems,
+    report_problems,
+)
 
 CANON = repo_support.CANON
 
@@ -48,6 +55,21 @@ def test_the_set_is_not_empty() -> None:
     assert "self-deep-tests.yml" not in names
     assert (CANON / TEMPLATES / "records.yml", "records") in stubs
     assert CANON / TEMPLATES / "scorecard.yml" in targets
+
+
+def test_the_reproducibility_audit_reports() -> None:
+    """repro-check.yml reports too, and no other job of it files (#3563).
+
+    Its scheduled caller is another repository's, so the computed set does
+    not reach it.
+    """
+    path = CANON / WORKFLOWS / "repro-check.yml"
+    assert report_problems(path) == []
+    jobs = workflow_yaml.jobs(workflow_yaml.document(path))
+    held = {name: job.get("permissions") for name, job in jobs.items()}
+    reads = {"contents": "read"}
+    others = ("resolve", "rebuild", "rebuild-go", "rebuild-extension", "compare")
+    assert held == {**dict.fromkeys(others, reads), "report": {**reads, **GRANTS}}
 
 
 @pytest.mark.parametrize("language", ["rust", "go", "python", "typescript"])
