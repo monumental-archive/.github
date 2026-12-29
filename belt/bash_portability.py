@@ -11,9 +11,9 @@ logic (#1911). Two halves:
   `readarray`, and `&>>`. Comment lines are passed over, so
   documenting a forbidden form is not a violation; each hit's number is
   its line's in the file (#3488). A `run` value is one belt/run_values.py
-  calls shell: bash or sh, an alias read at its anchor. Nothing else of
-  a workflow or an action is read. One that is not a regular file is
-  counted and not read.
+  calls shell: bash or sh, a script an alias reuses read once under
+  each. Nothing else of a workflow or an action is read. One that is
+  not a regular file is counted and not read.
   EXIT traps in the shell files, task files among them (#2189): belt/exit_trap.py,
   its findings its own; a regular file it cannot decode as UTF-8 is
   exit 2, by name.
