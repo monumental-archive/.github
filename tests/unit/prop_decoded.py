@@ -22,32 +22,8 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded
+from tests.support.prop_json import JSON
 
-# A JSON scalar the canon could write: no NaN, no infinity.
-SCALAR: st.SearchStrategy[object] = st.one_of(
-    st.none(),
-    st.booleans(),
-    st.integers(),
-    st.floats(allow_nan=False, allow_infinity=False),
-    st.text(),
-)
-
-
-def nested(children: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
-    """Wrap values in an array or an object with unique string keys.
-
-    Returns:
-        The strategy one level deeper.
-
-    """
-    arrays: st.SearchStrategy[object] = st.lists(children, max_size=4)
-    objects: st.SearchStrategy[object] = st.dictionaries(
-        st.text(), children, max_size=4
-    )
-    return st.one_of(arrays, objects)
-
-
-VALUE: st.SearchStrategy[object] = st.recursive(SCALAR, nested, max_leaves=20)
 # One value of every kind, nested.
 SAMPLE: dict[str, object] = {"a": [1, 2.5, None, "x"], "b": {"": True}}
 
@@ -86,7 +62,7 @@ def test_any_bytes(source: bytes) -> None:
 
 
 # R: what json.dumps writes, load_json reads back unchanged.
-@given(VALUE)
+@given(JSON)
 @example(SAMPLE)
 def test_dumps_then_load(value: object) -> None:
     """Every finite value with unique keys survives the trip."""
