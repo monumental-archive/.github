@@ -2378,7 +2378,8 @@ keeps it on at its default, which writes the file on disk. A repository
 that emits JavaScript with tsc does so from its own build config with
 `rewriteRelativeImportExtensions`.
 
-Measured 2026-11-26 (biome 2.5.7, tsc 7.0.2, Node 24.12.0): a two-file
+Measured 2026-11-26 (biome 2.5.7, Node 24.12.0; the tsc columns again on
+7.1.2, 2026-12-29, the same): a two-file
 project per shape, the dials of `mise/tsc-flags.txt` on tsc's command
 line, one relative import of a `.ts` file and one of a `.mts` file.
 "flag" is `--allowImportingTsExtensions`; "biome default" is the rule
@@ -2678,7 +2679,7 @@ It reports a function that returns a value on one path and can reach its
 end on another, and by its own page it "only looks at syntax, not
 types", so an exhaustive switch reads to it as a path with no value.
 Measured on scratch files with the org's config on biome 2.6.11 and tsc
-7.0.2 at every flag in `mise/tsc-flags.txt`:
+7.1.2 at every flag in `mise/tsc-flags.txt`:
 
 | function | biome, the rule on | tsc |
 |---|---|---|
@@ -2997,25 +2998,27 @@ Two mechanics worth recording, both measured rather than assumed:
   `--showConfig` does **not** materialise a default for a dial the
   config never mentions — which is the only reason "absent" is
   detectable at all.
-  **Amended 2026-11-26 (#2133):** `--showConfig`'s exit status is not
-  a verdict. tsc 7.0.2 exits 0 on a tsconfig it cannot parse (`{`, an
-  unknown option, a bad enum value, a value of the wrong type), prints
-  the keys it could read and no diagnostic, so a config stating every
-  dial beside one unknown option passed this check, and `lint:biome`
-  generated a config from it. Measured beside typescript@6.0.3: the
-  option errors are new in 7 (6.0.3 prints them and exits 1; tsgo
-  prints the config without looking at the parse's errors), while a
-  JSON syntax error exits 0 in both, so no tsc pin retires the second
-  run below. The resolving is now one resolver, `belt/tsconfig.py` (a
-  script until #2191), for this task and `lint:biome`/`fix:biome`:
-  after `--showConfig` it runs tsc once more
-  over a scratch tsconfig that `extends` the real one with a program of
-  one empty declaration file, and that run's exit status is the
-  verdict. Only the config's own diagnostics can be raised there, so a
-  source that does not parse, an `include` matching nothing (the
-  canon's own `scaffold/tsconfig.json`) and a type package that is not
-  installed stay `lint:types`' to report. 40ms a config, measured.
-  The same change removed the other two ways a tsconfig was read
+  **Amended 2026-12-29 (#3674):** `--showConfig`'s exit status is the
+  verdict on the config. Until v7.1.2 it was not: the Go port printed
+  the keys it could read from a config it could not parse, with exit 0
+  and no diagnostic, so a config stating every dial beside one unknown
+  option passed this check. That was reported as
+  microsoft/TypeScript#65700 (#2133), is fixed in the pin, and the
+  second run of tsc that worked round it is gone. The resolving is one
+  resolver, `belt/tsconfig.py`, for this task and
+  `lint:biome`/`fix:biome`, and one run: `--showConfig` over a scratch
+  tsconfig that `extends` the real one with a program of one empty
+  declaration file. Only the config's own diagnostics can be raised
+  there, so a source that does not parse, an `include` matching nothing
+  (the canon's own `scaffold/tsconfig.json`, which v7.1.2 refuses with
+  TS18003 when asked directly) and a type package that is not installed
+  stay `lint:types`' to report. A project's own files are asked apart,
+  of the config itself, by the biome generator alone.
+  v7.1.2 also adds `--runExternalCode`, which loads plugins that execute
+  code during compilation. No belt command passes it, and a config that
+  states it is refused by tsc itself: `TS6266`, "can only be specified
+  on command line".
+  #2133 removed the other two ways a tsconfig was read
   apart. The selection of projects was written three times
   (`lint:types`, this task, the biome generator), kept alike by hand;
   it is one function, `belt/tsconfig.py`'s `projects`, and its two deeper
@@ -3058,14 +3061,16 @@ weakest of the three on provenance — the release carries no attestation
 `locked_verify_provenance = true`. The lock's per-platform checksums are
 the only integrity control, recorded here rather than assumed away.
 The pin names `microsoft/TypeScript`, the repository that releases the
-compiler, by its tag (`v7.0.2`), as the other `github:` pins are named
+compiler, by its tag (`v7.1.2`), as the other `github:` pins are named
 (#2492): the Go port was adopted from `microsoft/typescript-go`, which
 upstream archived after moving its releases, and an updater watching an
 archived repository reports nothing. The assets are byte-identical
 across the move (all seven lock checksums unchanged), and re-measured
-2026-12-06 the new repository's asset 404s `gh attestation verify` too.
+2026-12-29 on v7.1.2 the new repository's asset 404s `gh attestation
+verify` too.
 
-Everything below was proven by running 7.0.2, not read:
+Everything below was proven by running the compiler, not read, and again
+on 7.1.2 (2026-12-29), the file rate aside:
 
 - **A compiler flag beats the same key in `tsconfig.json`, even under
   `-p`.** So the belt forces every dial from the command line and a repo

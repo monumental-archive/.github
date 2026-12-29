@@ -359,9 +359,10 @@
 # legal everywhere, because `--noEmit` is forced too. The rule takes no
 # options here: `preset: "all"` keeps it on at its default.
 #
-# Measured 2026-11-26 (biome 2.5.7, tsc 7.0.2, Node 24.12.0), a
-# two-file project per shape, the dials of mise/tsc-flags.txt on tsc's
-# command line, one relative import of a `.ts` and one of a `.mts`:
+# Measured 2026-11-26 (biome 2.5.7, Node 24.12.0; the tsc columns again
+# on 7.1.2, 2026-12-29, the same), a two-file project per shape, the
+# dials of mise/tsc-flags.txt on tsc's command line, one relative import
+# of a `.ts` and one of a `.mts`:
 #
 #   written:         ./helper.ts ./hm.mts           ./helper.js ./hm.mjs
 #                    tsc     +flag biome   node     tsc  biome  node
