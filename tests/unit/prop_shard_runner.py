@@ -22,7 +22,6 @@ import re
 import tempfile
 import tomllib
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pytest
 from hypothesis import example, given
@@ -31,28 +30,13 @@ from hypothesis import strategies as st
 from belt import decoded, findings, pytest_env, shard, shard_runner
 from tests.support.answering import Answer, Call, answering
 from tests.support.prop_json import JSON
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
+from tests.support.refusals import Refused, outcome
 
 PATH = st.from_regex(r"[a-z]{1,3}(/[a-z]{1,3}){0,2}", fullmatch=True)
 NAME = st.text(st.characters(exclude_categories=["Cs"]), min_size=1, max_size=6)
 SHARDS = st.integers(1, 4)
 # A tool's standard output that is not UTF-8.
 BROKEN = b"a\xffb\n"
-
-
-def ends[T](call: Callable[[], T]) -> T | findings.RefusedError:
-    """Make a call that may refuse.
-
-    Returns:
-        What it returns, or its refusal.
-
-    """
-    try:
-        return call()
-    except findings.RefusedError as refused:
-        return refused
 
 
 # T: a nextest command's words: what cargo reads, and what nextest does.
@@ -197,10 +181,10 @@ def test_a_vitest_listing_is_its_files_or_refused(
     root = Path.cwd().resolve()
     entries: list[object] = [{"file": str(root / file)} for file in files]
     source = json.dumps([*entries, *([] if odd is None else [odd])]).encode()
-    found = ends(lambda: shard_runner.vitest_files(source))
-    if isinstance(found, findings.RefusedError):
+    found = outcome(lambda: shard_runner.vitest_files(source))
+    if isinstance(found, Refused):
         assert odd is not None
-        assert "is not vitest's listing" in str(found)
+        assert "is not vitest's listing" in found.lines[0]
         return
     own = {os.path.normpath(file) for file in files}
     extra = {"file"} if decoded.is_object(odd) else set[str]()
@@ -384,11 +368,12 @@ def test_a_runner_that_lists_nothing_is_refused(
 
     with answering(answer) as tools, pytest.MonkeyPatch.context() as patched:
         patched.setattr(pytest_env, "python", interpreter)
-        refused = ends(lambda: shard_runner.share(COMMANDS[name], 1, 2, {}))
+        refused = outcome(lambda: shard_runner.share(COMMANDS[name], 1, 2, {}))
     if status:
-        assert f"failed (exit {status})" in str(refused)
+        assert isinstance(refused, Refused)
+        assert f"failed (exit {status})" in refused.lines[0]
         assert decoded.shown_text(said) in tools.err
-    elif not isinstance(refused, findings.RefusedError):
+    elif not isinstance(refused, Refused):
         # Any words are the packages `go list` names.
         assert (status, name) == (0, "go test")
         assert said.split()

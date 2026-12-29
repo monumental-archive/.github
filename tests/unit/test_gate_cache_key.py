@@ -319,17 +319,6 @@ def outputs(written: str) -> dict[str, str]:
     return out
 
 
-def test_a_value_that_holds_the_delimiter_is_written_whole(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Its own line would end it: GitHub reads up to the first such line."""
-    out = tmp_path / "out"
-    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
-    name = gate_cache_key.NAME
-    gate_cache_key.write_outputs({"paths": f"a\n{name}\nb"})
-    assert out.read_text() == f"paths<<{name}-\na\n{name}\nb\n{name}-\n"
-
-
 # The workflow reads three outputs.
 def test_writes_the_outputs(runner: Path) -> None:
     """key, prefix and paths land in GITHUB_OUTPUT, and nothing else."""

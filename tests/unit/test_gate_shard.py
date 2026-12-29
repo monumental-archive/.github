@@ -3144,6 +3144,26 @@ def test_a_mise_that_gives_no_environment_exports_nothing(
     assert not seen
 
 
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("", "v"), ("a=b", "v"), ("a\0b", "v"), ("a", "v\0")],
+    ids=["no name", "a name with =", "a NUL in a name", "a NUL in a value"],
+)
+def test_a_variable_no_environment_can_hold_is_refused(
+    name: str, value: str, gate: Gate, track: support.Track
+) -> None:
+    """`mise env --json` answering one: named, and nothing measured."""
+    seen = plant_export(gate, track)
+    (gate.bin / "env-text").write_text(json.dumps({"OK": "1", name: value}))
+    with pytest.raises(decoded.UndecodableError) as refused:
+        gate_shard.main(["run", "test", "test:ts", "1", "1", "false"])
+    assert str(refused.value) == (
+        f"mise env --json: {name!r} is no variable an environment can hold"
+    )
+    assert not seen
+    assert "OK" not in os.environ
+
+
 def test_an_environment_that_is_no_object_is_red_by_name(
     gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
 ) -> None:

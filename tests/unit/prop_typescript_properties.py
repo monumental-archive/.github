@@ -28,31 +28,19 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, findings, pnpm_lock, shard, tracked
+from belt import decoded, pnpm_lock, shard, tracked
 from belt import typescript_properties as tp
 from tests.support import shared as support
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.prop_json import JSON
+from tests.support.refusals import Refused, outcome
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 FILE = st.from_regex(r"[a-z]{1,3}(/[a-z]{1,3})?\.prop\.test\.ts", fullmatch=True)
 VERSION = st.from_regex(r"[0-9]\.[0-9]{1,2}", fullmatch=True)
-
-
-def ends[T](call: Callable[[], T]) -> T | findings.RefusedError:
-    """Make a call that may refuse.
-
-    Returns:
-        What it returns, or its refusal.
-
-    """
-    try:
-        return call()
-    except findings.RefusedError as refused:
-        return refused
 
 
 # T: the lockfile's entries.
@@ -94,9 +82,9 @@ RESULT = st.fixed_dictionaries(
 @example({"testResults": [{"name": "a\0b"}]})
 def test_a_report_is_its_files_and_counts_or_refused(report: object) -> None:
     """Each named file's count of tests; what vitest leaves out is none."""
-    got = ends(lambda: tp.report_runs(report))
-    if isinstance(got, findings.RefusedError):
-        assert isinstance(got, decoded.UndecodableError)
+    got = outcome(lambda: tp.report_runs(report))
+    if isinstance(got, Refused):
+        assert isinstance(got.refusals[0], decoded.UndecodableError)
         return
     results = decoded.as_object(report, "report").get("testResults") or []
     want: dict[str, int] = {}
@@ -113,8 +101,8 @@ def test_a_listing_is_its_files_or_refused(files: list[str], odd: object) -> Non
     """Every file by its whole path; an entry that names none is refused."""
     entries: list[object] = [{"file": file} for file in files]
     listing = [*entries, *([] if odd is None else [odd])]
-    got = ends(lambda: tp.listed_files(listing))
-    if isinstance(got, findings.RefusedError):
+    got = outcome(lambda: tp.listed_files(listing))
+    if isinstance(got, Refused):
         assert odd is not None
         return
     whole = {os.path.realpath(file) for file in files}
@@ -160,10 +148,10 @@ def test_every_record_is_read_whole_and_in_one_order(
 )
 def test_any_record_is_read_or_refused_by_its_number(record: object) -> None:
     """A field of another shape: the decoder's refusal, no other end."""
-    got = ends(lambda: tp.recorded(json.dumps(record).encode()))
-    if isinstance(got, findings.RefusedError):
-        assert isinstance(got, decoded.UndecodableError)
-        assert str(got).startswith("property record 1")
+    got = outcome(lambda: tp.recorded(json.dumps(record).encode()))
+    if isinstance(got, Refused):
+        assert isinstance(got.refusals[0], decoded.UndecodableError)
+        assert got.lines[0].startswith("property record 1")
         return
     assert len(got) == 1
 
@@ -255,8 +243,8 @@ def reads(report: bytes | None) -> bool:
         return False
     if report == b"whole":
         return True
-    held = ends(lambda: tp.report_runs(decoded.load_json(report)))
-    return not isinstance(held, findings.RefusedError)
+    held = outcome(lambda: tp.report_runs(decoded.load_json(report)))
+    return not isinstance(held, Refused)
 
 
 LOCK = "packages:\n\n  fast-check@4.9.0:\n    x\n\n  vitest@4.1.12:\n    x\n"

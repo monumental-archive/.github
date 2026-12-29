@@ -1143,6 +1143,26 @@ def run_side_by_side(groups: list[list[list[str]]], env: dict[str, str]) -> int:
     return next((c for c in codes if c), 0)
 
 
+def variables(answer: dict[str, object]) -> dict[str, str]:
+    """Read the environment `mise env --json` gives, a variable a key.
+
+    Returns:
+        Each that is text, by its name.
+
+    Raises:
+        UndecodableError: one no environment can hold: a name that is
+            empty or has a `=`, or a NUL in the name or the value.
+
+    """
+    given = {name: value for name, value in answer.items() if isinstance(value, str)}
+    for name, value in given.items():
+        if not name or "=" in name or "\0" in f"{name}{value}":
+            raise decoded.UndecodableError(
+                f"mise env --json: {name!r} is no variable an environment can hold"
+            )
+    return given
+
+
 def rust_export(task: str) -> int:
     """Keep this row's Rust measurement as a report the coverage job can read.
 
@@ -1172,8 +1192,7 @@ def rust_export(task: str) -> int:
     if done.returncode != 0:
         return done.returncode
     answer = decoded.as_object(decoded.load_json(done.stdout), "mise env --json")
-    given = {k: v for k, v in answer.items() if isinstance(v, str)}
-    with coverage_run.overriding(given | rust):
+    with coverage_run.overriding(variables(answer) | rust):
         return coverage_measure.main([task, "rust-export"])
 
 

@@ -20,11 +20,15 @@ the ordinary suite (`mise run test`) never imports this file.
 import collections
 import contextlib
 import fnmatch
+import functools
 import json
+import operator
 import os
 import shutil
 import tempfile
 from contextlib import chdir
+from dataclasses import dataclass
+from itertools import starmap
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -35,7 +39,6 @@ from hypothesis import strategies as st
 from belt import (
     coverage_measure,
     decoded,
-    findings,
     gate_shard,
     mise_config,
     queue_head,
@@ -47,6 +50,7 @@ from tests.support import shared as support
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import Ended, ended
 from tests.support.prop_json import JSON
+from tests.support.refusals import Refused, outcome
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -67,23 +71,6 @@ COSTS = gate_shard.Costs(
     },
 )
 type Table = dict[str, object]
-
-
-def ends[T](call: Callable[[], T]) -> T | findings.RefusedError | list[str]:
-    """Make a call that may refuse, once or with a group.
-
-    Returns:
-        What it returns, its refusal, or each refusal's words.
-
-    """
-    try:
-        return call()
-    except findings.RefusedError as refused:
-        return refused
-    except ExceptionGroup as group:
-        kinds = {type(each) for each in group.exceptions}
-        assert kinds == {findings.RefusedError}
-        return [str(each) for each in group.exceptions]
 
 
 # J: the canon's table.
@@ -115,7 +102,7 @@ WHOLE = st.fixed_dictionaries(SHARDS)
 def test_the_canons_table_is_read_or_refused(table: Table) -> None:
     """Every count from 1 to the ceiling, and that within GitHub's limit."""
     source = prop_toml.written({"shards": table}).encode()
-    got = ends(lambda: support.from_file(gate_shard.load, source))
+    got = outcome(lambda: support.from_file(gate_shard.load, source))
     if isinstance(got, gate_shard.Costs):
         counts = [
             got.lint_shards,
@@ -167,24 +154,26 @@ def is_table(key: str, value: object) -> bool:
 @example({"lint": True})
 def test_the_variable_is_its_counts_or_every_defect(table: Table) -> None:
     """Read whole where every key is what it may be; else a line a defect."""
-    got = ends(lambda: gate_shard.read_counts(prop_toml.written(table), CEILING))
-    if all(is_table(key, value) for key, value in table.items()):
+    got = outcome(lambda: gate_shard.read_counts(prop_toml.written(table), CEILING))
+    if all(starmap(is_table, table.items())):
+        assert isinstance(got, gate_shard.Counts)
         legs = {key: table[key] for key in gate_shard.STARTS if key in table}
         languages = {key: table[key] for key in gate_shard.LANGUAGES if key in table}
-        assert got == gate_shard.Counts(table.get("lint"), legs, languages)
+        assert (got.lint, got.tasks) == (table.get("lint"), legs)
+        assert got.languages == languages
         return
-    assert isinstance(got, list)
-    assert all(line.startswith("GATE_SHARDS: ") for line in got)
+    assert isinstance(got, Refused)
+    assert all(line.startswith("GATE_SHARDS: ") for line in got.lines)
     bad = [key for key, value in table.items() if not is_table(key, value)]
-    assert len(got) >= len(bad)
+    assert len(got.lines) >= len(bad)
 
 
 @given(st.text(max_size=12))
 def test_any_text_is_counts_or_a_refusal_of_the_variable(text: str) -> None:
     """Typed by hand: read, or refused by the variable's name."""
-    got = ends(lambda: gate_shard.read_counts(text, CEILING))
-    if isinstance(got, findings.RefusedError):
-        assert got.subject == gate_shard.VARIABLE
+    got = outcome(lambda: gate_shard.read_counts(text, CEILING))
+    if isinstance(got, Refused):
+        assert got.subjects == {gate_shard.VARIABLE}
 
 
 # C: the task graph.
@@ -194,7 +183,9 @@ PART = st.text("ab.*", max_size=3)
 @given(st.lists(PART, min_size=1, max_size=3), st.lists(PART, min_size=1, max_size=3))
 def test_a_pattern_matches_group_by_group(pattern: list[str], name: list[str]) -> None:
     """`*` is any text within one `:` group, and every other sign itself."""
-    want = len(pattern) == len(name) and all(map(fnmatch.fnmatchcase, name, pattern))
+    want = len(pattern) == len(name) and all(
+        map(fnmatch.fnmatchcase, name, pattern, strict=True)
+    )
     found = gate_shard.glob(":".join(pattern)).fullmatch(":".join(name))
     assert (found is not None) is want
 
@@ -203,13 +194,17 @@ TASK = st.sampled_from(["test", "test:a", "test:b", "test:c", "gone"])
 WANT = TASK | st.just("test:*")
 
 
-def spelled(name: str, optional: bool | None, words: str) -> object:  # ruff: ignore
+type Want = tuple[str, bool | None, str]
+
+
+def spelled(want: Want) -> object:
     """Spell a dependency as a config may.
 
     Returns:
         A name with its arguments, or a table where `optional` is said.
 
     """
+    name, optional, words = want
     said = f"{name}{words}"
     return said if optional is None else {"task": said, "optional": optional}
 
@@ -225,12 +220,12 @@ GRAPH = st.dictionaries(
 
 @given(GRAPH)
 def test_a_closure_is_all_a_task_reaches(
-    graph: dict[str, tuple[list[tuple[str, bool | None, str]], bool, bool]],
+    graph: dict[str, tuple[list[Want], bool, bool]],
 ) -> None:
     """Before it or after it, by name or pattern, and each gap a line."""
     tasks: dict[str, Task] = {}
     for name, (wants, after, single) in graph.items():
-        said = [spelled(*want) for want in wants]
+        said = [spelled(want) for want in wants]
         key = "depends_post" if after else "depends"
         tasks[name] = {key: said[0] if single and said else said}
     edges = {
@@ -270,7 +265,7 @@ def test_a_closure_is_all_a_task_reaches(
 
 @given(st.dictionaries(st.sampled_from(["depends", "depends_post", "run"]), JSON))
 def test_any_dependency_is_read_as_a_name_or_passed_over(task: Task) -> None:
-    """mise judges a config's shapes; here one that is none names no task."""
+    """A shape that is none is mise's to judge: here it names no task."""
     assert all(" " not in name.strip() for name, _ in gate_shard.depends(task))
 
 
@@ -306,7 +301,7 @@ def git(files: list[str], call: Call) -> Answer:
     return Answer(out=b"".join(name.encode() + b"\0" for name in found))
 
 
-PROPERTIES = {
+PROPERTIES: dict[str, Task] = {
     "ci:properties": {
         "depends": ["test:python-properties", "test:typescript-properties"],
         "run": "echo",
@@ -375,104 +370,179 @@ COUNTS = st.fixed_dictionaries(
 PLATFORMS = st.none() | st.lists(st.sampled_from([X64, ARM, "amiga"]), max_size=2)
 
 
-def rows_of(text: str) -> list[Table]:
+def rows_of(text: object) -> list[Table]:
     """Read a printed matrix's rows.
 
     Returns:
         The rows.
 
     """
-    document = decoded.as_object(decoded.load_json(text.encode()), "a matrix")
+    document = decoded.as_object(decoded.load_json(str(text).encode()), "a matrix")
     return [
         decoded.as_object(row, "a row")
         for row in decoded.as_array(document["include"], "include")
     ]
 
 
-@given(
+@dataclass(frozen=True)
+class Repository:
+    """What the plan reads of a repository."""
+
+    # The suites `test` depends on, and whether it runs a line of its own.
+    suites: dict[str, Table]
+    own: bool
+    counts: Table
+    platforms: list[str] | None
+    crate: bool
+    properties: bool
+
+    @property
+    def tasks(self) -> dict[str, Table]:
+        """Write its tasks, as `[tasks]` holds them."""
+        line: Table = {"run": "x"} if self.own else {}
+        return {"test": {"depends": [*self.suites], **line}, **self.suites}
+
+    @property
+    def files(self) -> dict[str, str]:
+        """Write the files it tracks beside its config."""
+        found = {"Cargo.toml": ""} if self.crate else {}
+        if self.properties:
+            found["prop_x.py"] = ""
+        if self.platforms is not None:
+            named: Table = {"platforms": self.platforms}
+            found[gate_shard.FILE] = prop_toml.written(named)
+        return found
+
+    @property
+    def running(self) -> list[str]:
+        """Name the tasks of the test leg that run something."""
+        return [name for name, task in self.tasks.items() if "run" in task]
+
+    @property
+    def named(self) -> Table:
+        """Read the counts it names for its test tasks."""
+        return decoded.as_object(self.counts.get("test", {}), "test")
+
+    @property
+    def where(self) -> list[str]:
+        """Name the platforms its test leg runs on."""
+        return self.platforms or [X64]
+
+    def refused(self) -> bool:
+        """Say whether the plan must be refused.
+
+        Returns:
+            True for a count, a task or a platform that is none, a
+            platform twice, or a list of none.
+
+        """
+        platforms = [X64] if self.platforms is None else self.platforms
+        return (
+            not is_count(self.counts.get("lint", 1))
+            or not set(self.named) <= set(self.running)
+            or not platforms
+            or "amiga" in platforms
+            or len(set(platforms)) < len(platforms)
+        )
+
+    def shares(self) -> dict[str, int]:
+        """Give each row's task of the test leg its shards.
+
+        Returns:
+            Each task's, or `ci:test` alone for a leg of one row or none.
+
+        """
+        shares = {
+            task: decoded.as_int(self.named.get(task, 1), task) for task in self.running
+        }
+        alone = len(self.where) == 1 and [*shares.values()] == [1]
+        return {"ci:test": 1} if alone or not shares else shares
+
+
+REPOSITORY = st.builds(
+    Repository,
     suites=st.dictionaries(st.sampled_from(SUITES), SUITE),
     own=st.booleans(),
     counts=COUNTS,
     platforms=PLATFORMS,
-    beside=st.sets(st.sampled_from(["Cargo.toml", "prop_x.py"])),
+    crate=st.booleans(),
+    properties=st.booleans(),
 )
-@example(
-    suites={"test:a": {"run": "x"}},
+
+
+def planned(tree: Repository) -> Ended:
+    """Plan a repository.
+
+    Returns:
+        How `gate-shard plan` ended.
+
+    """
+    env = {gate_shard.COUNTS: prop_toml.written(tree.counts)}
+    with standing({"tasks": tree.tasks}, tree.files, not_asked, **env):
+        return ended("plan", lambda: gate_shard.main(["plan"]))
+
+
+PACKED = Repository(
+    {"test:a": {"run": "x"}},
     own=True,
     counts={"test": {"test:a": 3}},
     platforms=[X64, ARM],
-    beside={"Cargo.toml"},
+    crate=True,
+    properties=False,
 )
-def test_a_plan_runs_every_task_whole_on_every_platform(
-    *,
-    suites: dict[str, Table],
-    own: bool,
-    counts: Table,
-    platforms: list[str] | None,
-    beside: set[str],
-) -> None:
-    """Each task's shards 1 to n where its leg runs, in one matrix each."""
-    test: Table = {"depends": [*suites], **({"run": "x"} if own else {})}
-    files = dict.fromkeys(beside, "")
-    if platforms is not None:
-        files[gate_shard.FILE] = prop_toml.written({"platforms": platforms})
-    text = prop_toml.written(counts)
-    config: Table = {"tasks": {"test": test, **suites}}
-    with standing(config, files, not_asked, **{gate_shard.COUNTS: text}):
-        done = ended("plan", lambda: gate_shard.main(["plan"]))
-    running = [n for n, t in [("test", test), *suites.items()] if "run" in t]
-    named = decoded.as_object(counts.get("test", {}), "test")
-    refused = (
-        not is_count(counts.get("lint", 1))
-        or not set(named) <= set(running)
-        or platforms == []
-        or (platforms is not None and "amiga" in platforms)
-        or (platforms is not None and len(set(platforms)) < len(platforms))
-    )
-    if refused:
+
+
+@given(REPOSITORY)
+@example(PACKED)
+def test_a_plan_runs_every_task_whole_on_every_platform(tree: Repository) -> None:
+    """Each task's shards 1 to n where its leg runs, and no other row."""
+    done = planned(tree)
+    if tree.refused():
         assert (done.status, done.out) == (1, "")
         return
     assert (done.status, done.err) == (0, "")
     said = dict(line.split("=", 1) for line in done.out.splitlines())
-    where = platforms or [X64]
-    share = {task: named.get(task, 1) for task in running}
-    if not share or (len(where) == 1 and [*share.values()] == [1]):
-        share = {"ci:test": 1}
+    shares = tree.shares()
     want: dict[tuple[object, ...], object] = {
-        ("lint", "ci:lint", X64): counts.get("lint", COSTS.lint_shards),
+        ("lint", "ci:lint", X64): tree.counts.get("lint", COSTS.lint_shards),
         # One property task applies at most, so its leg is one row.
         ("properties", "ci:properties", X64): 1,
-        **{("test", task, at): n for task, n in share.items() for at in where},
+        **{("test", task, at): n for task, n in shares.items() for at in tree.where},
     }
-    crate = "Cargo.toml" in beside
-    if crate:
-        want |= {("lint", gate_shard.CLIPPY, at): 1 for at in where if at != X64}
-    rows = rows_of(said["rows"])
-    got: dict[tuple[object, ...], list[Table]] = {}
-    for row in rows:
-        got.setdefault((row["leg"], row["task"], row["platform"]), []).append(row)
-    assert {key: [row["shard"] for row in held] for key, held in got.items()} == {
-        key: [*range(1, int(str(n)) + 1)] for key, n in want.items()
-    }
-    # The jobs' own matrices hold those rows once each, and a build a packed task.
+    if tree.crate:
+        want |= {("lint", gate_shard.CLIPPY, at): 1 for at in tree.where if at != X64}
+    got: dict[tuple[object, ...], list[object]] = {}
+    for row in rows_of(said["rows"]):
+        key = (row["leg"], row["task"], row["platform"])
+        got.setdefault(key, []).append(row["shard"])
+    assert got == {key: [*range(1, int(str(n)) + 1)] for key, n in want.items()}
+    assert said["test-split"] == json.dumps("ci:test" not in shares)
+
+
+@given(REPOSITORY.filter(lambda tree: not tree.refused()))
+@example(PACKED)
+def test_a_plans_rows_are_in_one_matrix_each(tree: Repository) -> None:
+    """A packed task's in its platform's call, with one build; the rest in `legs`."""
+    said = dict(line.split("=", 1) for line in planned(tree).out.splitlines())
     calls = rows_of(said["platforms"])
-    shards = [row for call in calls for row in rows_of(str(call["shards"]))]
-    built = [row for call in calls for row in rows_of(str(call["builds"]))]
+    shards = [row for call in calls for row in rows_of(call["shards"])]
+    builds = [row for call in calls for row in rows_of(call["builds"])]
     legs = rows_of(said["legs"])
-    assert sorted(map(str, [*legs, *shards])) == sorted(map(str, rows))
-    assert {(row["task"], row["platform"]) for row in built} == {
-        (task, at) for task, n in share.items() for at in where if crate and n > 1
+    assert sorted(map(str, [*legs, *shards])) == sorted(map(str, rows_of(said["rows"])))
+    assert {(row["task"], row["platform"]) for row in builds} == {
+        (task, at)
+        for task, n in tree.shares().items()
+        for at in tree.where
+        if tree.crate and n > 1
     }
     # Each that compiles keeps its own caches, and mise is held to once a leg.
-    slots = [(row["platform"], row["slot"]) for row in [*legs, *built]]
-    assert len(set(slots)) == len(slots)
+    compiling = [*legs, *builds]
+    slots = collections.Counter((row["platform"], row["slot"]) for row in compiling)
     first = collections.Counter(
-        (row["leg"], row["platform"]) for row in [*legs, *built] if row["first"]
+        (row["leg"], row["platform"]) for row in compiling if row["first"]
     )
-    assert set(first.values()) == {1}
-    labels = [row["label"] for row in [*rows, *built]]
-    assert len(set(labels)) == len(labels)
-    assert said["test-split"] == json.dumps("ci:test" not in share)
+    labels = collections.Counter(row["label"] for row in [*compiling, *shards])
+    assert {*slots.values(), *first.values(), *labels.values()} == {1}
 
 
 # C: one workflow's counts by language.
@@ -501,7 +571,7 @@ def test_a_language_takes_the_runners_its_count_and_change_give(
             gate_shard, "RUNNERS", dict.fromkeys(gate_shard.RUNNERS, runners)
         )
         done = ended("plan", lambda: gate_shard.main(["plan", leg]))
-    if not all(is_table(key, value) for key, value in counts.items()):
+    if not all(starmap(is_table, counts.items())):
         assert (done.status, done.out) == (1, "")
         return
     want = COSTS.languages[leg] | decoded.as_object(counts.get(leg, {}), leg)
@@ -548,8 +618,9 @@ def mise(
                 return Answer(out=current)
             case ["env", "--json"]:
                 return Answer(out=b'{"MARK": "rust", "N": 1}')
-        assert call.argv[1] == "run"
-        return Answer(next(ends_, 0))
+            case _:
+                assert call.argv[1] == "run"
+                return Answer(next(ends_, 0))
 
     return answer
 
@@ -573,51 +644,65 @@ def started(tools: Tools) -> list[tuple[list[str], str | None]]:
 
 
 @given(
-    OWN,
-    st.integers(1, 4),
-    st.booleans(),
-    st.dictionaries(st.sampled_from([*BELT]), st.floats(0, 9)),
+    own=OWN,
+    n=st.integers(1, 4),
+    recorded=st.booleans(),
+    times=st.dictionaries(st.sampled_from([*BELT]), st.floats(0, 9)),
 )
 def test_the_lint_shards_start_every_lint_once(
-    own: dict[str, Task],
-    n: int,
-    recorded: bool,
-    times: dict[str, float],  # ruff: ignore
+    *, own: dict[str, Task], n: int, recorded: bool, times: dict[str, float]
 ) -> None:
     """Over both starts of every shard, and in the start its tools ask for."""
     lints = {name for name in [*own, *BELT] if name.startswith("lint:")}
-    config: Table = {"tasks": own}
-    begun: dict[str, list[str]] = {"belt-lints": [], "run": []}
     kept = {"times.json": json.dumps({shard_times.LINTS: times})}
     env = {shard.TIMES: "times.json", "PATH": "/bin"}
     if recorded:
         env[shard.REPORTS] = "reports"
-    dealt: list[str] = []
-    slots: list[str] = []
-    with standing(config, kept, mise(BELT | own, []), **env) as tools:
+
+    def begun(mode: str) -> list[str]:
+        """Run one of the two starts on every shard.
+
+        Returns:
+            Each lint started, in order.
+
+        """
+        argv = ["run", "lint", "ci:lint"] if mode == "run" else [mode]
+        last = ["false"] if mode == "run" else []
+        found: list[str] = []
         for k in range(1, n + 1):
-            for mode, argv in (
-                ("belt-lints", ["belt-lints", f"{k}", f"{n}"]),
-                ("run", ["run", "lint", "ci:lint", f"{k}", f"{n}", "false"]),
-            ):
-                before = len(started(tools))
-                assert gate_shard.main(argv) == 0
-                runs = [task for tasks, _ in started(tools)[before:] for task in tasks]
-                begun[mode] += runs
-                if mode == "belt-lints" and gate_shard.LAST in runs:
-                    assert runs[-1] == gate_shard.LAST
-            slots += gate_shard.cache_slots(k, n)
-        reported = [call for call in tools.calls if "--report-file" in call.argv]
-        assert bool(reported) is recorded
-        done = ended("deal", lambda: gate_shard.main(["deal", f"{n}"]))
-        named = ended("deal", lambda: gate_shard.main(["deal", f"{n}", "1"]))
-    assert sorted([*begun["belt-lints"], *begun["run"]]) == sorted(lints)
-    assert set(begun["belt-lints"]) == (lints & BELT.keys()) - TOOLCHAIN
-    for line in done.out.splitlines():
-        dealt += line.partition(": ")[2].split()
-    assert sorted(dealt) == sorted(lints)
-    assert named.out.splitlines() == slots[:3]
-    assert [slot.partition("=")[0] for slot in slots] == ["go", "rust", "tools"] * n
+            before = len(started(tools))
+            assert gate_shard.main([*argv, f"{k}", f"{n}", *last]) == 0
+            hand = [task for tasks, _ in started(tools)[before:] for task in tasks]
+            # The lint that asks mise is started when the others have ended.
+            assert gate_shard.LAST not in hand[:-1]
+            found += hand
+        return found
+
+    with standing({"tasks": own}, kept, mise(BELT | own, []), **env) as tools:
+        belts, rest = begun("belt-lints"), begun("run")
+        assert any("--report-file" in call.argv for call in tools.calls) is recorded
+    assert sorted([*belts, *rest]) == sorted(lints)
+    assert set(belts) == (lints & BELT.keys()) - TOOLCHAIN
+
+
+@given(OWN, st.integers(1, 4))
+def test_the_deal_prints_every_lint_and_each_shards_caches(
+    own: dict[str, Task], n: int
+) -> None:
+    """One hand a shard; a cache for each language that builds, and the tools."""
+    lints = {name for name in [*own, *BELT] if name.startswith("lint:")}
+    with standing({"tasks": own}, {}, not_asked):
+        dealt = ended("deal", lambda: gate_shard.main(["deal", f"{n}"]))
+        slots = [
+            ended("deal", functools.partial(gate_shard.main, ["deal", f"{n}", f"{k}"]))
+            for k in range(1, n + 1)
+        ]
+    hands = [line.partition(": ")[2].split() for line in dealt.out.splitlines()]
+    assert len(hands) == n
+    assert sorted(lint for hand in hands for lint in hand) == sorted(lints)
+    for said in slots:
+        names = [line.partition("=")[0] for line in said.out.splitlines()]
+        assert names == ["go", "rust", "tools"]
 
 
 @given(
@@ -680,15 +765,37 @@ def test_a_leg_of_one_row_is_its_own_task(leg: str, status: int) -> None:
     assert started(tools) == [([task], None)]
 
 
+def is_environment(document: object) -> bool:
+    """Say whether a document is an environment a process can be given.
+
+    Returns:
+        True for an object whose every text is a variable's.
+
+    """
+    return decoded.is_object(document) and all(
+        name and "=" not in name and "\0" not in f"{name}{value}"
+        for name, value in document.items()
+        if isinstance(value, str)
+    )
+
+
+GIVEN = {"MARK": "rust", "N": 1}
+VARIABLE = st.sampled_from(["", "=", "\0", "a"])
+
+
 @given(
     held=st.sets(st.sampled_from(["Cargo.toml", ".coverage-floor", "run"])),
-    env=st.integers(0, 2),
-    answer=st.just(b'{"MARK": "rust", "N": 1}')
-    | JSON.map(lambda v: json.dumps(v).encode()),
+    status=st.integers(0, 2),
+    document=st.just(GIVEN)
+    | st.dictionaries(VARIABLE, VARIABLE).map(lambda odd: {**GIVEN, **odd})
+    | JSON,
     export=st.integers(0, 2),
 )
+@example(
+    held={"Cargo.toml", ".coverage-floor", "run"}, status=0, document=GIVEN, export=2
+)
 def test_a_measured_rust_row_exports_in_the_rust_environment(
-    *, held: set[str], env: int, answer: bytes, export: int
+    *, held: set[str], status: int, document: object, export: int
 ) -> None:
     """Where there is a crate, a floor and a run to keep it in; else nothing."""
     seen: list[tuple[list[str], str | None, str | None]] = []
@@ -700,31 +807,24 @@ def test_a_measured_rust_row_exports_in_the_rust_environment(
     def answers(call: Call) -> Answer:
         assert call.argv == ["mise", "env", "--json"]
         assert call.env["MISE_ENV"] == "rust"
-        return Answer(env, answer)
+        return Answer(status, json.dumps(document).encode())
 
     files = dict.fromkeys(held - {"run"}, "")
-    given_ = {"ORG_COVERAGE_RUN": "run" if "run" in held else ""}
-    document = decoded.load_json(answer)
-    # An environment no process can be given is mise's never to print.
-    variables = document if decoded.is_object(document) else {}
-    if any("=" in k or "\0" in f"{k}{v}" or not k for k, v in variables.items()):
-        return
-    with (
-        standing({}, files, answers, **given_),
-        pytest.MonkeyPatch.context() as patched,
-    ):
+    env = {"ORG_COVERAGE_RUN": "run" if "run" in held else ""}
+    with standing({}, files, answers, **env), pytest.MonkeyPatch.context() as patched:
         patched.delenv("MARK", raising=False)
         patched.setattr(coverage_measure, "main", measured)
-        got = ends(lambda: gate_shard.rust_export("test:a"))
+        got = outcome(lambda: gate_shard.rust_export("test:a"))
         assert "MARK" not in os.environ
     if len(held) < 3:
         assert (got, seen) == (0, [])
-    elif env:
-        assert (got, seen) == (env, [])
-    elif not decoded.is_object(document):
-        assert isinstance(got, decoded.UndecodableError)
+    elif status:
+        assert (got, seen) == (status, [])
+    elif not is_environment(document):
+        assert isinstance(got, Refused)
+        assert seen == []
     else:
-        mark = document.get("MARK")
+        mark = decoded.as_object(document, "the environment").get("MARK")
         want = mark if isinstance(mark, str) else None
         assert (got, seen) == (export, [(["test:a", "rust-export"], want, "rust")])
 
@@ -770,9 +870,9 @@ INSTALL = JSON | JSON.map(lambda held: {"install_path": held})
 def test_any_listing_of_tools_is_read_or_refused(listing: bytes) -> None:
     """What mise prints: its directories, or a refusal that names the command."""
     with standing({}, {}, mise({}, [], listing)):
-        got = ends(lambda: gate_shard.conda_programs({"PATH": "/bin"}))
-    if isinstance(got, findings.RefusedError):
-        assert str(got).startswith("`mise ls --current --json` printed no listing")
+        got = outcome(lambda: gate_shard.conda_programs({"PATH": "/bin"}))
+    if isinstance(got, Refused):
+        assert got.lines[0].startswith("`mise ls --current --json` printed no")
 
 
 # J: the union of the rows the plan laid out.
@@ -785,9 +885,7 @@ ROW = st.fixed_dictionaries({
 
 
 @given(
-    rows=st.lists(
-        ROW, max_size=3, unique_by=lambda row: (row["platform"], row["task"])
-    ),
+    rows=st.lists(ROW, max_size=3, unique_by=operator.itemgetter("platform", "task")),
     runner=st.sampled_from(["pytest", "vitest", "typescript-properties"]),
     lost=st.sampled_from(["", "a report", "its times"]),
 )
@@ -797,7 +895,8 @@ def test_a_union_is_whole_where_every_platform_is(
     """Every shard of every platform reported, and left its times where owed."""
     owed: list[str] = []
     with tempfile.TemporaryDirectory() as scratch:
-        for row in rows:
+        # A lint row runs no units, so it reports none.
+        for row in [row for row in rows if row["leg"] == "test"]:
             where = Path(scratch, str(row["platform"]))
             where.mkdir(exist_ok=True)
             n = int(row["of"])
@@ -807,7 +906,7 @@ def test_a_union_is_whole_where_every_platform_is(
                 body = {"task": row["task"], "runner": runner, "scope": "", "shard": k}
                 held = {**body, "of": n, "population": units, "ran": [f"u{k}"]}
                 missing = lost if row is rows[0] and k == 1 else ""
-                if missing and row["leg"] == "test":
+                if missing:
                     owed.append(missing)
                 if missing != "a report":
                     Path(f"{stem}{shard.RAN}").write_text(json.dumps(held))
@@ -816,12 +915,6 @@ def test_a_union_is_whole_where_every_platform_is(
         with pytest.MonkeyPatch.context() as env:
             env.setenv(gate_shard.ROWS, json.dumps({"include": rows}))
             done = ended("union", lambda: gate_shard.main(["union", scratch]))
-    # A lint row reports no units, so what it left belongs to no task planned.
-    foreign = {row["platform"] for row in rows if row["leg"] == "lint"} & {
-        row["platform"] for row in rows if row["leg"] == "test"
-    }
-    if foreign:
-        return
     lone = rows[0]["of"] == 1 if rows else True
     red = [
         each
@@ -842,9 +935,9 @@ def test_any_rows_are_read_or_refused_by_the_variable(handed: str) -> None:
     """What the plan job handed on: each platform's counts, or a refusal."""
     with pytest.MonkeyPatch.context() as env:
         env.setenv(gate_shard.ROWS, handed.replace("\0", ""))
-        got = ends(gate_shard.planned)
-    if isinstance(got, findings.RefusedError):
-        assert got.subject == (gate_shard.ROWS if handed.replace("\0", "") else "")
+        got = outcome(gate_shard.planned)
+    if isinstance(got, Refused):
+        assert got.subjects == {gate_shard.ROWS if handed.replace("\0", "") else ""}
         return
     assert isinstance(got, dict)
     assert all(n > 0 for counts in got.values() for n in counts.values())
@@ -859,18 +952,17 @@ REPORT = st.fixed_dictionaries({
 })
 
 
-@given(REPORT | JSON, st.booleans())
+@given(report=REPORT | JSON, timed=st.booleans())
 def test_a_shard_owes_its_times_or_its_report_is_refused(
-    report: object,
-    timed: bool,  # ruff: ignore
+    *, report: object, timed: bool
 ) -> None:
     """One line where it ran units and left none; the decoder's refusal else."""
     with tempfile.TemporaryDirectory() as scratch:
         Path(scratch, f"x{shard.RAN}").write_text(json.dumps(report))
         if timed:
             Path(scratch, "x.pytest.xml").touch()
-        got = ends(lambda: gate_shard.untimed(Path(scratch)))
-    if isinstance(got, findings.RefusedError):
+        got = outcome(lambda: gate_shard.untimed(Path(scratch)))
+    if isinstance(got, Refused):
         return
     held = decoded.as_object(report, "report")
     owes = held["runner"] == "pytest" and bool(held["ran"]) and not timed
@@ -878,6 +970,19 @@ def test_a_shard_owes_its_times_or_its_report_is_refused(
 
 
 # R: a command line.
+def exits(argv: list[str]) -> int:
+    """Run a command line, argparse's own exit read as its status.
+
+    Returns:
+        The status.
+
+    """
+    try:
+        return gate_shard.main(argv)
+    except SystemExit as gone:
+        return int(str(gone.code))
+
+
 WORD = st.sampled_from([
     "plan",
     "union",
@@ -896,14 +1001,8 @@ def test_a_malformed_command_line_is_a_usage_error(argv: list[str]) -> None:
     """Exit 2 and the usage, with nothing started; a good one is no traceback."""
     env = {gate_shard.ROWS: '{"include": []}', "PATH": "/bin"}
 
-    def usage() -> Ended:
-        return ended("gate", lambda: gate_shard.main(argv))
-
     with standing({}, {}, mise(BELT, []), **env) as tools:
-        try:
-            done = usage()
-        except SystemExit as gone:
-            assert gone.code == support.USAGE
-            assert tools.calls == []
-            return
-    assert done.status in {0, 1}
+        status = ended("gate", lambda: exits(argv)).status
+    assert status in {0, 1, support.USAGE}
+    if status == support.USAGE:
+        assert tools.calls == []

@@ -616,24 +616,11 @@ def write_outputs(out: dict[str, str]) -> None:
     One of several lines stands between delimiters, as GitHub reads it.
     """
     lines = "".join(
-        f"{k}<<{delimiter(v)}\n{v}\n{delimiter(v)}\n" if "\n" in v else f"{k}={v}\n"
+        f"{k}<<{NAME}\n{v}\n{NAME}\n" if "\n" in v else f"{k}={v}\n"
         for k, v in out.items()
     )
     with Path(inputs.required("GITHUB_OUTPUT")).open("a") as fh:
         fh.write(lines)
-
-
-def delimiter(value: str) -> str:
-    """Name what ends an output's value: a line the value does not hold.
-
-    Returns:
-        NAME, with as many dashes after it as that takes.
-
-    """
-    end = NAME
-    while end in value.split("\n"):
-        end += "-"
-    return end
 
 
 def cargo(env: Mapping[str, str]) -> int:

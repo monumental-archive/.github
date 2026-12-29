@@ -23,16 +23,18 @@ import re
 import shutil
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, findings
+from belt import decoded
 from belt import gate_cache_key as gk
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.prop_json import JSON
+from tests.support.refusals import Refused, outcome
 
 VERSION = st.from_regex(r"20[0-9]{2}\.[0-9]{1,2}\.[0-9]{1,2}", fullmatch=True)
 PERIOD = gk.PERIOD_SECONDS
@@ -160,14 +162,84 @@ def test_a_compiler_is_named_by_its_release_or_refused(answer: Answer | None) ->
     assert (done.status, done.out, done.err) == (0, f"{whole[:16]}\n", "")
 
 
-NAMES = ("cc", "c++", "clang", "ldd", "xcrun")
+NAMES = ("cc", "c++", "clang", "ldd", "xcrun", "gcc-15")
+
+
+class Image(NamedTuple):
+    """A runner's image: its system, the tools on it, and what each answers."""
+
+    system: str
+    there: set[str]
+    answers: dict[str, Answer]
+
+    def which(self, command: str) -> str | None:
+        """Find a command as `shutil.which` does.
+
+        Returns:
+            Its path on the image, or None.
+
+        """
+        name = Path(command).name
+        return f"/image/{name}" if name in self.there else None
+
+    def compiler(self, command: str) -> str | None:
+        """Name a compiler as the key does.
+
+        Returns:
+            Its path and its words; None where it must be refused.
+
+        """
+        found = self.which(command)
+        if found is None:
+            return gk.ABSENT
+        said = text_of(self.answers[Path(found).name])
+        return None if said is None else f"{found}\n{said}"
+
+    def clang(self) -> str | None:
+        """Name the clang pgrx runs where no variable names it.
+
+        Returns:
+            What `compiler` says of it; None where xcrun must be refused.
+
+        """
+        if self.system == "Linux":
+            return self.compiler("clang")
+        if "xcrun" not in self.there or self.answers["xcrun"].status:
+            return gk.ABSENT
+        said = text_of(self.answers["xcrun"])
+        if said is None:
+            return None
+        return self.compiler(said.strip()) if said.strip() else gk.ABSENT
+
+    def libc(self) -> str | None:
+        """Name the C library.
+
+        Returns:
+            The first line of ldd's words; None where they are no text.
+
+        """
+        if "ldd" not in self.there or self.answers["ldd"].status:
+            return gk.ABSENT
+        said = text_of(self.answers["ldd"])
+        if said is None:
+            return None
+        return said.splitlines()[0] if said.strip() else gk.ABSENT
+
+
+IMAGE = st.builds(
+    Image,
+    st.sampled_from(["Linux", "Darwin"]),
+    st.sets(st.sampled_from(NAMES)),
+    st.fixed_dictionaries({
+        **dict.fromkeys(NAMES, ANSWER),
+        "xcrun": ANSWER | st.just(Answer(out=b"/xcode/clang\n")),
+    }),
+)
 
 
 @given(
-    system=st.sampled_from(["Linux", "Darwin"]),
-    there=st.sets(st.sampled_from([*NAMES, "gcc-15"])),
-    answers=st.fixed_dictionaries(dict.fromkeys([*NAMES, "gcc-15"], ANSWER)),
-    env=st.fixed_dictionaries(
+    IMAGE,
+    st.fixed_dictionaries(
         {},
         optional={
             "CC": st.sampled_from(["", "gcc-15"]),
@@ -177,57 +249,27 @@ NAMES = ("cc", "c++", "clang", "ldd", "xcrun")
     ),
 )
 def test_the_toolchain_is_each_tools_own_words_or_a_refusal(
-    *, system: str, there: set[str], answers: dict[str, Answer], env: dict[str, str]
+    image: Image, env: dict[str, str]
 ) -> None:
     """Absent where no tool is there; else its path and all that it printed."""
-
-    def which(command: str) -> str | None:
-        name = Path(command).name
-        return f"/image/{name}" if name in there else None
-
-    def told(call: Call) -> Answer:
-        return answers[call.program]
-
-    def compiler(command: str | None) -> str | None:
-        """Name a compiler as the key does; None where it is refused."""
-        found = None if command is None else which(command)
-        if found is None:
-            return gk.ABSENT
-        said = text_of(answers[Path(found).name])
-        return None if said is None else f"{found}\n{said}"
-
-    def driver() -> tuple[bool, str | None]:
-        """Say whether clang can be looked for, and what was found."""
-        if named := env.get("CLANG_PATH"):
-            return True, named
-        if system == "Linux":
-            return True, which("clang")
-        if "xcrun" not in there or answers["xcrun"].status:
-            return True, None
-        said = text_of(answers["xcrun"])
-        return said is not None, (said or "").strip() or None
-
-    looked, clang = driver()
-    libc: str | None = gk.ABSENT
-    if "ldd" in there and not answers["ldd"].status:
-        said = text_of(answers["ldd"])
-        libc = None if said is None else said.splitlines()[0] if said.strip() else libc
+    named = env.get("CLANG_PATH")
     entries = {
-        "cc": compiler(env.get("CC") or "cc"),
-        "c++": compiler(env.get("CXX") or "c++"),
-        "clang": compiler(clang) if looked else None,
-        "libc": libc,
+        "cc": image.compiler(env.get("CC") or "cc"),
+        "c++": image.compiler(env.get("CXX") or "c++"),
+        "clang": image.compiler(named) if named else image.clang(),
+        "libc": image.libc(),
     }
-    with answering(told), pytest.MonkeyPatch.context() as patched:
-        patched.setattr(shutil, "which", which)
-        patched.setattr(platform, "system", lambda: system)
-        if None in entries.values():
-            with pytest.raises(findings.RefusedError):
-                gk.toolchain(env)
-            return
-        assert gk.toolchain(env) == "".join(
-            f"{name}\0{identity}\n" for name, identity in entries.items()
-        )
+    with (
+        answering(lambda call: image.answers[call.program]),
+        pytest.MonkeyPatch.context() as patched,
+    ):
+        patched.setattr(shutil, "which", image.which)
+        patched.setattr(platform, "system", lambda: image.system)
+        got = outcome(lambda: gk.toolchain(env))
+    if None in entries.values():
+        assert isinstance(got, Refused)
+        return
+    assert got == "".join(f"{name}\0{said}\n" for name, said in entries.items())
 
 
 FILE = st.sampled_from(["mise.toml", "mise.lock", "a/Cargo.toml", "Cargo.lock"])
@@ -281,40 +323,45 @@ def handed_on(written: str) -> dict[str, str]:
     return out
 
 
-VALUE = st.lists(st.text(max_size=4) | st.just(gk.NAME), min_size=1, max_size=4).map(
-    "\n".join
+# A value with the delimiter for a line is .github#3708's, which draws one.
+VALUE = (
+    st
+    .lists(st.text(max_size=4), min_size=1, max_size=4)
+    .map("\n".join)
+    .filter(lambda value: gk.NAME not in value.split("\n"))
 )
 
 
 @given(st.dictionaries(st.sampled_from(["key", "prefix", "paths"]), VALUE))
 def test_every_output_is_read_back_as_written(outputs: dict[str, str]) -> None:
-    """Any lines, the delimiter's own among them."""
+    """Any lines but the delimiter's own."""
     with tempfile.TemporaryDirectory() as scratch, pytest.MonkeyPatch.context() as env:
         path = Path(scratch, "out")
         env.setenv("GITHUB_OUTPUT", str(path))
         gk.write_outputs(outputs)
-        with path.open(newline="") as written:
-            assert handed_on(written.read()) == outputs
+        assert handed_on(path.read_text(newline="")) == outputs
 
 
 @given(
     cache=st.sampled_from([["tool", "mise-v2"], ["built"], ["cargo"]]),
     kept=st.sets(st.sampled_from(["cargo-x", "go-y", "aqua-z"])),
     env=ENV,
-    named=WORD | JSON,
-    machine=st.sampled_from(["x86_64", "AMD64", "arm64", "riscv64"]),
-    now=st.floats(0, 1e10),
+    # What mise calls its version, the machine, and the clock.
+    on=st.tuples(
+        WORD | JSON,
+        st.sampled_from(["x86_64", "AMD64", "arm64", "riscv64"]),
+        st.floats(0, 1e10),
+    ),
 )
 def test_a_step_writes_its_outputs_or_refuses(
     *,
     cache: list[str],
     kept: set[str],
     env: dict[str, str],
-    named: object,
-    machine: str,
-    now: float,
+    on: tuple[object, str, float],
 ) -> None:
     """Each cache's outputs and no other, for a machine and a mise it knows."""
+    named, machine, now = on
     rust = b"rustc 1.97.1\nrelease: 1.97.1\n"
     with tempfile.TemporaryDirectory() as scratch:
         data, out = Path(scratch, "data"), Path(scratch, "out")
