@@ -1180,20 +1180,20 @@ def conclude(verdict: Verdict) -> None:
 
     """
     for survivor in verdict.survived:
-        print(f"{label(LANGUAGE)}: survived: {survivor.where}")
+        workflow_command.say(f"{label(LANGUAGE)}: survived: {survivor.where}")
         for test in survivor.tests or ("none recorded",):
-            print(f"    tests ran: {test}")
+            workflow_command.say(f"    tests ran: {test}")
     for where in verdict.not_covered:
-        print(f"{label(LANGUAGE)}: not covered: {where}")
+        workflow_command.say(f"{label(LANGUAGE)}: not covered: {where}")
     print(
         f"{label(LANGUAGE)}: {verdict.total} mutants, {verdict.killed} killed,"
         f" {len(verdict.survived)} survived, {len(verdict.not_covered)} not covered,"
         f" {verdict.not_viable} not viable, {verdict.excluded} excluded"
     )
     for line in verdict.timed_out:
-        print(f"{label(LANGUAGE)}: timed out: {line}")
+        workflow_command.say(f"{label(LANGUAGE)}: timed out: {line}")
     for line in verdict.at_cap:
-        print(f"{label(LANGUAGE)}: {CAPPED}: {line}")
+        workflow_command.say(f"{label(LANGUAGE)}: {CAPPED}: {line}")
     at_limit = len(verdict.timed_out) + len(verdict.at_cap)
     print(
         f"{label(LANGUAGE)}: {at_limit} of the {verdict.killed} killed ended at a"
@@ -1265,7 +1265,7 @@ def reading(heading: str) -> Generator[None]:
     try:
         yield
     except (OSError, subprocess.CalledProcessError) as err:
-        print(f"not read: {err}")
+        workflow_command.say(f"not read: {err}")
     workflow_command.endgroup()
 
 
@@ -1333,7 +1333,7 @@ def copied(line: bytes) -> str:
     said = line.decode(errors="replace").removesuffix("\n")
     if said.startswith(PROGRESS):
         said = f"{said}, {disk_free()}"
-    print(said, flush=True)
+    workflow_command.say(said)
     return said
 
 
@@ -1802,7 +1802,7 @@ def leave(left: list[str]) -> None:
     """Name each range the cap left out, in the log and the run's summary."""
     for lines in left:
         said = f"left to the weekly run: {lines}"
-        print(f"{label(LANGUAGE)}: {said}")
+        workflow_command.say(f"{label(LANGUAGE)}: {said}")
         job_summary.item(f"`{said}`")
 
 

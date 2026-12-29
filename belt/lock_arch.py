@@ -29,7 +29,7 @@ import re
 import subprocess
 from typing import NamedTuple
 
-from belt import findings, pinned, selections
+from belt import findings, pinned, selections, workflow_command
 from belt.decoded import UndecodableError, as_object, is_object, toml_file
 from belt.skipped import Skip, skipped
 
@@ -285,11 +285,13 @@ def judge(found: list[Candidate]) -> None:
             (a for a in assets if re.search(c.native, a, re.IGNORECASE)), None
         )
         if native is None:
-            print(
+            workflow_command.say(
                 f"audit:lock-arch: {c.tool} [{c.platform}] resolves {c.asset};"
                 f" {c.repo}@{c.tag}"
             )
-            print(f"  publishes no {c.declared} asset at all, so emulation is the only")
+            workflow_command.say(
+                f"  publishes no {c.declared} asset at all, so emulation is the only"
+            )
             print("  thing upstream offers — not a defect.")
         else:
             failed.append(f"{c.tool}[{c.platform}]")

@@ -159,7 +159,15 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-from belt import decoded, finding_records, findings, inputs, pinned, typed_std
+from belt import (
+    decoded,
+    finding_records,
+    findings,
+    inputs,
+    pinned,
+    typed_std,
+    workflow_command,
+)
 from belt.colour import COLOUR
 
 EXIT_ERROR = 2
@@ -1407,12 +1415,12 @@ def main(argv: list[str]) -> int:
         branch = default_branch(repo, args.default_branch)
         if args.ref != f"refs/heads/{branch}":
             where = f"{args.ref} is not the default branch ({branch})"
-            print(f"red-check: {where}; nothing changed")
+            workflow_command.say(f"red-check: {where}; nothing changed")
             return 0
         done = report(repo, args, run_url)
     except StandingIssueError as err:
         raise findings.RefusedError(
             f"{err}; nothing was filed", status=EXIT_ERROR
         ) from err
-    print(f"red-check: {done}")
+    workflow_command.say(f"red-check: {done}")
     return 0

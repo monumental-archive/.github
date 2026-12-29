@@ -62,7 +62,15 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from belt import commit_scopes, decoded, findings, pinned, roster, workflow_yaml
+from belt import (
+    commit_scopes,
+    decoded,
+    findings,
+    pinned,
+    roster,
+    workflow_command,
+    workflow_yaml,
+)
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -650,7 +658,9 @@ class Baseline:
         if scopes is None:
             return None
         if not scopes:
-            print(f"{repo} declares no commit scopes: the shared areas only")
+            workflow_command.say(
+                f"{repo} declares no commit scopes: the shared areas only"
+            )
         labels = {raw(label.get("name")): label for label in self.labels}
         for scope in scopes:
             name = f"{AREA}{scope}"
@@ -824,7 +834,9 @@ def retire_labels(repo: str, stale: dict[str, str]) -> None:
             continue
         if worn:
             numbers = ", ".join(f"#{number}" for number in worn)
-            print(f"left: {repo}'s {sort} {name} label, worn by {numbers}")
+            workflow_command.say(
+                f"left: {repo}'s {sort} {name} label, worn by {numbers}"
+            )
             continue
         write(
             f"{repo}: delete the {sort} {name} label",
@@ -857,7 +869,9 @@ class Apply(Baseline):
         # an unreadable publish.yml does below.
         labels = self.labels_for(repo)
         if labels is None:
-            print(f"applied: {repo} (settings only — commit scopes unreadable)")
+            workflow_command.say(
+                f"applied: {repo} (settings only — commit scopes unreadable)"
+            )
             return
         apply_labels(repo, labels)
         retire_labels(repo, self.stale_labels(repo, labels))
@@ -887,7 +901,9 @@ class Apply(Baseline):
         # repository rather than guessing either way.
         entry = publish_entry(repo)
         if entry is Read.UNREAD:
-            print(f"applied: {repo} (settings and OIDC only — publish.yml unreadable)")
+            workflow_command.say(
+                f"applied: {repo} (settings and OIDC only — publish.yml unreadable)"
+            )
             return
         live = environments(repo)
         if live is None or not all(
@@ -895,9 +911,11 @@ class Apply(Baseline):
             for name in self.environments
             if name in live or (name == PUBLISHING and entry is Read.FOUND)
         ):
-            print(f"applied: {repo} (settings and OIDC only — environments unreadable)")
+            workflow_command.say(
+                f"applied: {repo} (settings and OIDC only — environments unreadable)"
+            )
             return
-        print(self.apply_queue(repo))
+        workflow_command.say(self.apply_queue(repo))
 
     def apply_environment(self, repo: str, name: str) -> bool:
         """Create an environment, or have the one there admit the baseline's refs.
@@ -1222,7 +1240,8 @@ def check_labels(repo: str, labels: list[dict[str, object]]) -> None:
             findings.finding(
                 "", f"{repo}'s {name} label is not the baseline's", [f"— {APPLY}"]
             )
-            print("\n".join(differences(want, pretty(have))))
+            for line in differences(want, pretty(have)):
+                workflow_command.say(line)
 
 
 class Check(Baseline):
@@ -1401,7 +1420,8 @@ class Check(Baseline):
                 f"{repo}'s {self.queue_name} ruleset is not the baseline's",
                 [f"(settings/merge-queue.json) — {APPLY}"],
             )
-            print("\n".join(differences(want, pretty(have))))
+            for line in differences(want, pretty(have)):
+                workflow_command.say(line)
 
 
 def reconcile(names: list[str]) -> int:

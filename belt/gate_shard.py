@@ -225,6 +225,7 @@ from belt import (
     shard,
     shard_times,
     typescript_properties,
+    workflow_command,
 )
 from belt.skipped import Skip
 from belt.tracked import has, tracked
@@ -1090,7 +1091,9 @@ def run_hand(whose: str, names: list[str], at: int, of: int) -> int:
         mise's exit status; 0 where there is none to run.
 
     """
-    print(f"gate_shard: lint {at}/{of}, {whose}: {len(names)}: {' '.join(names)}")
+    workflow_command.say(
+        f"gate_shard: lint {at}/{of}, {whose}: {len(names)}: {' '.join(names)}"
+    )
     if not names:
         return 0
     where = os.environ.get(shard.REPORTS)

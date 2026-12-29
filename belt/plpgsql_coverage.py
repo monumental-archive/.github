@@ -136,7 +136,7 @@ from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import findings, inputs
+from belt import findings, inputs, workflow_command
 from belt.decoded import (
     UndecodableError,
     as_array,
@@ -1054,11 +1054,11 @@ def totalled(label: str, databases: int, merged: list[Merged]) -> list[str]:
     """
     for m in merged:
         said = counted(len(m.taken), len(m.branches)) if m.branches else "none"
-        print(
+        workflow_command.say(
             f"{label}: plpgsql: {m.function}:"
             f" statements {counted(len(m.ran), m.statement_count)},"
             f" branches {said}",
-            file=sys.stderr,
+            stream=sys.stderr,
         )
     executed = sum(len(m.ran) for m in merged)
     # Never 0: leg_lines returns before this when no function was
@@ -1105,7 +1105,7 @@ def leg_lines(label: str, report_path: str) -> list[str]:
     decoded = read_reports(paths)
     reports = [r for r in decoded if isinstance(r, Report)]
     for line in once(x for r in reports for x in suppressed_lines(label, r)):
-        print(line, file=sys.stderr)
+        workflow_command.say(line, stream=sys.stderr)
     merged, lines = judged(decoded)
     if len(lines) == 1:
         raise findings.RefusedError(lines[0], subject=LEG)
@@ -1127,7 +1127,7 @@ def leg_lines(label: str, report_path: str) -> list[str]:
 def totals(label: str, report_path: str) -> None:
     """Print the two legs from every report, merged (none, with no function)."""
     for line in leg_lines(label, report_path):
-        print(line)
+        workflow_command.say(line)
 
 
 class Args(argparse.Namespace):

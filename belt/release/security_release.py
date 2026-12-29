@@ -66,7 +66,16 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, NoReturn
 
-from belt import decoded, findings, inputs, pinned, stele_findings, tracked, typed_std
+from belt import (
+    decoded,
+    findings,
+    inputs,
+    pinned,
+    stele_findings,
+    tracked,
+    typed_std,
+    workflow_command,
+)
 from belt.release import forge
 from belt.tree import ROOT
 
@@ -556,9 +565,10 @@ def decide(plan_path: Path, repo: str) -> tuple[int, str]:
         needs_human(repo, supported, why, "\n".join(standing))
     if remedied:
         print("security-release: releasing would remedy:")
-        print("\n".join(f"  {each}" for each in remedied))
+        for each in remedied:
+            workflow_command.say(f"  {each}")
     else:
-        print(
+        workflow_command.say(
             f"security-release: no finding of {supported} is in an ecosystem"
             " this tree resolves — a rebuild is the remedy"
         )
@@ -570,7 +580,9 @@ def decide(plan_path: Path, repo: str) -> tuple[int, str]:
             )
             last = "\n".join(done.stdout.splitlines()[-TAIL:])
             needs_human(repo, supported, why, last)
-    print(f"security-release: yes — merge Release PR #{number} ({subject})")
+    workflow_command.say(
+        f"security-release: yes — merge Release PR #{number} ({subject})"
+    )
     return number, f"{supported} is affected and main remedies it"
 
 
@@ -596,7 +608,7 @@ def main(argv: list[str]) -> int:
     try:
         number, reason = decide(Path(plan), repo)
     except DeclinedError as no:
-        print(f"security-release: no — {no}")
+        workflow_command.say(f"security-release: no — {no}")
         emit("merge=false", f"reason={no}")
         return 0
     except decoded.UndecodableError as shape:

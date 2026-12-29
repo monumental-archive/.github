@@ -65,7 +65,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, fuzz_search, inputs
+from belt import decoded, fuzz_search, inputs, workflow_command
 from belt.release import forge, proposal
 
 if TYPE_CHECKING:
@@ -322,9 +322,11 @@ def plan_mode() -> int:
     held = proposal.blobs(repo, main)
     old = ends(old_proposal(repo, main, held), targets, set(said))
     for path in old.dropped:
-        print(f"dropped {path}: no target reads it")
+        workflow_command.say(f"dropped {path}: no target reads it")
     for target in old.silent:
-        print(f"{target.leg} did not report: what was proposed for it is carried")
+        workflow_command.say(
+            f"{target.leg} did not report: what was proposed for it is carried"
+        )
     # What a runner staged tonight stands over an old file of its name.
     unstaged = {path: oid for path, oid in old.carried.items() if path not in staged}
     carry(repo, unstaged, candidates)

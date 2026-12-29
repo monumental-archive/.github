@@ -74,7 +74,7 @@ from decimal import ROUND_DOWN, Decimal, InvalidOperation
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, pgrx_postgres
+from belt import decoded, findings, pgrx_postgres, workflow_command
 from belt.skipped import Skip
 
 if TYPE_CHECKING:
@@ -758,7 +758,9 @@ def audited(leg: str, floor: Decimal, measure: Callable[[], list[str]]) -> int:
         raise findings.RefusedError(
             f"{words[1]}% is below its derived floor {floor}%", subject=leg
         )
-    print(f"{findings.task_name()}: {leg} holds its floor {floor} ({words[1]}%)")
+    workflow_command.say(
+        f"{findings.task_name()}: {leg} holds its floor {floor} ({words[1]}%)"
+    )
     return 0
 
 
@@ -868,7 +870,7 @@ def ratcheted(
     floors, derived, said = carried(record, measured, provenance)
     path.write_text(render(floors, derived))
     for line in said:
-        print(f"{NAME}: {line}")
+        workflow_command.say(f"{NAME}: {line}")
 
 
 def measurement(source: str) -> dict[str, Decimal]:
@@ -925,7 +927,7 @@ def adopt(path: Path, source: str, provenance: str) -> None:
     noted = ", ".join(
         f"{leg} {held.floor} (measured {held.measured})" for leg, held in floors.items()
     )
-    print(f"{NAME}: wrote {path}: {noted}")
+    workflow_command.say(f"{NAME}: wrote {path}: {noted}")
 
 
 def gate_legs(path: Path) -> tuple[str, ...]:
@@ -1031,7 +1033,9 @@ def hold(path: Path, label: str, source: str, jobs: frozenset[str]) -> None:
         if pct < held.floor:
             red.append(f"{leg}: {pct}% is below its derived floor {held.floor}%")
             continue
-        print(f"{label}: {leg} leg holds its floor {held.floor} ({pct}%)")
+        workflow_command.say(
+            f"{label}: {leg} leg holds its floor {held.floor} ({pct}%)"
+        )
     owned = [leg for leg in record.legs if owner(leg) in jobs and leg not in names]
     red += unaccounted(record, owned)
     if red:

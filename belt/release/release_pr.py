@@ -62,7 +62,7 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import decoded, findings, inputs
+from belt import decoded, findings, inputs, workflow_command
 from belt.release import forge
 
 _PLANNED_AT = re.compile(r"^Planned-At: ([0-9a-f]{40})$", re.MULTILINE)
@@ -331,7 +331,7 @@ class Release:
                 r'^HTTP/[0-9.]+ 403|"type": *"FORBIDDEN"'
                 "|Resource not accessible by integration"
             ):
-                print(
+                workflow_command.say(
                     f"the forge refused to take #{number} out of the merge queue;"
                     f" it stays planned at {planned};"
                     " the next push to the default branch regenerates it"
@@ -362,11 +362,11 @@ class Release:
         )
         if existing:
             run("pr", "edit", existing, "--title", title, "--body", words)
-            print(f"updated PR #{existing}")
+            workflow_command.say(f"updated PR #{existing}")
             if dequeued is not None:
                 number, line = dequeued
                 run("pr", "comment", str(number), "--body", line)
-                print(f"#{number} {line}")
+                workflow_command.say(f"#{number} {line}")
         else:
             run(
                 "pr",
@@ -380,7 +380,7 @@ class Release:
                 "--body",
                 words,
             )
-            print(f"opened the release PR for v{self.version}")
+            workflow_command.say(f"opened the release PR for v{self.version}")
 
 
 class DequeueRefusedError(Exception):
@@ -426,7 +426,7 @@ def open_release() -> int:
     try:
         oid = release.commit(sha, slug, extra)
         dequeued = release.move(oid, head)
-        print(f"committed {oid} to {release.branch}, signature verified")
+        workflow_command.say(f"committed {oid} to {release.branch}, signature verified")
         release.propose(dequeued, head)
     except DequeueRefusedError:
         return 0
@@ -480,7 +480,7 @@ def close_release() -> int:
         )
     numbers = done.stdout.decode().split()
     if not numbers:
-        print(f"no open Release PR on {branch}; nothing to close")
+        workflow_command.say(f"no open Release PR on {branch}; nothing to close")
         return 0
     why = f"main holds nothing to release at {head}"
     for number in numbers:
@@ -493,7 +493,7 @@ def close_release() -> int:
             "--comment",
             f"{why}; closed by the release workflow",
         )
-        print(f"closed PR #{number}: {why}")
+        workflow_command.say(f"closed PR #{number}: {why}")
     return 0
 
 

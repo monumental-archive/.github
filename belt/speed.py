@@ -100,6 +100,7 @@ from belt import (
     session,
     tool_run,
     tracked,
+    workflow_command,
 )
 from belt.skipped import Skip, skipped
 
@@ -324,7 +325,7 @@ def export(tag: str, into: Path) -> None:
 
 def heading(label: str) -> None:
     """Head what a tree's build writes in the log; `tool_run` flushes it."""
-    print(f"{findings.task_name()}: building {label}")
+    workflow_command.say(f"{findings.task_name()}: building {label}")
 
 
 def own_variables() -> set[str]:

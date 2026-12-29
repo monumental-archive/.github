@@ -70,7 +70,16 @@ import os
 import subprocess
 from pathlib import Path
 
-from belt import decoded, findings, inputs, pinned, stele_derive, tracked, version_order
+from belt import (
+    decoded,
+    findings,
+    inputs,
+    pinned,
+    stele_derive,
+    tracked,
+    version_order,
+    workflow_command,
+)
 
 RELEASE_BRANCH = "release/next"
 LOCKFILE = "Cargo.lock"
@@ -171,9 +180,9 @@ def prepare(repo: str, plan_path: Path, outputs: Path, burned: str | None) -> in
         return 0
     version = decoded.as_str(plan.get("version"), "the plan's version")
     current = decoded.as_str(plan.get("base", ""), "the plan's base")
-    print(f"current: {current or '<no tag yet>'}")
+    workflow_command.say(f"current: {current or '<no tag yet>'}")
     # Flushed: cargo's own output, or a refusal on stderr, comes next.
-    print(f"next:    {version}", flush=True)
+    workflow_command.say(f"next:    {version}")
     status = refresh_lockfile() if locked else 0
     if status != 0:
         return status
@@ -196,7 +205,7 @@ def prepare(repo: str, plan_path: Path, outputs: Path, burned: str | None) -> in
     commit = decoded.as_object(plan.get("commit", {}), "the plan's commit")
     additions = decoded.as_array(commit.get("additions", []), "commit.additions")
     carries = " ".join(decoded.as_str(a, "an addition") for a in additions)
-    print(f"prepared {version} ({carries})")
+    workflow_command.say(f"prepared {version} ({carries})")
     return 0
 
 

@@ -48,6 +48,7 @@ from belt import (
     rustc,
     tracked,
     typed_std,
+    workflow_command,
 )
 
 # `go tool cover -func`'s closing line: `total:  (statements)  <pct>%`.
@@ -82,7 +83,7 @@ def logged(
         return True
     lines = log.read_bytes().decode(errors="replace").splitlines()
     for line in lines[-TAIL:]:
-        print(line, file=sys.stderr)
+        workflow_command.say(line, stream=sys.stderr)
     return False
 
 

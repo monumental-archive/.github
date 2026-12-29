@@ -62,7 +62,7 @@ import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, pinned
+from belt import decoded, findings, pinned, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -228,7 +228,7 @@ def planned_head(repo: str, sha: str) -> str:
         message = f"could not read the default branch head of {repo}"
         raise RefusedError(message, "")
     if head != sha:
-        print(
+        workflow_command.say(
             f"main moved to {head} while this run was planning;"
             " the run for that commit maintains the Release PR"
         )

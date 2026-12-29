@@ -51,7 +51,7 @@ import re
 import subprocess
 from pathlib import Path, PurePosixPath
 
-from belt import decoded, findings, mise_tasks, selections
+from belt import decoded, findings, mise_tasks, selections, workflow_command
 from belt.skipped import Skip, skipped
 
 EXIT_USAGE = 2
@@ -185,7 +185,9 @@ def lint(label: str, pins: list[tuple[str, str]]) -> int:
     if low:
         raise findings.RefusedError(SLOW, [*low, UPDATE])
     for name, version in pins:
-        print(f"{label}: {name}: {NAME} {version}, reads the belt's seed")
+        workflow_command.say(
+            f"{label}: {name}: {NAME} {version}, reads the belt's seed"
+        )
     return 0
 
 

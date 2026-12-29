@@ -56,7 +56,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import archives, decoded, findings, pinned, tracked
+from belt import archives, decoded, findings, pinned, tracked, workflow_command
 from belt.release import caller_pins
 from belt.release.pgrx import previous_release, upgrade_script
 from belt.tree import MISE, RELEASE, ROOT
@@ -88,7 +88,7 @@ class Args(argparse.Namespace):
 
 def say(line: str) -> None:
     """Print one job-log line at once, in order with the children's own."""
-    print(line, flush=True)
+    workflow_command.say(line)
 
 
 def emit(files: list[str]) -> None:

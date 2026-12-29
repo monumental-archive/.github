@@ -41,7 +41,7 @@ import hashlib
 import subprocess
 from pathlib import Path
 
-from belt import cargo_workspace, decoded, findings, pinned
+from belt import cargo_workspace, decoded, findings, pinned, workflow_command
 from belt.release import crates_io_members, exclude_flags
 
 PACKAGE = Path("target") / "package"
@@ -150,9 +150,9 @@ def package() -> list[str]:
     for packed in sorted(PACKAGE.glob("*.crate")):
         if packed.name not in ships:
             packed.unlink()
-            print(
+            workflow_command.say(
                 f"{packed.name} is not published to crates.io (publish key);"
-                " not a release subject",
+                " not a release subject"
             )
     return []
 

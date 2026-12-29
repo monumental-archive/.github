@@ -55,7 +55,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import decoded, findings, tracked, tsconfig
+from belt import decoded, findings, tracked, tsconfig, workflow_command
 from belt.selections import NOT_LOCK_TREES, VENDOR
 from belt.skipped import skipped
 from belt.tree import MISE
@@ -174,7 +174,8 @@ def check(configs: list[str], flags: list[str]) -> tuple[int, set[str]]:
                 env=env,
             )
             if files.returncode != 0:
-                print(files.stdout, end="", flush=True)
+                for line in files.stdout.splitlines():
+                    workflow_command.say(line)
                 status = status or files.returncode
                 continue
             seen |= listed(files.stdout, here)

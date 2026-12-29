@@ -61,7 +61,7 @@ import datetime as dt
 import os
 from dataclasses import dataclass
 
-from belt import decoded, findings, inputs
+from belt import decoded, findings, inputs, workflow_command
 from belt.release import forge
 
 # The marker every record opens with; audit:drafts reads it.
@@ -277,13 +277,15 @@ def record(draft: Draft) -> None:
     is_draft, body = release_state(draft)
     where = f"{draft.repo}@{draft.tag}"
     if not is_draft:
-        print(
+        workflow_command.say(
             f"record-draft: {where} is published — a published release is its"
             " own record, nothing to annotate"
         )
         return
     if MARKER in body:
-        print(f"record-draft: {where} already carries a record, leaving it")
+        workflow_command.say(
+            f"record-draft: {where} already carries a record, leaving it"
+        )
         return
     now = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     notes = written(draft, public, partial, now) + body
@@ -301,7 +303,7 @@ def record(draft: Draft) -> None:
         raise findings.RefusedError(
             f"could not write the record onto {where}", status=edit.returncode
         )
-    print(f"record-draft: recorded {draft.kind} on {where}")
+    workflow_command.say(f"record-draft: recorded {draft.kind} on {where}")
 
 
 def main(argv: list[str]) -> int:

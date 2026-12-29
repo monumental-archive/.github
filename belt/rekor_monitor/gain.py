@@ -44,7 +44,7 @@ import datetime as dt
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings
+from belt import decoded, findings, workflow_command
 from belt.rekor_monitor import verdict
 
 MESSAGE = "the signer-identity watch is behind"
@@ -273,9 +273,9 @@ def main(argv: list[str]) -> int:
     end = read_checkpoint(args.checkpoint)
     outcome = judge(start, args.start_kept, end)
     where = end if isinstance(end, str) else f"next index {end.next}"
-    print(f"gain: the newest checkpoint: {where}")
+    workflow_command.say(f"gain: the newest checkpoint: {where}")
     if not outcome.red:
-        print(f"gain: green: {outcome.why}")
+        workflow_command.say(f"gain: green: {outcome.why}")
         return 0
     lines = detail(
         start_count(start, args.start_kept),

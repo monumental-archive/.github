@@ -56,7 +56,15 @@ from collections import defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import findings, gate_cache_key, queue_head, shard, tracked, typed_std
+from belt import (
+    findings,
+    gate_cache_key,
+    queue_head,
+    shard,
+    tracked,
+    typed_std,
+    workflow_command,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -316,7 +324,7 @@ def measured(language: str) -> str:
 
     """
     base = queue_head.base()
-    print(f"{label(language)}: judging what changed since {base}")
+    workflow_command.say(f"{label(language)}: judging what changed since {base}")
     return base
 
 

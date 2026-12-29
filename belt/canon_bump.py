@@ -34,6 +34,7 @@ from belt import (
     mise_config,
     selections,
     tracked,
+    workflow_command,
 )
 from belt.release import forge
 
@@ -106,7 +107,7 @@ def main(argv: list[str]) -> int:
         new = moved(old, canon, tag, sha)
         if new != old:
             path.write_bytes(new.encode(errors="surrogateescape"))
-            print(f"{name}: {canon} is {tag}")
+            workflow_command.say(f"{name}: {canon} is {tag}")
     for name in lock_follow.relock():
-        print(f"{name}: locked")
+        workflow_command.say(f"{name}: locked")
     return 0

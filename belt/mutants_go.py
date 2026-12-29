@@ -196,7 +196,15 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, go_toolchain, limits, mutation_diff, shard
+from belt import (
+    decoded,
+    findings,
+    go_toolchain,
+    limits,
+    mutation_diff,
+    shard,
+    workflow_command,
+)
 from belt.go_toolchain import GoRefusedError, Toolchain, run_tool
 from belt.mutation_diff import label
 from belt.mutation_tools import GOMU
@@ -795,7 +803,7 @@ def workers() -> int:
 
 def say(line: str) -> None:
     """Print one line of the leg's log, there from the moment it is said."""
-    print(f"{label(LANGUAGE)}: {line}", flush=True)
+    workflow_command.say(f"{label(LANGUAGE)}: {line}")
 
 
 def command(base: str | None, *how: str) -> list[str]:

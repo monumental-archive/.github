@@ -61,7 +61,7 @@ import math
 import shutil
 from pathlib import Path
 
-from belt import decoded, findings
+from belt import decoded, findings, workflow_command
 
 # Each vitest task's report in a row's run directory (#2407).
 TS_REPORTS = "typescript/*/lcov.info"
@@ -342,5 +342,5 @@ def main(argv: list[str]) -> int:
         findings.finding("", line)
     if red:
         return 1
-    print(f"coverage_merge: {len(rows)} row(s) gathered into {run}")
+    workflow_command.say(f"coverage_merge: {len(rows)} row(s) gathered into {run}")
     return 0

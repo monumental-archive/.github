@@ -32,7 +32,7 @@ import argparse
 import subprocess
 from dataclasses import dataclass
 
-from belt import decoded, findings, pinned
+from belt import decoded, findings, pinned, workflow_command
 
 # The org's one policy document, by its path in the canon tree.
 POLICY = "slsa/policy.json"
@@ -174,5 +174,5 @@ def main(argv: list[str]) -> int:
         findings.finding(each.subject, each.message, each.detail)
     if report.verdict not in SOUND and not report.findings:
         findings.finding(report.subject, report.verdict)
-    print(f"{task}: stele: {report.verdict}", flush=True)
+    workflow_command.say(f"{task}: stele: {report.verdict}")
     return ran.returncode

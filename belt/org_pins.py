@@ -45,7 +45,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import canon_lag, decoded, findings, identity, pinned, roster, version_order
+from belt import (
+    canon_lag,
+    decoded,
+    findings,
+    identity,
+    pinned,
+    roster,
+    version_order,
+    workflow_command,
+)
 from belt.skipped import skipped
 
 if TYPE_CHECKING:
@@ -141,7 +150,7 @@ class Walk:
         if not past and not unmeasured:
             oldest = max(measured.oldest for measured in each.values())
             stale = "".join(f" {where}:{v}" for where, v in self.stale)
-            print(
+            workflow_command.say(
                 f"{TASK}: post-release window — canon at {self.latest}, {self.total}"
                 f" references across {repos} repos, stale for"
                 f" {oldest // canon_lag.HOUR}h:{stale}"
@@ -208,7 +217,7 @@ class Walk:
         if self.stale:
             self.graced(repos)
         elif findings.written() == before:
-            print(
+            workflow_command.say(
                 f"{TASK}: {self.total} canon references across {repos} repos,"
                 f" all at {self.latest}"
             )

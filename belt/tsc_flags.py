@@ -21,7 +21,7 @@ import re
 import subprocess
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, tsconfig, typed_std, types_lint
+from belt import decoded, findings, tsconfig, typed_std, types_lint, workflow_command
 from belt.tree import MISE
 
 if TYPE_CHECKING:
@@ -103,5 +103,7 @@ def main(argv: list[str]) -> int:
             ],
         )
         return 1
-    print(f"{TASK}: every type-checking option of {version} is passed or ruled")
+    workflow_command.say(
+        f"{TASK}: every type-checking option of {version} is passed or ruled"
+    )
     return 0

@@ -75,7 +75,7 @@ from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings
+from belt import decoded, findings, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -451,5 +451,5 @@ def main(argv: list[str]) -> int:
         )
     sharded = sorted(t for t, n in counts.items() if n > 1)
     named = ", ".join(sharded) or "none sharded"
-    print(f"shard: every shard's share is its whole population: {named}")
+    workflow_command.say(f"shard: every shard's share is its whole population: {named}")
     return 0

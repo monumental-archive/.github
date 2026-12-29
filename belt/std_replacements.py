@@ -37,7 +37,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
-from belt import decoded, deny_audit, deny_lint, findings, pinned
+from belt import decoded, deny_audit, deny_lint, findings, pinned, workflow_command
 from belt.skipped import Skip, skipped
 from belt.tree import MISE
 
@@ -145,7 +145,9 @@ def audit_root(manifest: str) -> bool:
     found = judged(scan.stderr, lock)
     for message in found:
         findings.finding(lock, message)
-    print(f"{findings.task_name()}: {lock}: {len(found)} replaced crate(s)")
+    workflow_command.say(
+        f"{findings.task_name()}: {lock}: {len(found)} replaced crate(s)"
+    )
     return not found
 
 

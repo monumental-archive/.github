@@ -86,6 +86,7 @@ from belt import (
     project_licence,
     selections,
     tracked,
+    workflow_command,
     workflow_yaml,
 )
 from belt.project_licence import UnderivedError
@@ -513,13 +514,14 @@ def fix() -> int:
     derived = 0
     for path, text in wanted().items():
         if isinstance(text, UnderivedError):
-            print(text.said())
+            for line in text.said().split("\n"):
+                workflow_command.say(line)
             continue
         derived += 1
         if held(path) != text:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
             Path(path).write_text(text)
-            print(f"fix:canon-files: wrote {path}")
+            workflow_command.say(f"fix:canon-files: wrote {path}")
     print(f"fix:canon-files: {derived} file(s) are the canon's rendering")
     return 0
 

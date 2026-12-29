@@ -53,6 +53,7 @@ from belt import (
     python_roots,
     python_types_seams,
     selections,
+    workflow_command,
 )
 from belt.skipped import skipped
 from belt.tree import MISE
@@ -105,7 +106,8 @@ def check(cfg: Path, exe: str, files: list[str], roots: str) -> None:
     )
     out = done.stdout.rstrip("\n")
     if out:
-        print(out, flush=True)
+        for line in out.splitlines():
+            workflow_command.say(line)
     if f"{cfg}:" in out:
         findings.finding(
             "",
@@ -220,5 +222,5 @@ def main(argv: list[str]) -> int:
         check(MISE / "mypy.ini", exe, population, roots)
     if findings.written() > before:
         return 1
-    print(f"{task}: {len(files)} file(s) clean under mypy {version}")
+    workflow_command.say(f"{task}: {len(files)} file(s) clean under mypy {version}")
     return 0

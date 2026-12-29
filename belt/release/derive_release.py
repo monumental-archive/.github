@@ -28,7 +28,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import inputs, pinned, stele_findings
+from belt import inputs, pinned, stele_findings, workflow_command
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -77,7 +77,7 @@ def facts(env: Mapping[str, str]) -> int:
             if line.startswith(OUTPUTS):
                 out.write(f"{line}\n")
             else:
-                print(line)
+                workflow_command.say(line)
     return 0
 
 

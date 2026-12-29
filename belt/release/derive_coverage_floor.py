@@ -59,6 +59,7 @@ from belt import (
     inputs,
     pinned,
     tracked,
+    workflow_command,
 )
 from belt.release import coverage_figures as figures
 from belt.skipped import skipped
@@ -91,7 +92,9 @@ def forge(path: str) -> bytes:
 
 def say_unread(why: object) -> None:
     """Say in the step's log why figures the gate may have kept were not read."""
-    print(f"{LABEL}: not reading the gate's figures: {why}", file=sys.stderr)
+    workflow_command.say(
+        f"{LABEL}: not reading the gate's figures: {why}", stream=sys.stderr
+    )
 
 
 def read(sha: str, leg: str = "") -> str:
@@ -126,7 +129,7 @@ def read(sha: str, leg: str = "") -> str:
         except findings.RefusedError as refused:
             say_unread(refused)
             continue
-        print(f"{LABEL}: read {name} from {where}", file=sys.stderr)
+        workflow_command.say(f"{LABEL}: read {name} from {where}", stream=sys.stderr)
         return legs
     return ""
 
@@ -146,7 +149,7 @@ def measured(sha: str) -> str:
         findings.RefusedError: coverage:check failed.
 
     """
-    print(f"{LABEL}: measuring {sha}", file=sys.stderr)
+    workflow_command.say(f"{LABEL}: measuring {sha}", stream=sys.stderr)
     sys.stderr.flush()
     with tempfile.TemporaryDirectory() as reports:
         done = subprocess.run(
@@ -175,10 +178,10 @@ def extension(sha: str) -> str:
     unread = [f"pg{major}" for major, got in read_legs if not got]
     if not unread:
         return "".join(got for _, got in read_legs)
-    print(
+    workflow_command.say(
         f"{LABEL}: no figure read for the extension at {' '.join(unread)};"
         " measuring every major",
-        file=sys.stderr,
+        stream=sys.stderr,
     )
     return "\n".join(coverage_measure.lines(LABEL, "pgrx"))
 

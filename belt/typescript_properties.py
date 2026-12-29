@@ -118,7 +118,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
 
-from belt import decoded, findings, pinned, pnpm_lock, shard, tool_run, tracked
+from belt import (
+    decoded,
+    findings,
+    pinned,
+    pnpm_lock,
+    shard,
+    tool_run,
+    tracked,
+    workflow_command,
+)
 from belt.skipped import Skip, skipped
 
 EXIT_USAGE = 2
@@ -802,7 +811,7 @@ def held(ran: Ran, *, audit: bool) -> int:
             dealt. `tool_run.run`'s when vitest cannot be started.
 
     """
-    print(
+    workflow_command.say(
         f"{ran.label}: seed {ran.dealt.seed}, {ran.dealt.runs} runs per property,"
         f" {ran.config or 'no vitest config'}"
     )
@@ -833,7 +842,7 @@ def held(ran: Ran, *, audit: bool) -> int:
     replays = [record.replay() for record in records if record.failed]
     # Out before a refusal, which is on stderr and speaks of the lines above it.
     for line in [*(record.line() for record in records), *replays]:
-        print(line, flush=True)
+        workflow_command.say(line)
     if status != 0:
         if audit:
             refuse(status, report, ran.dealt.seed)

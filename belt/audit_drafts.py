@@ -61,7 +61,7 @@ import os
 import time
 from dataclasses import dataclass
 
-from belt import decoded, findings, identity, pinned
+from belt import decoded, findings, identity, pinned, workflow_command
 from belt.release import forge
 from belt.release.record_draft import MARKER
 from belt.skipped import skipped
@@ -360,10 +360,9 @@ def walk(owner: str, probe_repo: str, now: dt.datetime) -> int:
         )
     if findings.written() > before:
         return 1
-    print(
+    workflow_command.say(
         f"{TASK}: visibility proven in {probe_repo}, {len(names)} repo(s) walked,"
-        f" {drafts} draft(s): {recorded} recorded, {young} in flight",
-        flush=True,
+        f" {drafts} draft(s): {recorded} recorded, {young} in flight"
     )
     return 0
 

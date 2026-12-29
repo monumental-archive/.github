@@ -41,7 +41,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from belt import canon_pins, findings, identity, selections, tracked
+from belt import canon_pins, findings, identity, selections, tracked, workflow_command
 from belt.skipped import skipped
 
 EXIT_RED = 1
@@ -170,9 +170,8 @@ def main(argv: list[str]) -> int:
             ],
         )
         return EXIT_RED
-    print(
+    workflow_command.say(
         f"lint:template-pins: {len(shas)} pins at one ancestor SHA, scorecard calls"
-        " no reusable, released as",
-        *names,
+        f" no reusable, released as {' '.join(names)}"
     )
     return 0

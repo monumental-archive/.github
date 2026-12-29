@@ -115,6 +115,7 @@ from belt import (
     pytest_env,
     rust_task,
     tracked,
+    workflow_command,
 )
 from belt.cargo_env import NO_DEBUG
 
@@ -161,7 +162,7 @@ COVER_TOTAL = 2
 
 def say(line: str) -> None:
     """Print one line to stderr, for the person reading the log."""
-    print(line, file=sys.stderr)
+    workflow_command.say(line, stream=sys.stderr)
 
 
 def to_stderr(argv: Sequence[str], env: Mapping[str, str] | None = None) -> None:
@@ -1273,5 +1274,5 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
     for line in lines(args.label, args.selector):
-        print(line)
+        workflow_command.say(line)
     return 0

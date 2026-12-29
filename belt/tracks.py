@@ -43,7 +43,7 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import decoded, findings, tracked
+from belt import decoded, findings, tracked, workflow_command
 from belt.skipped import skipped
 
 # The canon's identity: the tree that tracks it is the canon (#738).
@@ -236,7 +236,7 @@ def fix() -> int:
     try:
         rendered = render()
     except RenderError as error:
-        print(
+        workflow_command.say(
             f"fix:tracks: the render failed, nothing written: {error.subject}: {error}"
         )
         return 0

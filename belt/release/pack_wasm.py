@@ -37,7 +37,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import archives, decoded, findings, inputs, pinned
+from belt import archives, decoded, findings, inputs, pinned, workflow_command
 from belt.release import notices, notices_rust, wasm_inventory_plan
 
 # What `wasm-pack build` compiles the crate for.
@@ -240,7 +240,7 @@ def pack() -> list[str]:
         raise findings.RefusedError("npm pack produced nothing", annotate=True)
     check_notices(pkg, packed)
     line = f"{hashlib.sha256(packed.read_bytes()).hexdigest()}  {tarball}"
-    print(line)
+    workflow_command.say(line)
     # registry-subjects: one tarball, one leg, the same digest the signer
     # is handed, carrying the publisher's name for a class that varies
     # nothing.

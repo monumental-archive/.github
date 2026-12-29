@@ -34,7 +34,7 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import decoded, findings, identity, selections, tracked
+from belt import decoded, findings, identity, selections, tracked, workflow_command
 from belt.skipped import skipped
 
 EXIT_RED = 1
@@ -178,7 +178,7 @@ def judge(canon: str, signer: str, texts: dict[str, list[str]]) -> int:
     if not pinned:
         return skipped("no signer references")
     _, digest = pinned[0].split("@")
-    print(f"lint:signer-pin: all signer references agree on {digest}")
+    workflow_command.say(f"lint:signer-pin: all signer references agree on {digest}")
     return 0
 
 

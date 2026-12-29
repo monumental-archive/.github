@@ -59,7 +59,16 @@ import shutil
 import sys
 from pathlib import Path
 
-from belt import decoded, findings, pg_snapshots, pinned, rust_task, selections, tracked
+from belt import (
+    decoded,
+    findings,
+    pg_snapshots,
+    pinned,
+    rust_task,
+    selections,
+    tracked,
+    workflow_command,
+)
 from belt.skipped import skipped
 
 LINT = "lint:pg-schema"
@@ -194,7 +203,7 @@ def write(raw: str, snapshot: str) -> list[findings.RefusedError]:
         return [refused]
     except OSError as err:
         return [findings.RefusedError(f"cannot write {snapshot}: {err}")]
-    print(f"{FIX}: wrote {snapshot}")
+    workflow_command.say(f"{FIX}: wrote {snapshot}")
     return []
 
 
@@ -290,9 +299,11 @@ def generated(
     if red is not None:
         return red
     if mode == "check":
-        print(f"{LINT}: SQL surface matches the snapshot:{done}")
+        workflow_command.say(f"{LINT}: SQL surface matches the snapshot:{done}")
     else:
-        print(f"{FIX}: snapshot written — read the diff before committing it:{done}")
+        workflow_command.say(
+            f"{FIX}: snapshot written — read the diff before committing it:{done}"
+        )
     return 0
 
 

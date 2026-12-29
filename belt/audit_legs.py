@@ -71,6 +71,7 @@ from belt import (
     speed,
     tracked,
     typescript_properties,
+    workflow_command,
 )
 from belt.skipped import Skip
 
@@ -253,7 +254,7 @@ def say(job: str, answer: object) -> None:
         why, applies = f"skipped: {answer.why}", "false"
     else:
         why, applies = "applies", "true"
-    print(f"audit-legs: {job}: {why}", file=sys.stderr)
+    workflow_command.say(f"audit-legs: {job}: {why}", stream=sys.stderr)
     print(f"{job}={applies}")
 
 

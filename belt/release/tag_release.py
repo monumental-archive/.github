@@ -116,7 +116,15 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import decoded, findings, inputs, pinned, stele_derive, tracked
+from belt import (
+    decoded,
+    findings,
+    inputs,
+    pinned,
+    stele_derive,
+    tracked,
+    workflow_command,
+)
 from belt.release.pgrx import previous_release
 
 CHANGELOG = "CHANGELOG.md"
@@ -140,7 +148,7 @@ def untagged_writer() -> tuple[str, str] | None:
     command = ["tag", "--contains", commit, "v[0-9]*"]
     tags = tracked.answer("list the release tags", command).decode().split()
     if tags:
-        print(
+        workflow_command.say(
             f"nothing awaits a tag: {commit}, the last commit to write"
             f" {CHANGELOG}, is in {', '.join(tags)}"
         )
@@ -293,7 +301,7 @@ def draft(repo: str, tag: str, notes: str) -> None:
         text=True,
         check=True,
     )
-    print(f"{done} draft release {tag}")
+    workflow_command.say(f"{done} draft release {tag}")
 
 
 def mint(tag: str, version: str) -> None:
@@ -347,7 +355,7 @@ def mint(tag: str, version: str) -> None:
         raise findings.RefusedError(
             f"{' '.join(argv)} exited {push.returncode}", status=push.returncode
         )
-    print(f"pushed {tag} (signed)")
+    workflow_command.say(f"pushed {tag} (signed)")
 
 
 def tag_release(repo: str, plan_path: Path) -> None:
@@ -365,7 +373,7 @@ def tag_release(repo: str, plan_path: Path) -> None:
     tracked.answer(f"check out {commit}", ["checkout", "--quiet", commit])
     plan = derive(plan_path, repo)
     if not is_release_commit(plan, subject):
-        print(
+        workflow_command.say(
             f"nothing awaits a tag: {commit}, the last commit to write"
             f" {CHANGELOG}, is not a release commit: {subject}"
         )

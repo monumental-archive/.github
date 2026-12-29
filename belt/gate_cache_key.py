@@ -140,7 +140,15 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, inputs, pinned, selections, tracked
+from belt import (
+    decoded,
+    findings,
+    inputs,
+    pinned,
+    selections,
+    tracked,
+    workflow_command,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -620,7 +628,9 @@ def cargo(env: Mapping[str, str]) -> int:
     except OSError as err:
         raise findings.RefusedError(str(err)) from err
     write_outputs({"digest": digest, "inputs": named})
-    print(f"{NAME}: {digest} for {verbose.splitlines()[0]}, inputs {named}")
+    workflow_command.say(
+        f"{NAME}: {digest} for {verbose.splitlines()[0]}, inputs {named}"
+    )
     return 0
 
 
@@ -671,5 +681,7 @@ def main(argv: list[str], now: float | None = None) -> int:
     facts = Facts(mise.version, plat, clock, config, mise.data)
     out = names(args.name, env, facts)
     write_outputs(out)
-    print(f"{NAME}: {out['key']} (fallback {out['prefix']}, of {facts.data})")
+    workflow_command.say(
+        f"{NAME}: {out['key']} (fallback {out['prefix']}, of {facts.data})"
+    )
     return 0

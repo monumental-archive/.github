@@ -77,6 +77,7 @@ from belt import (
     pgrx_postgres,
     pinned,
     selections,
+    workflow_command,
 )
 from belt.cargo_env import INCREMENTAL, NO_DEBUG
 from belt.rust_task import PIN, has, installed_components, register
@@ -513,7 +514,8 @@ def hold(figures: str, runs: list[Run], *, floor: bool) -> None:
     """
     if not floor:
         return
-    print(figures, end="", flush=True)
+    for line in figures.splitlines():
+        workflow_command.say(line)
     jobs = frozenset(f"pgrx:{r.major}" for r in runs)
     with contextlib.redirect_stdout(sys.stderr):
         coverage_floor.hold(coverage_floor.DEFAULT_PATH, LABEL, figures, jobs)
@@ -539,7 +541,7 @@ def alone(run: Run, env: Mapping[str, str], *, measured: bool) -> None:
         findings.RefusedError: the suite failed.
 
     """
-    print(f"{LABEL}: {run.dir} at pg{run.major}", flush=True)
+    workflow_command.say(f"{LABEL}: {run.dir} at pg{run.major}")
     done = subprocess.run(
         suite(run),
         cwd=run.dir,
@@ -582,7 +584,7 @@ def side_by_side(prepared: list[tuple[Run, dict[str, str]]]) -> None:
     with contextlib.ExitStack() as stack:
         logs = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         for run, env in prepared:
-            print(f"{LABEL}: {run.dir} at pg{run.major} (concurrent)", flush=True)
+            workflow_command.say(f"{LABEL}: {run.dir} at pg{run.major} (concurrent)")
             log = stack.enter_context((logs / f"pg{run.major}.log").open("wb"))
             child = subprocess.Popen(
                 suite(run), cwd=run.dir, env=env, stdout=log, stderr=log
@@ -690,10 +692,10 @@ def provisioned(job: Owed, env: Mapping[str, str]) -> dict[str, str]:
 def said(runs: list[Run]) -> None:
     """Say which suites ran, after every one passed."""
     if len(runs) == 1:
-        print(f"{LABEL}: 1 suite run: {runs[0].dir}(pg{runs[0].major})")
+        workflow_command.say(f"{LABEL}: 1 suite run: {runs[0].dir}(pg{runs[0].major})")
     else:
         tested = "".join(f" {run.dir}(pg{run.major})" for run in runs)
-        print(f"{LABEL}: {len(runs)} suite run(s):{tested}")
+        workflow_command.say(f"{LABEL}: {len(runs)} suite run(s):{tested}")
 
 
 def execute(
@@ -814,7 +816,7 @@ def every_cell(env: Mapping[str, str]) -> int:
     if FANNED in env:
         fanned(env[FANNED], declared)
         if declared:
-            print(
+            workflow_command.say(
                 f"{LABEL}: run by the gate's fan-out, one leg per major:"
                 f" {listed(declared)}"
             )

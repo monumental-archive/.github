@@ -47,7 +47,7 @@ import itertools
 import re
 from pathlib import Path
 
-from belt import decoded, project_licence, tracked
+from belt import decoded, project_licence, tracked, workflow_command
 from belt.project_licence import UnderivedError
 
 CALLER = "fix:citation"
@@ -319,8 +319,11 @@ def main(argv: list[str]) -> int:
     try:
         done = derive()
     except UnderivedError as refusal:
-        print(refusal.said())
+        for line in refusal.said().split("\n"):
+            workflow_command.say(line)
         return 0
     Path(OUT).write_text(done.text)
-    print(f"{CALLER}: rendered {OUT} (licence {done.licence}, author {done.person})")
+    workflow_command.say(
+        f"{CALLER}: rendered {OUT} (licence {done.licence}, author {done.person})"
+    )
     return 0

@@ -58,6 +58,7 @@ from belt import (
     project_licence,
     selections,
     stele_findings,
+    workflow_command,
     workflow_yaml,
 )
 from belt import tracked as git_tracked
@@ -951,12 +952,14 @@ def fix() -> int:
     try:
         readme = marked(text)
     except findings.RefusedError as refusal:
-        print(refusal.said(), flush=True)
+        for line in refusal.said().split("\n"):
+            workflow_command.say(line)
         return 0
     try:
         lines = derive()
     except UnderivedError as refusal:
-        print(refusal.said(), flush=True)
+        for line in refusal.said().split("\n"):
+            workflow_command.say(line)
         return 0
     Path(README).write_text(spliced(readme, lines))
     print(f"{FIX}: rendered {len(lines)} line(s) into README.md", flush=True)

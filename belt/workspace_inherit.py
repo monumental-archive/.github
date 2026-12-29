@@ -46,7 +46,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import cargo_workspace, findings, pinned, rust_workspaces, selections
+from belt import (
+    cargo_workspace,
+    findings,
+    pinned,
+    rust_workspaces,
+    selections,
+    workflow_command,
+)
 from belt.decoded import (
     UndecodableError,
     as_array,
@@ -342,7 +349,7 @@ def check(document: object, where: str) -> None:
     report: list[str] = []
     found = judge(table, members, root, report)
     for line in report:
-        print(f"{TASK}: {where}: unjudged — {line}", file=sys.stderr)
+        workflow_command.say(f"{TASK}: {where}: unjudged — {line}", stream=sys.stderr)
 
     counted = len(table)
     noun = "key" if counted == 1 else "keys"
@@ -352,9 +359,9 @@ def check(document: object, where: str) -> None:
             explain(found, root),
             subject=where,
         )
-    print(
+    workflow_command.say(
         f"{TASK}: {where}: {counted} [workspace.package] {noun}, "
-        f"every one inherited by a member of {len(members)}",
+        f"every one inherited by a member of {len(members)}"
     )
 
 

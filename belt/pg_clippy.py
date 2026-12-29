@@ -29,7 +29,15 @@ import argparse
 import os
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import clippy_ladder, findings, pinned, rust_task, rust_workspaces, selections
+from belt import (
+    clippy_ladder,
+    findings,
+    pinned,
+    rust_task,
+    rust_workspaces,
+    selections,
+    workflow_command,
+)
 from belt.skipped import skipped
 from belt.tree import MISE
 
@@ -151,7 +159,9 @@ def lint_each(
         if status != 0:
             return Linted(status)
     linted = " ".join(f"{crate.name}(pg{major})" for crate, major in pairs)
-    print(f"lint:pg-clippy: {root}: {len(pairs)} extension(s) linted: {linted}")
+    workflow_command.say(
+        f"lint:pg-clippy: {root}: {len(pairs)} extension(s) linted: {linted}"
+    )
     return Linted(0, len(pairs))
 
 

@@ -34,7 +34,7 @@ import argparse
 import os
 from pathlib import Path
 
-from belt import fuzz_search_rust, rustc
+from belt import fuzz_search_rust, rustc, workflow_command
 from belt.tracked import tracked
 
 
@@ -60,7 +60,9 @@ def age_library() -> None:
     files = [path for path in source.rglob("*") if path.is_file()]
     for path in files:
         os.utime(path, (0, 0))
-    print(f"fresh-sources: {len(files)} files of {nightly}'s library given the epoch")
+    workflow_command.say(
+        f"fresh-sources: {len(files)} files of {nightly}'s library given the epoch"
+    )
 
 
 def main(argv: list[str]) -> int:
