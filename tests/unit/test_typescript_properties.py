@@ -682,7 +682,7 @@ def test_a_listing_that_fails_is_red(leg: Leg) -> None:
     assert done.returncode == 1
     assert done.stderr == (
         "test:typescript-properties: vitest could not list the files the"
-        " repository's own config collects:\n  warn \ufffd\n  listed\n"
+        " repository's own config collects:\n  warn \\xff\n  listed\n"
     )
 
 

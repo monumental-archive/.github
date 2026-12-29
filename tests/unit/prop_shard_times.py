@@ -115,7 +115,12 @@ def test_any_bytes_are_a_junit_report_or_refused(source: bytes) -> None:
 
 
 STATUS = st.sampled_from(["passed", "failed", "skipped", "cached", "cancelled"])
-TASK = st.fixed_dictionaries({
+TIMED = st.fixed_dictionaries({
+    "name": WORD,
+    "status": STATUS,
+    "duration_ms": st.integers(0, 10**9),
+})
+TASK = TIMED | st.fixed_dictionaries({
     "name": WORD | JSON,
     "status": STATUS | JSON,
     "duration_ms": st.integers(0, 10**9) | JSON,
@@ -133,7 +138,12 @@ def as_seconds(value: object) -> float:
 
 
 # R: mise's report.
-@given(st.fixed_dictionaries({"tasks": st.lists(TASK, max_size=3) | JSON}) | JSON)
+@given(
+    st.fixed_dictionaries({
+        "tasks": st.lists(TIMED, max_size=3) | st.lists(TASK, max_size=3) | JSON
+    })
+    | JSON
+)
 @example({"tasks": [{"name": "lint:a", "status": "passed", "duration_ms": 10**400}]})
 def test_mises_report_is_its_times_or_refused(report: object) -> None:
     """Each task that ran and its seconds; every other is left out."""

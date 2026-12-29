@@ -198,8 +198,9 @@ class Said:
     collected: int
     ran: int
     replayed: int
-    # When the fuzzer ends by itself, if it does, and what it saved.
+    # When the fuzzer ends by itself, if it does, how, and what it saved.
     fuzzed: int | None
+    ends: int
     saved: bool
 
 
@@ -212,9 +213,10 @@ SAID = st.builds(
     ran=STATUS,
     replayed=STATUS,
     fuzzed=st.none() | st.integers(0, 2 * SECONDS),
+    ends=st.sampled_from([0, 7]),
     saved=st.sampled_from([True, True, False]),
 )
-HELD = Said([], 0, 0, 0, None, saved=True)
+HELD = Said([], 0, 0, 0, None, 0, saved=True)
 
 
 def run_of(
@@ -228,11 +230,20 @@ def run_of(
     """
     calls: list[list[str]] = []
     statuses = iter([said.collected, said.ran, said.replayed])
-    fuzzer = Fuzzer(said.fuzzed, 7)
+    fuzzer = Fuzzer(said.fuzzed, said.ends)
 
     def stand_in(argv: list[str]) -> int:
         calls.append(argv)
         return next(statuses)
+
+    def held() -> int:
+        before = findings.written()
+        status = property_runner.run(
+            profile, [Path("prop_x.py")], environ, pytest_main=stand_in
+        )
+        # The launcher reds a finding by itself: the status says so too.
+        assert (status != 0) is (findings.written() > before)
+        return status
 
     with (
         tempfile.TemporaryDirectory() as scratch,
@@ -250,12 +261,7 @@ def run_of(
         # What a run sets for the workers it starts is put back.
         for name in (property_runner.STORAGE, "PYTHONDONTWRITEBYTECODE"):
             patched.setenv(name, "")
-        done = ended(
-            property_runner.LABELS[profile],
-            lambda: property_runner.run(
-                profile, [Path("prop_x.py")], environ, pytest_main=stand_in
-            ),
-        )
+        done = ended(property_runner.LABELS[profile], held)
     return done, calls, fuzzer
 
 
@@ -264,6 +270,8 @@ def run_of(
 @example("audit", HELD)
 @example("audit", dataclasses.replace(HELD, saved=False))
 @example("audit", dataclasses.replace(HELD, fuzzed=SECONDS))
+@example("audit", dataclasses.replace(HELD, fuzzed=0))
+@example("audit", dataclasses.replace(HELD, ran=1))
 def test_a_run_holds_only_where_every_part_of_it_did(profile: str, said: Said) -> None:
     """0 where each part ended well; each other end is said, once."""
     label = property_runner.LABELS[profile]
@@ -286,7 +294,9 @@ def test_a_run_holds_only_where_every_part_of_it_did(profile: str, said: Said) -
         if said.replayed:
             red.append(f"{label}: the guided pass's replay exited {said.replayed} ")
         elif early:
-            red.append(f"{label}: the guided pass ended before its {SECONDS}s (exit 7)")
+            red.append(
+                f"{label}: the guided pass ended before its {SECONDS}s (exit {said.ends})"
+            )
         elif not said.saved:
             red.append(f"{label}: the guided pass reached no test in its {SECONDS}s")
     assert len(calls) == (3 if profile == "audit" else 2)
