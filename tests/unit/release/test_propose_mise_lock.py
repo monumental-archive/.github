@@ -365,7 +365,7 @@ def test_a_proposal_commits_every_lock_and_opens_its_pr(forge: Forge) -> None:
     assert forge.added() == {"a/mise.lock": b"fresh a\n", "mise.lock": b"fresh root\n"}
     assert forge.argv()[-1] == (
         f"pr create --repo {REPO} --head mise-lock --base main"
-        f" --title {TITLE} --body <body>"
+        f" --title {TITLE} --body-file -"
     )
     assert (forge.state / "body").read_text() == BODY
     assert out == (

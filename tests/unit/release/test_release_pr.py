@@ -168,6 +168,10 @@ if [[ ${1:-} == api ]]; then
   exit 0
 fi
 if [[ ${1:-} == pr ]]; then
+  # A body comes on standard input, and is kept as the call's last word.
+  if [[ " $* " == *" --body-file - "* ]]; then
+    { cat; printf '\\0'; } >> "${STATE}/call-$(printf '%03d' "${n}")"
+  fi
   case "${2:-}" in
     list)
       [[ ! -f ${STATE}/list-fails ]] || { echo "gh: HTTP 502" >&2; exit 1; }
@@ -281,7 +285,7 @@ def edit(number: str) -> Call:
         The call.
 
     """
-    return ("pr", "edit", number, "--title", TITLE, "--body", BODY)
+    return ("pr", "edit", number, "--title", TITLE, "--body-file", "-", BODY)
 
 
 def close(number: str) -> Call:
@@ -382,7 +386,8 @@ PROCEEDED: tuple[Call, ...] = (
         "main",
         "--title",
         TITLE,
-        "--body",
+        "--body-file",
+        "-",
         BODY,
     ),
     DROP,
@@ -471,7 +476,8 @@ class ReleaseForge:
         """Read back the forge calls the run made, in order.
 
         Returns:
-            Each call's argv; empty when it made none.
+            Each call's argv, then the body it was given on standard
+            input; empty when it made none.
 
         """
         return [
@@ -1008,9 +1014,40 @@ def test_a_queued_release_pr_is_dequeued_and_regenerated(
         move(BRANCH, OID),
         LIST,
         edit("77"),
-        ("pr", "comment", "77", "--body", said),
+        ("pr", "comment", "77", "--body-file", "-", said),
         DROP,
     ] == forge.calls()
+
+
+@pytest.mark.parametrize("existing", ["", "77"], ids=["create", "edit"])
+def test_a_nul_in_a_title_or_a_body_reaches_the_forge_as_its_mark(
+    forge: ReleaseForge, capfd: pytest.CaptureFixture[str], existing: str
+) -> None:
+    """No argument holds one: it ended the run in a traceback (#3649)."""
+    plan = decoded.as_object(decoded.json_file(forge.plan), "the plan")
+    commit = {"subject": "chore: release \0", "additions": []}
+    forge.plan.write_text(json.dumps({**plan, "version": "1\0", "commit": commit}))
+    (forge.state / "open").write_text(existing)
+    forge.forge(PLANNED)
+    status, _, err = forge.run("open", capfd)
+    assert (status, err) == (0, "")
+    written = forge.calls()[-2]
+    assert written[written.index("--title") + 1] == "chore: release \ufffd"
+    assert "it tags `v1\ufffd` and cuts" in written[-1]
+
+
+def test_a_nul_in_a_comment_reaches_the_forge_as_its_mark(
+    forge: ReleaseForge, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The count the forge gave is in the comment, whatever it holds (#3649)."""
+    forge.queue_release_pr()
+    (forge.state / "ahead").write_text("3\0")
+    forge.forge(PLANNED)
+    status, _, err = forge.run("open", capfd)
+    assert status == 0, err
+    comment = forge.calls()[-2]
+    assert comment[:5] == ("pr", "comment", "77", "--body-file", "-")
+    assert "queue: 3\ufffd commits landed" in comment[-1]
 
 
 def test_a_queued_pr_planned_nowhere_is_dequeued_without_a_count(

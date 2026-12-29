@@ -469,13 +469,15 @@ def propose(at: Job, proposal: Proposal) -> None:
         withdraw(at, proposal.branch)
         return
     rebuild(at, base, proposal, files)
-    words = ("--title", proposal.title, "--body", proposal.body)
+    words = ("--title", decoded.markdown_text(proposal.title), "--body-file", "-")
+    body = decoded.markdown_text(proposal.body).encode()
     existing = open_pull(at.repo, at.default, proposal.branch)
     # No checkout here, so no git remote for gh to read the repository
     # from: every pull-request call names it.
     if existing:
-        run("pr", "edit", existing, "--repo", at.repo, *words)
+        run("pr", "edit", existing, "--repo", at.repo, *words, stdin=body)
         print(f"updated PR #{existing}")
     else:
         where = ("--head", proposal.branch, "--base", at.default)
-        print(f"opened {run('pr', 'create', '--repo', at.repo, *where, *words)}")
+        opened = run("pr", "create", "--repo", at.repo, *where, *words, stdin=body)
+        print(f"opened {opened}")

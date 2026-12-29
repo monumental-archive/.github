@@ -223,6 +223,18 @@ class Forge:
         return answering.Answer(0, f"{headers}{self.body(name)}\n".encode())
 
 
+def body_of(call: answering.Call) -> str:
+    """Read the body a call was given on its standard input.
+
+    Returns:
+        The text.
+
+    """
+    assert call.after("--body-file") == "-"
+    assert isinstance(call.stdin, bytes)
+    return call.stdin.decode()
+
+
 def opened(
     plan: bytes, forge: Forge, extra: str = "", sha: str = SHA
 ) -> tuple[Ended, list[answering.Call]]:
@@ -289,9 +301,9 @@ def test_one_release_pr_is_kept(
         return
     assert (said.status, said.err) == (0, "")
     assert forge.asked == [*steps, "clean-up"]
-    words = next(call.argv for call in calls if call.argv[1:3] == last.split())
-    body = words[words.index("--body") + 1]
-    assert words[words.index("--title") + 1] == TITLE
+    write = next(call for call in calls if call.argv[1:3] == last.split())
+    body = body_of(write)
+    assert write.after("--title") == TITLE
     assert body.endswith(f"\nPlanned-At: {SHA}")
     assert ("burned and never published" in body) == burned
 
@@ -370,10 +382,10 @@ def test_a_queued_pull_request_is_taken_out(
         assert forge.asked.count("move next") == 1
         return
     assert forge.asked.count("move next") == len(["refused", "moved"])
-    told = calls[-2].argv
-    assert told[:4] == ["gh", "pr", "comment", str(number)]
+    told = calls[-2]
+    assert told.argv[:4] == ["gh", "pr", "comment", str(number)]
     landed = "2 commits landed" if planned else "commits landed"
-    assert f"queue: {landed} after this release" in told[-1]
+    assert f"queue: {landed} after this release" in body_of(told)
 
 
 # R: any pull request, or none that can be read, for a queued branch.
@@ -423,26 +435,32 @@ DOCUMENT: st.SearchStrategy[object] = st.fixed_dictionaries(
 )
 
 
-def startable(value: object) -> bool:
-    """Say whether a plan's words can be handed to a program.
+def startable(plan: object) -> bool:
+    """Say whether a plan's branches can be named to a program.
 
     Returns:
         False where one holds a NUL.
 
     """
-    return "\\u0000" not in json.dumps(value)
+    branch = plan.get("branch") if decoded.is_object(plan) else None
+    return "\\u0000" not in json.dumps(branch)
 
 
 # R: any plan is executed, or refused before the forge is asked.
 @given((DOCUMENT | JSON).filter(startable))
+@example({**PLAN, "version": "1\0", "commit": {"subject": "a\0b"}})
 def test_any_plan_ends_by_name(plan: object) -> None:
     """The refusal names the field that is missing or of another kind."""
     forge = Forge(knows=ANYWHERE)
-    said, _ = opened(json.dumps(plan).encode(), forge)
+    said, calls = opened(json.dumps(plan).encode(), forge)
     assert said.status in {0, 1}
     assert bool(said.err) == bool(said.status)
     if said.status == 0:
-        assert "pr create" in forge.asked
+        write = next(call for call in calls if call.argv[1:3] == ["pr", "create"])
+        document = decoded.as_object(plan, "the plan")
+        title = release_pr.text(release_pr.part(document, "commit"), "subject", "it")
+        assert write.after("--title") == title.replace("\0", "\ufffd")
+        assert "\0" not in body_of(write)
 
 
 def closed(

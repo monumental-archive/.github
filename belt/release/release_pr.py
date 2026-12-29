@@ -74,8 +74,11 @@ class Args(argparse.Namespace):
     leg: str
 
 
-def run(*args: str) -> str:
+def run(*args: str, stdin: bytes | None = None) -> str:
     """Run one `gh` command the run cannot survive; gh says why it failed.
+
+    `stdin` is its standard input, where a body goes: an argument holds no
+    NUL, and Linux takes none over 128 KiB (#3721).
 
     Returns:
         Its output, as `$(...)` would read it.
@@ -87,7 +90,7 @@ def run(*args: str) -> str:
 
     """
     command = f"gh {' '.join(args[:2])}"
-    done = forge.gh(*args)
+    done = forge.gh(*args, stdin=stdin)
     if done.returncode != 0:
         raise findings.RefusedError(f"{command} exited {done.returncode}")
     return forge.output(forge.printed(f"read what {command} printed", done))
@@ -357,8 +360,10 @@ class Release:
 
     def propose(self, dequeued: Dequeued | None, head: str) -> None:
         """Open the Release PR, or update the open one."""
-        title = self.title
-        words = unpublished_base(self.plan) + body(self.version, head)
+        title = decoded.markdown_text(self.title)
+        words = decoded.markdown_text(
+            unpublished_base(self.plan) + body(self.version, head)
+        ).encode()
         existing = run(
             "pr",
             "list",
@@ -372,11 +377,13 @@ class Release:
             ".[0].number // empty",
         )
         if existing:
-            run("pr", "edit", existing, "--title", title, "--body", words)
+            edit = ("pr", "edit", existing, "--title", title, "--body-file", "-")
+            run(*edit, stdin=words)
             print(f"updated PR #{existing}")
             if dequeued is not None:
                 number, line = dequeued
-                run("pr", "comment", str(number), "--body", line)
+                told = decoded.markdown_text(line).encode()
+                run("pr", "comment", str(number), "--body-file", "-", stdin=told)
                 print(f"#{number} {line}")
         else:
             run(
@@ -388,8 +395,9 @@ class Release:
                 "main",
                 "--title",
                 title,
-                "--body",
-                words,
+                "--body-file",
+                "-",
+                stdin=words,
             )
             print(f"opened the release PR for v{self.version}")
 
