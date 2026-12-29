@@ -834,6 +834,15 @@ def test_a_summary_that_is_no_file_is_refused(forge: Forge) -> None:
     assert forge.calls() == []
 
 
+def test_a_summary_that_cannot_be_read_is_refused(forge: Forge) -> None:
+    """Named before any call; it ended in a `PermissionError` (#3650)."""
+    sealed = forge.summaries / "fuzz-parse-marker.md"
+    sealed.chmod(0)
+    said = f"{COMMAND}: {sealed} cannot be read; nothing is committed\n"
+    assert forge.run("plan") == (1, "", said)
+    assert forge.calls() == []
+
+
 def test_no_summaries_tree_is_no_target_reporting(forge: Forge) -> None:
     """A summaries download that made no directory: the body has none."""
     forge.plant(f"{CORPUS}/abc")

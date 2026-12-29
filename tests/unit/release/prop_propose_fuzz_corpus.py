@@ -157,17 +157,8 @@ STAGED: st.SearchStrategy[prop_artifact.Download] = prop_artifact.downloads(
 REPORTS: st.SearchStrategy[list[prop_artifact.Entry]] = prop_artifact.entries(
     st.sampled_from(["fuzz-t.md", "fuzz-u.md", "fuzz-x.md", "notes.txt"]), ONLY_FILES
 )
-# A file here is one a download wrote, which the runner can read.
-KIND: st.SearchStrategy[prop_artifact.Kind] = st.sampled_from([
-    "file",
-    "link",
-    "pipe",
-    "directory",
-])
 SUMMARIES: st.SearchStrategy[list[prop_artifact.Entry]] = REPORTS | (
-    prop_artifact.entries(
-        prop_artifact.NAME.map("{}.md".format) | prop_artifact.PATH, KIND
-    )
+    prop_artifact.entries(prop_artifact.NAME.map("{}.md".format) | prop_artifact.PATH)
 )
 # An input the step did not set, or set empty, by its name.
 UNSET: st.SearchStrategy[dict[str, str | None]] = prop_held_forge.unset(

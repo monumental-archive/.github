@@ -265,24 +265,19 @@ def body(summaries: Mapping[str, str], old: Ends) -> str:
 def read_summaries(summaries: Path) -> dict[str, str]:
     """Read every reporting runner's summary, `<leg>.md` in SUMMARIES.
 
+    A link is not read. Any other entry by a summary's name that is no
+    file, or that cannot be read, is proposal.handed_text's refusal.
+
     Returns:
         Each one's text by its leg, in name order; none when no runner
         reported and the download made no directory.
 
-    Raises:
-        findings.RefusedError: an entry named as a summary is neither a
-            file nor a link, which is not read.
-
     """
-    said: dict[str, str] = {}
-    for file in sorted(summaries.glob("*.md")):
-        if file.is_symlink():
-            continue
-        if not file.is_file():
-            msg = f"{file} is not a runner's summary; nothing is committed"
-            raise findings.RefusedError(msg)
-        said[file.stem] = decoded.text_file(file)
-    return said
+    return {
+        file.stem: proposal.handed_text(file, "a runner's summary")
+        for file in sorted(summaries.glob("*.md"))
+        if not file.is_symlink()
+    }
 
 
 def handover_mode() -> int:

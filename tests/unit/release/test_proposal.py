@@ -279,6 +279,26 @@ def test_check_names_a_file_it_cannot_read(tmp_path: Path) -> None:
     ]
 
 
+def test_a_handed_over_text_is_read_or_refused_by_name(tmp_path: Path) -> None:
+    """A file's text; a link, a directory and an unreadable file named (#3650)."""
+    good = tmp_path / "good"
+    good.write_text("said\n")
+    assert proposal.handed_text(good, "the word") == "said\n"
+    link = tmp_path / "link"
+    link.symlink_to(good)
+    sealed = tmp_path / "sealed"
+    sealed.write_text("x")
+    sealed.chmod(0)
+    for file, why in (
+        (link, "is not the word"),
+        (tmp_path, "is not the word"),
+        (sealed, "cannot be read"),
+    ):
+        with pytest.raises(findings.RefusedError) as refused:
+            proposal.handed_text(file, "the word")
+        assert str(refused.value) == f"{file} {why}; nothing is committed"
+
+
 def test_an_artifact_never_downloaded_is_made_empty(tmp_path: Path) -> None:
     """Its directory and the one above; one already there keeps its files."""
     candidates = tmp_path / "never" / "downloaded"

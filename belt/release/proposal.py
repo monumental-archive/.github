@@ -185,6 +185,28 @@ def check(candidates: Path, refusal: Callable[[str], str]) -> dict[str, bytes]:
     return files
 
 
+def handed_text(file: Path, what: str) -> str:
+    """Read a text file handed over with an artifact, never through a link.
+
+    `what` is what the file is, as a refusal names it.
+
+    Returns:
+        Its text.
+
+    Raises:
+        findings.RefusedError: it is no regular file, or cannot be read.
+
+    """
+    if file.is_symlink() or not file.is_file():
+        msg = f"{file} is not {what}; nothing is committed"
+        raise findings.RefusedError(msg)
+    try:
+        return decoded.text_file(file)
+    except OSError:
+        msg = f"{file} cannot be read; nothing is committed"
+        raise findings.RefusedError(msg) from None
+
+
 def write_outputs(outputs: Path, **said: bool) -> None:
     """Append step outputs, each `<name>=true|false`.
 

@@ -72,15 +72,16 @@ ARTIFACT: st.SearchStrategy[prop_artifact.Download] = prop_artifact.downloads(
     prop_artifact.entries(LOCK, ONLY_FILES)
     | prop_artifact.entries(LOCK | prop_artifact.PATH)
 )
-BESIDE: st.SearchStrategy[prop_artifact.Kind | None] = st.sampled_from([
-    "file",
-    "file",
-    "file",
-    "link",
-    "pipe",
-    "directory",
-    None,
-])
+# Most are a file, so that what follows a good one comes up.
+KINDS: st.SearchStrategy[prop_artifact.Kind] = ONLY_FILES | prop_artifact.KIND
+BESIDE: st.SearchStrategy[prop_artifact.Kind | None] = st.none() | KINDS
+# What the audit said: any bytes, and lines of what a fence is made of.
+SAID: st.SearchStrategy[bytes] = st.binary() | st.lists(
+    st.sampled_from(["a", "", "```", "`````", "~~~", "``` text"])
+).map("\n".join).map(str.encode)
+SUMMARY: st.SearchStrategy[prop_artifact.Entry | None] = st.none() | st.builds(
+    prop_artifact.Entry, st.just("candidates.md"), KINDS, SAID
+)
 # An input the step did not set, or set empty, by its name.
 UNSET: st.SearchStrategy[dict[str, str | None]] = prop_held_forge.unset(
     "CANDIDATES",
@@ -299,6 +300,18 @@ REPOSITORY: st.SearchStrategy[prop_held_forge.Held] = st.builds(
 )
 
 
+def is_read(summary: prop_artifact.Entry | None) -> bool:
+    """Say whether a summary is one the command reads.
+
+    Returns:
+        True for a file that can be read and is UTF-8.
+
+    """
+    if summary is None or summary.kind != "file":
+        return False
+    return summary.text.decode(errors="replace").encode() == summary.text
+
+
 def refusal_is_whole(step: Step, ended: endings.Ended) -> None:
     """Assert a refused run said why, and changed nothing."""
     assert ended.status == 1
@@ -307,11 +320,11 @@ def refusal_is_whole(step: Step, ended: endings.Ended) -> None:
     assert step.said() == {}
 
 
-@given(REPOSITORY, ARTIFACT, BESIDE, WORDS, UNSET)
+@given(REPOSITORY, ARTIFACT, SUMMARY, WORDS, UNSET)
 def test_a_plan_says_whether_there_is_a_proposal_to_write(
     held: prop_held_forge.Held,
     drawn: prop_artifact.Download,
-    summary: prop_artifact.Kind | None,
+    summary: prop_artifact.Entry | None,
     words: dict[str, str],
     unset: dict[str, str | None],
 ) -> None:
@@ -321,11 +334,10 @@ def test_a_plan_says_whether_there_is_a_proposal_to_write(
         step = Step(scratch, drawn, held)
         step.env |= words
         if summary is not None:
-            said = prop_artifact.Entry("candidates.md", summary, b"said")
-            prop_artifact.lay(step.tmp, [said])
+            prop_artifact.lay(step.tmp, [summary])
         ended = step.run("plan", unset)
         assert not held.wrote
-        described = summary == "file" or not step.locks
+        described = not step.locks or is_read(summary)
         if READS["plan"] & unset.keys() or not (step.whole and described):
             refusal_is_whole(step, ended)
         elif held.struck:
@@ -339,12 +351,11 @@ def test_a_plan_says_whether_there_is_a_proposal_to_write(
             assert step.said() == {"writes": str(writes).lower()}
 
 
-@given(REPOSITORY, ARTIFACT, BESIDE, st.binary(), UNSET)
+@given(REPOSITORY, ARTIFACT, SUMMARY, UNSET)
 def test_a_proposal_is_the_locks_the_default_branch_lacks(
     held: prop_held_forge.Held,
     drawn: prop_artifact.Download,
-    summary: prop_artifact.Kind | None,
-    words: bytes,
+    summary: prop_artifact.Entry | None,
     unset: dict[str, str | None],
 ) -> None:
     """Rebuilt with those alone, or ended; or refused, with nothing written."""
@@ -352,10 +363,9 @@ def test_a_proposal_is_the_locks_the_default_branch_lacks(
     with tempfile.TemporaryDirectory() as scratch:
         step = Step(scratch, drawn, held)
         if summary is not None:
-            said = prop_artifact.Entry("candidates.md", summary, words)
-            prop_artifact.lay(step.tmp, [said])
+            prop_artifact.lay(step.tmp, [summary])
         ended = step.run("propose", unset)
-        described = not step.locks or (summary == "file" and is_utf8(words))
+        described = not step.locks or is_read(summary)
         whole = step.whole and drawn.place is not None
         refused = READS["propose"] & unset.keys() or not (whole and described)
         if refused:
@@ -371,17 +381,20 @@ def test_a_proposal_is_the_locks_the_default_branch_lacks(
         assert propose_mise_lock.BRANCH not in held.refs
     else:
         assert held.files(propose_mise_lock.BRANCH) == main | step.locks
-        assert propose_mise_lock.BRANCH in held.pulls
-
-
-def is_utf8(text: bytes) -> bool:
-    """Say whether bytes are UTF-8.
-
-    Returns:
-        Whether they decode.
-
-    """
-    return text.decode(errors="replace").encode() == text
+        lines = held.pulls[propose_mise_lock.BRANCH].body.split("\n")
+        opened = next(at for at, line in enumerate(lines) if line.startswith("```"))
+        fence = lines[opened].removesuffix("text")
+        closed = (
+            lines.index(
+                "This pull request's own gate installs every tool from the proposed"
+            )
+            - 2
+        )
+        assert lines[closed] == fence
+        # Markdown ends a fence at a line of as many backticks or more.
+        assert not any(
+            line.strip().startswith(fence) for line in lines[opened + 1 : closed]
+        )
 
 
 @given(REPOSITORY, ARTIFACT, LISTED, KEYED, UNSET)

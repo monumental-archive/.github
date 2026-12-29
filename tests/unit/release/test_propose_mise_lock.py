@@ -334,6 +334,26 @@ def test_a_summary_that_is_no_file_is_refused(forge: Forge, shape: str) -> None:
     assert forge.calls() == []
 
 
+@pytest.mark.parametrize("mode", ["plan", "propose"])
+def test_a_summary_that_cannot_be_read_is_refused(forge: Forge, mode: str) -> None:
+    """Named before the mint and before any call (#3650)."""
+    forge.plant("mise.lock")
+    forge.summary.chmod(0)
+    said = f"{COMMAND}: {forge.summary} cannot be read; nothing is committed\n"
+    assert forge.run(mode) == (1, "", said)
+    assert forge.calls() == []
+
+
+def test_the_audit_s_words_cannot_close_their_fence(forge: Forge) -> None:
+    """A line of backticks in them is shown, and ends nothing (#3650)."""
+    forge.plant("mise.lock")
+    forge.summary.write_text("a\n```\n@someone\n")
+    status, _, err = forge.run("propose")
+    assert status == 0, err
+    said = "\n\n````text\na\n```\n@someone\n````\n\nThis pull request's"
+    assert said in (forge.state / "body").read_text()
+
+
 def test_a_proposal_commits_every_lock_and_opens_its_pr(forge: Forge) -> None:
     """The locks and the audit's words, under this command's branch and title."""
     forge.plant("mise.lock", "fresh root\n")
@@ -566,6 +586,16 @@ def test_a_list_that_is_no_file_is_refused(forge: Forge, shape: str) -> None:
     status, out, err = forge.run("follow")
     said = f"{COMMAND}: {listed} is not lock-follow's list; nothing is committed\n"
     assert (status, out, err) == (1, "", said)
+    assert forge.calls() == []
+
+
+@pytest.mark.parametrize("mode", ["plan-follow", "follow"])
+def test_a_list_that_cannot_be_read_is_refused(forge: Forge, mode: str) -> None:
+    """Named before any call; it ended in a `PermissionError` (#3650)."""
+    listed = gone(forge, f"{GRAPH}\n")
+    listed.chmod(0)
+    said = f"{COMMAND}: {listed} cannot be read; nothing is committed\n"
+    assert forge.run(mode) == (1, "", said)
     assert forge.calls() == []
 
 
