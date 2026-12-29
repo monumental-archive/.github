@@ -24,10 +24,12 @@ from tests.support.prop_json import JSON
 
 # What a line of a script can hold: shfmt drops a NUL, and a carriage return
 # before a newline is of the line's end.
-TEXT = st.text(
-    st.characters(codec="utf-8", exclude_characters="\0\r\n'"), max_size=6
-)
+TEXT = st.text(st.characters(codec="utf-8", exclude_characters="\0\r\n'"), max_size=6)
 NAME = st.from_regex(r"x[a-z0-9_]{0,4}", fullmatch=True)
+
+
+# A declaration that exports, and one that does not.
+DECLARES = ("export", "readonly")
 
 
 class Line(NamedTuple):
@@ -35,11 +37,11 @@ class Line(NamedTuple):
 
     indent: str
     assigned: list[str]
-    words: list[str]  # of the command, `export` and its names included
+    words: list[str]  # of the command, a declaration and its names included
     comment: str | None
 
     def written(self) -> str:
-        """Write the line, each word but a program's or a name in quotes.
+        """Write the line, each word but a program's or a declared name in quotes.
 
         Returns:
             The line, without its end.
@@ -47,7 +49,7 @@ class Line(NamedTuple):
         """
         code = [f"{name}=1" for name in self.assigned]
         code += [
-            word if at == 0 or self.words[0] == "export" else f"'{word}'"
+            word if at == 0 or self.words[0] in DECLARES else f"'{word}'"
             for at, word in enumerate(self.words)
         ]
         said = [] if self.comment is None else [f"#{self.comment}"]
@@ -68,7 +70,11 @@ LINE = st.builds(
     Line,
     st.just(""),
     st.just([]),
-    st.lists(NAME, max_size=3).map(lambda names: ["export", *names]),
+    st.builds(
+        lambda declares, names: [declares, *names],
+        st.sampled_from(DECLARES),
+        st.lists(NAME | NAME.map("'{}'".format), max_size=3),
+    ),
     st.none() | TEXT,
 )
 
@@ -83,7 +89,9 @@ def test_a_script_is_read_as_it_was_written(lines: list[Line]) -> None:
     comments: dict[int, Comment] = {}
     for at, line in enumerate(lines, 1):
         if line.words[:1] == ["export"]:
-            exports += line.words[1:]
+            exports += [word.strip("'") for word in line.words[1:]]
+        elif line.words[:1] == ["readonly"]:
+            pass
         elif line.assigned or line.words:
             words = [Word(at, word) for word in line.words]
             commands.append(Command(at, line.assigned, words))
@@ -103,19 +111,31 @@ SHELL = st.lists(
 ).map(lambda parts: "".join(parts).encode())
 
 
+def reading(source: bytes, name: str) -> shell_tree.Script | findings.RefusedError:
+    """Read a script, or keep its refusal.
+
+    Returns:
+        What the reading ends in.
+
+    """
+    try:
+        return shell_tree.read(source, name)
+    except findings.RefusedError as refused:
+        return refused
+
+
 @given(SHELL | st.binary(max_size=30), FILE)
 @example(b"if", "a\udcff")
 @example(b"$(" * 300 + b"x" + b")" * 300, "x")
 def test_any_bytes_are_read_or_refused_by_name(source: bytes, name: str) -> None:
     """F."""
-    try:
-        script = shell_tree.read(source, name)
-    except findings.RefusedError as refused:
-        assert refused.subject == name
-        assert not str(refused).startswith(name)
-    else:
-        said = {c.line for c in script.commands} | script.comments.keys()
-        assert said <= set(range(1, source.count(b"\n") + 2))
+    got = reading(source, name)
+    if isinstance(got, findings.RefusedError):
+        assert got.subject == name
+        assert not str(got).startswith(name)
+        return
+    said = {c.line for c in got.commands} | got.comments.keys()
+    assert said <= set(range(1, source.count(b"\n") + 2))
 
 
 TYPES = st.sampled_from(["CallExpr", "DeclClause", "Lit", "DblQuoted", "ParamExp"])
@@ -168,11 +188,8 @@ def test_any_tree_is_read_or_refused_by_name(
 ) -> None:
     """F, where shfmt is not the one that is pinned."""
     with answering(lambda _: Answer(status, printed, words)) as tools:
-        try:
-            shell_tree.read(source, name)
-        except findings.RefusedError as refused:
-            assert refused.subject == name
-            assert isinstance(refused, shell_tree.UnparsedError) is (status != 0)
-        else:
-            assert status == 0
+        got = reading(source, name)
+    if isinstance(got, findings.RefusedError):
+        assert got.subject == name
+    assert isinstance(got, shell_tree.UnparsedError) is (status != 0)
     assert [call.stdin for call in tools.calls] == [source]

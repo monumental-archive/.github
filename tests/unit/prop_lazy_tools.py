@@ -88,20 +88,21 @@ def expected(
 
 
 @given(
-    st.sampled_from([*lazy_tools.TOOLS]),
-    st.tuples(STATE, STATE),
-    st.booleans(),
-    st.booleans(),
-    st.integers(0, 255),
+    name=st.sampled_from([*lazy_tools.TOOLS]),
+    states=st.tuples(STATE, STATE),
+    status=st.integers(0, 255),
+    tracks=st.booleans(),
+    mise=st.booleans(),
 )
-@example("gobco", (State("", UNKNOWN), State("file", UNKNOWN)), True, True, 1)
-@example("gobco", (State("mise", UNKNOWN), State("mise", UNKNOWN)), True, False, 0)
+@example(
+    name="gobco",
+    states=(State("", UNKNOWN), State("file", UNKNOWN)),
+    status=1,
+    tracks=True,
+    mise=True,
+)
 def test_the_tool_is_found_or_installed_once_or_refused(
-    name: str,
-    states: tuple[State, State],
-    tracks: bool,  # noqa: FBT001 -- a drawn value
-    mise: bool,  # noqa: FBT001 -- a drawn value
-    status: int,
+    name: str, states: tuple[State, State], status: int, *, tracks: bool, mise: bool
 ) -> None:
     """F and I."""
     with tempfile.TemporaryDirectory() as made:
@@ -130,6 +131,8 @@ def test_the_tool_is_found_or_installed_once_or_refused(
     installs = [call.argv for call in tools.calls if "install" in call.argv]
     want = expected(states, command, installs=tracks and mise, mise=mise)
     assert got == want
-    assert first == (made if got in {str(command), "refused"} else str(Path(got).parent))
+    assert first == (
+        made if got in {str(command), "refused"} else str(Path(got).parent)
+    )
     assert installs in ([], [["mise", "install", lazy_tools.TOOLS[name].pin]])
     assert (not installs) or (tracks and mise)

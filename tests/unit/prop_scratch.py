@@ -7,11 +7,15 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import contextlib
+import tempfile
+from pathlib import Path
+
 from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import scratch
-from tests.support import trees
+from tests.support.answering import Answer, answering
 
 # A line of a person's: any bytes, the belt's rule and what is near it. A
 # carriage return alone is left out until the belt has one rule for the end
@@ -40,10 +44,14 @@ def test_the_clones_rules_are_kept_and_the_line_is_there_once(
     held: bytes | None,
 ) -> None:
     """K, where there is no file too, and however often a task runs."""
-    with trees.standing({}) as root:
-        exclude = root / ".git" / "info" / "exclude"
+    exclude = Path("info", "exclude")
+    with (
+        tempfile.TemporaryDirectory() as made,
+        contextlib.chdir(made),
+        answering(lambda _: Answer(out=f"{exclude}\n".encode())),
+    ):
         if held is not None:
-            exclude.parent.mkdir(exist_ok=True)
+            exclude.parent.mkdir()
             exclude.write_bytes(held)
         scratch.ignore()
         after = exclude.read_bytes()

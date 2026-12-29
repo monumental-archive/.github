@@ -201,23 +201,23 @@ def test_a_mise_that_cannot_be_started_is_refused(
 
 
 @pytest.mark.parametrize(
-    ("answer", "said", "subject"),
+    ("answer", "refusal"),
     [
         pytest.param(
-            "exit 0", "mise names no cargo that this repository pins", "", id="no path"
+            "exit 0",
+            ("mise names no cargo that this repository pins", ""),
+            id="no path",
         ),
         pytest.param(
             "printf '/pin/\\377\\n'",
-            "not UTF-8: byte 5 cannot be decoded",
-            "mise",
+            ("not UTF-8: byte 5 cannot be decoded", "mise"),
             id="not UTF-8",
         ),
     ],
 )
 def test_an_answer_that_names_no_path_is_refused(
     answer: str,
-    said: str,
-    subject: str,
+    refusal: tuple[str, str],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     store: standins.Store,
@@ -227,7 +227,7 @@ def test_an_answer_that_names_no_path_is_refused(
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(findings.RefusedError) as refused:
         pinned.toolchain("cargo")
-    assert (str(refused.value), refused.value.subject) == (said, subject)
+    assert (str(refused.value), refused.value.subject) == refusal
 
 
 def test_mises_words_are_shown_whatever_their_bytes(

@@ -17,16 +17,19 @@ import contextlib
 import json
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, findings, gate_config
+from belt import decoded, findings, gate_config, mise_config
 from belt.tree import MISE
-from tests.support import trees
-from tests.support.answering import Answer, answering
+from tests.support.answering import Answer, Call, answering
 from tests.support.prop_toml import VALUE, document, written
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 PLAIN = st.text(max_size=12)
 NAMES = st.sampled_from([*gate_config.DOCUMENTED, "BASH_ENV", "GIT_DIR"])
@@ -34,6 +37,23 @@ ENV: st.SearchStrategy[object] = st.dictionaries(NAMES, PLAIN | VALUE, max_size=
 CONFIG = st.builds(
     lambda table, env: table | {"env": env}, document("tasks", "settings"), ENV | VALUE
 ) | document("tasks", "settings")
+
+
+@contextlib.contextmanager
+def holding(config: bytes, *, tracks: bool = True) -> Generator[None]:
+    """Stand in a repository with this root config, which git tracks or not.
+
+    Yields:
+        Nothing.
+
+    """
+    with (
+        tempfile.TemporaryDirectory() as made,
+        contextlib.chdir(made),
+        answering(lambda _: Answer(0 if tracks else 1)),
+    ):
+        Path("mise.toml").write_bytes(config)
+        yield
 
 
 def is_plain(value: object) -> bool:
@@ -52,7 +72,7 @@ def is_plain(value: object) -> bool:
 def test_a_documented_plain_string_alone_is_carried(table: dict[str, object]) -> None:
     """C."""
     env = table.get("env", {})
-    with trees.standing({"mise.toml": written(table)}):
+    with holding(written(table).encode()):
         if not decoded.is_object(env):
             with pytest.raises(decoded.UndecodableError) as refused:
                 gate_config.documented()
@@ -67,14 +87,18 @@ def test_a_documented_plain_string_alone_is_carried(table: dict[str, object]) ->
     assert refused_by.value.subject == "mise.toml"
 
 
-@given(st.binary(max_size=40))
-@example(b"env = \xff")
-def test_a_config_of_any_bytes_is_read_or_refused(held: bytes) -> None:
-    """C, where the file is no TOML."""
-    with trees.standing({"mise.toml": held}), contextlib.suppress(
-        decoded.UndecodableError
-    ):
-        assert gate_config.documented() == {}
+@given(held=st.binary(max_size=40), tracks=st.booleans())
+@example(held=b"env = \xff", tracks=True)
+@example(held=b"env = \xff", tracks=False)
+def test_a_config_of_any_bytes_is_read_or_refused(held: bytes, *, tracks: bool) -> None:
+    """C, where the file is no TOML; one git does not track is not read."""
+    with holding(held, tracks=tracks):
+        refused = ""
+        try:
+            assert gate_config.documented() == {}
+        except decoded.UndecodableError as err:
+            refused = err.subject
+    assert refused in ({"", "mise.toml"} if tracks else {""})
 
 
 # An environment the canon has a file for, one it has none for, and any other.
@@ -89,14 +113,15 @@ ENVIRONMENT = st.sampled_from([
 ]) | st.from_regex(r"[a-z][a-z.]{0,5}", fullmatch=True)
 
 
-@given(st.sets(ENVIRONMENT, max_size=4), st.sets(ENVIRONMENT, max_size=2))
-def test_an_environment_is_the_canons_and_the_repositorys(
-    held: set[str], untracked: set[str]
-) -> None:
-    """E; a file git does not track is not the repository's."""
-    files = {f"mise.{name}.toml": "" for name in held}
-    beside = {f"mise.{name}.toml": "" for name in untracked - held}
-    with trees.standing(files, untracked=beside):
+@given(st.sets(ENVIRONMENT, max_size=4))
+def test_an_environment_both_have_is_written(held: set[str]) -> None:
+    """E."""
+
+    def answer(call: Call) -> Answer:
+        names = held if call.argv[-1] == mise_config.ENVIRONMENT_CONFIGS else ()
+        return Answer(out="".join(f"mise.{name}.toml\0" for name in names).encode())
+
+    with answering(answer):
         configs = gate_config.configs({"a": "b"})
     canon = {file.stem for file in (MISE / "include").glob("*.toml")} - {"base"}
     assert configs.keys() == {
@@ -110,14 +135,19 @@ def test_an_environment_is_the_canons_and_the_repositorys(
 
 
 @given(
-    document("env"), st.integers(-64, 255), st.binary(max_size=20), st.binary(max_size=20)
+    document("env"),
+    st.integers(-64, 255),
+    st.binary(max_size=20),
+    st.binary(max_size=20),
 )
 @example({}, 1, b"", b"\xff no")
 def test_what_yq_prints_is_the_file_or_yq_is_refused(
     table: dict[str, object], status: int, out: bytes, err: bytes
 ) -> None:
     """W."""
-    env = {"env": {name: value for name, value in table.items() if is_plain(value)}}
+    env: dict[str, object] = {
+        "env": {name: value for name, value in table.items() if is_plain(value)}
+    }
     with tempfile.TemporaryDirectory() as made:
         path = Path(made) / "mise.toml"
         with answering(lambda _: Answer(status, out, err)) as tools:

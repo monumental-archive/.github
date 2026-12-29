@@ -4,7 +4,7 @@
   hold it, and every other variable as it was; one that is not held is
   given whole.
 - Run (N): the command is started once, its words as they were given, in
-  that environment, and its status is the command's.
+  that environment, and its status is the command's; none is a usage error.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -12,6 +12,7 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import os
 
+import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
@@ -32,7 +33,7 @@ COMMAND = st.builds(
     lambda program, words: [program, *words],
     WORD.filter(lambda word: not word.startswith("-")),
     st.lists(WORD | st.sampled_from(["--", "-h"]), max_size=3),
-)
+) | st.just([])
 
 
 def expected(env: dict[str, str]) -> dict[str, str]:
@@ -63,6 +64,11 @@ def test_a_command_is_started_as_it_was_given(
     with answering(lambda _: Answer(status)) as tools:
         os.environ.update(env)
         named = {**os.environ, "MISE_TASK_NAME": "gate", "ORG_FINDINGS": ""}
+        if not command:
+            with pytest.raises(SystemExit) as usage:
+                own_config.main(command)
+            assert (usage.value.code, tools.calls) == (2, [])
+            return
         said = ended("gate", lambda: own_config.main(command))
     [call] = tools.calls
     assert (call.argv, call.env) == (command, expected(named))

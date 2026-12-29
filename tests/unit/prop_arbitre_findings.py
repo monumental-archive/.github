@@ -13,9 +13,11 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import contextlib
+import errno
 import json
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import quote
 
 from hypothesis import example, given
@@ -77,6 +79,18 @@ NAME = st.text(
 
 @given(PRINTED, st.binary(max_size=20))
 @example(b'{"version": "2.1.0", "runs": [{"results": [{"locations": [0]}]}]}', b"")
+@example(b'{"version": "2.2.0"}', b"")
+@example(
+    b'{"version": "2.1.0", "runs": [{"results": [{"message": {"text": ""},'
+    b' "locations": []}]}]}',
+    b"",
+)
+@example(
+    b'{"version": "2.1.0", "runs": [{"results": [{"message": {"text": ""},'
+    b' "ruleId": "", "locations": [{"physicalLocation": {"artifactLocation":'
+    b' {"uri": "gone.yml"}, "region": {"startLine": 1}}}]}]}]}',
+    b"",
+)
 def test_any_output_is_read_or_refused(printed: bytes, held: bytes) -> None:
     """R, whatever the file a result names holds."""
     with tempfile.TemporaryDirectory() as made, contextlib.chdir(made):
@@ -86,30 +100,44 @@ def test_any_output_is_read_or_refused(printed: bytes, held: bytes) -> None:
             arbitre_findings.read_report(printed)
 
 
-def report(uri: str, line: int, rule: str, text: str) -> bytes:
+class Result(NamedTuple):
+    """What arbitre says of one line."""
+
+    line: int
+    rule: str
+    text: str
+
+
+def report(uri: str, said: Result) -> bytes:
     """Write a report of one result, as arbitre does.
 
     Returns:
         The SARIF log.
 
     """
-    physical = {"artifactLocation": {"uri": uri}, "region": {"startLine": line}}
+    physical = {"artifactLocation": {"uri": uri}, "region": {"startLine": said.line}}
     result = {
-        "ruleId": rule,
-        "message": {"text": text},
+        "ruleId": said.rule,
+        "message": {"text": said.text},
         "locations": [{"physicalLocation": physical}],
     }
     doc = {"version": arbitre_findings.VERSION, "runs": [{"results": [result]}]}
     return json.dumps(doc).encode()
 
 
-@given(NAME, st.lists(LINE, max_size=4), st.integers(-1, 6), LINE, LINE, STATUS)
-@example("a b.yml", ["on: push"], 1, "rule", "said", 1)
+@given(
+    NAME,
+    st.lists(LINE, max_size=4),
+    st.builds(Result, st.integers(-1, 6), LINE, LINE),
+    STATUS,
+)
+@example("a b.yml", ["on: push"], Result(1, "rule", "said"), 1)
 def test_a_result_is_recorded_by_its_file(
-    name: str, lines: list[str], at: int, rule: str, text: str, status: int
+    name: str, lines: list[str], result: Result, status: int
 ) -> None:
     """F; a line the file has not is refused, by the file."""
-    printed = report(quote(name), at, rule, text)
+    at, rule, text = result
+    printed = report(quote(name), result)
     with (
         tempfile.TemporaryDirectory() as made,
         contextlib.chdir(made),
@@ -124,8 +152,9 @@ def test_a_result_is_recorded_by_its_file(
         message = f"{rule}: {lines[at - 1].strip()}"
         want = arbitre_findings.Found(name, message, (text, f"line {at}"))
         assert arbitre_findings.read_report(printed) == (want,)
+    # A finding written ends the command red, whatever arbitre's status.
+    assert said.status == 1
     finished = status in {0, arbitre.REPORTED}
-    assert said.status == (status if finished else 1)
     assert said.out == f"{TASK}: arbitre: 1 finding(s)\n"
     assert ("not every action was judged" in said.err) is not finished
 
@@ -134,18 +163,24 @@ def test_a_result_is_recorded_by_its_file(
     st.lists(NAME, max_size=2),
     st.lists(NAME, max_size=2),
     st.none() | st.sampled_from(["", "token"]),
-    STATUS,
+    STATUS | st.sampled_from([errno.ENOENT, errno.ENOTDIR, errno.EACCES]).map(OSError),
 )
+@example(["a"], [], "token", OSError(errno.ENOTDIR))
 def test_arbitre_is_started_once_on_every_file(
-    actions: list[str], templates: list[str], token: str | None, status: int
+    actions: list[str],
+    templates: list[str],
+    token: str | None,
+    end: int | OSError,
 ) -> None:
-    """S."""
+    """S; one the system cannot start is a refusal."""
     listings = iter([actions, templates])
 
     def answer(call: Call) -> Answer:
         if call.program == "git":
             return Answer(out="".join(f"{name}\0" for name in next(listings)).encode())
-        return Answer(status, json.dumps({"version": "2.1.0", "runs": []}).encode())
+        if isinstance(end, OSError):
+            raise end
+        return Answer(end, json.dumps({"version": "2.1.0", "runs": []}).encode())
 
     env = {} if token is None else {"GH_TOKEN": token}
     with answering(answer, **env) as tools:
@@ -159,5 +194,6 @@ def test_arbitre_is_started_once_on_every_file(
         assert (said.status, started) == (1, [])
         assert "GH_TOKEN is unset" in said.err
     else:
-        assert said.status == (status if status in {0, arbitre.REPORTED} else 1)
+        assert said.status == (end if end in {0, arbitre.REPORTED} else said.status)
+        assert (said.status == 0) is (end == 0)
         assert started == [[*arbitre_findings.ONLINE, *files]]

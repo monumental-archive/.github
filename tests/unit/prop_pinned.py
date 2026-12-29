@@ -16,14 +16,17 @@ the ordinary suite (`mise run test`) never imports this file.
 import os
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded, findings, pinned
-from tests.support import standins
 from tests.support.answering import Answer, answering
+
+if TYPE_CHECKING:
+    from tests.support import standins
 
 # What an entry of PATH is: not there, a file, a directory without the tool,
 # one whose file of its name does not run, and one that holds it.
@@ -58,11 +61,13 @@ def path_of(
     return os.pathsep.join(paths)
 
 
-@given(PATHS, st.sampled_from(["", "pypi", "rust"]), st.booleans())
+@given(
+    entries=PATHS,
+    environment=st.sampled_from(["", "pypi", "rust"]),
+    tracks=st.booleans(),
+)
 def test_a_tool_is_the_first_on_path_or_refused(
-    entries: list[str],
-    environment: str,
-    tracks: bool,  # noqa: FBT001 -- a drawn value
+    entries: list[str], environment: str, *, tracks: bool
 ) -> None:
     """T."""
     tool = pinned.tool  # the stand-in names every tool by its name

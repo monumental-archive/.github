@@ -119,9 +119,7 @@ def which(
     if pin:
         asked += ["--tool", pin]
     try:
-        return subprocess.run(
-            asked, capture_output=True, env={**env, "NO_COLOR": "1"}
-        )
+        return subprocess.run(asked, capture_output=True, env={**env, "NO_COLOR": "1"})
     except FileNotFoundError as err:
         raise findings.RefusedError(
             f"mise is not on PATH, so nothing names this repository's {command}"
