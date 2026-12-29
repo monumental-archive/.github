@@ -458,8 +458,7 @@ def _answer(argv: list[str], source: bytes, subject: str) -> bytes:
     done = subprocess.run([pinned.tool("yq"), *argv], input=source, capture_output=True)
     if done.returncode != 0:
         message = (
-            decoded.shown_text(done.stderr).strip()
-            or f"yq exited {done.returncode}"
+            decoded.shown_text(done.stderr).strip() or f"yq exited {done.returncode}"
         )
         raise decoded.UndecodableError(message, subject=subject)
     return done.stdout
