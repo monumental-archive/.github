@@ -46,3 +46,26 @@ def test_what_is_no_major_is_refused_with_what_held_it(text: str) -> None:
 def test_digits_are_ascii_and_nothing_else(text: str, *, is_one: bool) -> None:
     """`str.isdecimal` alone takes the digits of every script (#1555)."""
     assert pg_major.digits(text) is is_one
+
+
+@pytest.mark.parametrize(
+    ("version", "major"),
+    [("18.7.0", 18), ("17", 17), ("100.1", 100), ("214748.1", 214_748)],
+)
+def test_a_versions_major_is_its_first_number(version: str, major: int) -> None:
+    """The number before the first dot, or the whole of one with none."""
+    assert pg_major.major_of(version) == major
+
+
+@pytest.mark.parametrize(
+    "version",
+    [
+        *("", "latest", ".7", "015.1", "0.1", "-18", "²", "214749.1"),
+        pytest.param(f"{'9' * 4301}.1", id="more than int() takes"),
+    ],
+)
+def test_a_version_with_no_major_is_refused(version: str) -> None:
+    """No canonical number in front: named as written, never guessed."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        pg_major.major_of(version)
+    assert str(refused.value) == f"{version!r} names no Postgres major"
