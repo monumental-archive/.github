@@ -249,7 +249,7 @@ def traps(names: list[str]) -> int:
     for name in names:
         try:
             decoded.text_file(Path(name))
-        except (OSError, decoded.UndecodableError) as err:
+        except decoded.UndecodableError as err:
             raise findings.RefusedError(
                 str(err), subject=name, status=EXIT_ERROR
             ) from err

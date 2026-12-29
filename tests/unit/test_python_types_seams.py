@@ -20,3 +20,12 @@ def test_a_file_that_is_not_utf8_is_named_with_the_reader_s_reason(
     assert python_types_seams.findings(path) == [
         (0, "not UTF-8: byte 8 cannot be decoded")
     ]
+
+
+def test_a_file_that_cannot_be_read_is_named_with_the_error_s_kind(
+    tmp_path: Path,
+) -> None:
+    """Line 0, and the system's own kind of error (#3712)."""
+    assert python_types_seams.findings(tmp_path / "gone.py") == [
+        (0, "cannot be read: FileNotFoundError")
+    ]

@@ -51,7 +51,7 @@ def importers(names: list[str]) -> list[str]:
     for name in names:
         try:
             tree = ast.parse(decoded.text_file(Path(name)), filename=name)
-        except (OSError, SyntaxError, decoded.UndecodableError) as err:
+        except (SyntaxError, decoded.UndecodableError) as err:
             named.append(f"{name} (could not be read: {err})")
             continue
         if imports_hypothesis(tree):
