@@ -56,7 +56,8 @@ def test_a_refused_decisions_name_cannot_choose_what_is_signed(
         text=True,
     )
     name, matrix, *rest = [part for pair in read_back(done.stdout) for part in pair]
-    assert (name, json.loads(matrix)) == ("matrix", {"include": [cell]})
+    planned = decoded.load_json(matrix.encode())
+    assert (name, planned) == ("matrix", {"include": [cell]})
     assert rest == [
         "refusals",
         json.dumps(refused, separators=(",", ":")),

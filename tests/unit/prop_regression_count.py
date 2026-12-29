@@ -41,7 +41,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import regression_count as rc
-from belt import tracked
+from belt import tracked, workflow_command
 from tests.support import histories
 from tests.support.ended import ended
 
@@ -638,4 +638,6 @@ def test_the_command_reports_the_window(
         assert said.err.startswith("audit:x: the clone is shallow, ")
         return
     assert (said.status, said.err) == (0, "")
-    assert (said.out, written) == asked.reports(shas)
+    report, page = asked.reports(shas)
+    lines = map(workflow_command.plain, report.removesuffix("\n").split("\n"))
+    assert (said.out, written) == ("".join(f"{line}\n" for line in lines), page)
