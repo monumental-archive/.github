@@ -17,15 +17,14 @@ listing, is refused (`findings.RefusedError`, #2706), never an empty
 mapping; a caller that keeps a finding of its own catches it, and every
 other caller ends red, the launcher writing it.
 
-The module starts no process but mise. Stdlib only, besides
-belt/decoded.py and belt/findings.py.
+The module starts no process but mise.
 """
 
 import os
 import subprocess
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings
+from belt import decoded, findings, tool_run
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -69,7 +68,8 @@ def tasks(
 
     Raises:
         findings.RefusedError: mise is not on PATH, or exited non-zero,
-            with its own words.
+            with its own words. One that is there and cannot be started is
+            `tool_run.unstarted`'s.
 
     """
     try:
@@ -83,6 +83,8 @@ def tasks(
         raise findings.RefusedError(
             f"mise is not on PATH, so '{SPELLED}' cannot say which tasks exist"
         ) from err
+    except OSError as err:
+        tool_run.unstarted(err, "mise")
     if done.returncode:
         failed = f"'{SPELLED}' failed (exit {done.returncode})"
         said = os.fsdecode(done.stderr).strip()

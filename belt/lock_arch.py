@@ -30,7 +30,13 @@ import subprocess
 from typing import NamedTuple
 
 from belt import findings, pinned, selections
-from belt.decoded import UndecodableError, as_object, is_object, toml_file
+from belt.decoded import (
+    UndecodableError,
+    as_object,
+    is_object,
+    load_text,
+    toml_file,
+)
 from belt.skipped import Skip, skipped
 
 # Architecture tokens as they appear in release asset names, longest
@@ -233,7 +239,8 @@ def release_assets(repo: str, tag: str) -> list[str] | None:
     """Ask a release which assets it publishes, through `gh api`.
 
     Returns:
-        The asset names, or None when the listing did not read.
+        The asset names, or None when the listing did not read, its bytes
+        no text among them.
 
     """
     done = subprocess.run(
@@ -245,11 +252,13 @@ def release_assets(repo: str, tag: str) -> list[str] | None:
             ".assets[].name",
         ],
         capture_output=True,
-        text=True,
     )
     if done.returncode != 0:
         return None
-    return done.stdout.splitlines()
+    try:
+        return load_text(done.stdout).splitlines()
+    except UndecodableError:
+        return None
 
 
 def judge(found: list[Candidate]) -> None:

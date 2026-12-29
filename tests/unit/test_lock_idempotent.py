@@ -772,6 +772,21 @@ def test_no_lock_prints_the_skip_line(
     assert tree.calls() == []
 
 
+def test_no_mise_leaves_each_lock_unjudged(
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Refused by name for each directory, and never a traceback."""
+    for name in ("mise", "a/mise"):
+        tree.add(f"{name}.lock", LOCK)
+        tree.add(f"{name}.toml", "[tools]\n")
+    monkeypatch.setenv("PATH", support.git_only(tmp_path / "bare"))
+    said = f"{TASK}: mise: No such file or directory\n"
+    assert judged(capfd) == (1, "", said * 2)
+
+
 def test_a_failed_lock_is_refused_after_its_output(
     tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

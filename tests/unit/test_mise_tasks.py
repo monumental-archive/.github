@@ -185,3 +185,14 @@ def test_no_mise_on_path_is_not_started(
         1,
     )
     assert not (mise.bin_dir / "cwd").exists()
+
+
+def test_a_mise_that_cannot_be_started_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A PATH whose one entry is a file: the system's reason, never a traceback."""
+    (tmp_path / "file").touch()
+    monkeypatch.setenv("PATH", str(tmp_path / "file"))
+    with pytest.raises(findings.RefusedError) as raised:
+        mise_tasks.tasks()
+    assert refusal(raised.value) == ("Not a directory", (), "mise", 126)

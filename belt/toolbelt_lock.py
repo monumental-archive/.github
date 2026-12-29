@@ -43,7 +43,7 @@ import pathlib
 import subprocess
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import findings, mise_config, own_config
+from belt import findings, mise_config, own_config, tool_run
 from belt.decoded import as_array, as_object, is_object, toml_file
 from belt.lock_platforms import readable
 from belt.selections import LOCK_TREES
@@ -91,13 +91,18 @@ def asked(why: str, named: str, *args: str) -> None:
 
     Raises:
         findings.RefusedError: it exited with any status but 0: `why`, and
-            its own words.
+            its own words. One that cannot be started is
+            `tool_run.unstarted`'s.
 
     """
     # The lock judged is the repository's, so the mise asked reads its config,
     # in the gate too, where the mise that started this reads another (#3550).
     env = own_config.own(os.environ) | {"MISE_COLOR": "0", "MISE_ENV": named}
-    done = subprocess.run(["mise", *args], env=env, capture_output=True, text=True)
+    command = ["mise", *args]
+    try:
+        done = subprocess.run(command, env=env, capture_output=True, text=True)
+    except OSError as err:
+        tool_run.unstarted(err, "mise")
     if done.returncode:
         raise findings.RefusedError(
             f"`mise {' '.join(args)}` {why}", done.stderr.splitlines()

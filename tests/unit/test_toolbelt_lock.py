@@ -183,6 +183,19 @@ def test_a_lock_that_is_not_there_reds(
     assert problems(err) == ["the lockfile does not exist"]
 
 
+def test_no_mise_reds_by_name(
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """The system's reason, never a traceback."""
+    tree.plant({"mise.toml": CONFIG, "mise.lock": LOCK})
+    bare = tmp_path_factory.mktemp("bare")
+    monkeypatch.setenv("PATH", support.git_only(bare))
+    assert lint(capfd) == (1, [], [f"{TASK}: mise: No such file or directory"])
+
+
 def test_a_lock_git_does_not_track_reds_by_file(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:

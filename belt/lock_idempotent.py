@@ -54,7 +54,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import decoded, findings, mise_config, selections, tracked
+from belt import decoded, findings, mise_config, selections, tool_run, tracked
 from belt.lock_platforms import readable
 from belt.skipped import Skip, skipped
 
@@ -183,7 +183,8 @@ def regenerated(held: list[str], scratch: Path, n: int) -> Path:
 
     Raises:
         findings.RefusedError: `mise lock` failed, its output said first.
-            A file that cannot be read is `readable`'s.
+            A file that cannot be read is `readable`'s, and a mise that
+            cannot be started `tool_run.unstarted`'s.
 
     """
     d = Path(held[0]).parent
@@ -207,14 +208,17 @@ def regenerated(held: list[str], scratch: Path, n: int) -> Path:
         "MISE_CONFIG_DIR": str(scratch / "conf"),
         "MISE_TRUSTED_CONFIG_PATHS": str(scratch),
     }
-    done = subprocess.run(
-        ["mise", "lock"],
-        cwd=top / d,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
+    try:
+        done = subprocess.run(
+            ["mise", "lock"],
+            cwd=top / d,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+    except OSError as err:
+        tool_run.unstarted(err, "mise")
     if done.returncode:
         print(done.stdout, end="", file=sys.stderr)
         raise findings.RefusedError(

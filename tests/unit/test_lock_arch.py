@@ -413,6 +413,15 @@ def test_an_unread_listing_is_not_judged(
     assert tree.run(capfd) == (1, "", want)
 
 
+def test_a_listing_that_is_not_text_does_not_read(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> None:
+    """Bytes that are not UTF-8 are no asset names."""
+    store.plant(tmp_path / "gh", "#!/bin/sh\nprintf 'a\\377b\\n'\n")
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    assert lock_arch.release_assets("o/r", "v1") is None
+
+
 def test_an_unread_listing_leaves_the_rest_judged(
     planted: Callable[[str | None], Planted], capfd: pytest.CaptureFixture[str]
 ) -> None:
