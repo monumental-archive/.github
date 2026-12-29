@@ -1,8 +1,8 @@
 """decoded.py's refusals and readers (#1676, #2706).
 
 The rows: each refusal of `load_json` and `load_toml` by its message
-(a duplicate key, `NaN`, `Infinity`, overflow, depth, bytes that are
-not UTF-8, a syntax error), `load_text`'s universal newlines beside
+(a duplicate key, `NaN`, `Infinity`, overflow, a lone surrogate, depth,
+bytes that are not UTF-8, a syntax error), `load_text`'s universal newlines beside
 each parser judging its own line breaks, each reader narrowing or
 refusing by `where`, the XML reader, and the four file readers, whose
 refusal carries the path (#3116). A refusal is
@@ -80,6 +80,28 @@ def test_nan_and_the_infinities_are_refused(name: str) -> None:
 def test_a_number_past_a_finite_float_is_refused() -> None:
     """1e999 would decode to inf; it is refused instead."""
     assert refused(b"[1e999]") == "1e999 does not fit a finite number"
+
+
+@pytest.mark.parametrize(
+    ("source", "where"),
+    [
+        (rb'"\udc80"', "$"),
+        (rb'{"a": ["x", "b\ud800c"]}', '$["a"][1]'),
+        (rb'{"a": {"\ud800": 1}}', r'$["a"]["\ud800"]'),
+        (rb'["\ud800", [1]]', "$[0]"),
+        (rb'{"a": "\ud800", "b": {"c": 1}}', '$["a"]'),
+    ],
+    ids=["document", "string", "key", "before a list", "before an object"],
+)
+def test_a_lone_surrogate_is_refused_where_it_is(source: bytes, where: str) -> None:
+    """Half a pair is no text: the string or the key that holds it is named."""
+    assert refused(source) == f"{where} holds a lone surrogate"
+
+
+def test_a_surrogate_pair_is_its_character() -> None:
+    """Two escapes spell one character, in a key and in a string."""
+    source = rb'{"\ud83d\ude00": "\ud83d\ude00"}'
+    assert decoded.load_json(source) == {"\U0001f600": "\U0001f600"}
 
 
 def test_nesting_past_the_bound_is_refused() -> None:
@@ -197,6 +219,12 @@ def test_load_text_bytes_that_are_not_utf8_are_refused() -> None:
     assert str(caught.value) == "not UTF-8: byte 3 cannot be decoded"
 
 
+def test_shown_text_writes_a_byte_that_is_not_utf8_as_its_escape() -> None:
+    """The tool's own words kept, its lines read as a file's are."""
+    said = decoded.shown_text("gh: Not Found \u2014 ".encode() + b"\xff\r\nx\ry\n")
+    assert said == "gh: Not Found \u2014 \\xff\nx\ny\n"
+
+
 def test_a_syntax_error_keeps_json_s_message() -> None:
     """The decoder's own text, which says where."""
     assert refused(b"[") == "Expecting value: line 1 column 2 (char 1)"
@@ -273,11 +301,20 @@ def test_each_raising_reader_names_where() -> None:
         ("as_object", decoded.as_object, {1: 1}, "the doc is not an object"),
         ("as_array", decoded.as_array, {"a": 1}, "the doc is not a list"),
         ("as_str", decoded.as_str, 1, "the doc is not a string"),
+        ("as_path", decoded.as_path, 1, "the doc is not a string"),
+        ("as_path", decoded.as_path, "a\0b", "the doc is not a path"),
+        ("as_path", decoded.as_path, "a\ud800b", "the doc is not a path"),
         ("as_bool", decoded.as_bool, 1, "the doc is not a boolean"),
         ("as_int", decoded.as_int, "1", "the doc is not an integer"),
         ("as_int", decoded.as_int, True, "the doc is not an integer"),
         ("as_number", decoded.as_number, "1", "the doc is not a number"),
         ("as_number", decoded.as_number, True, "the doc is not a number"),
+        (
+            "as_number",
+            decoded.as_number,
+            10**400,
+            "the doc does not fit a finite number",
+        ),
     ]
     for _name, reader, value, message in rows:
         with pytest.raises(decoded.UndecodableError) as caught:
@@ -292,6 +329,9 @@ def test_each_raising_reader_returns_its_kind() -> None:
     assert table == decoded.as_object(table, "w")
     assert items == decoded.as_array(items, "w")
     assert decoded.as_str("a", "w") == "a"
+    # A byte that is not UTF-8, as Python spells it in a file's name.
+    for name in ("a/b.py", "a\udc80b"):
+        assert decoded.as_path(name, "w") == Path(name)
     assert [decoded.as_bool(b, "w") for b in (True, False)] == [True, False]
     assert decoded.as_int(3, "w") == 3
     for number in (3, 0.5):
