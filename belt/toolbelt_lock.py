@@ -49,6 +49,7 @@ from belt.decoded import (
     as_object,
     as_path,
     is_object,
+    lines,
     shown_text,
     toml_file,
 )
@@ -114,7 +115,7 @@ def asked(why: str, named: str, *args: str) -> None:
         tool_run.unstarted(err, "mise")
     if done.returncode:
         raise findings.RefusedError(
-            f"`mise {' '.join(args)}` {why}", shown_text(done.stderr).splitlines()
+            f"`mise {' '.join(args)}` {why}", lines(shown_text(done.stderr))
         )
 
 

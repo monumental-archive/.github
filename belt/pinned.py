@@ -51,7 +51,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import findings, mise_config
+from belt import decoded, findings, mise_config
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -137,7 +137,7 @@ def unpinned(
 
     """
     said = f"mise names no {command} that this repository pins"
-    return said, [*answer.stderr.splitlines(), *PIN]
+    return said, [*decoded.lines(answer.stderr), *PIN]
 
 
 def named(command: str, pin: str = "") -> str:
@@ -162,7 +162,7 @@ def named(command: str, pin: str = "") -> str:
     answer = which(command, os.environ, "-C", str(ROOT), pin=pin)
     if answer.returncode != 0:
         raise findings.RefusedError(
-            f"mise names no {command} that {pin} provides", answer.stderr.splitlines()
+            f"mise names no {command} that {pin} provides", decoded.lines(answer.stderr)
         )
     return answer.stdout.strip()
 

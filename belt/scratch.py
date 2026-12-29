@@ -27,7 +27,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import locked, tracked
+from belt import decoded, locked, tracked
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -51,7 +51,7 @@ def ignore() -> None:
     with locked.exclusive(Path(f"{exclude}.lock")), exclude.open("a+b") as rules:
         rules.seek(0)
         held = rules.read()
-        if RULE in held.splitlines():
+        if RULE in decoded.lines(held):
             return
         ended = not held or held.endswith(b"\n")
         rules.write((b"" if ended else b"\n") + RULE + b"\n")

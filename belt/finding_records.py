@@ -96,7 +96,7 @@ def read_leg(directory: Path) -> Findings:
         except OSError as err:
             refused.append(f"{name}: {err.strerror}")
             continue
-        for number, line in enumerate(data.splitlines(), start=1):
+        for number, line in enumerate(decoded.lines(data), start=1):
             if not line.strip():
                 continue
             try:

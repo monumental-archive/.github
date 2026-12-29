@@ -18,7 +18,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import canon_bump, identity, lock_follow
+from belt import canon_bump, decoded, identity, lock_follow
 from belt.release import forge
 from tests.support import trees
 from tests.support.ended import ended
@@ -131,7 +131,7 @@ def test_each_file_with_an_older_pin_is_written_and_named(
         name: text(name, new) if name in held else planting[name] for name in files
     }
     moved = [name for name in held if planting[name] != text(name, new)]
-    said = out.splitlines()
+    said = decoded.lines(out)
     assert sorted(said[: len(moved)]) == sorted(
         f"{name}: {canon} is {new[0]}" for name in moved
     )

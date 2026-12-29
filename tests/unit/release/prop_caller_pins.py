@@ -27,6 +27,7 @@ import operator
 from hypothesis import example, given
 from hypothesis import strategies as st
 
+from belt import decoded
 from belt.release import caller_pins
 from tests.support import prop_toml, trees
 from tests.support.ended import ended
@@ -168,7 +169,7 @@ def test_answers_or_refuses(
     else:
         assert (status, out) == (1, "")
         assert err
-        for line in err.splitlines():
+        for line in decoded.lines(err):
             assert line.startswith("::error::"), line
 
 
@@ -297,7 +298,7 @@ def test_an_install_takes_each_tool_from_the_file_that_pins_it(
         for line in refusals(name, at, needed=name in needed)
     ] or [line for name, at in chosen.items() if plain for line in unplain(name, at)]
     if wrong:
-        said = err.splitlines()
+        said = decoded.lines(err)
         assert (status, out, len(said)) == (1, "", len(wrong))
         for line, part in zip(said, wrong, strict=True):
             assert line.startswith("::error::")

@@ -17,7 +17,7 @@ from typing import NamedTuple
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import lock_follow
+from belt import decoded, lock_follow
 from tests.support import trees
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
@@ -106,7 +106,7 @@ def test_the_locks_that_moved_are_the_ones_handed_over(tree: Tree, handed: str) 
         for name, text in tree.moved.items()
     ]
     assert (status, err) == (0, "")
-    assert sorted(out.splitlines()) == sorted(lines or ["every lock is current"])
+    assert sorted(decoded.lines(out)) == sorted(lines or ["every lock is current"])
     want = {f"candidates/{name}": text for name, text in tree.moved.items() if text}
     gone = sorted(name for name, text in tree.moved.items() if text is None)
     if gone:

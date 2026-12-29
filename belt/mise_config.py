@@ -358,7 +358,7 @@ def _header(path: Path) -> Task:
         The table they are.
 
     """
-    lines = map(HEADER.match, decoded.text_file(path).splitlines())
+    lines = map(HEADER.match, decoded.lines(decoded.text_file(path)))
     text = "\n".join(line[1] for line in lines if line is not None)
     return decoded.load_toml(text.encode())
 
@@ -443,7 +443,7 @@ def toolchain_tasks() -> set[str]:
     return {
         name
         for name, task in belt_tasks().items()
-        if TOOLCHAIN in decoded.text_file(ROOT / str(task["file"])).splitlines()
+        if TOOLCHAIN in decoded.lines(decoded.text_file(ROOT / str(task["file"])))
     }
 
 

@@ -650,3 +650,9 @@ def test_each_argument_is_required(
         "belt certificate-issues: error: the following arguments are required:"
         " --report, --run-url"
     )
+
+
+@pytest.mark.parametrize("breaks", ["\r", "\f", "\u2028", "\r\n"])
+def test_a_field_opens_no_line_of_the_body(breaks: str) -> None:
+    """Markdown ends a line at a carriage return, so a field is folded (#3566)."""
+    assert certificate_issues.one_line(f"a{breaks}- b") == "a - b"

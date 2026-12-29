@@ -34,6 +34,7 @@ from belt.decoded import (
     UndecodableError,
     as_object,
     is_object,
+    lines,
     load_text,
     toml_file,
 )
@@ -256,7 +257,7 @@ def release_assets(repo: str, tag: str) -> list[str] | None:
     if done.returncode != 0:
         return None
     try:
-        return load_text(done.stdout).splitlines()
+        return lines(load_text(done.stdout))
     except UndecodableError:
         return None
 

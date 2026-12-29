@@ -79,7 +79,7 @@ def status() -> list[str]:
 
     """
     command = ["status", "--porcelain=v1", "--untracked-files=all"]
-    return os.fsdecode(tracked.answer("read the tree's state", command)).splitlines()
+    return decoded.lines(os.fsdecode(tracked.answer("read the tree's state", command)))
 
 
 def spelled(state: list[str]) -> list[str]:
@@ -139,8 +139,8 @@ def drift(lock: str, fresh: Path) -> tuple[list[str], list[str]]:
     else:
         detail = ["the difference is outside every [[tools.*]] entry:"]
     diff = difflib.unified_diff(
-        decoded.text_file(old).splitlines(),
-        decoded.text_file(fresh).splitlines(),
+        decoded.lines(decoded.text_file(old)),
+        decoded.lines(decoded.text_file(fresh)),
         lock,
         str(fresh),
         lineterm="",
