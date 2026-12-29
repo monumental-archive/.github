@@ -9,7 +9,7 @@ these are the properties.
 
 from __future__ import annotations
 
-from hypothesis import given, settings
+from hypothesis import Phase, given, settings
 from hypothesis import strategies as st
 
 from belt.testing import property_profiles
@@ -69,6 +69,21 @@ def test_exactly_the_files_and_tests_that_break_the_rules(
         if shape == "bounded"
     ]
     assert got == want
+
+
+def test_the_fuzz_and_replay_profiles_share_one_database() -> None:
+    """The fuzzer's bounds are the audit's; the replay draws no new input."""
+    fuzz, replay = settings.get_profile("fuzz"), settings.get_profile("replay")
+    kept = settings.get_profile("default").database
+    assert property_profiles.bounds(fuzz) == {
+        "max_examples": property_profiles.AUDIT_EXAMPLES,
+        "derandomize": False,
+        "database": kept,
+        "deadline": None,
+    }
+    assert property_profiles.bounds(replay) == property_profiles.bounds(fuzz)
+    assert fuzz.phases == tuple(Phase)
+    assert replay.phases == (Phase.reuse, Phase.shrink, Phase.explain)
 
 
 def test_the_profiles_hold_the_four_bounds() -> None:
