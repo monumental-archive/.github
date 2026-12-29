@@ -74,8 +74,11 @@ class Args(argparse.Namespace):
     leg: str
 
 
-def run(*args: str) -> str:
+def run(*args: str, stdin: bytes | None = None) -> str:
     """Run one `gh` command the run cannot survive; gh says why it failed.
+
+    `stdin` is its standard input, where a body goes: an argument holds no
+    NUL, and Linux takes none over 128 KiB (#3721).
 
     Returns:
         Its output, as `$(...)` would read it.
@@ -86,7 +89,7 @@ def run(*args: str) -> str:
             is pages long).
 
     """
-    done = forge.gh(*args)
+    done = forge.gh(*args, stdin=stdin)
     if done.returncode != 0:
         raise findings.RefusedError(f"gh {' '.join(args[:2])} exited {done.returncode}")
     return forge.output(done.stdout.decode())

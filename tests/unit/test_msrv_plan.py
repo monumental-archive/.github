@@ -256,6 +256,11 @@ def test_a_non_ascii_digit_is_not_a_version() -> None:
     assert msrv_plan.parse_version("\u0661.82") is None
 
 
+def test_more_digits_than_int_takes_are_not_a_version() -> None:
+    """`int()` refuses a run past 4300 of them with a ValueError (#3666)."""
+    assert msrv_plan.parse_version("1." + "9" * 4301) is None
+
+
 # Which packages are the workspace's. Mutation: return all packages.
 def test_a_dependency_is_not_a_member() -> None:
     """Every dependency has a rust-version; none is this repo's promise."""
@@ -879,6 +884,11 @@ def test_the_forms_debian_writes_are_read(
         ('debian_stable_rustc = "rustc-1.85.1"', "not a Debian rustc"),
         ('debian_stable_rustc = "1.85.1 trixie"', "not a Debian rustc"),
         ("rustc = 1", "debian_stable_rustc is not a string"),
+        pytest.param(
+            f'debian_stable_rustc = "1.{"9" * 4301}.0"',
+            "not a Debian rustc",
+            id="more digits than int() takes",
+        ),
     ],
 )
 def test_what_is_not_a_rustc_package_version_is_refused(text: str, said: str) -> None:

@@ -965,3 +965,10 @@ def test_authenticated_keeps_the_environment(monkeypatch: pytest.MonkeyPatch) ->
         env["GIT_CONFIG_VALUE_0"]
         == "AUTHORIZATION: basic " + base64.b64encode(b"x-access-token:t").decode()
     )
+
+
+def test_a_token_of_any_bytes_is_sent_as_they_are() -> None:
+    """The environment's bytes, though they are not UTF-8 (#3667)."""
+    env = org_pins.authenticated("t\udcff")
+    header = env["GIT_CONFIG_VALUE_0"].removeprefix("AUTHORIZATION: basic ")
+    assert base64.b64decode(header) == b"x-access-token:t\xff"

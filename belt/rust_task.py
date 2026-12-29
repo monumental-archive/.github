@@ -31,6 +31,7 @@ from belt import (
     pgrx_postgres,
     pinned,
     rust_workspaces,
+    tool_run,
 )
 from belt.cargo_env import NO_DEBUG
 
@@ -84,24 +85,33 @@ def both_pins(nightly: str) -> list[str]:
 def run(argv: Sequence[str], env: Mapping[str, str] | None = None) -> int:
     """Run a command with this process's streams.
 
+    One that cannot be started is belt/tool_run.py's refusal.
+
     Returns:
         Its exit status.
 
     """
-    return subprocess.run(argv, env=env).returncode
+    try:
+        return subprocess.run(argv, env=env).returncode
+    except OSError as err:
+        tool_run.unstarted(err, argv[0])
 
 
 def output(argv: Sequence[str]) -> tuple[int, bytes]:
     """Run a command, reading what it prints; its stderr is this process's.
 
     What it prints is a document for belt/decoded.py's loaders, so it is
-    handed on as the bytes it came as (#2478).
+    handed on as the bytes it came as (#2478). One that cannot be started
+    is belt/tool_run.py's refusal.
 
     Returns:
         Its exit status and its standard output.
 
     """
-    done = subprocess.run(argv, stdout=subprocess.PIPE)
+    try:
+        done = subprocess.run(argv, stdout=subprocess.PIPE)
+    except OSError as err:
+        tool_run.unstarted(err, argv[0])
     return done.returncode, done.stdout
 
 
@@ -207,18 +217,28 @@ def installed_components(toolchain: str | None = None) -> list[str]:
         One line per component; none when rustup fails, or is not
         pinned, which a task's own cargo is refused for.
 
+    Raises:
+        findings.RefusedError: rustup printed what is not text.
+
     """
     named = [] if toolchain is None else ["--toolchain", toolchain]
     try:
-        done = subprocess.run(
-            [pinned.toolchain("rustup"), "component", "list", "--installed", *named],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            text=True,
-        )
+        rustup = pinned.toolchain("rustup")
     except findings.RefusedError:
         return []
-    return decoded.lines(done.stdout) if done.returncode == 0 else []
+    done = subprocess.run(
+        [rustup, "component", "list", "--installed", *named],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    if done.returncode != 0:
+        return []
+    try:
+        return decoded.lines(decoded.load_text(done.stdout))
+    except decoded.UndecodableError as bad:
+        raise findings.RefusedError(
+            "`rustup component list` did not print text", [str(bad)]
+        ) from bad
 
 
 def has(components: list[str], name: str) -> bool:
