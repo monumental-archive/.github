@@ -16,6 +16,8 @@ In order:
   no go pinned is red (belt/pinned.py);
   govulncheck is had through belt/lazy_tools.py, which has mise build it
   where it is not there, and is red where it cannot (#3611);
+  a go.mod that go cannot read ends the run, refused on its directory with
+  go's own words;
   a module's scan exiting non-zero is refused on its directory, with
   that status, and the walk goes on: `-json` exits 0 whatever it
   finds, so non-zero is a scan that did not complete, and its partial
@@ -52,14 +54,23 @@ def module_path(directory: str) -> str:
     Returns:
         The module's path.
 
+    Raises:
+        findings.RefusedError: go could not read the go.mod, on the
+            module's directory, in go's own words.
+
     """
-    printed = subprocess.run(
+    ran = subprocess.run(
         [pinned.toolchain("go"), "mod", "edit", "-json"],
         cwd=directory,
         capture_output=True,
-        check=True,
-    ).stdout
-    doc = decoded.as_object(decoded.load_json(printed), "go mod edit -json")
+    )
+    if ran.returncode:
+        raise findings.RefusedError(
+            f"go mod edit -json exited {ran.returncode}",
+            decoded.shown_text(ran.stderr).splitlines(),
+            subject=directory,
+        )
+    doc = decoded.as_object(decoded.load_json(ran.stdout), "go mod edit -json")
     module = decoded.as_object(doc.get("Module"), "Module")
     return decoded.as_str(module.get("Path"), "Module.Path")
 
