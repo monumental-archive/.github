@@ -31,7 +31,7 @@ import pathlib
 import subprocess
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, tool_run
+from belt import findings, tool_run, tracked
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -63,17 +63,39 @@ def scrubbed() -> dict[str, str]:
 def git(decoy: pathlib.Path, *args: str) -> str:
     """Run git on the decoy itself, never on what the caller points at.
 
+    The directory and the work tree are named, so a leaked `core.bare`
+    or `core.worktree` does not decide what git reads.
+
     Returns:
-        git's standard output.
+        git's standard output, a byte that is no text kept as
+        `os.fsdecode` keeps it.
+
+    Raises:
+        tracked.GitUnanswerableError: git exited with any status but 0,
+            carrying its words.
 
     """
-    return subprocess.run(
-        ["git", "-C", str(decoy), *args],
+    done = subprocess.run(
+        ["git", "--git-dir=.git", "--work-tree=.", *args],
+        cwd=decoy,
         env={**scrubbed(), **_IDENTITY},
         capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
+    )
+    if done.returncode != 0:
+        words = os.fsdecode(done.stderr).strip()
+        msg = f"git {args[0]} failed on the decoy (exit {done.returncode}): {words}"
+        raise tracked.GitUnanswerableError(msg)
+    return os.fsdecode(done.stdout)
+
+
+def lines(decoy: pathlib.Path, *args: str) -> list[str]:
+    """Run a git command that answers in lines, each ended by a newline.
+
+    Returns:
+        The lines, without their ends.
+
+    """
+    return git(decoy, *args).split("\n")[:-1]
 
 
 def plant(decoy: pathlib.Path) -> None:
@@ -105,7 +127,7 @@ class State(NamedTuple):
     """What a leak could change in the decoy."""
 
     head: str  # what HEAD names, symbolic or not
-    commit: str  # the commit HEAD resolves to
+    commit: str  # the commit HEAD resolves to; "" on a branch with none
     refs: frozenset[str]  # every ref, as `<oid> <name>`
     index_file: bytes | None  # the index file (`index` is tuple's method)
     config: bytes | None  # the config file
@@ -115,16 +137,20 @@ class State(NamedTuple):
 def state(decoy: pathlib.Path) -> State:
     """Read the decoy's state.
 
+    git is asked before a file is read, so a decoy that is no repository
+    any more is git's refusal.
+
     Returns:
         The state, read through a scrubbed git.
 
     """
+    commit = git(decoy, "rev-list", "--ignore-missing", "--max-count=1", "HEAD")
     gitdir = decoy / ".git"
     return State(
-        head=decoded.text_file(gitdir / "HEAD").strip(),
-        commit=git(decoy, "rev-parse", "HEAD").strip(),
+        head=os.fsdecode((gitdir / "HEAD").read_bytes()).removesuffix("\n"),
+        commit=commit.strip(),
         refs=frozenset(
-            git(decoy, "for-each-ref", "--format=%(objectname) %(refname)").splitlines()
+            lines(decoy, "for-each-ref", "--format=%(objectname) %(refname)")
         ),
         index_file=contents(gitdir / "index"),
         config=contents(gitdir / "config"),
@@ -141,20 +167,20 @@ def changes(decoy: pathlib.Path, before: State, after: State) -> Iterator[str]:
     """
     if after.head != before.head:
         yield f"HEAD moved: {before.head} -> {after.head}"
-    if after.commit != before.commit:
-        subjects = git(decoy, "log", "--format=%s", f"{before.commit}..{after.commit}")
-        yield from (f"new commit: {s}" for s in subjects.splitlines())
+    if after.commit not in {"", before.commit}:
+        new = f"{before.commit}..{after.commit}"
+        yield from (f"new commit: {s}" for s in lines(decoy, "log", "--format=%s", new))
     for ref in sorted(after.refs - before.refs):
-        _, name = ref.split()
+        _, _, name = ref.partition(" ")
         yield f"new or moved ref: {name}"
     for ref in sorted(before.refs - after.refs):
-        _, name = ref.split()
+        _, _, name = ref.partition(" ")
         yield f"lost ref: {name}"
     if after.config != before.config:
         yield "config rewritten"
     if after.index_file != before.index_file or after.status:
-        staged = git(decoy, "diff", "--cached", "--name-status")
-        yield from (f"staged: {line}" for line in staged.splitlines())
+        staged = lines(decoy, "diff", "--cached", "--name-status")
+        yield from (f"staged: {line}" for line in staged)
         yield from (f"status: {line}" for line in after.status.splitlines())
         if not staged and not after.status:
             yield "index rewritten"

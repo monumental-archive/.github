@@ -613,7 +613,7 @@ def test_an_inherited_git_dir_does_not_outrank_the_repository_named(
     assert report.repo.verdicts() == {"fix: here": (rc.NO_TEST, "a.py")}
 
 
-@pytest.mark.parametrize("rev", ["nowhere", ""])
+@pytest.mark.parametrize("rev", ["nowhere", "", "--all", "-1"])
 def test_a_branch_git_cannot_walk_is_ended_at_1(
     rev: str, report: Report, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -961,3 +961,59 @@ def test_the_recent_fixes_keep_the_window_s_end(
     text = summary.read_text()
     assert "classed **no test**, since 2021-01-01: 1\n" in text
     assert "fix: later" not in text
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        pytest.param(b"a \f1.2.3 b\n", b"a \f1.2.4 c\n", id="after a form feed"),
+        pytest.param(b"# \xe9 1.2.3\n", b"# \xe8 1.2.4\n", id="a byte no text holds"),
+        pytest.param(b"if x:\n    y = 1\n", b"if x:\ny = 1\n", id="indentation"),
+    ],
+)
+def test_a_change_beside_a_pin_is_code_wherever_it_is(
+    repo_case: RepoCase, before: bytes, after: bytes
+) -> None:
+    """Whatever moved but a pin is a change in behaviour."""
+    script = repo_case.repo.root / "a.py"
+    for subject, text in (("feat: a", before), ("fix: a", after)):
+        script.write_bytes(text)
+        repo_case.repo.git("add", "a.py")
+        repo_case.repo.commit(subject)
+    assert repo_case.repo.verdicts()["fix: a"] == (rc.NO_TEST, "a.py")
+
+
+def test_a_pin_alone_moves_in_an_indented_line(repo_case: RepoCase) -> None:
+    """The indentation stands, and the pin beside it is blanked."""
+    repo_case.repo.commit("feat: a", {"a.yml": "a:\n    b: 1.2.3\n"})
+    repo_case.repo.commit("fix: a", {"a.yml": "a:\n    b: 1.2.4\n"})
+    repo_case.assert_class("fix: a", rc.NOT_CODE)
+
+
+def test_an_attribute_in_a_line_adds_no_test(repo_case: RepoCase) -> None:
+    """A form feed ends no line: the `+#[test]` after it is text."""
+    repo_case.repo.commit("feat: a", {"a.rs": "// a\n"})
+    repo_case.repo.commit("fix: a", {"a.rs": "// a\f+#[test]\n"})
+    repo_case.assert_class("fix: a", rc.NO_TEST)
+
+
+def test_a_pin_moved_in_a_file_whose_name_is_not_utf8_is_not_code(
+    repo_case: RepoCase,
+) -> None:
+    """Git is asked for the file by the bytes of its name."""
+    root = str(repo_case.repo.root)
+    for subject, text in (("feat: a", "a: 1.2.3\n"), ("fix: a", "a: 1.2.4\n")):
+        blob = subprocess.run(
+            ["git", "-C", root, "hash-object", "-w", "--stdin"],
+            input=text,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        entry = f"100644,{blob},".encode() + b"name\xff.yml"
+        subprocess.run(
+            ["git", "-C", root, "update-index", "--add", "--cacheinfo", entry],
+            check=True,
+        )
+        repo_case.repo.git("commit", "--quiet", "-m", subject)
+    repo_case.assert_class("fix: a", rc.NOT_CODE)

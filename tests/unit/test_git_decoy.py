@@ -9,15 +9,14 @@ Every git call in this file passes a scrubbed `env=`: the rows run under
 the very hook they are about.
 """
 
-import subprocess
 from pathlib import Path
 
 import pytest
 
 from belt import git_decoy as gd
-from belt import launcher
+from belt import launcher, tracked
 from tests.support import shared as support
-from tests.support.git_decoy import snapshot, throwaway
+from tests.support.git_decoy import made, snapshot, throwaway
 
 # A status the child exits with, for the run to pass back.
 CHILD_STATUS = 3
@@ -130,15 +129,21 @@ def test_plant_makes_the_decoy_under_a_hooks_git(
 def test_plant_where_git_cannot_is_gits_error(
     helper: Helper, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A DIR git cannot enter ends the task in git's own failure."""
+    """A DIR that holds no place for a repository ends in git's own words."""
     for name, value in (helper.leak_env()).items():
         monkeypatch.setenv(name, value)
     monkeypatch.chdir(helper.work)
-    blocked = helper.work / "a-file"
-    blocked.write_text("")
-    with pytest.raises(subprocess.CalledProcessError) as failed:
+    blocked = helper.work / "blocked"
+    blocked.mkdir()
+    (blocked / ".git").write_text("")
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=(
+            r"^git init failed on the decoy"
+            rf" \(exit {support.GIT_FATAL}\): fatal: .*\S$"
+        ),
+    ):
         gd.main(["plant", str(blocked)])
-    assert failed.value.returncode == support.GIT_FATAL
 
 
 def test_run_with_no_command_is_a_usage_error(
@@ -199,6 +204,28 @@ def test_run_with_no_command_is_a_usage_error(
             "git update-index --index-version 4", ["index rewritten"], id="index"
         ),
         pytest.param("git config user.name leaked", ["config rewritten"], id="config"),
+        pytest.param("git init -q --bare", ["config rewritten"], id="bare"),
+        pytest.param(
+            "git config core.worktree /nonexistent", ["config rewritten"], id="worktree"
+        ),
+        pytest.param(
+            "git symbolic-ref HEAD refs/heads/topic",
+            ["HEAD moved: ref: refs/heads/{branch} -> ref: refs/heads/topic"],
+            id="unborn",
+        ),
+        pytest.param(
+            "git update-ref -d HEAD", ["lost ref: refs/heads/{branch}"], id="deleted"
+        ),
+        pytest.param(
+            "git update-ref \"refs/heads/$(printf 'a\\302\\240b')\" HEAD",
+            ["new or moved ref: refs/heads/a\u00a0b"],
+            id="a space that is not ASCII",
+        ),
+        pytest.param(
+            "printf 'ref: refs/heads/a\\377\\302\\240\\n' > \"$GIT_DIR/HEAD\"",
+            ["HEAD moved: ref: refs/heads/{branch} -> ref: refs/heads/a\\udcff\u00a0"],
+            id="a branch that is not UTF-8",
+        ),
     ],
 )
 def test_each_change_is_named(
@@ -219,6 +246,58 @@ def test_each_change_is_named(
             f"{TASK}: {gd.MESSAGE}, running: bash -c {script}",
             *(f"  {line}" for line in [*detail, SCRUB_HINT]),
         ],
+    )
+
+
+@pytest.mark.parametrize(
+    ("subject", "said"),
+    [
+        pytest.param("a\\015b", "a\\rb", id="a carriage return"),
+        pytest.param("a\\014b", "a\fb", id="a form feed"),
+        pytest.param("a\\377b", "a\\udcffb", id="a byte that is no text"),
+    ],
+)
+def test_a_subject_is_one_line_whatever_it_holds(
+    helper: Helper,
+    subject: str,
+    said: str,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A commit is named once: only a newline ends a line of git's."""
+    helper.enter(monkeypatch)
+    script = made(f"printf '{subject}'")
+    status = gd.main(["run", str(helper.decoy), "--", "bash", "-c", script])
+    err = capfd.readouterr().err
+    assert status == 1
+    assert [line for line in err.split("\n") if "new commit" in line] == [
+        f"  new commit: {said}"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("script", "asked"),
+    [
+        pytest.param('echo "[core" > "$GIT_DIR/config"', "rev-list", id="config"),
+        pytest.param('rm -rf "$GIT_DIR"', "rev-list", id="no repository"),
+        pytest.param('echo x > "$GIT_INDEX_FILE"', "status", id="index"),
+    ],
+)
+def test_a_decoy_git_cannot_read_is_one_finding(
+    helper: Helper,
+    script: str,
+    asked: str,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A leak that breaks the decoy is red in git's words; no traceback."""
+    helper.enter(monkeypatch)
+    command = ["run", str(helper.decoy), "--", "bash", "-c", script]
+    status = launcher.ended(lambda: gd.main(command))
+    (line,) = capfd.readouterr().err.splitlines()
+    assert status == 1
+    assert line.startswith(
+        f"{TASK}: git {asked} failed on the decoy (exit {support.GIT_FATAL}): fatal: "
     )
 
 

@@ -42,7 +42,7 @@ from typing import TYPE_CHECKING
 from belt import commit_scopes, findings, tracked, typed_std
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Iterable, Iterator, Sequence
 
 FIX_SUBJECT = re.compile(r"^fix(?:\((?P<scope>[^)]*)\))?!?: ")
 
@@ -234,7 +234,7 @@ def normalise_pin_line(line: str) -> str:
     """
     for pattern, token in PIN_TOKENS:
         line = pattern.sub(token, line)
-    return line.strip()
+    return line
 
 
 def is_pin_only(patch: str) -> bool:
@@ -254,7 +254,7 @@ def is_pin_only(patch: str) -> bool:
     """
     removed: list[str] = []
     added: list[str] = []
-    lines = patch.splitlines()
+    lines = patch.split("\n")
     for line in itertools.dropwhile(lambda line: not line.startswith("@@"), lines):
         if line.startswith("-"):
             removed.append(normalise_pin_line(line[1:]))
@@ -282,8 +282,7 @@ def changes(repo: pathlib.Path, base: str, sha: str) -> list[Change]:
 
     """
     command = ["diff-tree", "-r", "-z", "--name-status", base, sha]
-    out = tracked.answer(f"list what {sha} changed", command, repo)
-    fields = [f for f in out.decode(errors="replace").split("\0") if f]
+    fields = tracked.split(tracked.answer(f"list what {sha} changed", command, repo))
     return [Change(fields[i][0], fields[i + 1]) for i in range(0, len(fields) - 1, 2)]
 
 
@@ -291,12 +290,23 @@ def patch_of(repo: pathlib.Path, base: str, sha: str, path: str) -> str:
     """Diff one path between `base` and `sha`.
 
     Returns:
-        The patch.
+        The patch, a byte that is no text kept as a surrogate: two that
+        differ are two characters, never one replacement.
 
     """
     command = ["diff-tree", "-p", base, sha, f":(literal){path}"]
     patch = tracked.answer(f"diff {path} in {sha}", command, repo)
-    return patch.decode(errors="replace")
+    return patch.decode(errors="surrogateescape")
+
+
+def named(paths: Iterable[str]) -> str:
+    """Name paths in a reason, each byte that is no text replaced.
+
+    Returns:
+        The paths, comma-separated, as text any stream can carry.
+
+    """
+    return os.fsencode(", ".join(paths)).decode(errors="replace")
 
 
 def judge_paths(
@@ -320,15 +330,15 @@ def judge_paths(
             continue
         patch = patch_of(repo, base, sha, change.path)
         if change.path.endswith(".rs") and any(
-            RUST_TEST_ATTRS.match(line) for line in patch.splitlines()
+            RUST_TEST_ATTRS.match(line) for line in patch.split("\n")
         ):
-            return TEST_ADDED, f"{change.path} (test attribute)"
+            return TEST_ADDED, f"{named([change.path])} (test attribute)"
         if change.status != "M" or not is_pin_only(patch):
             code.append(change.path)
     if code:
-        return NO_TEST, ", ".join(code)
+        return NO_TEST, named(code)
     if unknown:
-        return UNCLASSIFIABLE, "no rule places " + ", ".join(unknown)
+        return UNCLASSIFIABLE, f"no rule places {named(unknown)}"
     return NOT_CODE, "docs, lockfiles, data or pins only"
 
 
@@ -350,7 +360,7 @@ def classify(
         return UNCLASSIFIABLE, "empty diff"
     tests = [c.path for c in changed if c.status != "D" and is_test_path(c.path)]
     if tests:
-        return TEST_ADDED, ", ".join(tests)
+        return TEST_ADDED, named(tests)
     return judge_paths(repo, base, sha, changed)
 
 
@@ -370,7 +380,9 @@ def fix_commits(
         command.append(f"--since={since}")
     if until:
         command.append(f"--until={until}")
-    log = tracked.answer(f"walk {rev!r}", [*command, rev, "--"], repo)
+    log = tracked.answer(
+        f"walk {rev!r}", [*command, "--end-of-options", rev, "--"], repo
+    )
     records = log.decode(errors="replace").split("\0")
     for sha, parents, date, subject in (r.split("\x1f", 3) for r in records if r):
         match = FIX_SUBJECT.match(subject)
