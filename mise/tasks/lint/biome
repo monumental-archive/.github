@@ -359,9 +359,10 @@
 # legal everywhere, because `--noEmit` is forced too. The rule takes no
 # options here: `preset: "all"` keeps it on at its default.
 #
-# Measured 2026-11-26 (biome 2.5.7, tsc 7.0.2, Node 24.12.0), a
-# two-file project per shape, the dials of mise/tsc-flags.txt on tsc's
-# command line, one relative import of a `.ts` and one of a `.mts`:
+# Measured 2026-11-26 (biome 2.5.7, Node 24.12.0; the tsc columns again
+# on 7.1.2, 2026-12-29, the same), a two-file project per shape, the
+# dials of mise/tsc-flags.txt on tsc's command line, one relative import
+# of a `.ts` and one of a `.mts`:
 #
 #   written:         ./helper.ts ./hm.mts           ./helper.js ./hm.mjs
 #                    tsc     +flag biome   node     tsc  biome  node
@@ -485,10 +486,11 @@
 # about the project, not the org (#2116). The repository already states
 # it in each `tsconfig.json`'s `compilerOptions.types`, so the task
 # resolves every tracked tsconfig — the list `lint:types` reads — with
-# `tsc -p <config> --showConfig`, exactly as `lint:tsconfig-dials` does,
-# and the generator appends one override switching the rule off for
-# each file that only Node projects (resolved `types` holding `node`)
-# list in their resolved `files`, each path written literally (#2490);
+# `tsc --showConfig`, exactly as `lint:tsconfig-dials` does. Where one is
+# a Node project (resolved `types` holding `node`), tsc is asked for
+# every project's own `files` (#3674), and the generator appends one
+# override switching the rule off for each file that only Node projects
+# list, each path written literally (#2490);
 # a file no project lists keeps it. Everywhere else it stays on: in a
 # browser project the compiler refuses `node:fs` (TS2591) only until a
 # dependency's own types pull Node in (vite's do), so biome's rule is

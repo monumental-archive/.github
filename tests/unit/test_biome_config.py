@@ -22,7 +22,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import biome_config, biome_domains, decoded, findings, launcher
+from belt import (
+    biome_config,
+    biome_domains,
+    decoded,
+    findings,
+    launcher,
+    tsconfig,
+)
 from belt.tree import MISE
 
 if TYPE_CHECKING:
@@ -1422,6 +1429,134 @@ def test_the_node_project_is_clean_and_the_other_is_a_finding(
         "apps/a/outside.ts",
         "apps/b/src/probe.ts",
     ]
+
+
+# Which projects tsc is asked for the files of, under real tsc (#3674).
+@pytest.fixture
+def listed(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Note each project whose file list tsc is asked for.
+
+    Returns:
+        The tsconfigs asked, in order, filled as the row runs.
+
+    """
+    asked: list[str] = []
+    listing = tsconfig.listing
+
+    def noted(cfg: str) -> bytes:
+        asked.append(cfg)
+        return listing(cfg)
+
+    monkeypatch.setattr(tsconfig, "listing", noted)
+    return asked
+
+
+@pytest.fixture
+def planted(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[dict[str, str]], biome_config.Args]:
+    """Stand each row in a tracked tree of its files.
+
+    Returns:
+        A function that plants and tracks `files`, steps in, and returns
+        the generator's arguments.
+
+    """
+
+    def plant(files: dict[str, str]) -> biome_config.Args:
+        for name, text in files.items():
+            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / name).write_text(text)
+        track(tmp_path)
+        monkeypatch.chdir(tmp_path)
+        return arguments(tmp_path, tmp_path / "generated.json")
+
+    return plant
+
+
+def test_no_node_project_asks_for_no_file_list(
+    planted: Callable[[dict[str, str]], biome_config.Args],
+    listed: list[str],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A project with no source is not refused, since its files are not asked."""
+    args = planted({
+        "a/tsconfig.json": node_tsconfig([]),
+        "b/tsconfig.json": node_tsconfig(["vite/client"]),
+    })
+    biome_config.write_config(args)
+    assert listed == []
+    out, err = capfd.readouterr()
+    assert err == ""
+    assert "off for 0 file(s) in 0 Node project(s)" in out
+
+
+def test_a_file_two_kinds_of_project_list_keeps_the_rule(
+    planted: Callable[[dict[str, str]], biome_config.Args], listed: list[str]
+) -> None:
+    """Every project is asked, so the browser one's file is known (#2490)."""
+    args = planted({
+        "tsconfig.json": json.dumps({
+            "compilerOptions": {"types": ["node"]},
+            "include": ["vite.config.ts", "web/src"],
+        }),
+        "vite.config.ts": NODE_IMPORT,
+        "web/tsconfig.json": node_tsconfig([]),
+        "web/src/x.ts": NODE_IMPORT,
+    })
+    biome_config.write_config(args)
+    assert sorted(listed) == ["tsconfig.json", "web/tsconfig.json"]
+    config = decoded.load_json(args.out.read_bytes())
+    overrides = decoded.as_array(table(config)["overrides"], "overrides")
+    assert overrides[-1] == {"includes": ["vite.config.ts"], "linter": NODE_OFF}
+
+
+def test_a_project_with_no_source_beside_a_node_one_is_refused(
+    planted: Callable[[dict[str, str]], biome_config.Args],
+) -> None:
+    """In tsc's words, and no config is written."""
+    args = planted({
+        "a/tsconfig.json": node_tsconfig(["node"]),
+        "a/src/a.ts": NODE_IMPORT,
+        "b/tsconfig.json": node_tsconfig([]),
+    })
+    with pytest.raises(
+        findings.RefusedError, match=r"^b/tsconfig\.json does not resolve$"
+    ) as refused:
+        biome_config.write_config(args)
+    assert refused.value.detail[0].startswith("error TS18003:"), refused.value.detail
+    assert not args.out.exists()
+
+
+@pytest.mark.parametrize(
+    ("document", "said"),
+    [
+        pytest.param(b"[]", "a/tsconfig.json is not an object", id="the document"),
+        pytest.param(
+            b'{"compilerOptions": []}',
+            "a/tsconfig.json compilerOptions is not an object",
+            id="its options",
+        ),
+    ],
+)
+def test_a_resolved_document_the_belt_cannot_read_is_refused(
+    document: bytes,
+    said: str,
+    planted: Callable[[dict[str, str]], biome_config.Args],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first asking names the tsconfig as the second does."""
+    args = planted({"a/tsconfig.json": node_tsconfig([])})
+    monkeypatch.setattr(tsconfig, "resolve", lambda _cfg: document)
+    with pytest.raises(findings.RefusedError) as refused:
+        biome_config.write_config(args)
+    assert str(refused.value) == (
+        "a resolved tsconfig.json is not the shape the belt reads"
+    )
+    assert refused.value.detail == (
+        said,
+        "it is tsc --showConfig's own output; re-run the task",
+    )
 
 
 # Each refusal, word for word, and each step past the first (#1872).
