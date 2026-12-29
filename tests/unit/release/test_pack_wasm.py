@@ -274,7 +274,7 @@ def test_the_tarball_is_hashed_into_every_output(
         "dist",
     ]
     assert (
-        f"subjects<<SUBJECTS_EOF\n{line}\nSUBJECTS_EOF\n"
+        f"subjects={line}\n"
         f"package=edtf-wasm@{VERSION}\n"
         f"registry-subjects=package {line}\n"
     ) == run.outputs
