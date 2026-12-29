@@ -20,13 +20,12 @@ the ordinary suite (`mise run test`) never imports this file.
 
 from typing import NamedTuple
 
-import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import identity, signer_pin
-from tests.support import planted
-from tests.support import shared as support
+from tests.support import trees
+from tests.support.ended import ended
 
 TASK = "lint:signer-pin"
 FLOWS = ".github/workflows"
@@ -171,40 +170,27 @@ def reads(line: list[Piece]) -> bool:
     return "read" in kinds and "comment" not in kinds[: kinds.index("read")]
 
 
-@pytest.fixture(scope="module")
-def repository(
-    tmp_path_factory: pytest.TempPathFactory, env: support.Env
-) -> planted.Repository:
-    """Give the module one repository.
-
-    Returns:
-        It, holding nothing.
-
-    """
-    return planted.Repository(tmp_path_factory.mktemp("signer-pin"), env)
-
-
 # V and R: the findings are the tree's, or each unread workflow's.
 @given(flows(), st.sampled_from(["tracked", "untracked", "absent"]))
 def test_the_findings_are_what_the_tree_holds(
-    repository: planted.Repository, tree: dict[str, Flow], pin_file: str
+    tree: dict[str, Flow], pin_file: str
 ) -> None:
     """Every finding and its lines, in order; else the digest, or the skip."""
-    files: dict[str, bytes | str] = {name: flow.content for name, flow in tree.items()}
-    pin: dict[str, bytes | str] = {signer_pin.PIN_FILE: b"x\n"}
-    repository.hold(
-        files | (pin if pin_file == "tracked" else {}),
+    files = {name: None if flow.gone else flow.content for name, flow in tree.items()}
+    pin = {signer_pin.PIN_FILE: b"x\n"}
+    with trees.standing(
+        {**files, **(pin if pin_file == "tracked" else {})},
         untracked=pin if pin_file == "untracked" else {},
-        gone=[name for name, flow in tree.items() if flow.gone],
-    )
-    ran = repository.run(TASK, lambda: signer_pin.main([]))
+    ):
+        said = ended(TASK, lambda: signer_pin.main([]))
     if not tree:
-        assert ran == (0, f"{TASK}: no workflows, skipped\n", [])
+        assert said == (0, f"{TASK}: no workflows, skipped\n", "")
         return
+    found = [each.split("\n  ") for each in said.err.split(f"{TASK}: ")[1:]]
     unread = [name for name, flow in tree.items() if flow.unread()]
     if unread:
-        assert (ran.status, ran.out) == (2, "")
-        assert [each.subject for each in ran.found] == unread
+        assert (said.status, said.out) == (2, "")
+        assert [head.partition(": ")[0] for head, *_ in found] == unread
         return
     pinned = sorted({
         f"{signer()}@{piece.digest}"
@@ -221,16 +207,19 @@ def test_the_findings_are_what_the_tree_holds(
         ("sign.yml pinned at more than one", pinned if len(pinned) > 1 else []),
     ]
     want = [(message, lines) for message, lines in held if lines]
-    assert len(ran.found) == len(want), ran.found
-    for found, (message, lines) in zip(ran.found, want, strict=True):
-        assert found.message.startswith(message)
-        named = zip(found.detail[: len(lines)], lines, strict=True)
-        assert all(detail.startswith(line) for detail, line in named)
+    assert len(found) == len(want), found
+    for (head, *detail), (message, lines) in zip(found, want, strict=True):
+        assert head.startswith(message)
+        named = zip(detail[: len(lines)], lines, strict=True)
+        assert all(told.startswith(line) for told, line in named)
     if want:
-        assert (ran.status, ran.out) == (1, "")
+        assert (said.status, said.out) == (1, "")
     elif pinned:
         digest = pinned[0].partition("@")[2]
         agreed = f"{TASK}: all signer references agree on {digest}\n"
-        assert (ran.status, ran.out) == (0, agreed)
+        assert (said.status, said.out) == (0, agreed)
     else:
-        assert (ran.status, ran.out) == (0, f"{TASK}: no signer references, skipped\n")
+        assert (said.status, said.out) == (
+            0,
+            f"{TASK}: no signer references, skipped\n",
+        )

@@ -11,6 +11,7 @@ and a guard that skips when it should run looks like success. The
 reader of the values is tests/unit/test_run_values.py's.
 """
 
+import os
 import tempfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from tests.support import shared as support
+    from tests.support import standins
 
 
 # The task that runs the helper, whose name its findings carry (#1934).
@@ -285,6 +287,27 @@ def test_an_unparsed_workflow_does_not_hide_the_rest_from_the_lint(
     assert refusal.startswith(f"{TASK}: .github/workflows/gone.yml: ")
     assert finding == f"{TASK}: x/action.yml:8: {UNFORMATTED}"
     assert tally.startswith(f"{TASK}: 2 finding(s) in `run:` values")
+
+
+def test_an_answer_of_shfmts_that_is_not_utf8_is_refused(
+    planted: Planted,
+    capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refused in words by both halves, and nothing is written (#3655)."""
+    planted.write(W, workflow("- run: echo a\n"))
+    bins = tmp_path_factory.mktemp("bins")
+    store.plant(bins / "shfmt", "#!/bin/sh\nprintf '\\377'\n")
+    monkeypatch.setenv("PATH", str(bins), prepend=os.pathsep)
+    why = "what shfmt wrote is not UTF-8: byte 0 cannot be decoded"
+    assert planted.task("lint:shell-embedded") == 1
+    said = capfd.readouterr().err.splitlines()[0]
+    assert said == f"lint:shell-embedded: {W}: {why}"
+    planted.write(W, workflow("- run: |\n    echo a\n"))
+    assert planted.task("fix:shell-embedded") == 1
+    assert capfd.readouterr() == ("", f"fix:shell-embedded: {why}\n")
 
 
 def test_fix_mode_rewrites_a_literal_block_byte_for_byte() -> None:

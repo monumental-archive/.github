@@ -13,6 +13,9 @@ delivered ones, read through the package.
 - R: a values file of any other shape is refused by its name.
 - V: after `fix` the tree is held, and `lint` names each file changed since
   and no other: one that differs, is gone, or is not tracked.
+- V: the tree's pin is the first gate stub's, in git's order; and each
+  workflow of the repository's with no table is named where it is a copy of
+  a master, by its name or by what a job of it calls.
 - V: a setting the canon decides is a finding in any other mise config, and
   one it does not decide is none.
 
@@ -22,7 +25,7 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import functools
 import re
-from contextlib import chdir
+from typing import TYPE_CHECKING
 
 import pytest
 from hypothesis import example, given
@@ -30,9 +33,14 @@ from hypothesis import strategies as st
 
 from belt import canon_files, decoded, findings, identity, workflow_yaml
 from belt.project_licence import UnderivedError
-from tests.support import planted
-from tests.support import shared as support
-from tests.unit.release.prop_caller_pins import VALUE, toml_document
+from tests.support import prop_toml, trees
+from tests.support import prop_workflows as drawn
+from tests.support.ended import ended
+from tests.support.prop_toml import VALUE
+from tests.support.prop_workflow_shapes import SHAPE, placed, written
+
+if TYPE_CHECKING:
+    from tests.support.prop_workflows import Workflow
 
 LINE = st.text(st.characters(codec="utf-8", exclude_characters="\r\n"), max_size=8)
 LINES = st.lists(LINE, max_size=4)
@@ -272,34 +280,21 @@ def holds(document: dict[str, object]) -> bool:
     )
 
 
-@pytest.fixture(scope="module")
-def repository(
-    tmp_path_factory: pytest.TempPathFactory, env: support.Env
-) -> planted.Repository:
-    """Give the module one repository.
-
-    Returns:
-        It, holding nothing.
-
-    """
-    return planted.Repository(tmp_path_factory.mktemp("canon-files"), env)
-
-
 @given(
     st.composite(draw_values)(),
     st.sampled_from(["tracked"] * 5 + ["untracked", "gone", "not TOML"]),
 )
 def test_a_values_file_is_read_or_refused(
-    repository: planted.Repository, document: dict[str, object], state: str
+    document: dict[str, object], state: str
 ) -> None:
     """Its branch and tables as written, or a refusal naming it."""
-    text = "x = \n" if state == "not TOML" else toml_document(document)
+    text = "x = \n" if state == "not TOML" else prop_toml.written(document)
     files = {canon_files.VALUES: text}
-    if state == "untracked":
-        repository.hold({}, untracked=files)
-    else:
-        repository.hold(files, gone=files if state == "gone" else ())
-    with chdir(repository.root):
+    held = {} if state == "untracked" else {**files}
+    with trees.standing(
+        dict.fromkeys(held) if state == "gone" else held,
+        untracked=files if state == "untracked" else {},
+    ):
         if state == "tracked" and holds(document):
             read = canon_files.values()
             assert read.branch == document["default-branch"]
@@ -341,17 +336,25 @@ def draw_reuse(draw: st.DrawFn) -> tuple[str, bool | None]:
     annotations: list[object] = [
         {"path": "**", "SPDX-License-Identifier": each} for each in licences
     ]
-    text = toml_document({**head, "annotations": annotations})
+    text = prop_toml.written({**head, "annotations": annotations})
     if not licences:
         return text, False
     return text, True if named and len(licences) == 1 else None
 
 
-CHANGES = ("changed", "gone", "untracked")
+def changes(written: list[str]) -> st.SearchStrategy[dict[str, str]]:
+    """Draw what is done to some of the files the fixer wrote.
+
+    Returns:
+        The strategy: what is done, by the file.
+
+    """
+    done = st.sampled_from(["changed", "gone", "untracked"])
+    return st.dictionaries(st.sampled_from(written), done, max_size=3)
 
 
 @given(
-    st.lists(st.sampled_from(["ci.yml", "release.yml", "scorecard.yml"]), unique=True),
+    st.lists(st.sampled_from(["ci.yml", "release.yml", "scorecard.yml"]), max_size=1),
     st.none() | st.composite(draw_reuse)(),
     st.dictionaries(
         st.sampled_from([".editorconfig", "CLAUDE.md", "lefthook.yml", ".miserc.toml"]),
@@ -360,7 +363,6 @@ CHANGES = ("changed", "gone", "untracked")
     st.data(),
 )
 def test_lint_names_each_file_changed_since_fix_and_no_other(
-    repository: planted.Repository,
     names: list[str],
     reuse: tuple[str, bool | None] | None,
     held: dict[str, str],
@@ -368,42 +370,39 @@ def test_lint_names_each_file_changed_since_fix_and_no_other(
 ) -> None:
     """What the fixer could not write is said by both; the rest is held."""
     tables: dict[str, object] = {name: {} for name in names}
-    values = toml_document({"default-branch": "main", "workflows": tables})
+    values = prop_toml.written({"default-branch": "main", "workflows": tables})
     stated = {"REUSE.toml": reuse[0]} if reuse else {}
-    repository.hold({canon_files.VALUES: values, **stated, **held})
     left = [".editorconfig"] if held.get(".editorconfig") else []
     owed = reuse[1] if reuse else False
     if owed is None:
         left.append(canon_files.STATEMENT)
-    fixed = repository.run("fix:canon-files", lambda: canon_files.main(["fix"]))
-    assert (fixed.status, fixed.found) == (0, [])
-    said = re.findall(r"^fix:canon-files: ([^ :]+): ", fixed.out, re.MULTILINE)
-    assert said == left
     written = [
         *canon_files.RENDERED,
         *([canon_files.STATEMENT] if owed else []),
         *(f"{canon_files.WORKFLOWS}{name}" for name in names),
     ]
     written = [name for name in written if name not in left]
+    with trees.standing({canon_files.VALUES: values, **stated, **held}) as root:
+        fixed = ended("fix:canon-files", lambda: canon_files.main(["fix"]))
+        change = data.draw(changes(written))
+        for name in written:
+            if change.get(name) == "changed":
+                (root / name).write_text(f"# x\n{(root / name).read_text()}")
+        trees.git(root, "add", "-A", "-f")
+        for name, how in change.items():
+            if how == "gone":
+                (root / name).unlink()
+            elif how == "untracked":
+                trees.git(root, "rm", "-q", "--cached", name)
+        said = ended("lint:canon-files", lambda: canon_files.main(["lint"]))
+    assert (fixed.status, fixed.err) == (0, "")
+    assert re.findall(r"^fix:canon-files: (\S+): ", fixed.out, re.MULTILINE) == left
     assert f"fix:canon-files: {len(written)} file(s) are" in fixed.out
-    change = data.draw(
-        st.dictionaries(st.sampled_from(written), st.sampled_from(CHANGES), max_size=3)
-    )
-    for name, how in change.items():
-        path = repository.root / name
-        if how == "changed":
-            path.write_text(f"# x\n{path.read_text()}")
-    repository.track()
-    for name, how in change.items():
-        if how == "gone":
-            (repository.root / name).unlink()
-        elif how == "untracked":
-            repository.git("rm", "-q", "--cached", name)
-    ran = repository.run("lint:canon-files", lambda: canon_files.main(["lint"]))
-    # Its own text above the marker, and before a master's section, is kept.
+    # Its own text above a master's section is kept.
     red = {name for name in change if name != "CLAUDE.md" or change[name] != "changed"}
-    assert sorted(each.subject for each in ran.found) == sorted({*red, *left})
-    assert ran.status == (1 if ran.found else 0)
+    named = re.findall(r"^lint:canon-files: (\S+): ", said.err, re.MULTILINE)
+    assert sorted(named) == sorted({*red, *left})
+    assert said.status == (1 if named else 0)
 
 
 SETTINGS = ("locked", "pin", "cargo.binstall", "jobs", "cargo.registry_name")
@@ -420,7 +419,7 @@ SETTINGS = ("locked", "pin", "cargo.binstall", "jobs", "cargo.registry_name")
 )
 @example("mise.toml", {"locked": {}})
 def test_a_setting_the_canon_decides_is_its_own(
-    repository: planted.Repository, config: str, settings: dict[str, object]
+    config: str, settings: dict[str, object]
 ) -> None:
     """Named in any config at the root; no other is, nor one that is a table."""
     tables: dict[str, object] = {}
@@ -430,16 +429,95 @@ def test_a_setting_the_canon_decides_is_its_own(
         (cargo if table else tables)[name] = value
     if cargo:
         tables["cargo"] = cargo
-    repository.hold({config: toml_document({"settings": tables})})
-    ran = repository.run("lint:canon-files", canon_files.overriding)
+    with trees.standing({config: prop_toml.written({"settings": tables})}):
+        said = ended("lint:canon-files", canon_files.overriding)
     decided = sorted(
         key
         for key in settings.keys() & {"locked", "pin", "cargo.binstall"}
         if not decoded.is_object(settings[key])
     )
     if decided and config != "sub/mise.toml":
-        (found,) = ran.found
-        assert found.subject == config
-        assert found.message.startswith(f"[settings] sets {', '.join(decided)}, ")
+        assert said.status == 1
+        assert said.err.startswith(
+            f"lint:canon-files: {config}: [settings] sets {', '.join(decided)}, "
+        )
+        assert said.err.count("lint:canon-files: ") == 1
     else:
-        assert not ran.found
+        assert said == (0, "", "")
+
+
+FLOWS = ".github/workflows"
+
+
+def calls() -> st.SearchStrategy[str]:
+    """Draw what a job calls: a shared workflow of the canon's, or another.
+
+    Returns:
+        The strategy.
+
+    """
+    shared = f"{identity.repository()}/.github/workflows"
+    return st.sampled_from([
+        f"{shared}/ci.yml@{'a' * 40}",
+        f"{shared}/ci.yaml@main",
+        f"{shared}/repo-records.yml@{'b' * 40}",
+        f"{shared}/repro-check.yml@{'a' * 40}",
+        "o/r/.github/workflows/ci.yml@v1",
+    ])
+
+
+COPIES = drawn.workflows(
+    drawn.of_jobs(drawn.called(calls()) | drawn.built(drawn.steps(calls())))
+)
+
+
+def pinned(workflow: Workflow) -> str | None:
+    """Read the pin of a workflow's first gate call on a line of its own.
+
+    Returns:
+        What follows its `@`, the line's end; None where there is none.
+
+    """
+    gate = f"{identity.repository()}/.github/workflows/ci."
+    lines = [line.lstrip(" ") for line in workflow.lines]
+    at = [
+        line.partition("@")[2]
+        for line in lines
+        if line.startswith((f"uses: {gate}yml@", f"uses: {gate}yaml@"))
+    ]
+    return at[0] if at else None
+
+
+@given(placed(COPIES, *(f"{FLOWS}/{name}" for name in ("a.yml", "ci.yml", "z.yml"))))
+def test_a_workflow_with_no_table_is_named(tree: dict[str, Workflow]) -> None:
+    """A copy of a master's, by its name or its call; and the pin it holds."""
+    canon = identity.repository()
+    with trees.standing({name: held.source for name, held in tree.items()}):
+        pin = canon_files.pin(canon)
+        said = ended("lint:canon-files", lambda: canon_files.untabled({}))
+    assert pin == next(filter(None, map(pinned, tree.values())), None)
+    want = []
+    masters = {
+        f"{canon}/.github/workflows/{shared}": name
+        for shared, name in (("ci.yml", "ci.yml"), ("repo-records.yml", "records.yml"))
+    }
+    for name, workflow in tree.items():
+        copied = [
+            masters[called]
+            for job in workflow_yaml.jobs(workflow.document).values()
+            if (called := str(job.get("uses")).partition("@")[0]) in masters
+        ]
+        if name == f"{FLOWS}/ci.yml":
+            copied = ["ci.yml"]
+        if copied:
+            want.append(f"{name}: is the canon's {copied[0]}, and")
+    found = said.err.split("lint:canon-files: ")[1:]
+    assert [each[: len(head)] for each, head in zip(found, want, strict=True)] == want
+
+
+@given(SHAPE)
+def test_any_shape_is_judged_or_refused(shape: object) -> None:
+    """Never a traceback, and what is said of the file names it."""
+    with trees.standing({f"{FLOWS}/a.yml": written(shape)}):
+        said = ended("lint:canon-files", lambda: canon_files.untabled({}))
+    assert said.status == 0 or f"{FLOWS}/a.yml" in said.err

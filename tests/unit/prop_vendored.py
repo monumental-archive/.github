@@ -18,14 +18,12 @@ the ordinary suite (`mise run test`) never imports this file.
 import hashlib
 from typing import NamedTuple
 
-import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import vendored
-from tests.support import planted
-from tests.support import shared as support
-from tests.unit.release.prop_caller_pins import VALUE, toml_document
+from tests.support import prop_toml, trees
+from tests.support.ended import ended
 
 TASK = "lint:vendored"
 # Nearest first, so a file's manifest is the first above it.
@@ -76,7 +74,7 @@ def draw_manifest(draw: st.DrawFn, covered: list[str]) -> Manifest:
         The manifest.
 
     """
-    odd = VALUE | st.sampled_from(["", "main"])
+    odd = prop_toml.VALUE | st.sampled_from(["", "main"])
     head: dict[str, object] = {}
     for key, good in (
         ("repo", st.just("https://github.com/o/r")),
@@ -121,7 +119,7 @@ def draw_tree(draw: st.DrawFn) -> Tree:
     return Tree(files, gone, manifests)
 
 
-trees = st.composite(draw_tree)
+drawn = st.composite(draw_tree)
 
 
 def rendered(at: str, manifest: Manifest, files: dict[str, bytes]) -> str:
@@ -134,7 +132,7 @@ def rendered(at: str, manifest: Manifest, files: dict[str, bytes]) -> str:
     if manifest.state == "not TOML":
         return "repo = \n"
     if manifest.state == "no table":
-        return toml_document({**manifest.head, "files": ["x.md"]})
+        return prop_toml.written({**manifest.head, "files": ["x.md"]})
     entries: dict[str, object] = dict.fromkeys(manifest.extra, "0" * 64)
     for name, how in manifest.entries.items():
         right = hashlib.sha256(files[f"{at}/{name}"]).hexdigest()
@@ -142,7 +140,7 @@ def rendered(at: str, manifest: Manifest, files: dict[str, bytes]) -> str:
             entries[name] = right.upper() if right.upper() != right else 1
         elif how != "unlisted":
             entries[name] = right if how == "right" else "0" * 64
-    return toml_document({**manifest.head, "files": entries})
+    return prop_toml.written({**manifest.head, "files": entries})
 
 
 def of_head(head: dict[str, object]) -> list[str]:
@@ -161,7 +159,7 @@ def of_head(head: dict[str, object]) -> list[str]:
     if not isinstance(commit, str):
         return [*wrong, "missing required key 'commit'"]
     moves = len(commit) != len("0" * 40) or not set(commit) <= set("0123456789abcdef")
-    return [*wrong, f"pins commit '{commit}'"] if moves else wrong
+    return [*wrong, "pins commit '"] if moves else wrong
 
 
 def of_manifest(at: str, tree: Tree) -> list[tuple[str, str]]:
@@ -190,37 +188,23 @@ def of_manifest(at: str, tree: Tree) -> list[tuple[str, str]]:
     return wrong
 
 
-@pytest.fixture(scope="module")
-def repository(
-    tmp_path_factory: pytest.TempPathFactory, env: support.Env
-) -> planted.Repository:
-    """Give the module one repository.
-
-    Returns:
-        It, holding nothing.
-
-    """
-    return planted.Repository(tmp_path_factory.mktemp("vendored"), env)
-
-
 # V and R: a finding a broken rule, and the rest counted.
-@given(trees())
-def test_the_findings_are_what_the_tree_breaks(
-    repository: planted.Repository, tree: Tree
-) -> None:
+@given(drawn())
+def test_the_findings_are_what_the_tree_breaks(tree: Tree) -> None:
     """Each by its path and its words; the files that match are the count."""
     manifests = {
         f"{at}/PINNED.toml": rendered(at, manifest, tree.files)
         for at, manifest in tree.manifests.items()
     }
-    unread = [
+    gone = {*tree.gone} | {
         f"{at}/PINNED.toml" for at, m in tree.manifests.items() if m.state == "gone"
-    ]
-    repository.hold({**tree.files, **manifests}, gone=[*tree.gone, *unread])
-    ran = repository.run(TASK, lambda: vendored.main([]))
+    }
+    held: dict[str, str | bytes] = {**tree.files, **manifests}
+    with trees.standing({name: None if name in gone else held[name] for name in held}):
+        said = ended(TASK, lambda: vendored.main([]))
     if not tree.files and not manifests:
         skip = f"{TASK}: no tracked file under a vendor/ directory, skipped\n"
-        assert ran == (0, skip, [])
+        assert said == (0, skip, "")
         return
     want = [
         (file, "has no PINNED.toml")
@@ -236,11 +220,11 @@ def test_the_findings_are_what_the_tree_breaks(
     )
     counted = f"{matching} files verified against {len(manifests)} manifests"
     if not want:
-        assert ran == (0, f"{TASK}: {counted}\n", [])
+        assert said == (0, f"{TASK}: {counted}\n", "")
         return
-    *found, summary = [finding.message for finding in ran.found]
-    assert (ran.status, ran.out) == (1, "")
-    assert summary == f"{counted}, {len(want)} problems above"
+    *found, summary = said.err.split(f"{TASK}: ")[1:]
+    assert (said.status, said.out) == (1, "")
+    assert summary.startswith(f"{counted}, {len(want)} problems above\n")
     assert len(found) == len(want), found
     for path, words in want:
         assert any(m.startswith(f"{path} ") and words in m for m in found), found

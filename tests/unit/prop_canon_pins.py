@@ -11,6 +11,9 @@ time, over generated files:
   is counted, and is an offender where its commit is not the one the gate
   stubs pin, and where its line does not end in its version; any other
   entry from another tree is one.
+- V: each `uses` of the canon in a YAML file is counted, and is an offender
+  where it is not on a line Renovate reads, or not at a full commit with its
+  version beside it; so is a step that checks the canon out.
 - R: any bytes are read on each of the three or refused by name, and a file
   that is not there is.
 
@@ -19,6 +22,7 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import contextlib
+import re
 import tempfile
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -27,13 +31,20 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import canon_pins, findings, identity
+from belt.publish_stub import inner
+from tests.support import prop_toml, trees
+from tests.support import prop_workflows as drawn
 from tests.support import shared as support
-from tests.unit.release.prop_caller_pins import toml_string
+from tests.support.ended import ended
+from tests.support.prop_workflow_shapes import SHAPE, written
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support.prop_workflows import Workflow
+
+FULL = "0123456789abcdef0123456789abcdef01234567"
 SHA = st.from_regex(r"[0-9a-f]{40}", fullmatch=True)
 VERSION = st.from_regex(r"v[0-9]{1,2}\.[0-9]\.[0-9]", fullmatch=True)
 BLANKS = st.text(" \t", max_size=3)
@@ -128,6 +139,80 @@ def test_a_renovate_config_names_a_version(refs: list[str], noise: bytes) -> Non
         assert lint.bad == ["(preset reference must carry #vX.Y.Z)"]
 
 
+def references() -> st.SearchStrategy[str]:
+    """Draw what a step or a job uses: the canon's, or near it.
+
+    Returns:
+        The strategy.
+
+    """
+    canon = identity.repository()
+    gate = f"{canon}/.github/workflows/ci.yml"
+    return st.sampled_from([
+        f"{canon}/.github/actions/canon@{FULL}",
+        f"{gate}@{FULL}",
+        f"{gate}@{'b' * 40}",
+        f"{canon}/.github/actions/canon@main",
+        f"{canon}/.github/actions/canon@{FULL[1:]}",
+        f"{canon}-x/.github/actions/canon@main",
+        "actions/checkout@v7",
+    ])
+
+
+STEPS = drawn.steps(
+    references(),
+    st.dictionaries(
+        st.just("repository"), st.sampled_from([identity.repository(), "o/r"])
+    ).map(dict[str, object]),
+)
+FILES = drawn.workflows(
+    st.one_of(
+        drawn.of_jobs(drawn.built(STEPS) | drawn.called(references())),
+        drawn.action(STEPS),
+    ),
+    st.sampled_from(["v1.2.3", "v1.2.3", "v1.2.3-rc.1", "v1.2", "main"]),
+)
+
+
+@given(FILES)
+def test_each_pin_of_a_workflow_is_one_renovate_moves(workflow: Workflow) -> None:
+    """Counted, and named where its line or its version is not the one it reads."""
+    canon = identity.repository()
+    lint = canon_pins.Lint(canon)
+    with workflow.planted() as path:
+        lint.yaml(str(path))
+        pins, lint.bad = lint.bad, []
+        lint.workflow(str(path))
+    named = [each for each in workflow.uses if each.reference.startswith(f"{canon}/")]
+    want = []
+    for each in named:
+        reference = re.escape(each.reference)
+        line = rf"\s+(-\s+)?uses\s*:\s*({reference}|'{reference}'|\"{reference}\").*"
+        if not re.fullmatch(line, each.written):
+            want.append("(canon pin Renovate will never bump: it reads 'uses: <pin>'")
+        elif each.pin not in {FULL, "b" * 40} or each.comment.count(".") < 2:
+            want.append("(canon pin without '@<full-sha> # vX.Y.Z')")
+    assert lint.found == len(named)
+    assert [
+        each.removeprefix(str(path)).removesuffix(" on one line)") for each in pins
+    ] == want
+    gate = f"{canon}/.github/workflows/ci.yml@"
+    assert lint.gates == {e.pin for e in named if e.reference.startswith(gate)}
+    checkouts = sum(
+        inner(each.holder, "with").get("repository") == canon for each in workflow.uses
+    )
+    said = f"{path}({checkouts} canon checkout(s) — use $/.github/actions/canon)"
+    assert lint.bad == ([said] if checkouts else [])
+
+
+@given(SHAPE)
+def test_any_shape_is_judged_or_refused(shape: object) -> None:
+    """Never a traceback, and a refusal names the file."""
+    with trees.standing({".github/workflows/a.yml": written(shape)}):
+        said = ended("lint:canon-pins", lambda: canon_pins.main([]))
+    assert said.status == 0 or ".github/workflows/a.yml" in said.err
+
+
 class Entry(NamedTuple):
     """An entry of a mise config, what ends its line, and whose it is."""
 
@@ -183,7 +268,7 @@ def draw_config(draw: st.DrawFn) -> tuple[bytes, list[Entry], set[str]]:
         )
     )
     lists = [
-        "".join(f"  {toml_string(each.text)}, {each.tail}\n" for each in entries)
+        "".join(f"  {prop_toml.string(each.text)}, {each.tail}\n" for each in entries)
         for entries in (include, tasks)
     ]
     text = f"include = [\n{lists[0]}]\n[task_config]\nincludes = [\n{lists[1]}]\n"
@@ -223,10 +308,10 @@ def test_any_bytes_are_read_or_refused(surface: str, content: bytes) -> None:
         assert not checked(surface, content, set()).found
 
 
-@given(st.sampled_from(["include", "task_config"]), st.text() | st.integers())
-def test_a_mise_config_of_another_shape_is_refused(key: str, value: str | int) -> None:
+@given(st.sampled_from(["include", "task_config"]), prop_toml.SCALAR)
+def test_a_mise_config_of_another_shape_is_refused(key: str, value: object) -> None:
     """By its name, ending 2, as a file that cannot be read is."""
-    written = toml_string(value) if isinstance(value, str) else str(value)
+    written = prop_toml.inline(value)
     with pytest.raises(findings.RefusedError) as refused:
         checked("mise", f"{key} = {written}\n".encode(), set())
     assert refused.value.subject
