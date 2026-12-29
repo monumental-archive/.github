@@ -18,6 +18,10 @@ draws from here and writes no YAML of its own:
 - `comments` is any strategy of a comment's text: a law's own markers.
   Each is placed where a comment can stand: above a key or an item, at
   any indent, and at the end of a line.
+- `anywhere` puts comments also where yq loses one at times: two parted
+  by a blank line, and above or under a `-` whose item is below it.
+  `remarks` then refuses the file by name (#3453), so a law that reads
+  comments takes these in a property that allows for the refusal.
 
 What is drawn of the form: block and flow style, each of the five scalar
 styles, every block header, a scalar broken over lines or put under its
@@ -94,15 +98,14 @@ class Written:
     """One scalar as the file holds it.
 
     `line` is its own (a block's header, past an anchor), `text` what it
-    holds, `style` yq's name for its form, `source` a block's lines as the
-    file has them, `comment` the one that ends its line, or its header's.
+    holds, `style` yq's name for its form, and `source` a block's lines as the
+    file has them.
     """
 
     line: int
     style: str
     text: str
     source: str
-    comment: str = ""
 
 
 @dataclass(frozen=True)
@@ -248,6 +251,7 @@ class Page:
 
     draw: st.DrawFn
     comments: st.SearchStrategy[str]
+    anywhere: bool
     text: str = ""
     line: int = 1
     column: int = 1
@@ -257,17 +261,22 @@ class Page:
     values: dict[At, Place] = field(default_factory=dict)
     dashes: dict[At, Place] = field(default_factory=dict)
     order: list[tuple[At, bool]] = field(default_factory=list)
-    # The scalars, and each alias to the path of what it names.
+    # The scalars, each alias to the path of what it names, and the comment
+    # that ends the line of either.
     key_text: dict[At, Written] = field(default_factory=dict)
     written: dict[At, Written] = field(default_factory=dict)
     aliases: dict[At, At] = field(default_factory=dict)
-    alias_comments: dict[At, str] = field(default_factory=dict)
+    beside: dict[At, str] = field(default_factory=dict)
     anchors: dict[str, At] = field(default_factory=dict)
     remarks: list[tuple[int, int, str]] = field(default_factory=list)
     # The indent of the block scalar the file ends in so far, or None: a
     # comment as deep is its text, and `kept` says a blank line is too.
     block: int | None = None
     kept: bool = False
+    # Whether a comment is above the line being written, and whether none
+    # may be above the next: `anywhere`'s places.
+    noted: bool = False
+    bare: bool = False
 
     def pick[T](self, *options: T) -> T:
         """Draw one of the options, the first the simplest.
@@ -336,14 +345,18 @@ class Page:
             self.put(self.pick(" ", "  ", "\t"))
             said = self.comment()
         self.put("\n")
-        self.block, self.kept = None, False
+        self.block, self.kept, self.noted = None, False, False
         return said
 
     def above(self, indent: int) -> None:
         """Write what may stand above a key or an item: blanks and comments."""
-        for what in self.pick(
-            "", "", "", "", "", "#", "#", "-", "##", "#-", "-#", "#-#"
-        ):
+        if self.bare:
+            self.bare = False
+            return
+        forms = ["", "", "", "", "", "#", "#", "-", "##", "#-", "-#"]
+        if self.anywhere:
+            forms.append("#-#")
+        for what in self.pick(*forms):
             if what == "-":
                 if not self.kept:
                     self.put(self.pick("", "  ") + "\n")
@@ -352,7 +365,7 @@ class Page:
             self.put(" " * self.pick(deepest, 0))
             self.comment()
             self.put("\n")
-            self.block, self.kept = None, False
+            self.block, self.kept, self.noted = None, False, True
 
 
 class Writer(Page):
@@ -394,7 +407,7 @@ class Writer(Page):
         if named is not None and self.half():
             self.put(" ")
             self.alias(at, named)
-            self.alias_comments[at] = self.end()
+            self.commented(at)
             return
         anchored = self.rarely()
         if anchored:
@@ -424,11 +437,12 @@ class Writer(Page):
     ) -> None:
         """Write a block collection: beside its dash, or under its key or dash."""
         item = at in self.dashes
-        if item and not anchored and not self.rarely():
+        if item and not anchored and not self.lowered(at):
             self.put(" " * self.pick(1, 2, 3))
             deeper = self.column - 1
         else:
             self.end()
+            self.bare = item and not self.anywhere
             # A list may stand at its key's own indent.
             own = isinstance(value, list) and not item and self.half()
             deeper = indent if own else indent + self.pick(2, 4, 1)
@@ -437,6 +451,16 @@ class Writer(Page):
         else:
             self.sequence(value, at, deeper)
 
+    def lowered(self, at: At) -> bool:
+        """Draw whether a value starts below its key or its dash.
+
+        Returns:
+            True for one that does.
+
+        """
+        kept = at in self.dashes and self.noted and not self.anywhere
+        return not kept and self.rarely()
+
     def single(self, value: object, at: At, indent: int) -> None:
         """Write a value that is no block collection, and end its line."""
         if value is None and self.half():
@@ -444,7 +468,7 @@ class Writer(Page):
             self.written[at] = Written(self.line, "", "", "\n")
             self.commented(at)
             return
-        if self.rarely():
+        if self.lowered(at):
             self.end()
             self.put(" " * (indent + self.pick(2, 1)))
         else:
@@ -460,11 +484,8 @@ class Writer(Page):
             self.commented(at)
 
     def commented(self, at: At) -> None:
-        """End the line of the scalar at a path, keeping the comment beside it."""
-        held = self.written[at]
-        self.written[at] = Written(
-            held.line, held.style, held.text, held.source, self.end()
-        )
+        """End a line, keeping the comment beside the scalar or alias on it."""
+        self.beside[at] = self.end()
 
     def inline(self, value: object, indent: int | None) -> Written:
         """Write a scalar on one line, or broken where `indent` allows it.
@@ -531,27 +552,27 @@ class Writer(Page):
         if isinstance(value, dict):
             self.put("{" + self.pick("", " "))
             for i, (name, held) in enumerate(value.items()):
-                self.comma(i, indent)
                 self.key((*at, name))
                 self.put(": ")
                 self.member(held, (*at, name), indent)
+                self.comma((*at, name), indent, last=i == len(value) - 1)
             self.put("}")
         elif isinstance(value, list):
             self.put("[" + self.pick("", " "))
             for i, held in enumerate(value):
-                self.comma(i, indent)
                 self.member(held, (*at, str(i)), indent)
+                self.comma((*at, str(i)), indent, last=i == len(value) - 1)
             self.put("]")
         else:
             self.written[at] = self.inline(value, indent)
 
-    def comma(self, i: int, indent: int) -> None:
+    def comma(self, at: At, indent: int, *, last: bool) -> None:
         """Part a flow collection's members, a line perhaps ended between two."""
-        if not i:
+        if last:
             return
         self.put(",")
         if self.rarely():
-            self.end()
+            self.commented(at)
             self.put(" " * (indent + self.pick(2, 1)))
         else:
             self.put(" ")
@@ -582,7 +603,7 @@ class Writer(Page):
         header += self.pick(digit + chomp, chomp + digit)
         line = self.line
         self.put(header)
-        comment = self.end()
+        self.commented(at)
         lines = body.split("\n") if style == "literal" else self.folded(body)
         pad = " " * (indent + margin)
         for held in lines:
@@ -596,7 +617,6 @@ class Writer(Page):
             style,
             text,
             source if style == "folded" else body + "\n",
-            comment,
         )
 
     def folded(self, body: str) -> list[str]:
@@ -776,7 +796,7 @@ class Reading:
                     start=page.values[start][0],
                     path="/".join(at),
                     reference=held.text,
-                    comment=page.alias_comments.get(one, "") if alias else held.comment,
+                    comment=page.beside.get(one, ""),
                     written=self.lines[line - 1],
                     holder=holder,
                 )
@@ -1023,6 +1043,8 @@ def drawn(
     draw: st.DrawFn,
     documents: st.SearchStrategy[dict[str, object]] = DOCUMENT,
     comments: st.SearchStrategy[str] = COMMENT,
+    *,
+    anywhere: bool = False,
 ) -> Workflow:
     """Write a drawn document in a drawn form.
 
@@ -1031,7 +1053,7 @@ def drawn(
 
     """
     document = draw(documents)
-    page = Writer(draw, comments)
+    page = Writer(draw, comments, anywhere)
     if page.rarely():
         page.above(0)
         page.put("---")

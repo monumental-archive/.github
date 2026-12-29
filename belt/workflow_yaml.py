@@ -14,6 +14,7 @@ never read as empty.
   here, an API's answer.
 - `jobs(document)` is its `jobs` mapping, in file order.
 - `steps(job)` is a job's `steps`, each the mapping YAML holds.
+- `lines(path)` is the file's lines, as every line number here counts.
 - `runs(path)` is one record per `run:` value: where it is, how it was
   written, and the text bash receives after folding and chomping.
 - `remarks(path)` is every comment of the file where it stands, its
@@ -36,12 +37,15 @@ never read as empty.
 
 A file is read as the belt reads any text (`decoded.text_file`): one
 that is not UTF-8 is refused in the same words, and a CRLF or a lone CR
-ends a line. yq is given that text, so no comment ends in a CR.
+ends a line. yq is given that text, so no comment ends in a CR, and with
+no byte order mark, which yq counts in no column. A line is one as yq
+counts it: `lines(path)` is a file's.
 
 stdlib plus the yq binary on PATH.
 """
 
 import bisect
+import functools
 import itertools
 import json
 import re
@@ -69,11 +73,11 @@ if TYPE_CHECKING:
 RUNS = """[.. | select(tag == "!!map" and has("run"))
   | select((path | length) >= 2) | select((path | .[-2]) == "steps")
   | select((.run | kind) == "scalar" or (.run | kind) == "alias")
-  | {"line": (.run | line), "style": (.run | style),
-     "kind": (.run | kind), "shell": .shell, "name": .name,
-     "path": (path | join("/")),
-     "run": (.run | explode(.)
-       | if tag == "!!null" then "" else to_string end)}]"""
+  | {"line": (.run | line), "column": (.run | column),
+     "style": (.run | style), "kind": (.run | kind),
+     "shell": .shell, "name": .name, "path": (path | join("/")),
+     "null": (.run | explode(.) | tag == "!!null"),
+     "run": (.run | explode(.) | to_string)}]"""
 
 
 # What a file's comments are read with (`...` is every node, a key and
@@ -85,11 +89,11 @@ REMARKS = """{
     | {"line": line, "column": column, "text": to_string}],
   "comments": [... | (headComment, lineComment, footComment) | select(. != "")]}"""
 
-# Every key and value, and for an item of a block sequence the column of
-# its `-`, which is the sequence's: yq places the item after it.
+# Every key and value, and whether it is an item of a sequence: yq places
+# an item of a block one after its `-`.
 NODES = """[... | select((path | length) > 0)
   | {"line": line, "column": column, "path": (path | join("/")), "key": is_key,
-     "dash": ((parent | select(kind == "seq" and style != "flow") | column) // 0)}]"""
+     "item": (parent | kind == "seq")}]"""
 
 # Every job or step holding a `uses`, known by its path from the top of
 # the file, so an input named `uses` under `with:`, a matrix entry's and
@@ -101,13 +105,15 @@ USES = """explode(.) | {
   "uses": [.. | select(tag == "!!map" and has("uses"))
   | select(path | join("/")
       | test("^(jobs/[^/]+(/steps/[0-9]+)?|runs/steps/[0-9]+)$"))
-  | {"line": (.uses | line), "start": line, "path": (path | join("/")),
+  | {"line": (.uses | line), "column": (.uses | column),
+     "style": (.uses | style), "start": line, "path": (path | join("/")),
      "uses": .uses, "comment": (.uses | lineComment), "holder": .}]}"""
 
 # Every scalar, a key and a value apart, as the text it is written with
 # (`1.10`, not the number). An alias is its anchor's scalar, read there.
-SCALARS = """[... | select(kind == "scalar")
-  | {"line": line, "path": (path | join("/")), "key": is_key,
+# An empty file's null stands on no line.
+SCALARS = """[... | select(kind == "scalar" and line > 0)
+  | {"line": line, "column": column, "path": (path | join("/")), "key": is_key,
      "style": style, "text": to_string}]"""
 
 # What each shorthand grants. The scopes, and the levels each takes, are
@@ -154,9 +160,9 @@ BLOCK = '... style="" | (.. | select(tag == "!!str" and length > 80)) style="fol
 class Run:
     """One `run:` value, as yq reads it.
 
-    `line` is the value's own line (a block's header), `style` how it
-    was written (`literal`, `folded`, `single`, `double`, or empty for
-    plain), `text` what bash receives, `path` the `/`-joined path to the
+    `line` is the value's own line (a block's header), below its anchor's
+    or its tag's where it is written there, `style` how it was written
+    (`literal`, `folded`, `single`, `double`, or empty for plain), `text` what bash receives, `path` the `/`-joined path to the
     mapping holding it, and `alias` whether the value is `*name`.
     """
 
@@ -257,8 +263,124 @@ class RunsOn:
     labels: list[str]
 
 
+# What ends a line for yq, which reads YAML 1.1 (its section 4.1.4): a next
+# line, a line separator and a paragraph separator do, as a line feed does.
+BREAK = re.compile(r"[\n\x85\u2028\u2029]")
+LAST = re.compile(rf"{BREAK.pattern}\Z")
+# A comment's `#`: it starts its line, or follows a blank.
+OPENS = re.compile(r"(?<!\S)#")
+# What stands before an item of a block sequence on the line of its `-`:
+# that `-`, and any an outer item opens with. A `?` or a `:` may too, the
+# item being in a key or a value of that form.
+DASH = re.compile(r"[\s?:-]*-")
+# A scalar from where yq says it stands: its anchor, its tag and a comment
+# after either, then what it holds, in quotes, in a block, or plain.
+SCALAR = re.compile(
+    r"""(?:(?:[&!]\S*|[#][^\n\x85\u2028\u2029]*)\s+)*
+    (?P<held>"(?:[^"\\]|\\[\s\S])*"|'(?:[^']|'')*'|[|>]|)""",
+    re.VERBOSE,
+)
+STYLES = {'"': "double", "'": "single", "|": "literal", ">": "folded"}
+# yq's styles for a scalar that no quote and no `|` or `>` opens.
+UNQUOTED = {"", "tagged"}
+
+
+@dataclass(frozen=True)
+class _Form:
+    """How a scalar is written, past its anchor and its tag.
+
+    `style` is as `Run`'s, `line` where what it holds opens and `last`
+    where its quotes close, and `span` what they hold, the quotes too.
+    """
+
+    style: str
+    line: int
+    last: int
+    span: range
+
+
+@dataclass(frozen=True)
+class _Source:
+    """A file's text less its last line break, and the places in it."""
+
+    text: str
+
+    @functools.cached_property
+    def lines(self) -> list[str]:
+        """The lines as yq counts them."""
+        return BREAK.split(self.text)
+
+    @functools.cached_property
+    def starts(self) -> list[int]:
+        """Where each line starts in the text."""
+        return [0, *itertools.accumulate(len(line) + 1 for line in self.lines)]
+
+    def place(self, record: Mapping[str, object], where: str = "") -> tuple[int, int]:
+        """Read where one record of an answer says it stands.
+
+        Returns:
+            Its line and its column.
+
+        Raises:
+            UndecodableError: either is no integer, or the file has no
+                such line.
+
+        """
+        line = decoded.as_int(record.get("line"), f"{where}line")
+        column = decoded.as_int(record.get("column"), f"{where}column")
+        if line not in range(1, len(self.lines) + 1):
+            raise decoded.UndecodableError(
+                f"{where}line is {line}, and the file has {len(self.lines)}"
+            )
+        return line, column
+
+    def form(self, line: int, column: int) -> _Form:
+        """Read how the scalar standing at a place is written.
+
+        Returns:
+            Its form.
+
+        """
+        opened = SCALAR.match(self.text, self.starts[line - 1] + column - 1)
+        # Its every part can be empty, so it matches at any place.
+        assert opened is not None
+        start, end = opened.span("held")
+        return _Form(
+            style=STYLES.get(opened["held"][:1], ""),
+            line=bisect.bisect(self.starts, start),
+            last=bisect.bisect(self.starts, end),
+            span=range(start, end),
+        )
+
+    def written(self, record: Mapping[str, object], text: str) -> _Form:
+        """Read how the scalar of one record of an answer is written.
+
+        One written with nothing at all stands where its anchor, its tag
+        or its key's colon does: what follows is another node's.
+
+        Returns:
+            Its form.
+
+        """
+        line, column = self.place(record)
+        style = decoded.as_str(record.get("style"), "style")
+        if not text and style in UNQUOTED:
+            return _Form("", line, line, range(0))
+        return self.form(line, column)
+
+
+def _source(text: str) -> _Source:
+    """Take a text's places, a last line break opening no line.
+
+    Returns:
+        The Source.
+
+    """
+    return _Source(LAST.sub("", text))
+
+
 def _text(path: Path | str) -> str:
-    """Read a file's text, as yq is given it.
+    """Read a file's text, as yq is given it: with no byte order mark.
 
     Returns:
         The text.
@@ -269,9 +391,21 @@ def _text(path: Path | str) -> str:
 
     """
     try:
-        return decoded.text_file(Path(path))
+        return decoded.text_file(Path(path)).removeprefix("\ufeff")
     except OSError as err:
         raise decoded.UndecodableError(str(err), subject=str(path)) from None
+
+
+def lines(path: Path | str) -> list[str]:
+    """Read a file's lines, as the numbers the readers here give count them.
+
+    A file that cannot be read is refused as `document()` refuses it.
+
+    Returns:
+        The lines, a last line break opening none.
+
+    """
+    return _source(_text(path)).lines
 
 
 def _only[T](answers: list[T]) -> T:
@@ -313,13 +447,13 @@ def _every[T](
     expression: str,
     text: str,
     subject: str,
-    narrow: Callable[[list[object], list[str]], T],
+    narrow: Callable[[list[object], _Source], T],
 ) -> T:
     """Evaluate one yq expression over each YAML document of a text.
 
     `narrow` is given each document's answer, an empty text being one
-    document, and the text's lines, a last line break opening none. Text
-    yq cannot parse is `_answer`'s refusal, on the same subject.
+    document, and the text. Text yq cannot parse is `_answer`'s refusal,
+    on the same subject.
 
     Returns:
         What `narrow` reads of the answers.
@@ -333,13 +467,13 @@ def _every[T](
     printed = _answer(["-o=json", "-I=0", expression, "-"], text.encode(), subject)
     try:
         answers = [decoded.load_json(line) for line in printed.splitlines()]
-        return narrow(answers, text.removesuffix("\n").split("\n"))
+        return narrow(answers, _source(text))
     except decoded.UndecodableError as err:
         raise decoded.UndecodableError(str(err), subject=subject) from None
 
 
 def _yq[T](
-    expression: str, path: Path | str, narrow: Callable[[object, list[str]], T]
+    expression: str, path: Path | str, narrow: Callable[[object, _Source], T]
 ) -> T:
     """Evaluate one yq expression over a file of one document.
 
@@ -347,14 +481,14 @@ def _yq[T](
     `_every` refuses.
 
     Returns:
-        What `narrow` reads of the answer and the file's lines.
+        What `narrow` reads of the answer and the file's text.
 
     """
     return _every(
         expression,
         _text(path),
         str(path),
-        lambda answers, lines: narrow(_only(answers), lines),
+        lambda answers, source: narrow(_only(answers), source),
     )
 
 
@@ -396,7 +530,7 @@ def _document(text: str, subject: str) -> dict[str, object]:
         ".",
         text,
         subject,
-        lambda answers, _lines: decoded.as_object(_only(answers), "the document"),
+        lambda answers, _source: decoded.as_object(_only(answers), "the document"),
     )
 
 
@@ -546,10 +680,10 @@ def runs(path: Path | str) -> list[Run]:
         One record per value, in file order.
 
     """
-    return _yq(RUNS, path, lambda answer, _lines: records(answer))
+    return _yq(RUNS, path, _runs)
 
 
-def records(answer: object) -> list[Run]:
+def _runs(answer: object, source: _Source) -> list[Run]:
     """Read yq's answer to RUNS, one record per value.
 
     Returns:
@@ -560,11 +694,13 @@ def records(answer: object) -> list[Run]:
     out = []
     for i, raw in enumerate(decoded.as_array(answer, "runs")):
         record = decoded.as_object(raw, f"runs[{i}]")
+        text = decoded.as_str(record.get("run"), "run")
+        form = source.written(record, text)
         out.append(
             Run(
-                line=decoded.as_int(record.get("line"), "line"),
-                style=decoded.as_str(record.get("style"), "style"),
-                text=decoded.as_str(record.get("run"), "run"),
+                line=form.line,
+                style=form.style,
+                text="" if decoded.as_bool(record.get("null"), "null") else text,
                 name=_optional(record.get("name"), "name"),
                 shell=_optional(record.get("shell"), "shell"),
                 path=decoded.as_str(record.get("path"), "path"),
@@ -609,17 +745,16 @@ def _block(lines: list[str], header: int, value: str) -> range:
     less.
 
     Returns:
-        The numbers of its lines.
+        The numbers of its lines; none for a block that holds no text,
+        which hides no comment.
 
     """
-    kept = next(line for line in value.split("\n") if line.strip())
-    first = next(n for n in range(header, len(lines)) if lines[n].strip())
-    margin = _indent(lines[first]) - _indent(kept)
-    ends = (
-        n
-        for n in range(first, len(lines))
-        if lines[n].strip() and _indent(lines[n]) < margin
-    )
+    kept = [line for line in BREAK.split(value) if line.strip()]
+    held = [n for n in range(header, len(lines)) if lines[n].strip()]
+    if not kept or not held:
+        return range(0)
+    margin = _indent(lines[held[0]]) - _indent(kept[0])
+    ends = (n for n in held if _indent(lines[n]) < margin)
     return range(header + 1, next(ends, len(lines)) + 1)
 
 
@@ -637,40 +772,24 @@ def _remark(lines: list[str], line: int, column: int) -> Remark:
     return Remark(line, column, text.strip(), not before.strip(), after)
 
 
-# A quoted or a block scalar from where yq says it stands: its anchor,
-# its tag and a comment after either, then its quotes or its `|` or `>`.
-SCALAR = re.compile(
-    r"""(?:(?:[&!]\S*|[#].*)\s+)*
-    (?:(?P<quoted>"(?:[^"\\]|\\[\s\S])*"|'(?:[^']|'')*')|(?P<block>[|>]))""",
-    re.VERBOSE,
-)
-OPENS = re.compile(r"(?<!\S)#")
-
-
-def _found(lines: list[str], scalars: list[object]) -> list[Remark]:
+def _found(source: _Source, scalars: list[object]) -> list[Remark]:
     """Find every comment a file's text holds.
 
     Returns:
         One Remark per comment, in file order.
 
     """
-    text = "\n".join(lines)
-    starts = [0, *itertools.accumulate(len(line) + 1 for line in lines)]
+    lines = source.lines
     quoted: set[int] = set()
     inside: set[int] = set()
     for i, raw in enumerate(scalars):
         record = decoded.as_object(raw, f"scalars[{i}]")
-        line = decoded.as_int(record.get("line"), f"scalars[{i}].line")
-        column = decoded.as_int(record.get("column"), f"scalars[{i}].column")
+        form = source.form(*source.place(record, f"scalars[{i}]."))
         value = decoded.as_str(record.get("text"), f"scalars[{i}].text")
-        opened = SCALAR.match(text, starts[line - 1] + column - 1)
-        if opened is None or not value.strip():
-            continue  # A plain scalar, or one of blanks: neither hides a `#`.
-        if opened["quoted"] is None:
-            header = bisect.bisect(starts, opened.start("block"))
-            inside.update(_block(lines, header, value))
+        if form.style in {"literal", "folded"}:
+            inside.update(_block(lines, form.line, value))
         else:
-            quoted.update(range(*opened.span("quoted")))
+            quoted.update(form.span)
     return [
         _remark(lines, number, at[0] + 1)
         for number, line in enumerate(lines, start=1)
@@ -679,7 +798,7 @@ def _found(lines: list[str], scalars: list[object]) -> list[Remark]:
             at := [
                 one.start()
                 for one in OPENS.finditer(line)
-                if starts[number - 1] + one.start() not in quoted
+                if source.starts[number - 1] + one.start() not in quoted
             ]
         )
     ]
@@ -698,8 +817,8 @@ def _said(comments: Iterable[str]) -> Counter[str]:
     return Counter(filter(None, (line.lstrip("# \t").rstrip() for line in comments)))
 
 
-def _remarks(answer: object, lines: list[str]) -> list[Remark]:
-    """Read a file's comments from its lines and yq's answer to REMARKS.
+def _remarks(answer: object, source: _Source) -> list[Remark]:
+    """Read a file's comments from its text and yq's answer to REMARKS.
 
     Returns:
         One Remark per comment, in file order.
@@ -711,12 +830,12 @@ def _remarks(answer: object, lines: list[str]) -> list[Remark]:
 
     """
     read = decoded.as_object(answer, "remarks")
-    found = _found(lines, decoded.as_array(read.get("scalars"), "scalars"))
+    found = _found(source, decoded.as_array(read.get("scalars"), "scalars"))
     ours = _said(remark.text for remark in found)
     theirs = _said(
         line
         for i, comment in enumerate(decoded.as_array(read.get("comments"), "comments"))
-        for line in decoded.as_str(comment, f"comments[{i}]").split("\n")
+        for line in BREAK.split(decoded.as_str(comment, f"comments[{i}]"))
     )
     if ours != theirs:
         raise decoded.UndecodableError(
@@ -738,24 +857,27 @@ def nodes(path: Path | str) -> list[Node]:
     return _yq(NODES, path, _nodes)
 
 
-def _dashed(lines: list[str], line: int, dash: int) -> int:
-    """Find the line of the `-` an item of a block sequence opens at.
+def _dashed(lines: list[str], line: int, column: int) -> tuple[int, int] | None:
+    """Find the `-` that an item of a sequence opens at.
 
-    The item may start on a later line than its `-`.
+    The item may start on a later line than its `-`, below blank lines
+    and comments.
 
     Returns:
-        The line's number: the item's, or the nearest above it with
-        nothing but dashes up to that column.
+        The line and the column of the `-`; None for an item of a flow
+        sequence, which has none.
 
     """
-    return next(
-        number
-        for number in range(line, 0, -1)
-        if re.fullmatch(r"[ -]*-", lines[number - 1][:dash])
-    )
+    before = lines[line - 1][: column - 1]
+    for number in range(line, 0, -1):
+        ahead = OPENS.split(before, maxsplit=1)[0].rstrip()
+        if ahead:
+            return (number, len(ahead)) if DASH.fullmatch(ahead) else None
+        before = lines[number - 2]
+    return None
 
 
-def _nodes(answer: object, lines: list[str]) -> list[Node]:
+def _nodes(answer: object, source: _Source) -> list[Node]:
     """Read yq's answer to NODES, one record per key and per value.
 
     Returns:
@@ -765,12 +887,12 @@ def _nodes(answer: object, lines: list[str]) -> list[Node]:
     out = []
     for i, raw in enumerate(decoded.as_array(answer, "nodes")):
         record = decoded.as_object(raw, f"nodes[{i}]")
-        line = decoded.as_int(record.get("line"), "line")
-        dash = decoded.as_int(record.get("dash"), "dash")
+        place = source.place(record)
+        if decoded.as_bool(record.get("item"), "item"):
+            place = _dashed(source.lines, *place) or place
         out.append(
             Node(
-                line=_dashed(lines, line, dash) if dash else line,
-                column=dash or decoded.as_int(record.get("column"), "column"),
+                *place,
                 path=decoded.as_str(record.get("path"), "path"),
                 key=decoded.as_bool(record.get("key"), "key"),
             )
@@ -807,7 +929,7 @@ def _comment(line: str, said: str) -> str:
     return said.strip()
 
 
-def _uses(answers: list[object], lines: list[str]) -> list[Uses]:
+def _uses(answers: list[object], source: _Source) -> list[Uses]:
     """Read yq's answers to USES, one record per job or step.
 
     Returns:
@@ -826,16 +948,17 @@ def _uses(answers: list[object], lines: list[str]) -> list[Uses]:
     for i, raw in enumerate(records):
         record = decoded.as_object(raw, f"uses[{i}]")
         path = decoded.as_str(record.get("path"), "path")
-        line = decoded.as_int(record.get("line"), "line")
+        reference = decoded.as_str(record.get("uses"), f"{path}/uses")
+        form = source.written(record, reference)
         comment = decoded.as_str(record.get("comment"), "comment")
         out.append(
             Uses(
-                line=line,
+                line=form.line,
                 start=decoded.as_int(record.get("start"), "start"),
                 path=path,
-                reference=decoded.as_str(record.get("uses"), f"{path}/uses"),
-                comment=_comment(lines[line - 1], comment),
-                written=lines[line - 1],
+                reference=reference,
+                comment=_comment(source.lines[form.last - 1], comment),
+                written=source.lines[form.line - 1],
                 holder=decoded.as_object(record.get("holder"), "holder"),
             )
         )
@@ -851,10 +974,10 @@ def scalars(path: Path | str) -> list[Scalar]:
         One record per scalar, in file order.
 
     """
-    return _yq(SCALARS, path, lambda answer, _lines: _scalars(answer))
+    return _yq(SCALARS, path, _scalars)
 
 
-def _scalars(answer: object) -> list[Scalar]:
+def _scalars(answer: object, source: _Source) -> list[Scalar]:
     """Read yq's answer to SCALARS, one record per scalar.
 
     Returns:
@@ -864,13 +987,15 @@ def _scalars(answer: object) -> list[Scalar]:
     out = []
     for i, raw in enumerate(decoded.as_array(answer, "scalars")):
         record = decoded.as_object(raw, f"scalars[{i}]")
+        text = decoded.as_str(record.get("text"), "text")
+        form = source.written(record, text)
         out.append(
             Scalar(
-                line=decoded.as_int(record.get("line"), "line"),
+                line=form.line,
                 path=decoded.as_str(record.get("path"), "path"),
                 key=decoded.as_bool(record.get("key"), "key"),
-                style=decoded.as_str(record.get("style"), "style"),
-                text=decoded.as_str(record.get("text"), "text"),
+                style=form.style,
+                text=text,
             )
         )
     return out
