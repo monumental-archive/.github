@@ -1,33 +1,46 @@
 """What `cargo metadata` prints, drawn: a workspace, its graph and its targets.
 
 One generator for every property whose code reads cargo's account of a
-workspace (#3567): `WORKSPACES`. A row asks the drawn `Workspace` what is
-true of it (`members`, `defaults`, a package's `majors`, `reached`) and hands the code
-its `document()`, so what a row expects is never read back out of the JSON.
+workspace (#3688): `WORKSPACES`. A row asks the drawn `Workspace` what is
+true of it (`members`, `defaults`, a package's `majors`, `reached`) and hands
+the code its `document()`, so what a row expects is never read back out of
+the JSON.
 
 What is drawn is what cargo can print. A package is a member, or another
 party's from a registry. Two may share a name, never a name and a version.
 One member may be at the workspace's root. Each package declares features, a
 `rust-version` or none, where it publishes, a licence expression, a licence
 file, both or neither, and the cargo-fuzz marker or not. It has targets, and
-edges to any packages, cycles among them, of cargo's three kinds.
-A row that needs a document cargo would not print damages one
-(tests/support/prop_json.py).
+edges to any packages, cycles among them, of cargo's three kinds, for every
+platform or for one.
+
+Of the other fields cargo prints, one module of the belt reads a target's
+`doctest`, and one the keys `[workspace.package]` can give; a row of theirs
+adds them. A row that needs a document cargo would not print changes one.
+
+What the generator promises, held here: the belt's one reader of the
+document accepts each, unchanged, and no id in it is dangling.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
 import json
+import subprocess
 from dataclasses import dataclass, replace
+from unittest import mock
 
 from hypothesis import given
 from hypothesis import strategies as st
 
+from belt import cargo_workspace
+
 ROOT = "/ws"
 REGISTRY = "/home/me/.cargo/registry/src/index"
 NAME = st.from_regex(r"[a-z][a-z0-9_-]{0,8}", fullmatch=True)
-VERSION = st.tuples(*[st.integers(0, 30)] * 3).map("{0[0]}.{0[1]}.{0[2]}".format)
+VERSION = st.from_regex(
+    r"(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)\.[0-9](-rc\.[1-9])?", fullmatch=True
+)
 # What cargo takes as a `rust-version`: two parts or three.
 RUST_VERSION = st.tuples(st.integers(1, 2), st.integers(56, 110)).map(
     "{0[0]}.{0[1]}".format
@@ -41,12 +54,14 @@ CRATES_IO = "crates-io"
 PUBLISH = st.sampled_from([None, (), (CRATES_IO,), ("ours",), ("ours", CRATES_IO)])
 # cargo's kinds of a dependency edge; None is a normal one.
 KINDS: st.SearchStrategy[str | None] = st.sampled_from([None, "build", "dev"])
+PLATFORMS = st.sampled_from([None, "cfg(windows)", "aarch64-apple-darwin"])
 # The kinds of one target, as cargo lists them: a library's may be several.
 TARGET_KINDS: st.SearchStrategy[tuple[str, ...]] = st.sampled_from([
     ("bench",),
     ("bin",),
     ("custom-build",),
     ("example",),
+    ("dylib",),
     ("lib",),
     ("proc-macro",),
     ("test",),
@@ -63,6 +78,8 @@ class Edge:
 
     to: str
     kinds: tuple[str | None, ...]
+    # The platform it is for, as its manifest spells it; None for every one.
+    target: str | None
 
 
 @dataclass(frozen=True)
@@ -76,7 +93,8 @@ class Package:
     # The crate's directory, from the workspace's root or the registry's.
     directory: str
     rust_version: str | None
-    # cargo's `publish`: None for any registry, empty for none.
+    # cargo's `publish`: None where the manifest has no such key, which is
+    # any registry; empty for none.
     publish: tuple[str, ...] | None
     features: tuple[str, ...]
     # The features its `default` names; None where it has no `default`.
@@ -202,7 +220,7 @@ class Workspace:
                                 "name": names[edge.to],
                                 "pkg": edge.to,
                                 "dep_kinds": [
-                                    {"kind": kind, "target": None}
+                                    {"kind": kind, "target": edge.target}
                                     for kind in edge.kinds
                                 ],
                             }
@@ -265,7 +283,9 @@ def draw_workspace(draw: st.DrawFn) -> Workspace:
     for package in packages:
         on = draw(st.lists(st.sampled_from(packages), unique=True, max_size=3))
         kinds = st.lists(KINDS, min_size=1, max_size=3, unique=True).map(tuple)
-        edges[package.id] = tuple(Edge(to.id, draw(kinds)) for to in on)
+        edges[package.id] = tuple(
+            Edge(to.id, draw(kinds), draw(PLATFORMS)) for to in on
+        )
     defaults = tuple(p for p in packages if p.member and draw(st.booleans()))
     return Workspace(tuple(packages), edges, defaults)
 
@@ -274,10 +294,21 @@ WORKSPACES = st.composite(draw_workspace)()
 
 
 @given(WORKSPACES)
-def test_a_document_is_json_and_names_only_what_it_holds(workspace: Workspace) -> None:
-    """JSON carries it unchanged; no id is dangling, and none names two packages."""
-    document = workspace.document()
-    assert json.loads(json.dumps(document)) == document
+def test_the_reader_accepts_every_document(workspace: Workspace) -> None:
+    """Cargo printing it is a workspace read, the document as it was drawn."""
+    printed = json.dumps(workspace.document()).encode()
+
+    def run(argv: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.CompletedProcess(argv, 0, printed)
+
+    with mock.patch.object(subprocess, "run", run):
+        read = cargo_workspace.workspace(cargo="cargo")
+    assert read == workspace.document()
+
+
+@given(WORKSPACES)
+def test_a_document_names_only_what_it_holds(workspace: Workspace) -> None:
+    """Every member and every edge is a package drawn, and no two share an id."""
     ids = [package.id for package in workspace.packages]
     held = set(ids)
     assert len(ids) == len(held)
