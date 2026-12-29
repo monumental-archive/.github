@@ -68,15 +68,14 @@ def module(directory: str) -> int:
         [pinned.toolchain("go"), "test", "-list", TARGETS, "./..."],
         cwd=directory,
         stdout=subprocess.PIPE,
-        text=True,
     )
-    listed = done.stdout
     if done.returncode != 0:
-        sys.stderr.write(listed)
+        sys.stderr.write(decoded.shown_text(done.stdout))
         raise findings.RefusedError(
             f"go test -list failed in {directory} — the fuzz targets cannot be"
             " enumerated"
         )
+    listed = decoded.load_text(done.stdout)
     count = sum(1 for line in decoded.lines(listed) if line.startswith("Fuzz"))
     if count == 0:
         return 0
