@@ -54,7 +54,7 @@ from typing import TYPE_CHECKING, Literal
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import pinned, workflow_yaml
+from belt import decoded, pinned, workflow_yaml
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -167,10 +167,14 @@ class Workflow:
         """
         text = self.source.replace(b"\r\n", b"\n")
         asked = [pinned.tool("yq"), "-o=json", "-I=0", COMMENTS, "-"]
-        said: list[str] = json.loads(subprocess.check_output(asked, input=text))
-        read = "\n".join(said).split("\n")
+        answer = decoded.load_json(subprocess.check_output(asked, input=text))
+        read = [
+            words(line)
+            for comment in decoded.as_array(answer, "comments")
+            for line in decoded.as_str(comment, "comment").split("\n")
+        ]
         held = Counter(words(remark.text) for remark in self.remarks)
-        held -= Counter(map(words, read))
+        held -= Counter(read)
         return [one for one in held.elements() if one]
 
 

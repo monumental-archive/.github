@@ -373,6 +373,30 @@ def test_bytes_are_refused_with_no_subject(source: bytes, said: str) -> None:
     assert (refused.value.subject, words[: len(said)]) == ("", said)
 
 
+BREAKS = pytest.mark.parametrize("ends", ["\r", "\x85", "\u2028", "\u2029"])
+
+
+@BREAKS
+def test_a_character_yq_alone_ends_a_line_at_is_refused(
+    ends: str, tmp_path: Path
+) -> None:
+    """A file by its name and git's line, bytes with no subject (#3566)."""
+    path = tmp_path / "w.yml"
+    source = f"on: push\r\n# a\f\njobs: {{}} # b{ends}c\n".encode()
+    path.write_bytes(source)
+    said = f"line 3 holds a U+{ord(ends):04X}, which ends a line in YAML and not in git"
+    readers: list[tuple[str, Callable[[], object]]] = [
+        (str(path), lambda: workflow_yaml.document(path)),
+        (str(path), lambda: workflow_yaml.runs(path)),
+        (str(path), lambda: workflow_yaml.uses(path)),
+        ("", lambda: workflow_yaml.load_document(source)),
+    ]
+    for subject, read in readers:
+        with pytest.raises(decoded.UndecodableError) as refused:
+            read()
+        assert (refused.value.subject, str(refused.value)) == (subject, said)
+
+
 class Runs(Fixture):
     """`runs()` places each `run:` value and says how it was written."""
 
@@ -554,12 +578,19 @@ def test_a_script_is_given_once_where_it_is_written(
     assert [(run.line, run.text, run.path, run.alias) for run in found] == want
 
 
+@pytest.mark.parametrize(
+    "anchors",
+    [
+        pytest.param([ANCHOR | {"line": 2}], id="one below it"),
+        pytest.param([ANCHOR | {"name": "b"}], id="one of another name"),
+    ],
+)
 def test_an_alias_yq_names_no_anchor_for_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, anchors: list[object]
 ) -> None:
     """Never a script left out: one below the alias is not the one it names."""
     stub = tmp_path / "yq"
-    answer = RAN | {"anchors": [ANCHOR | {"line": 2}], "runs": [RECORD]}
+    answer = RAN | {"anchors": anchors}
     stub.write_text(f"#!/bin/sh\nprintf '%s\\n' '{json.dumps(answer)}'\n")
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
@@ -712,7 +743,7 @@ WRONG_ANSWERS: tuple[tuple[Callable[[Path], object], object, str], ...] = (
             [NODE | {"line": line, "column": column}],
             f"line {line}, column {column} is no place in the file",
         )
-        for line, column in ((0, 1), (2, 1), (1, 0), (1, 2))
+        for line, column in ((0, 1), (2, 1), (1, 0), (1, 6))
     ),
     (workflow_yaml.runs, [], "the answer is not an object"),
     (workflow_yaml.runs, RAN | {"anchors": 1}, "anchors is not a list"),
@@ -770,7 +801,7 @@ def test_an_answer_of_the_wrong_shape_is_refused_by_where(
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
     path = tmp_path / "any.yml"
-    path.touch()
+    path.write_text("a: 1\n")
     with pytest.raises(decoded.UndecodableError) as refused:
         read(path)
     assert (refused.value.subject, str(refused.value)) == (str(path), where)
@@ -1610,7 +1641,7 @@ def test_a_yq_that_answers_nothing_is_refused(
     ("says", "said"),
     [
         ("echo no such style >&2; ", "no such style"),
-        ("printf 'bad \\377' >&2; ", "bad \ufffd"),
+        ("printf 'bad \\377' >&2; ", "bad \\xff"),
         ("", "yq exited 3"),
     ],
 )

@@ -605,3 +605,20 @@ def test_said_records_and_counts_nothing(
     findings.RefusedError("no licence").said()
     assert findings.written() == before
     assert not record.exists()
+
+
+@pytest.mark.parametrize(
+    ("task", "label", "leg"),
+    [
+        pytest.param("audit:mutants", "audit:mutants: python", "python", id="a leg"),
+        pytest.param("audit:mutants", "audit:mutants", "", id="the task alone"),
+        pytest.param("audit:mutants", "measured: python", "", id="another's name"),
+        pytest.param("lint: all", "lint: all: python", "python", id="a mark in it"),
+    ],
+)
+def test_a_leg_is_the_label_after_the_task_s_name(
+    task: str, label: str, leg: str, as_task: Callable[[str], None]
+) -> None:
+    """What follows `<task>: `, and nothing for any other label."""
+    as_task(task)
+    assert findings.leg(label) == leg

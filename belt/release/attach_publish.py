@@ -110,7 +110,7 @@ def digests(path: pathlib.Path, name: str) -> list[str]:
     """
     return [
         fields[0]
-        for fields in map(str.split, decoded.text_file(path).splitlines())
+        for fields in map(str.split, decoded.lines(decoded.text_file(path)))
         if fields[1:2] == [name]
     ]
 

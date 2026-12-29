@@ -444,7 +444,7 @@ def total(report: Path) -> str:
     """
     found = hit = 0
     try:
-        for line in decoded.text_file(report).splitlines():
+        for line in decoded.lines(decoded.text_file(report)):
             record, _, value = line.partition(":")
             if record == "LF":
                 found += int(value)

@@ -6,8 +6,11 @@ What is compiled in is cargo's own answer: `cargo metadata` for the
 target, from the lock as it is and with the build's features, walked over
 normal dependencies from the packages shipped. The workspace's own crates
 are the repository's, under its `LICENSES/`; each other one's files are
-carried. The full texts are those of every licence the crates declare,
-and the standard library's notices are the toolchain's.
+carried. One that is not from crates.io has its source in its directory's
+name: cargo builds two crates of one name and version into one program
+where they are from two sources (cargo 1.97.1). The full texts are
+those of every licence the crates declare, and the standard library's
+notices are the toolchain's.
 
 A `*-linux-musl` binary links musl in as well, from the toolchain's own
 `libc.a`. musl is carried as a package like any other: its notice is the
@@ -18,8 +21,8 @@ Imported, never run; stdlib only.
 """
 
 import re
-from pathlib import Path
-from typing import NamedTuple
+import urllib.parse
+from typing import TYPE_CHECKING, NamedTuple
 
 from belt import (
     cargo_workspace,
@@ -32,6 +35,11 @@ from belt import (
 )
 from belt.release import notices
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
+# What cargo calls crates.io, whichever protocol it reads it by.
+CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 # musl's own notice, `<version>/COPYRIGHT` each, as its release holds it.
 MUSL = tree.MISE / "toolchain-notices" / "musl"
 # musl's `__libc_version`: a C string that is a version and nothing else.
@@ -47,6 +55,7 @@ class Crate(NamedTuple):
     manifest: Path
     licence: str
     licence_file: Path | None
+    origin: str
 
 
 class Compiled(NamedTuple):
@@ -54,6 +63,22 @@ class Compiled(NamedTuple):
 
     ours: list[Crate]
     others: list[Crate]
+
+
+def origin(source: str | None) -> str:
+    """Name where a crate is from, as one path component.
+
+    `source` is cargo's own word for it, None for a path, of which a lock
+    holds one for a name and a version.
+
+    Returns:
+        Empty for crates.io, `path` for a path, else the source with each
+        character a file's name may not hold on every platform escaped.
+
+    """
+    if source is None:
+        return "path"
+    return "" if source == CRATES_IO else urllib.parse.quote_plus(source)
 
 
 def crate(value: object, where: str) -> Crate:
@@ -68,13 +93,17 @@ def crate(value: object, where: str) -> Crate:
     def text(key: str) -> str:
         return decoded.as_str(package.get(key), f"{where}.{key}")
 
+    def path(key: str) -> Path:
+        return decoded.as_path(package.get(key), f"{where}.{key}")
+
     return Crate(
         text("id"),
         text("name"),
         text("version"),
-        Path(text("manifest_path")),
+        path("manifest_path"),
         text("license") if package.get("license") is not None else "",
-        None if package.get("license_file") is None else Path(text("license_file")),
+        None if package.get("license_file") is None else path("license_file"),
+        origin(None if package.get("source") is None else text("source")),
     )
 
 
@@ -214,7 +243,7 @@ def rust(shipment: notices.Shipment, directory: Path) -> None:
     except decoded.UndecodableError as err:
         raise findings.RefusedError(f"cargo metadata: {err}", annotate=True) from err
     packages = [
-        notices.Package(c.name, c.version, c.manifest.parent, c.licence_file)
+        notices.Package(c.name, c.version, c.manifest.parent, c.licence_file, c.origin)
         for c in compiled.others
     ]
     licences = {
