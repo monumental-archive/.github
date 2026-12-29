@@ -148,8 +148,10 @@ def test_a_module_go_names_no_directory_for_is_refused(
     """As go 1.27.5 prints one of a `vendor/`: never read as the repository."""
     monkeypatch.setenv("STUB_LISTED", "false\texample.com/dep\tv1.0.0\t\n")
     assert refused() == (
-        "go names no directory for example.com/dep@v1.0.0, whose licence files"
-        " are owed",
+        (
+            "go names no directory for example.com/dep@v1.0.0, whose licence files"
+            " are owed"
+        ),
         True,
     )
 

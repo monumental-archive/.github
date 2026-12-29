@@ -1398,6 +1398,10 @@ SDK is on macOS, and nothing pins them. The scheduled rebuild
 (`repro-check.yml`) is what judges a later image, for a caller that
 names the target.
 
+**Two programs of one name are refused**, as `go-binary` refuses them:
+two default members may each have a `bin` of the same name, and cargo
+builds the second over the first with a warning.
+
 **Why a C toolchain, and why apt.** Rust's `*-musl` targets bundle their
 own musl libc, so a pure-Rust binary self-links with no external
 toolchain. The moment any dependency compiles C through `build.rs` — and
@@ -1497,7 +1501,9 @@ The archive holds the two licence directories beside the binaries
 ("An artifact carries the licences of what is in it" above, #3447),
 which `belt build-go-commands` fills once every command is built. What is
 compiled in is `go list -deps`'s answer for the commands shipped and the
-leg's target, by module, the main module left out. The standard
+leg's target, by module, the main module left out. A module go names no
+directory for, as it does for each one of a `vendor/`, is refused by
+name: its files cannot be read. The standard
 library's notices are the `LICENSE` and `PATENTS` at the root of the Go
 that built it. A module declares no licence, so `_texts/` holds every
 text the canon has.

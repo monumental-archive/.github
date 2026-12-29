@@ -1,9 +1,10 @@
-"""pack_wasm.py's package checks, on any package.json and repository.
+"""pack_wasm.py's pack step, on any package.json, repository, npm and cargo.
 
 The properties of `test_pack_wasm.py`'s fixed rows (#1556), over
-generated callers, repository fields and package.json documents. `npm`
-is replaced in-process: `pack` writes an empty tarball and names it. So
-are cargo, which names one crate, and `notices.fill`, which writes nothing.
+generated callers, repository fields and package.json documents, and over
+what npm packs and ends with and how many crates cargo names. `npm` is
+replaced in-process, as `subprocess.run` starts it, and so is cargo's
+answer; `notices.fill` lays the licence files drawn.
 
 - V: the repository check accepts exactly the URL forms npm provenance
   matches against the caller — `https://github.com/<caller>`, with or
@@ -13,26 +14,35 @@ are cargo, which names one crate, and `notices.fill`, which writes nothing.
 - R: on any package.json text, the step packs or refuses by name
   (exit 0, or 1 with one `::error::` line); it never dies with anything
   else.
+- P: the step's outputs name a tarball exactly when cargo named one crate,
+  npm ended well and packed every licence file the package holds; each
+  other case is said, and no output is written.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import contextlib
+import hashlib
 import io
 import json
-import sys
+import subprocess
 import tarfile
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings, launcher
-from belt.release import notices, wasm_inventory_plan
+from belt import cargo_workspace, decoded, findings, pinned
+from belt.release import notices
 from belt.release import pack_wasm as pack
+from tests.support.ended import ended
+from tests.support.prop_json import JSON
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 # A GitHub owner and repository name (GitHub drops a `.git` ending
 # from a repository's name, so none is drawn).
@@ -64,26 +74,6 @@ NEAR_MISS = st.sampled_from([
     "https://github.com/{}.git.git",
     " https://github.com/{}",
 ])
-SCALAR: st.SearchStrategy[object] = st.one_of(
-    st.none(), st.booleans(), st.integers(), st.floats(allow_nan=False), st.text()
-)
-
-
-def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
-    """Wrap values in an array or an object.
-
-    Returns:
-        The strategy one level deeper.
-
-    """
-    arrays: st.SearchStrategy[object] = st.lists(inner, max_size=3)
-    objects: st.SearchStrategy[object] = st.dictionaries(
-        st.text(max_size=6), inner, max_size=3
-    )
-    return arrays | objects
-
-
-JSON: st.SearchStrategy[object] = st.recursive(SCALAR, nested, max_leaves=12)
 
 
 def dumped(value: object) -> str:
@@ -158,30 +148,124 @@ def test_another_repository_is_refused(caller: str, other: str, shape: str) -> N
     assert (refused is None) == (other == caller)
 
 
-def npm(cwd: Path, *_: str) -> str:
-    """Stand an `npm pack` in: one tarball, named.
+class Npm(NamedTuple):
+    """What npm does of a pack: its status, and the tarball it writes.
+
+    `leaves_out` are the licence files it packs without, and `writes` how
+    it writes the tarball it names.
+    """
+
+    status: int
+    leaves_out: set[str]
+    writes: str
+
+
+class Packed(NamedTuple):
+    """What the step did: its end, its output, and the step's outputs."""
+
+    status: int
+    said: str
+    outputs: str
+    tarball: bytes
+
+
+# What `notices.fill` lays in the package: each directory's, one nested.
+LICENCES = (
+    "LICENSES/MIT.txt",
+    "THIRD-PARTY-LICENSES/a@1/LICENSE",
+    "THIRD-PARTY-LICENSES/_texts/MIT.txt",
+)
+TARBALL = "pkg-1.2.3.tgz"
+FINE = Npm(0, set(), "whole")
+NPM = st.builds(
+    Npm,
+    status=st.sampled_from([0, 0, 0, 0]) | st.integers(1, 255),
+    leaves_out=st.just(set[str]()) | st.sets(st.sampled_from(LICENCES)),
+    writes=st.sampled_from(["whole", "whole", "empty", "nothing", "no tarball"]),
+)
+
+
+def tarball(pkg: Path, npm: Npm, licences: list[str]) -> bytes:
+    """Write the tarball npm packs: package.json and each licence file kept.
 
     Returns:
-        The tarball's name.
+        Its bytes.
 
     """
-    with tarfile.open(cwd / "pkg-1.2.3.tgz", "w:gz"):
-        pass
-    return "pkg-1.2.3.tgz"
+    if npm.writes == "empty":
+        return b""
+    if npm.writes == "no tarball":
+        return b"not a tarball"
+    out = io.BytesIO()
+    with tarfile.open(fileobj=out, mode="w:gz") as tar:
+        for name in ["package.json", *licences]:
+            if name not in npm.leaves_out:
+                tar.add(pkg / name, f"package/{name}")
+    return out.getvalue()
 
 
-def crates(_: str) -> list[str]:
-    """Stand cargo's metadata in: the crate directory is one package.
+def packed(
+    package_json: str, npm: Npm, *, crates: int = 1, licences: Sequence[str] = LICENCES
+) -> Packed:
+    """Run the step on a package.json, npm and cargo answering so.
+
+    `crates` is how many packages cargo names in the crate directory, and
+    `licences` the files the package owes.
 
     Returns:
-        The package's name.
+        What it did.
 
     """
-    return ["pkg"]
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        pytest.MonkeyPatch.context() as patched,
+    ):
+        pkg = Path(tmp).resolve() / "crate" / "pkg"
+        pkg.mkdir(parents=True)
+        package_file = pkg / "package.json"
+        package_file.write_text(package_json)
 
+        def run(
+            argv: list[str], *, cwd: Path, check: bool, **_: object
+        ) -> subprocess.CompletedProcess[str]:
+            assert check
+            assert argv == ["npm", "pack", str(pkg), "--silent"]
+            if npm.status:
+                raise subprocess.CalledProcessError(npm.status, argv)
+            declared = decoded.as_object(decoded.json_file(package_file), "it")
+            files = decoded.as_array(declared["files"], "files")
+            assert all(directory in files for directory in pack.NOTICES)
+            if npm.writes != "nothing":
+                (cwd / TARBALL).write_bytes(tarball(pkg, npm, [*licences]))
+            return subprocess.CompletedProcess(argv, 0, f"{TARBALL}\n")
 
-def filled(*_: object) -> None:
-    """Stand `notices.fill` in: the tree a row lays out has no crate to read."""
+        def workspace(where: tuple[str, str]) -> dict[str, object]:
+            manifest = str(Path(where[1]).resolve())
+            names = [f"crate{number}" for number in range(crates)]
+            return {"packages": [{"name": n, "manifest_path": manifest} for n in names]}
+
+        def fill(_half: object, shipment: notices.Shipment, stage: Path) -> None:
+            assert shipment == notices.Shipment(["crate0"], "wasm32-unknown-unknown")
+            for name in licences:
+                notices.write(b"a text\n", stage / name)
+
+        patched.setenv("UNTRUSTED_CRATE_DIR", "crate")
+        patched.setenv("UNTRUSTED_VERSION", VERSION)
+        patched.setenv("GITHUB_REPOSITORY", "o/r")
+        patched.setenv("GITHUB_OUTPUT", str(Path(tmp) / "out"))
+        patched.setattr(subprocess, "run", run)
+        patched.setattr(pinned, "toolchain", str)
+        patched.setattr(cargo_workspace, "workspace", workspace)
+        patched.setattr(notices, "fill", fill)
+        patched.chdir(tmp)
+        did = ended("pack-wasm", lambda: pack.main([]))
+        outputs, written = Path(tmp, "out"), Path(tmp, "dist", TARBALL)
+        return Packed(
+            did.status,
+            did.out + did.err,
+            outputs.read_text() if outputs.exists() else "",
+            written.read_bytes() if written.exists() else b"",
+        )
 
 
 # A package.json shaped like one, with any value where a field goes.
@@ -206,31 +290,52 @@ PACKAGE_JSON: st.SearchStrategy[dict[str, object]] = st.fixed_dictionaries(
 @example('{"repository": "\\n"}')
 def test_packs_or_refuses(package_json: str) -> None:
     """Exit 0, or 1 with one error line; never a traceback."""
-    out = io.StringIO()
-    with (
-        tempfile.TemporaryDirectory() as tmp,
-        pytest.MonkeyPatch.context() as patched,
-        contextlib.redirect_stdout(out),
-        contextlib.redirect_stderr(out),
-    ):
-        pkg = Path(tmp) / "crate" / "pkg"
-        pkg.mkdir(parents=True)
-        (pkg / "package.json").write_text(package_json)
-        patched.setenv("UNTRUSTED_CRATE_DIR", "crate")
-        patched.setenv("UNTRUSTED_VERSION", VERSION)
-        patched.setenv("GITHUB_REPOSITORY", "o/r")
-        patched.setenv("GITHUB_OUTPUT", str(Path(tmp) / "out"))
-        # A run outside mise, recording nothing (#1934): named by its file.
-        patched.setenv("MISE_TASK_NAME", "")
-        patched.setenv("ORG_FINDINGS", "")
-        patched.setattr(sys, "argv", ["pack_wasm.py"])
-        patched.setattr(pack, "npm", npm)
-        patched.setattr(wasm_inventory_plan, "packages", crates)
-        patched.setattr(notices, "fill", filled)
-        patched.chdir(tmp)
-        code = launcher.ended(lambda: pack.main([]))
-    said = out.getvalue()
-    if code != 0:
-        assert code == 1
-        assert said.startswith("::error::pack_wasm.py: "), said
-        assert said.count("\n") == 1, said
+    did = packed(package_json, FINE)
+    if did.status != 0:
+        assert did.status == 1
+        assert did.said.startswith("::error::pack-wasm: "), did.said
+        assert did.said.count("\n") == 1, did.said
+
+
+# P: what ships is a tarball that holds every licence file of the package.
+@given(
+    NPM,
+    st.sampled_from([1, 1, 1, 0, 2]),
+    st.lists(st.sampled_from(LICENCES), unique=True),
+)
+@example(Npm(0, {LICENCES[1]}, "whole"), 1, [*LICENCES])
+def test_a_tarball_ships_exactly_with_every_licence_file(
+    npm: Npm, crates: int, licences: list[str]
+) -> None:
+    """The outputs are its digest; or the first thing wrong is said, and none is."""
+    did = packed(
+        dumped({**placed("https://github.com/o/r", "string"), "files": ["a.wasm"]}),
+        npm,
+        crates=crates,
+        licences=licences,
+    )
+    lacking = sorted(npm.leaves_out & set(licences))
+    refused = "::error::pack-wasm: "
+    want: tuple[int, str]
+    if crates != 1:
+        want = 1, f"pack-wasm: crate-dir resolves to {crates} packages\n"
+    elif npm.status:
+        want = npm.status, ""
+    elif npm.writes in {"nothing", "empty"}:
+        want = 1, f"{refused}npm pack produced nothing\n"
+    elif npm.writes == "no tarball":
+        said = "Not a gzipped file (b'no')"
+        want = 1, f"pack-wasm: dist/{TARBALL}: {said}\n"
+    elif lacking:
+        head = f"{refused}{TARBALL} lacks licence files of the package:\n"
+        want = 1, head + "".join(f"  {name}\n" for name in lacking)
+    else:
+        line = f"{hashlib.sha256(did.tarball).hexdigest()}  {TARBALL}"
+        want = 0, f"{line}\n"
+        assert did.outputs == (
+            f"subjects<<SUBJECTS_EOF\n{line}\nSUBJECTS_EOF\n"
+            f"package=pkg@{VERSION}\nregistry-subjects=package {line}\n"
+        )
+    assert (did.status, did.said) == want
+    if want[0]:
+        assert did.outputs == ""

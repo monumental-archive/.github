@@ -26,12 +26,13 @@ THIRD_PARTY = "/usr/share/licenses/tool/THIRD-PARTY-LICENSES"
 EMPTY = "it holds no file"
 
 # Beside it: `root`, the image's files; `fails`, the one verb it refuses;
-# `mute`, where a copy it refuses says nothing; `calls`, what it was asked, a line a call.
+# `mute`, where what it refuses is refused without a word; `calls`, what
+# it was asked, a line a call.
 STUB = """#!/bin/sh
 here=${0%/*}
 echo "$*" >> "${here}/calls"
 if [ "$2" = "$(cat "${here}/fails")" ]; then
-  echo "Error response from daemon: no $2" >&2
+  [ -e "${here}/mute" ] || echo "Error response from daemon: no $2" >&2
   exit 3
 fi
 case $2 in
@@ -237,6 +238,18 @@ def test_a_link_is_no_text(
     text.symlink_to(tmp_path / "MIT.txt")
     assert launcher.ended(lambda: image_notices.main([IMAGE])) == 1
     assert capfd.readouterr() == ("", refusal({OWN: EMPTY}))
+
+
+@pytest.mark.parametrize("verb", ["create", "rm"])
+def test_a_docker_that_refuses_without_a_word_is_its_status(
+    docker: Docker, capfd: pytest.CaptureFixture[str], verb: str
+) -> None:
+    """A refusal always says something."""
+    docker.fails(verb)
+    (docker.bin_dir / "mute").touch()
+    assert launcher.ended(lambda: image_notices.main([IMAGE])) == 1
+    want = "::error::image-notices: docker exited 3\n"
+    assert capfd.readouterr() == ("", want)
 
 
 @pytest.mark.parametrize("verb", ["create", "rm"])

@@ -11,9 +11,9 @@ basename, so its asset is visible and predictable.
 
 Three refusals of the archive. The second build must equal the first byte
 for byte, or the archive is not reproducible and nothing downstream can
-check it. It must read as a gzipped tar. And it must list more than half as many entries as
-the tree tracks: a smoke test that it holds the tagged tree, not an
-empty or truncated stream.
+check it. It must read whole as a gzipped tar. And it must list more
+than half as many entries as the tree tracks: a smoke test that it holds
+the tagged tree, not an empty or truncated stream.
 
 Exit status: 0 built, 1 refused, git's own refusal among them.
 """
@@ -22,6 +22,7 @@ import argparse
 import gzip
 import hashlib
 import tarfile
+import zlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -42,19 +43,28 @@ def archive(base: str, version: str, out: Path) -> str:
 
 
 def entries(shipped: Path) -> int:
-    """Count what an archive lists.
+    """Count what an archive lists, reading it to its end.
+
+    Its end is past the tar's own, where gzip checks its length and
+    checksum, so one cut short anywhere is refused.
 
     Returns:
         How many entries it has, directories among them.
 
     Raises:
-        findings.RefusedError: it does not read as a gzipped tar.
+        findings.RefusedError: it does not read whole as a gzipped tar.
 
     """
     try:
-        with tarfile.open(shipped, "r:gz") as tar:
-            return len(tar.getmembers())
-    except (tarfile.TarError, EOFError, gzip.BadGzipFile) as error:
+        with (
+            gzip.open(shipped) as stream,
+            tarfile.open(fileobj=stream, mode="r:") as tar,
+        ):
+            count = len(tar.getmembers())
+            while stream.read1():
+                pass
+            return count
+    except (tarfile.TarError, EOFError, gzip.BadGzipFile, zlib.error) as error:
         raise findings.RefusedError(
             f"the archive does not read: {error}", annotate=True
         ) from error

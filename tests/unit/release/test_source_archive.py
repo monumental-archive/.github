@@ -313,6 +313,8 @@ def test_an_empty_archive_is_refused(
     [
         (0, "empty file"),
         (-30, "Compressed file ended before the end-of-stream marker"),
+        # Every entry reads: only the checksum at its end is cut.
+        (-1, "Compressed file ended before the end-of-stream marker"),
     ],
 )
 def test_an_archive_that_does_not_read_is_refused(

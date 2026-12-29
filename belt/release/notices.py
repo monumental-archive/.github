@@ -34,8 +34,9 @@ code's own notice (libmimalloc-sys has Microsoft's at
 `c_src/mimalloc/v2/LICENSE`), and nothing here decides which of its code
 is compiled. A file a manifest names outside the package, as a crate of a
 workspace names the workspace's, has no path in it: it is carried at the
-package's root under its own name, where `cargo package` puts it. That carries more than is owed, a fixture's licence and a
-`licenses.rs` among it, and leaves none out.
+package's root under its own name, where `cargo package` puts it. That
+carries more than is owed, a fixture's licence and a `licenses.rs` among
+it, and leaves none out.
 
 A package with no licence file is one the repository being released
 tracks the files of, at its root, in
@@ -169,7 +170,8 @@ def shipped(package: Package) -> dict[Path, Path]:
     }
     if package.licence_file:
         path = placed(package.licence_file)
-        named[path] = inside.get(path, package.source / package.licence_file)
+        outside = Path(os.path.normpath(package.source / package.licence_file))
+        named[path] = inside.get(path, outside)
     return {path: file for path, file in named.items() if file.is_file()}
 
 
