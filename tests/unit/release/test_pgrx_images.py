@@ -242,6 +242,7 @@ def test_a_member_named_image_is_not_shipped(workspace: Path, stray: str) -> Non
         (workspace / plant("17", arch)).write_bytes(archives.packed(members))
     assert stage("17") == 0
     assert not [*(workspace / "staged").glob("*/image/**/stray*")]
+    assert (workspace / "staged" / "amd64" / "tarball" / stray).is_file()
 
 
 @pytest.mark.parametrize("notices", ["LICENSES", "THIRD-PARTY-LICENSES"])

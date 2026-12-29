@@ -246,9 +246,9 @@ def func_parts(n: str) -> tuple[str, str, str]:
 
     """
     rest = FUNC_RE.sub("", n)
-    p = rest.find("(")
-    if p < 0:
+    if "(" not in rest:
         raise findings.RefusedError(f"no argument list in: {n[:200]!r}")
+    p = rest.index("(")
     close = paren_span(rest, p)
     return rest[:p].strip(), rest[p : close + 1], rest[close + 1 :].strip()
 
