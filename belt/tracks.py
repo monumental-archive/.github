@@ -275,8 +275,8 @@ def lint() -> int:
         line
         for doc, text in rendered.items()
         for line in difflib.unified_diff(
-            document(doc).splitlines(keepends=True),
-            text.splitlines(keepends=True),
+            decoded.ended_lines(document(doc)),
+            decoded.ended_lines(text),
             fromfile=doc,
             tofile=f"{doc} (rendered)",
         )

@@ -155,7 +155,7 @@ def figures(text: str, leg: str = "") -> str:
             exactly the named leg.
 
     """
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    lines = [line.strip() for line in decoded.lines(text) if line.strip()]
     if not lines:
         raise findings.RefusedError(f"{FILE} holds no leg")
     for line in lines:

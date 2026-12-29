@@ -124,7 +124,9 @@ def state(decoy: pathlib.Path) -> State:
         head=decoded.text_file(gitdir / "HEAD").strip(),
         commit=git(decoy, "rev-parse", "HEAD").strip(),
         refs=frozenset(
-            git(decoy, "for-each-ref", "--format=%(objectname) %(refname)").splitlines()
+            decoded.lines(
+                git(decoy, "for-each-ref", "--format=%(objectname) %(refname)")
+            )
         ),
         index_file=contents(gitdir / "index"),
         config=contents(gitdir / "config"),
@@ -143,7 +145,7 @@ def changes(decoy: pathlib.Path, before: State, after: State) -> Iterator[str]:
         yield f"HEAD moved: {before.head} -> {after.head}"
     if after.commit != before.commit:
         subjects = git(decoy, "log", "--format=%s", f"{before.commit}..{after.commit}")
-        yield from (f"new commit: {s}" for s in subjects.splitlines())
+        yield from (f"new commit: {s}" for s in decoded.lines(subjects))
     for ref in sorted(after.refs - before.refs):
         _, name = ref.split()
         yield f"new or moved ref: {name}"
@@ -154,8 +156,8 @@ def changes(decoy: pathlib.Path, before: State, after: State) -> Iterator[str]:
         yield "config rewritten"
     if after.index_file != before.index_file or after.status:
         staged = git(decoy, "diff", "--cached", "--name-status")
-        yield from (f"staged: {line}" for line in staged.splitlines())
-        yield from (f"status: {line}" for line in after.status.splitlines())
+        yield from (f"staged: {line}" for line in decoded.lines(staged))
+        yield from (f"status: {line}" for line in decoded.lines(after.status))
         if not staged and not after.status:
             yield "index rewritten"
 

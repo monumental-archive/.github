@@ -9,6 +9,9 @@ The properties of `test_decoded.py`'s rows:
   writes.
 - Depth (D): nesting up to MAX_DEPTH decodes and deeper is refused by
   the bound, whatever the interpreter's stack, arrays and objects alike.
+- Lines (L): `lines` gives as many as the text has newlines, and one
+  more where text follows the last; none holds one. `ended_lines` gives
+  as many, which joined are the text. Bytes read as their text does.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -70,6 +73,10 @@ def answers(load: Loader, source: bytes) -> bool:
     return True
 
 
+# Any text, the characters another tool ends a line at among it.
+TEXT = st.one_of(st.text(), st.text(alphabet="ab\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"))
+
+
 # T: a value or UndecodableError, and nothing else, from any input.
 @given(st.binary())
 @example(b"\xff")
@@ -109,3 +116,19 @@ def test_either_side_of_the_bound(depth: int, opener: str) -> None:
     with pytest.raises(decoded.UndecodableError) as caught:
         decoded.load_json(source)
     assert f"nested deeper than {decoded.MAX_DEPTH} levels" == str(caught.value)
+
+
+# L: a line ends at a newline and at nothing else.
+@given(TEXT)
+@example("")
+@example("a\r\nb\rc\n")
+def test_a_line_is_a_newline_s(text: str) -> None:
+    """The count of newlines, one more where the text does not end in one."""
+    found = decoded.lines(text)
+    ended = decoded.ended_lines(text)
+    after = text.rpartition("\n")[2]
+    assert len(found) == len(ended) == text.count("\n") + bool(after)
+    assert not any("\n" in line for line in found)
+    assert "".join(ended) == text
+    assert decoded.lines(text.encode()) == [line.encode() for line in found]
+    assert decoded.ended_lines(text.encode()) == [line.encode() for line in ended]

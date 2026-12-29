@@ -14,7 +14,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from belt import pinned
+from belt import decoded, pinned
 from belt.release import notices
 
 # One line per package `go list` names: its module's, or an empty one for
@@ -57,7 +57,7 @@ def modules(shipment: notices.Shipment) -> list[notices.Package]:
     goos, goarch = shipment.target.split("-")
     query = ["list", "-deps", "-f", MODULE, *shipment.packages]
     found: set[notices.Package] = set()
-    for line in answer(*query, GOOS=goos, GOARCH=goarch).splitlines():
+    for line in decoded.lines(answer(*query, GOOS=goos, GOARCH=goarch)):
         if line:
             main, name, version, source = line.split("\t")
             if main == "false":

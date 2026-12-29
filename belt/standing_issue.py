@@ -435,7 +435,7 @@ def written_on(repo: str, number: int, name: str) -> tuple[str, ...]:
             ".[]",
             f"repos/{repo}/check-runs/{number}/annotations?per_page=100",
         )
-        return tuple(annotation(line, at) for at, line in enumerate(out.splitlines()))
+        return tuple(annotation(line, at) for at, line in enumerate(decoded.lines(out)))
     except UnansweredError as err:
         raise StandingIssueError(f"{unread}: {err.words}") from err
     except decoded.UndecodableError as err:
@@ -486,7 +486,7 @@ def jobs(repo: str, run_id: str) -> list[Job]:
     try:
         return [
             listed_job(repo, line, at)
-            for at, line in enumerate(out.splitlines())
+            for at, line in enumerate(decoded.lines(out))
             if line.strip()
         ]
     except decoded.UndecodableError as err:
@@ -564,7 +564,7 @@ def tail(log: str) -> Excerpt:
         markers; the log's last lines when it marks no failing step.
 
     """
-    lines = [cleaned(line) for line in log.splitlines()]
+    lines = [cleaned(line) for line in decoded.lines(log)]
     first = next(
         (at for at, line in enumerate(lines) if line.startswith(ERROR_MARK)), None
     )

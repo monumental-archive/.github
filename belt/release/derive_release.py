@@ -28,7 +28,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import inputs, pinned, stele_findings
+from belt import decoded, inputs, pinned, stele_findings
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -73,7 +73,7 @@ def facts(env: Mapping[str, str]) -> int:
     if done.returncode != 0:
         return done.returncode
     with Path(inputs.required("GITHUB_OUTPUT", env=env)).open("a") as out:
-        for line in done.stdout.splitlines():
+        for line in decoded.lines(done.stdout):
             if line.startswith(OUTPUTS):
                 out.write(f"{line}\n")
             else:

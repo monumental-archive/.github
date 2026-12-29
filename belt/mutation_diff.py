@@ -56,7 +56,15 @@ from collections import defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import findings, gate_cache_key, queue_head, shard, tracked, typed_std
+from belt import (
+    decoded,
+    findings,
+    gate_cache_key,
+    queue_head,
+    shard,
+    tracked,
+    typed_std,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -108,7 +116,7 @@ def dirty() -> list[str]:
 
     """
     command = ["status", "--porcelain", "--untracked-files=no"]
-    return os.fsdecode(tracked.answer("read the tree's state", command)).splitlines()
+    return decoded.lines(os.fsdecode(tracked.answer("read the tree's state", command)))
 
 
 def uncommitted(language: str) -> list[findings.RefusedError]:

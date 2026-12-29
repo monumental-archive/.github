@@ -192,7 +192,7 @@ def deleted(candidates: Path) -> list[str]:
         raise findings.RefusedError(
             f"{listed} is not lock-follow's list; nothing is committed"
         )
-    paths = decoded.text_file(listed).splitlines()
+    paths = decoded.lines(decoded.text_file(listed))
     refusals = [
         f"refused {path}: {why}" for path in paths if (why := lock_path_refusal(path))
     ]
