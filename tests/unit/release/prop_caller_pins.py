@@ -22,24 +22,14 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import io
 import operator
-from contextlib import chdir, redirect_stderr, redirect_stdout
-from typing import TYPE_CHECKING
 
-import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import launcher
 from belt.release import caller_pins
 from tests.support import prop_toml, trees
 from tests.support.ended import ended
-
-if TYPE_CHECKING:
-    from pathlib import Path
-
-    from tests.support import shared as support
 
 INPUT_OF = "a generated job"
 NAME = st.from_regex(r"[a-z][a-z0-9-]{0,12}", fullmatch=True)
@@ -137,56 +127,23 @@ def first(pin: Pin) -> str:
     return pin[0]
 
 
-@pytest.fixture(scope="module")
-def repository(tmp_path_factory: pytest.TempPathFactory, track: support.Track) -> Path:
-    """Track one repository, whose mise.toml each example rewrites.
-
-    Returns:
-        Its top.
-
-    """
-    root = tmp_path_factory.mktemp("caller")
-    (root / "mise.toml").touch()
-    track(root)
-    return root
-
-
 # T: a pin written is read back as `key@version`.
 @given(st.lists(PINNED, min_size=1, max_size=4, unique_by=first))
-def test_install_and_env_read_the_pin(repository: Path, pins: list[Pin]) -> None:
+def test_install_and_env_read_the_pin(pins: list[Pin]) -> None:
     """Every tool, named in any order, answers with its own pin."""
     tools = {key: value for _, key, _, value in pins}
     config = prop_toml.written({"tools": tools})
     names = [name for name, _, _, _ in pins]
-    stdout, stderr = io.StringIO(), io.StringIO()
-    with (
-        chdir(repository),
-        redirect_stdout(stdout),
-        redirect_stderr(stderr),
-    ):
-        (repository / "mise.toml").write_text(config)
-        code = launcher.ended(
-            lambda: caller_pins.main(["install", "--input-of", INPUT_OF, *names])
-        )
-    out, err = stdout.getvalue(), stderr.getvalue()
-    assert (code, err) == (0, ""), config
-    want = " ".join(f"{key}@{version}" for _, key, version, _ in pins)
-    assert out == f"install={want}\n"
+    install = ["install", "--input-of", INPUT_OF, *names]
     pairs = [f"V{i}={key}" for i, (_, key, _, _) in enumerate(pins)]
-    stdout, stderr = io.StringIO(), io.StringIO()
-    with (
-        chdir(repository),
-        redirect_stdout(stdout),
-        redirect_stderr(stderr),
-    ):
-        (repository / "mise.toml").write_text(config)
-        code = launcher.ended(
-            lambda: caller_pins.main(["env", "--input-of", INPUT_OF, *pairs])
-        )
-    out, err = stdout.getvalue(), stderr.getvalue()
-    assert (code, err) == (0, ""), config
+    env = ["env", "--input-of", INPUT_OF, *pairs]
+    with trees.standing({"mise.toml": config}):
+        installed = ended("caller-pins", lambda: caller_pins.main(install))
+        named = ended("caller-pins", lambda: caller_pins.main(env))
+    want = " ".join(f"{key}@{version}" for _, key, version, _ in pins)
+    assert installed == (0, f"install={want}\n", ""), config
     want = "".join(f"V{i}={version}\n" for i, (_, _, version, _) in enumerate(pins))
-    assert out == want
+    assert named == (0, want, ""), config
 
 
 # R: any TOML document is answered or refused by name.
@@ -196,30 +153,20 @@ def test_install_and_env_read_the_pin(repository: Path, pins: list[Pin]) -> None
 @example(TOOLS_INT, NONE, RUST)
 @example(TOOLS_TABLES, RUST, NONE)
 def test_answers_or_refuses(
-    repository: Path, doc: dict[str, object], needed: list[str], optional: list[str]
+    doc: dict[str, object], needed: list[str], optional: list[str]
 ) -> None:
     """Exit 0 with a pin line, or 1 with `::error::` lines; never a raise."""
-    config = prop_toml.written(doc)
     argv = ["install", "--input-of", INPUT_OF, *needed]
-    for name in optional:
-        argv += ["--if-pinned", name]
+    argv += [f"--if-pinned={name}" for name in optional]
     if not needed and not optional:
         argv.append("rust")
-    stdout, stderr = io.StringIO(), io.StringIO()
-    with (
-        chdir(repository),
-        redirect_stdout(stdout),
-        redirect_stderr(stderr),
-    ):
-        (repository / "mise.toml").write_text(config)
-        code = launcher.ended(lambda: caller_pins.main(argv))
-    out, err = stdout.getvalue(), stderr.getvalue()
-    if code == 0:
+    with trees.standing({"mise.toml": prop_toml.written(doc)}):
+        status, out, err = ended("caller-pins", lambda: caller_pins.main(argv))
+    if status == 0:
         assert out.startswith("install="), out
         assert not err
     else:
-        assert code == 1
-        assert not out
+        assert (status, out) == (1, "")
         assert err
         for line in err.splitlines():
             assert line.startswith("::error::"), line
