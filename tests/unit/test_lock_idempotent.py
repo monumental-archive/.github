@@ -809,6 +809,20 @@ def test_an_include_from_outside_the_repository_is_refused(
     assert tree.calls() == []
 
 
+def test_a_file_included_after_a_remote_one_is_named(tree: Tree) -> None:
+    """The remote is mise's to fetch, and ends no list."""
+    tree.add("mise.toml", 'include = ["git::https://x.org/y.git//z", "own.toml"]\n')
+    assert lock_idempotent.included_by("mise.toml") == ["own.toml"]
+
+
+def test_an_include_no_path_can_hold_is_refused(tree: Tree) -> None:
+    """By the entry and the config it is in."""
+    tree.add("a/mise.toml", 'include = ["a\\u0000b"]\n')
+    with pytest.raises(decoded.UndecodableError) as refused:
+        lock_idempotent.included_by("a/mise.toml")
+    assert str(refused.value) == "an entry of a/mise.toml's include is not a path"
+
+
 def test_an_include_above_the_config_and_in_the_repository_is_copied(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
