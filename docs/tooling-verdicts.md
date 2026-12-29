@@ -2980,12 +2980,12 @@ editor can read it.
 
 `lint:tsconfig-dials` makes it enforcement rather than advice. The
 comparison is derived from `mise/tsc-flags.txt` — the same file
-`lint:types` passes to the compiler and `lint:tsc-flags` holds against
-`tsc --all` — and never from a second list, because the list that
-drifted low would look exactly like enforcement. A bare flag demands
-`true`, `--flag false` demands `false`, **absent fails** because absent
-is the defect, and stricter is never inspected: the hazard is
-one-directional.
+`lint:types` passes to the compiler and the canon's
+`tests/repo/test_tsc_flags.py` holds against `tsc --all` — and never from
+a second list, because the list that drifted low would look exactly like
+enforcement. A bare flag demands `true`, `--flag false` demands `false`,
+**absent fails** because absent is the defect, and stricter is never
+inspected: the hazard is one-directional.
 
 Two mechanics worth recording, both measured rather than assumed:
 
@@ -3105,16 +3105,17 @@ clippy can: `--strict` grows on its own between versions, but every dial
 outside that family is named one at a time, so a strictness option added
 by a toolchain bump would simply be absent and enforcement would stop
 growing silently. `mise/tsc-flags.txt` is the single source both halves
-read — `lint:types` passes what it lists, and `lint:tsc-flags` holds it
-against `tsc --all`, the pinned compiler's own account of what it has.
-Every type-checking boolean must be passed or carry an `adjudicated:`
-line with its reason; eleven do (nine implied by `--strict`, plus
-`deduplicatePackages` and `stableTypeOrdering`, which are resolution and
-determinism rather than checks). No network and no vendored list, so
-unlike `audit:biome-rules` this one lives in the gate — and it runs
-unconditionally rather than only where TypeScript is tracked, because a
-check that skipped the canon is precisely how three biome defects
-survived three days.
+read — `lint:types` passes what it lists, and
+`tests/repo/test_tsc_flags.py` holds it against `tsc --all`, the pinned
+compiler's own account of what it has. Every type-checking boolean must
+be passed or carry an `adjudicated:` line with its reason; eleven do
+(nine implied by `--strict`, plus `deduplicatePackages` and
+`stableTypeOrdering`, which are resolution and determinism rather than
+checks). No network and no vendored list, so unlike `audit:biome-rules`
+this one lives in the gate: the canon's own, as a row of its tests
+(#3676). Both files it compares, the list and the
+pin, are the canon's, so no other repository runs it or installs the
+compiler for it.
 
 `skipLibCheck: false` is the one setting worth its own note, because it
 is the tool's maximum and the org has no exception mechanism for it. It
@@ -5648,15 +5649,17 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   The belt's `[env]` sets `PROPTEST_RNG_SEED` from `ORG_PROPERTY_SEED`,
   `1` when unset (every gate run), and `PROPTEST_TIMEOUT=0`.
   `audit:rust-properties` draws 64 bits, prints the seed first and
-  runs `ORG_PROPERTY_SEED=<n> mise run test`; a failure's input is
-  committed as proptest's own regression line, with its fix. Refused
-  in the issue: a naming rule and a gate leg of their own (they would
-  leave the Rust coverage leg's run), a larger case count on the
-  scheduled run, a rule refusing a seed or case count in a test, each
-  repository setting its own seed, a random seed in the gate, and
-  running only the property tests on the scheduled run. *Reopen:*
-  proptest dropping or renaming `PROPTEST_RNG_SEED`, or a reject limit
-  that scales with the case count.
+  runs `ORG_PROPERTY_SEED=<n> mise run test`; proptest's own line for a
+  failure is committed with its fix. The line is a seed, not the input,
+  replayed while the test keeps its path and its strategy (#3646), so an
+  input that has to keep holding is a test of its own. Refused in the
+  issue: a naming rule and a gate leg of their own (they would leave the
+  Rust coverage leg's run), a larger case count on the scheduled run, a
+  rule refusing a seed or case count in a test, each repository setting
+  its own seed, a random seed in the gate, and running only the property
+  tests on the scheduled run. *Reopen:* proptest dropping or renaming
+  `PROPTEST_RNG_SEED`, or a reject limit that scales with the case
+  count.
 - **atheris, refused (#1332, 2026-11-17).** The one Python fuzzer
   Scorecard's `Fuzzing` check detects (the literal `import atheris`,
   ossf/scorecard `checks/raw/fuzzing.go`). It cannot be installed
