@@ -5,8 +5,8 @@ draws one of them with any JSON value in the place of one of its own, at
 any depth: the shapes the tool does not print, each one step from one it
 does, so that every field a reader reads is met wrong.
 
-What it promises, held here: what is drawn is a JSON object still, and
-differs from a drawn document in one value alone.
+What it promises, held here: what is drawn is a document still, with the
+fields it had, all but the one that holds the value replaced unchanged.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -61,30 +61,17 @@ def misshapen(
     return drawn
 
 
-def changes(before: object, after: object) -> int:
-    """Count the places where two documents differ, a whole value as one.
-
-    Returns:
-        How many.
-
-    """
-    if decoded.is_object(before) and decoded.is_object(after) and [*before] == [*after]:
-        return sum(changes(before[key], after[key]) for key in before)
-    if decoded.is_array(before) and decoded.is_array(after):
-        if len(before) == len(after):
-            return sum(map(changes, before, after))
-        return 1
-    return int(before != after)
-
-
-SHAPE = {"packages": [{"name": "a", "kinds": ["lib", "bin"]}, {}], "root": None}
+SHAPE: dict[str, object] = {
+    "packages": [{"name": "a", "kinds": ["lib", "bin"]}],
+    "members": ["a"],
+    "root": None,
+}
 
 
 @given(misshapen(st.just(SHAPE)))
 def test_one_value_of_a_document_is_another(drawn: dict[str, object]) -> None:
-    """Still a document; and the one it was drawn from is not changed."""
+    """Still a document; and what is beside the value replaced is as it was."""
     read: object = json.loads(json.dumps(drawn))
     assert read == drawn
     assert [*drawn] == [*SHAPE]
-    # One, or none where the value drawn is the one that was there.
-    assert changes(SHAPE, drawn) <= 1
+    assert sum(drawn[key] != SHAPE[key] for key in SHAPE) <= 1

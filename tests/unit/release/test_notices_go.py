@@ -163,6 +163,13 @@ def test_a_target_that_names_no_platform_is_refused(go_log: Path, target: str) -
     assert not go_log.exists()
 
 
+def test_an_architecture_is_all_that_follows_the_first_dash(go_log: Path) -> None:
+    """One go does not know is go's to refuse, by the name it was given."""
+    shipment = notices.Shipment(["./a"], "linux-arm64-v8")
+    assert notices_go.modules(shipment) == []
+    assert go_log.read_text().startswith("linux arm64-v8 list ")
+
+
 def test_a_module_s_directory_may_have_any_name(
     go_log: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

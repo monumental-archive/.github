@@ -179,7 +179,7 @@ def test_red_exactly_on_a_text_that_is_not_tracked(
         files[other] = b""
     did = linted(files)
     if not files:
-        assert did == (0, "lint:licence: no tracked files — skipped\n", "")
+        assert did == (0, "lint:licence: no tracked files, skipped\n", "")
         return
     want = [
         f"{path} names {name}, and LICENSES/{name}.txt is not tracked"

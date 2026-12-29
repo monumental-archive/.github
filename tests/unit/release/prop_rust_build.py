@@ -302,6 +302,24 @@ def standing(*packages: Package) -> Workspace:
     return Workspace(packages, {package.id: () for package in packages}, packages)
 
 
+def entries(asked: Asked, names: list[str]) -> list[object]:
+    """Write the plan of these packages.
+
+    Returns:
+        Its entries.
+
+    """
+    return [
+        {
+            "class": asked.plan_class,
+            "doc": f"{asked.prefix}{name}",
+            "params": {"cargoPackage": name},
+        }
+        | ({"artifact": f"{name}{asked.suffix}"} if asked.suffix else {})
+        for name in names
+    ]
+
+
 # A caller that states a plan's every input, and tools that all answer.
 PLANNED = Asked(MUSL, None, "rust-binary", "sbom-cargo-", "-cli", None, None)
 FINE = Tools(None, set(), [])
@@ -329,7 +347,9 @@ def verdict(shipping: list[tuple[Package, str]], lost: set[int]) -> str | None:
 @given(WORKSPACES.flatmap(lambda drawn: st.tuples(st.just(drawn), asks(drawn))), TOOLED)
 @example((standing(A), PLANNED), FINE)
 @example((standing(A), PLANNED._replace(suffix=None)), FINE)
-@example((standing(A, replace(A, name="b")), PLANNED), FINE)  # one file for two programs
+@example(
+    (standing(A, replace(A, name="b")), PLANNED), FINE
+)  # one file for two programs
 def test_a_release_ships_every_program_or_is_refused(
     released: tuple[Workspace, Asked], tools: Tools
 ) -> None:
@@ -337,8 +357,8 @@ def test_a_release_ships_every_program_or_is_refused(
     workspace, asked = released
     did = built(workspace, asked, tools)
     if asked.plan_class and not asked.prefix:
-        why = "PLAN_DOC_PREFIX must be set (a plan names a document)"
-        assert (did.status, did.err) == (1, f"::error::rust-build: {why}\n")
+        unset = "PLAN_DOC_PREFIX must be set (a plan names a document)"
+        assert (did.status, did.err) == (1, f"::error::rust-build: {unset}\n")
         assert did.ran == []
         return
     covered = releases(workspace, asked)
@@ -377,16 +397,7 @@ def test_a_release_ships_every_program_or_is_refused(
     if not asked.plan_class:
         assert did.plan is None
         return
-    entries = [
-        {
-            "class": asked.plan_class,
-            "doc": f"{asked.prefix}{name}",
-            "params": {"cargoPackage": name},
-        }
-        | ({"artifact": f"{name}{asked.suffix}"} if asked.suffix else {})
-        for name in names
-    ]
-    assert did.plan == entries
+    assert did.plan == entries(asked, names)
     assert did.planned == [
         f"::notice::plans inventory {asked.prefix}{name} for package {name}"
         for name in names
