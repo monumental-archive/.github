@@ -1,4 +1,4 @@
-"""`belt python-properties` running real properties (#1332, #2706).
+"""`belt python-properties gate` running real properties (#1332, #2706).
 
 Each row calls the command in this process, as its task does, in a
 planted git tree, and the command starts `belt property-runner` on the
@@ -7,7 +7,9 @@ rows are the repository's. The environment is the real one, built with
 the uv found on PATH, as the gate finds it: a stub could not print
 Hypothesis's own falsifying example, which is what a failing row exists
 to assert. The command's own decisions, over a stand-in environment,
-are tests/unit/test_python_properties.py's.
+are tests/unit/test_python_properties.py's. No row runs the audit: it
+starts a fuzzer, which is random and which a clock ends (#3671), so its
+rows are tests/unit/test_property_runner.py's, over a stand-in.
 
 This file never imports Hypothesis: it runs the environment's
 interpreter as a subprocess, so the ordinary suite stays runnable on
@@ -39,8 +41,6 @@ GIT = support.tool("git")
 PYTHON = support.tool("python3")
 
 GATE = "test:python-properties"
-AUDIT = "audit:python-properties"
-PROFILES = {GATE: "gate", AUDIT: "audit"}
 
 HOLDS = """\
 from hypothesis import strategies as st
@@ -132,7 +132,6 @@ class Run(Protocol):
 
     def __call__(
         self,
-        task: str,
         files: dict[str, str],
         *,
         tool_dir: str | None,
@@ -152,7 +151,7 @@ def run(
     """Give a row the task's command, called in this process in a planted tree.
 
     Returns:
-        A caller: `run(task, files, tool_dir=..., env=...)`, where
+        A caller: `run(files, tool_dir=..., env=...)`, where
         `tool_dir` is put first on a PATH of python3, git and the
         system's, and `env` is set over it; ended as the launcher ends
         a command.
@@ -161,7 +160,6 @@ def run(
     make_env = env
 
     def call(
-        task: str,
         files: dict[str, str],
         *,
         tool_dir: str | None,
@@ -176,13 +174,13 @@ def run(
         environ = {
             "PATH": os.pathsep.join(path),
             "HOME": str(scratch),
-            "MISE_TASK_NAME": task,
+            "MISE_TASK_NAME": GATE,
         }
         for name, value in (environ | (env or {})).items():
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(root)
         planted = porcelain(root, env=make_env)
-        status = launcher.ended(lambda: python_properties.main([PROFILES[task]]))
+        status = launcher.ended(lambda: python_properties.main(["gate"]))
         out, err = capfd.readouterr()
         # The tree as planted, whatever the run decided: nothing written
         # into it, ignored or not (Hypothesis's `.hypothesis`, pytest's
@@ -207,7 +205,7 @@ def real_tool_dir() -> str:
 # Rows that run a property on the belt's Hypothesis.
 def test_a_passing_file_holds(run: Run) -> None:
     """One property that holds: exit 0, the test and the count."""
-    done = run(GATE, {"pkg/prop_ok.py": HOLDS}, tool_dir=real_tool_dir())
+    done = run({"pkg/prop_ok.py": HOLDS}, tool_dir=real_tool_dir())
     assert done.returncode == 0, done.stderr
     assert "1 passed" in done.stdout
     assert done.stdout.endswith("test:python-properties: 1 file(s) held\n")
@@ -215,7 +213,7 @@ def test_a_passing_file_holds(run: Run) -> None:
 
 def test_a_failing_property_is_red_with_its_example(run: Run) -> None:
     """A property that fails: red, the shrunk example printed."""
-    done = run(GATE, {"prop_bad.py": FAILS}, tool_dir=real_tool_dir())
+    done = run({"prop_bad.py": FAILS}, tool_dir=real_tool_dir())
     assert done.returncode == 1
     assert "FAILED prop_bad.py::test_small - assert 10 < 10\n" in done.stdout
     assert "Failing test case: test_small(" in done.stdout
@@ -225,7 +223,7 @@ def test_a_failing_property_is_red_with_its_example(run: Run) -> None:
 
 def test_a_file_with_no_property_is_refused(run: Run) -> None:
     """A prop_*.py holding no @given test: red, named."""
-    done = run(GATE, {"prop_none.py": NO_PROPERTY}, tool_dir=real_tool_dir())
+    done = run({"prop_none.py": NO_PROPERTY}, tool_dir=real_tool_dir())
     assert done.returncode == 1
     assert (
         "test:python-properties: prop_none.py: holds no Hypothesis test (no @given)"
@@ -234,30 +232,11 @@ def test_a_file_with_no_property_is_refused(run: Run) -> None:
 
 def test_a_test_restating_a_bound_is_refused(run: Run) -> None:
     """@settings(max_examples=…) on a test: red, the bound named."""
-    done = run(GATE, {"prop_own.py": OWN_BOUNDS}, tool_dir=real_tool_dir())
+    done = run({"prop_own.py": OWN_BOUNDS}, tool_dir=real_tool_dir())
     assert done.returncode == 1
     assert (
         "test:python-properties: prop_own.py::test_few sets its own bounds"
         " (max_examples=3); the belt's profile owns them"
-    ) in done.stderr
-
-
-def test_the_audit_prints_its_seed_and_honours_a_given_one(run: Run) -> None:
-    """ORG_PROPERTY_SEED reproduces a run; the seed comes first."""
-    done = run(
-        AUDIT,
-        {"prop_bad.py": FAILS},
-        tool_dir=real_tool_dir(),
-        env={"ORG_PROPERTY_SEED": "7"},
-    )
-    assert done.returncode == 1
-    assert done.stdout.startswith(
-        "audit:python-properties: seed 7 (reproduce: ORG_PROPERTY_SEED=7)\n"
-    ), done.stdout
-    assert "    n=10,\n" in done.stdout
-    assert (
-        "audit:python-properties: seed 7 — commit each falsifying example above"
-        " as an @example row with its fix"
     ) in done.stderr
 
 
@@ -273,7 +252,6 @@ def test_a_shard_runs_its_dealt_files(run: Run, tmp_path: Path) -> None:
     kept: dict[str, dict[str, float]] = {"test:python-properties": stored}
     times.write_text(json.dumps(kept))
     done = run(
-        GATE,
         SHARD_FILES,
         tool_dir=real_tool_dir(),
         env={
@@ -292,7 +270,7 @@ def test_a_shard_runs_its_dealt_files(run: Run, tmp_path: Path) -> None:
 @pytest.mark.parametrize("spec", ["3/2", "0/8", "x/8", "1/0", "\u00b2/8"])
 def test_a_malformed_shard_is_refused_by_name(spec: str, run: Run) -> None:
     """A k above n, a zero, or not digits: exit 2, the value named."""
-    done = run(GATE, SHARD_FILES, tool_dir=real_tool_dir(), env={"ORG_SHARD": spec})
+    done = run(SHARD_FILES, tool_dir=real_tool_dir(), env={"ORG_SHARD": spec})
     assert done.returncode == support.USAGE
     assert (
         f"test:python-properties: ORG_SHARD={spec!r} is not a shard (k/n, 1 <= k <= n)"
@@ -304,7 +282,6 @@ def test_two_shards_run_every_file_once(run: Run) -> None:
     with tempfile.TemporaryDirectory() as reports:
         for spec in ("1/2", "2/2"):
             done = run(
-                GATE,
                 SHARD_FILES,
                 tool_dir=real_tool_dir(),
                 env={
@@ -328,25 +305,12 @@ def test_two_shards_run_every_file_once(run: Run) -> None:
 
 def test_an_empty_shard_says_so_and_passes(run: Run) -> None:
     """More shards than files: the empty one is named and exits 0."""
-    done = run(GATE, SHARD_FILES, tool_dir=real_tool_dir(), env={"ORG_SHARD": "8/8"})
+    done = run(SHARD_FILES, tool_dir=real_tool_dir(), env={"ORG_SHARD": "8/8"})
     assert done.returncode == 0, done.stderr
     assert (
         done.stdout
         == "test:python-properties: shard 8/8 holds none of the 3 file(s), skipped\n"
     )
-
-
-def test_the_audit_times_its_slowest_tests(run: Run) -> None:
-    """The audit prints pytest's ten slowest, so its bound is measured (#1631)."""
-    done = run(
-        AUDIT,
-        {"prop_ok.py": HOLDS},
-        tool_dir=real_tool_dir(),
-        env={"ORG_PROPERTY_SEED": "7"},
-    )
-    assert done.returncode == 0, done.stderr
-    assert "slowest 10 durations" in done.stdout
-    assert done.stdout.endswith("audit:python-properties: 1 file(s) held\n")
 
 
 # A property file whose test meets its siblings' before its first
@@ -450,7 +414,7 @@ def fan_out(tmp_path: Path) -> FanOut:
 def test_four_files_run_side_by_side(fan_out: FanOut, run: Run) -> None:
     """Four files that wait for each other all finish, in four workers."""
     meet = fan_out.meet(WORKERS, ORG_TEST_WORKERS="8")
-    done = run(GATE, FOUR, tool_dir=real_tool_dir(), env=meet)
+    done = run(FOUR, tool_dir=real_tool_dir(), env=meet)
     assert done.returncode == 0, done.stdout + done.stderr
     assert len(pids(meet)) == WORKERS, done.stdout
     assert "4 passed" in done.stdout
@@ -460,7 +424,7 @@ def test_four_files_run_side_by_side(fan_out: FanOut, run: Run) -> None:
 def test_files_run_in_turn_never_meet(fan_out: FanOut, run: Run) -> None:
     """ORG_TEST_WORKERS=1 over files that wait for four: the ceiling fails it."""
     meet = fan_out.meet(4, ORG_TEST_WORKERS="1", PLANT_CEILING="2")
-    done = run(GATE, FOUR, tool_dir=real_tool_dir(), env=meet)
+    done = run(FOUR, tool_dir=real_tool_dir(), env=meet)
     assert done.returncode == 1, done.stdout + done.stderr
     assert "RuntimeError: rendezvous timed out: 1 of 4 after 2 s" in done.stdout
     assert "4 failed" in done.stdout
@@ -472,7 +436,7 @@ def test_one_worker_runs_every_file_in_one_worker_process(
 ) -> None:
     """ORG_TEST_WORKERS=1: one pid, every file held."""
     meet = fan_out.meet(1, ORG_TEST_WORKERS="1")
-    done = run(GATE, FOUR, tool_dir=real_tool_dir(), env=meet)
+    done = run(FOUR, tool_dir=real_tool_dir(), env=meet)
     assert done.returncode == 0, done.stdout + done.stderr
     assert len(pids(meet)) == 1, done.stdout
     assert done.stdout.endswith("test:python-properties: 4 file(s) held\n")
@@ -481,7 +445,7 @@ def test_one_worker_runs_every_file_in_one_worker_process(
 def test_a_named_shard_runs_on_one_worker(fan_out: FanOut, run: Run) -> None:
     """ORG_SHARD=1/2 with workers to spare: one worker, its two files."""
     meet = fan_out.meet(1, ORG_TEST_WORKERS="8", ORG_SHARD="1/2")
-    done = run(GATE, FOUR, tool_dir=real_tool_dir(), env=meet)
+    done = run(FOUR, tool_dir=real_tool_dir(), env=meet)
     assert done.returncode == 0, done.stdout + done.stderr
     assert len(pids(meet)) == 1, done.stdout
     assert done.stdout.startswith("test:python-properties: shard 1/2, 2 of 4 file(s)\n")
@@ -492,7 +456,7 @@ def test_a_named_shard_runs_on_one_worker(fan_out: FanOut, run: Run) -> None:
 def test_one_of_one_is_the_whole_run(fan_out: FanOut, run: Run) -> None:
     """ORG_SHARD=1/1, a split row's unsharded task: it fans out as unset."""
     meet = fan_out.meet(WORKERS, ORG_TEST_WORKERS="8", ORG_SHARD="1/1")
-    done = run(GATE, FOUR, tool_dir=real_tool_dir(), env=meet)
+    done = run(FOUR, tool_dir=real_tool_dir(), env=meet)
     assert done.returncode == 0, done.stdout + done.stderr
     assert len(pids(meet)) == WORKERS, done.stdout
 

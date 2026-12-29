@@ -27,7 +27,7 @@
 # compiler option it is handed (TS5094), so the org's flags and
 # reference-following are mutually exclusive, and enforcement wins.
 # References are never followed, and need no refusal of their own
-# (#2191, measured on tsc 7.0.2): a project that declares them and has a
+# (#2191, measured on tsc 7.1.2): a project that declares them and has a
 # program of its own is tsc's red, because the config it names must be
 # composite (TS6306) and may not state `noEmit` (TS6310), which
 # `lint:tsconfig-dials` makes every config state; a solution config
@@ -47,7 +47,7 @@
 #
 # What each config SAYS is the compiler's to answer, never the file's
 # text: a config tsc cannot parse is tsc's own red under `-p`, with its
-# diagnostic (measured, tsc 7.0.2, #2191). The projects are
+# diagnostic (measured, tsc 7.1.2, #2191). The projects are
 # belt/tsconfig.py's, the selection `lint:tsconfig-dials` and
 # `lint:biome` read too. The logic is `belt types-lint`
 # (belt/types_lint.py, #2191).

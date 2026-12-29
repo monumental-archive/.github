@@ -49,11 +49,8 @@
 # never mentions, which is the only reason "absent" is detectable.
 #
 # The resolving is belt/tsconfig.py's, shared with `lint:biome`
-# (#2133): `--showConfig` exits 0 on a tsconfig it cannot parse and
-# prints the keys it could read, so a config with every dial beside one
-# unknown option used to pass here. The resolver asks tsc a second time
-# whether the config parses, and a config it refuses is a finding with
-# the compiler's message, never "every dial absent".
+# (#2133): a config tsc refuses is a finding with the compiler's
+# message, never "every dial absent".
 #
 # Same config enumeration as `lint:types`, because it is the same
 # function: belt/tsconfig.py's `projects` (#2133). A config one task checks and
