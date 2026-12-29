@@ -154,11 +154,20 @@ def test_the_status_decides(status: int | None, body: bytes) -> None:
 
 
 # R: the one HTTP function, over a host's bytes.
-@given(prop_http.answers(st.binary(max_size=20)), st.none() | st.binary(max_size=8))
-def test_any_host_gives_a_response(said: bytes, data: bytes | None) -> None:
-    """A status with its body, or neither."""
+@given(
+    prop_http.answers(st.binary(max_size=20)),
+    st.none() | st.binary(max_size=8),
+    st.sampled_from([UA, UA, UA, "a\nb"]),
+)
+def test_any_host_gives_a_response(said: bytes, data: bytes | None, agent: str) -> None:
+    """A status with its body, or neither; a header that cannot be sent asks none."""
     with hosting.hosting(lambda _asked: said) as asked:
-        got = publish.http("https://a.invalid/x", {"User-Agent": UA}, data)
+        got = outcome(
+            lambda: publish.http("https://a.invalid/x", {"User-Agent": agent}, data)
+        )
+    if isinstance(got, findings.RefusedError):
+        assert (agent, asked) == ("a\nb", [])
+        return
     assert asked[0].method == ("GET" if data is None else "POST")
     assert asked[0].headers["user-agent"] == UA
     if got.status is None:

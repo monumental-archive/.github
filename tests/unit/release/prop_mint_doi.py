@@ -387,10 +387,14 @@ def test_the_oracle_answers_a_record_or_none(said: bytes) -> None:
     assert latest.concept
 
 
+# The most pages a listing is read to, for this property.
+BOUND = 3
+
+
 @given(
     st.lists(
         st.integers(0, 3).map(lambda short: mint.LISTING_PAGE * (short == 0) + short),
-        max_size=3,
+        max_size=BOUND,
     ),
     st.none() | prop_http.answers(ANY),
 )
@@ -415,11 +419,12 @@ def test_a_listing_is_read_whole_or_refused(
         hosting.hosting(host) as asked,
     ):
         patched.setattr(mint, "time", Clock())
-        try:
-            got = client().read_listing("q=x")
-        except findings.RefusedError:
-            assert broken is not None
-            return
+        patched.setattr(mint, "LISTING_MAX_PAGES", BOUND)
+        got = outcome(lambda: client().read_listing("q=x"))
+    if isinstance(got, findings.RefusedError):
+        # A page that cannot be read, or a listing still full at the bound.
+        assert broken is not None or pages == [mint.LISTING_PAGE] * BOUND
+        return
     end = next((n for n, size in enumerate(pages) if size < 100), len(pages))
     held = [entry for page in entries[: end + 1] for entry in page]
     assert got[: len(held)] == held
@@ -641,13 +646,42 @@ def posts(ran: Ran, *places: str) -> int:
     return sum(one.method == "POST" and place_of(one) in places for one in ran.asked)
 
 
+# What a place may answer that reads and is not what the run needs.
+NEAR: dict[str, list[object]] = {
+    "vocabulary": [],
+    "latest": [
+        {"id": 101, "metadata": {"version": "1.0.0"}},
+        {"id": 101, "doi": "", "metadata": {"version": "1.0.0"}},
+        [],
+    ],
+    "titles": [[], {}, [{"title": "o/r", "submitted": True}]],
+    "newversion": [{}, {"links": {}}],
+    "rights": [{"metadata": {}}, {"files": {}}],
+    "store": [{}, {"metadata": {"rights": [{"id": "mit"}]}}],
+    "publish": [{}, {"doi": ""}, {"doi": "10.5281/zenodo.101"}],
+    "record": [{}, {"metadata": {"rights": [{"id": "mit"}, {"name": "x"}]}}],
+}
+
+
+def near(place: str) -> st.SearchStrategy[tuple[str, bytes]]:
+    """Draw one place's other answer: one near the right one, or any at all.
+
+    Returns:
+        The place, and the bytes it sends.
+
+    """
+    whole = [hosting.respond(200, written(value)) for value in NEAR.get(place, [])]
+    refused = [hosting.respond(status) for status in (404, 500)]
+    any_ = prop_http.answers((DEPOSITION | RECORD | LATEST | JSON).map(written))
+    return st.tuples(st.just(place), st.sampled_from([*whole, *refused]) | any_)
+
+
 # V: no second DOI, whatever one place answers.
 @given(
     WORLD,
     st.none()
-    | st.tuples(
-        st.sampled_from(PLACES),
-        prop_http.answers((DEPOSITION | RECORD | LATEST | JSON).map(written)),
+    | st.sampled_from([*PLACES, "vocabulary", "store", "publish", "record"]).flatmap(
+        near
     ),
 )
 def test_a_run_mints_once_or_refuses(

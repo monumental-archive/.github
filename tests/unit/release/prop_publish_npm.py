@@ -109,13 +109,42 @@ TARBALL = st.sampled_from(["w-1.2.3.tgz", "x.tgz", ".hidden.tgz", "notes.txt"])
 LOGS = st.sampled_from([b"logs\n", b"absent\n", b"\n", b"\xff\n", b"a\0b\n"])
 
 
+def said_of(log: bytes | None) -> str:
+    """Write a debug log as the step prints it.
+
+    Returns:
+        Its masked lines, or "" where npm left none.
+
+    """
+    if log is None:
+        return ""
+    masked = publish.masked(log.decode(errors="replace"))
+    return "".join(f"{line}\n" for line in masked)
+
+
+def debug_log(out: str) -> str | None:
+    """Read back the debug log a step printed.
+
+    Returns:
+        Its lines, "" where it said there is none, or None where it said
+        nothing of one.
+
+    """
+    if "::warning::npm left no debug log under " in out:
+        return ""
+    _, head, shown = out.partition("::group::npm debug log (masked)")
+    if not head:
+        return None
+    return shown.partition("debug-0.log\n")[2].removesuffix("::endgroup::\n")
+
+
 # V: published once, under every condition, and by no other way.
 @given(
     st.tuples(VERSION, st.sampled_from(["", "https://t"]), st.sampled_from(["", "t"])),
     st.sampled_from([0, 1, 1, 1, 254]),
     st.lists(TARBALL, max_size=2, unique=True) | st.just(["w-1.2.3.tgz"]),
     st.sampled_from([0, 1, 7]),
-    st.tuples(LOGS, st.binary(max_size=40)),
+    st.tuples(LOGS, st.none() | st.binary(max_size=40)),
 )
 @example((b"11.5.1", "https://t", "t"), 1, ["x.tgz"], 7, (b"logs\n", b"npm-otp: 1\n"))
 @example((b"\xff", "https://t", "t"), 1, ["x.tgz"], 0, (b"logs\n", b""))
@@ -124,7 +153,7 @@ def test_published_exactly_when_it_may_be(
     viewed: int,
     dist: list[str],
     published: int,
-    logs: tuple[bytes, bytes],
+    logs: tuple[bytes, bytes | None],
 ) -> None:
     """One `npm publish` of the one tarball, or none and the reason."""
     version, url, token = offered
@@ -154,7 +183,8 @@ def test_published_exactly_when_it_may_be(
         for name in dist:
             (Path("dist") / name).write_bytes(b"")
         for folder in ("logs", ".npm/_logs"):
-            (Path(folder) / "1-debug-0.log").write_bytes(log)
+            if log is not None:
+                (Path(folder) / "1-debug-0.log").write_bytes(log)
         status = outcome(lambda: publish.main([PACKAGE]))
         if isinstance(status, findings.RefusedError):
             assert status.annotate
@@ -180,8 +210,4 @@ def test_published_exactly_when_it_may_be(
                 *("--provenance", "--access", "public"),
             ]
         ]
-        assert ("npm debug log (masked)" in out) == bool(published)
-        if published:
-            shown = out.partition("debug-0.log\n")[2].partition("::endgroup::")[0]
-            masked = publish.masked(log.decode(errors="replace"))
-            assert shown == "".join(f"{line}\n" for line in masked)
+        assert debug_log(out) == (said_of(log) if published else None)

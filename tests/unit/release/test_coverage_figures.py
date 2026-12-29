@@ -370,9 +370,10 @@ def damaged(packing: int, offset: int, value: int) -> bytes:
     return bytes(data)
 
 
-# Where a directory entry holds the member's flags and how it is packed.
-FLAGS, PACKING = -8, -10
-ENCRYPTED, UNKNOWN = 1, 99
+# Where a directory entry holds the member's flags, and the version of the
+# format it needs.
+FLAGS, NEEDS = -8, -6
+ENCRYPTED, LATER = 1, 250
 
 
 @pytest.mark.parametrize(
@@ -383,7 +384,7 @@ ENCRYPTED, UNKNOWN = 1, 99
         pytest.param((zipfile.ZIP_LZMA, 4, 0xFF), id="lzma"),
         pytest.param((zipfile.ZIP_ZSTANDARD, 0, 0xFF), id="zstandard"),
         pytest.param((zipfile.ZIP_STORED, FLAGS, ENCRYPTED), id="encrypted"),
-        pytest.param((zipfile.ZIP_STORED, PACKING, UNKNOWN), id="unknown"),
+        pytest.param((zipfile.ZIP_STORED, NEEDS, LATER), id="a later format"),
     ],
 )
 def test_a_zip_whose_file_does_not_read_is_refused(data: tuple[int, int, int]) -> None:

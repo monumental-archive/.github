@@ -47,7 +47,13 @@ SHA = "977d99f0ee27ca9d8a3c9c4cf5911105c88241bf"
 OTHER = "2980f36dba6e88b75ecd97536850263c140a4103"
 RUN, ARTIFACT = 7, 9
 FIGURE = st.integers(910, 1000).map(lambda tenths: f"{tenths / 10}")
-ENV = {"GITHUB_REPOSITORY": "o/r", "GH_TOKEN": "t", "VERSION": "1.1.0"}
+ENV = {
+    "GITHUB_REPOSITORY": "o/r",
+    "GH_TOKEN": "t",
+    "VERSION": "1.1.0",
+    # From the directory the step runs in.
+    "GITHUB_OUTPUT": "output",
+}
 
 
 class Forge(NamedTuple):
@@ -122,6 +128,7 @@ def kept(leg: str, figure: str) -> st.SearchStrategy[Forge]:
             zipped(""),
             zipped("not a leg"),
             zipped(b"\xff"),
+            zipped(f"{line}go 95.0\n") if leg else b"",
             zipped(line)[:-9],
             b"",
         ])
@@ -218,11 +225,7 @@ def step(world: World, env: dict[str, str]) -> Step:
     with (
         tempfile.TemporaryDirectory() as tmp,
         pytest.MonkeyPatch.context() as patched,
-        answering(
-            tools_of(world.forges, world.measured),
-            **env,
-            GITHUB_OUTPUT=str(Path(tmp) / "output"),
-        ) as tools,
+        answering(tools_of(world.forges, world.measured), **env) as tools,
     ):
         patched.chdir(tmp)
         patched.setattr(coverage_measure, "lines", lines)
@@ -268,7 +271,14 @@ def jobs_of(
 # V: read, or measured, and one floor either way.
 @given(
     st.sampled_from([[], [], ["17"], ["17", "18"]]).flatmap(jobs_of),
-    st.sampled_from(["GH_TOKEN", "GITHUB_REPOSITORY", None, None, None, None]),
+    st.sampled_from([
+        None,
+        None,
+        None,
+        "GH_TOKEN",
+        "GITHUB_REPOSITORY",
+        "GITHUB_OUTPUT",
+    ]),
 )
 def test_figures_are_read_whole_or_measured(
     drawn: tuple[list[str], dict[str, tuple[str, Forge]]], unset: str | None
@@ -283,7 +293,7 @@ def test_figures_are_read_whole_or_measured(
     remeasured = "".join(f"{leg} 99.9\n" for leg in legs)
     world = World(forges, (0, "python 99.8\n"), majors, remeasured, adopted)
     got = step(world, env)
-    readable = unset is None
+    readable = unset not in {"GH_TOKEN", "GITHUB_REPOSITORY"}
     gate = readable and forges[""].good
     every = readable and all(forges[leg].good for leg in legs)
     source = f"python {jobs[''][0] if gate else 99.8}\n"
@@ -291,8 +301,8 @@ def test_figures_are_read_whole_or_measured(
         source += "".join(f"{leg} {jobs[leg][0]}\n" for leg in legs)
     else:
         source += remeasured
-    assert got.status == 0
-    assert got.output == "files=.coverage-floor\n"
+    stated = None if unset == "GITHUB_OUTPUT" else "files=.coverage-floor\n"
+    assert (got.status, got.output) == (0, stated)
     assert ("mise" in got.programs) == (not gate)
     assert ("measuring every major" in got.err) == (bool(majors) and not every)
     refused = sum(not (readable and forge.good) for forge in forges.values())

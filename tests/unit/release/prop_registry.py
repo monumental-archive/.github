@@ -86,6 +86,15 @@ EXTRA: st.SearchStrategy[dict[str, object]] = st.dictionaries(
     JSON,
     max_size=2,
 )
+NO_DIGIT = st.characters(codec="ascii", exclude_characters="0123456789\n")
+# Text near a digest that is not one.
+NO_DIGEST = st.sampled_from(["", "sha256:", f"sha256:{'A' * 64}", f"sha512:{'a' * 64}"])
+# An entry whose fields are each on its whitelist or near it.
+ENTRY: st.SearchStrategy[object] = st.fixed_dictionaries({
+    "image": IMAGE | st.sampled_from(["ghcr.io/O/r", "docker.io/o/r", ""]),
+    "tag": TAG | st.sampled_from(["", "a b", "a\n"]),
+    "digest": DIGEST | NO_DIGEST,
+})
 # Deeper than the parser recurses: an untrusted input may say this.
 DEEP = "[" * 100_000
 
@@ -138,12 +147,18 @@ def test_asked_order(digests: dict[str, str], shuffle: random.Random) -> None:
 
 
 # R: the readers answer, or refuse by name, on anything.
-@given(JSON.map(dumped) | st.text())
+@given(st.lists(ENTRY, max_size=2).map(dumped) | JSON.map(dumped) | st.text())
 @example(DEEP)
 def test_parse_images(raw: str) -> None:
-    """Triples, or the step's own refusal."""
+    """Triples on their whitelists, or the step's own refusal."""
     got = outcome(lambda: registry.parse_images(raw))
-    assert isinstance(got, findings.RefusedError | list)
+    if isinstance(got, findings.RefusedError):
+        return
+    assert got
+    for image, tag, digest in got:
+        assert registry.IMAGE_REF.fullmatch(image)
+        assert registry.TAG.fullmatch(tag)
+        assert registry.DIGEST.fullmatch(digest)
 
 
 @given(JSON.map(dumped) | st.text())
@@ -179,7 +194,7 @@ def shaped(key: str, values: st.SearchStrategy[object]) -> st.SearchStrategy[byt
 # R: the version line, and the metadata of a push.
 @given(
     st.tuples(st.integers(0, 2), st.integers(0, 40), st.integers(0, 9)),
-    st.text(st.characters(exclude_categories=["Nd"]), max_size=8),
+    st.text(NO_DIGIT, max_size=8),
     st.text(max_size=8),
 )
 def test_the_floor_reads_the_first_line_s_release(
@@ -187,7 +202,7 @@ def test_the_floor_reads_the_first_line_s_release(
 ) -> None:
     """Refused exactly below 0.12, whatever follows the first line."""
     release = ".".join(map(str, have))
-    line = f"{before.replace(chr(10), '')} v{release} "
+    line = f"{before} v{release} "
     got = outcome(lambda: registry.buildx_floor(f"{line}\n{after}"))
     if isinstance(got, findings.RefusedError):
         assert have[:2] < registry.BUILDX_FLOOR
@@ -202,7 +217,7 @@ def test_any_version_line_is_read_or_refused(text: str) -> None:
     outcome(lambda: registry.buildx_floor(text))
 
 
-@given(st.none() | shaped("containerimage.digest", DIGEST))
+@given(st.none() | shaped("containerimage.digest", DIGEST | NO_DIGEST))
 def test_the_pushed_digest_is_one_or_refused(metadata: bytes | None) -> None:
     """A digest whole, or the refusal that says what the step lost."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -373,6 +388,19 @@ def ran(
 
 
 FACTS = st.dictionaries(st.sampled_from(["a", "b"]), st.text(max_size=4), max_size=2)
+
+
+@given(st.sampled_from([[], ["--tag", ""]]), st.from_regex(r"[0-9]{2}", fullmatch=True))
+def test_a_pgrx_push_needs_its_tag(tag: list[str], major: str) -> None:
+    """A usage error, before docker or the registry is asked."""
+    argv = ["push", "--image", "i", "--file", "f", "--context", "."]
+    argv += ["--digests", "d", "--pg", major, *tag]
+    with (
+        answering(lambda _call: Answer()) as tools,
+        pytest.raises(SystemExit, match=r"^2$"),
+    ):
+        registry.main(argv)
+    assert not tools.calls
 
 
 # V: what one run pushes is what it says it pushed.
