@@ -1,4 +1,4 @@
-"""What `gh` answers, drawn (#3567, #3667).
+"""What `gh` answers, drawn (#3567, #3687).
 
 A belt module that asks GitHub starts `gh` and reads three things: its
 exit status, the bytes on its standard output, and its words on standard
@@ -14,9 +14,9 @@ stands in for the process.
 - `answers(out)` is any answer: either of the two, or a status of 0 over
   those bytes cut short or over any others.
 
-What it promises is held by the properties below: the bytes of a document
-decode to it, the pages hold every row in order, and the status says which
-of the two an answer is.
+What it promises is held below: every status gh documents is drawn, the
+output of a call that came is the caller's strategy's, the bytes of a
+document decode to it, and the pages hold every row in order.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -25,7 +25,8 @@ the ordinary suite (`mise run test`) never imports this file.
 import json
 from dataclasses import dataclass
 
-from hypothesis import given
+import pytest
+from hypothesis import find, given
 from hypothesis import strategies as st
 
 from belt import decoded
@@ -40,6 +41,10 @@ class Answer:
     err: bytes
 
 
+# The statuses gh documents for a call that did not succeed (`gh help
+# exit-codes`, and `gh pr checks --help` for the last): it failed, it was
+# cancelled, it needs a login, a check is pending.
+FAILURES = (1, 2, 4, 8)
 # What GitHub says of a request it refuses, as gh repeats it.
 WORDS: st.SearchStrategy[str] = st.sampled_from([
     "Not Found",
@@ -153,7 +158,10 @@ def failed(out: st.SearchStrategy[bytes]) -> st.SearchStrategy[Answer]:
     """
     refusal = single(st.builds(_refusal, WORDS, HTTP_FAILURE))
     return st.builds(
-        Answer, st.integers(1, 255), st.one_of(st.just(b""), refusal, out), SAID
+        Answer,
+        st.sampled_from(FAILURES) | st.integers(1, 255),
+        st.one_of(st.just(b""), refusal, out),
+        SAID,
     )
 
 
@@ -195,9 +203,16 @@ def test_the_bytes_hold_the_document(rows: list[object], data: st.DataObject) ->
 
 
 # A status of 0 is a call that came, and no other is.
-@given(st.data())
-def test_the_status_says_whether_the_call_came(data: st.DataObject) -> None:
-    """`served` keeps the bytes under a 0; `failed` never has one."""
-    came = data.draw(served(st.just(b"[]")))
-    assert (came.status, came.out) == (0, b"[]")
-    assert data.draw(failed(st.just(b"[]"))).status
+@given(st.binary(), st.data())
+def test_the_status_says_whether_the_call_came(out: bytes, data: st.DataObject) -> None:
+    """`served` keeps the caller's bytes under a 0; `failed` never has one."""
+    came = data.draw(served(st.just(out)))
+    assert (came.status, came.out) == (0, out)
+    assert data.draw(failed(st.just(out))).status
+
+
+@pytest.mark.parametrize("status", [0, *FAILURES])
+def test_every_documented_status_is_drawn(status: int) -> None:
+    """Any answer may end with any of them."""
+    drawn = find(answers(st.just(b"[]")), lambda answer: answer.status == status)
+    assert drawn.status == status
