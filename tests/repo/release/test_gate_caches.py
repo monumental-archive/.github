@@ -71,11 +71,19 @@ written by the job that saves the shard times, which joins every lint row's
 results, so no job both restores it and saves it, and one row of its own
 holds the two steps instead of the pairing above.
 
+Mise's copy of the canon (#3594) is an entry of its own too, in more workflows
+than these: `.github/actions/mise-includes` names it, every job that starts
+mise under the repository's config restores it first and exactly, and the
+`gate` job saves it once its tasks have run. Its rows are the last below, and
+hold that no other workflow has it.
+
 The planted rows each break one property on the real file and assert the
 message that names it.
 """
 
+import os
 import re
+import subprocess
 from itertools import pairwise
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
@@ -91,6 +99,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 CANON = repo_support.CANON
 WORKFLOWS = CANON / ".github" / "workflows"
@@ -160,6 +169,35 @@ TIMES_ROWS_ENDED = (
 # Where mise keeps what the cached lints found (#3462), and its entry.
 RESULTS_PATH = "~/.cache/mise/task-artifacts"
 RESULTS_KEY = "lint-results-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}"
+
+# Mise's copy of the canon (#3594): the action that names its entry, and the
+# key and paths of every step that restores or saves it.
+COPY_ACTION = "$/.github/actions/mise-includes"
+COPY_PATH = "${{ steps.includes.outputs.path }}"
+COPY_KEY = "${{ steps.includes.outputs.key }}"
+COPY_SAVED_KEY = "${{ steps.includes-cache.outputs.cache-primary-key }}"
+# The workflows whose jobs run a repository's tasks, and sign and publish
+# nothing.
+COPIED = (
+    CI,
+    PLATFORM,
+    "repo-deep-tests.yml",
+    WEEKLY,
+    "repo-dependencies.yml",
+    "repo-own-audits.yml",
+    "repo-public-api.yml",
+    "repo-records.yml",
+)
+# The jobs in them that restore none: each writes a lock another job commits,
+# and what mise reads of the canon decides what it resolves into one.
+CLONING = {
+    ("repo-dependencies.yml", "lock-follow"),
+    ("repo-dependencies.yml", "lock-idempotent"),
+}
+# What starts mise under the repository's own config: a step that runs mise,
+# one that leaves the gate's config, and the belt commands that ask mise of
+# the tree from the canon's.
+OWN_MISE = re.compile(r"\bown-config\b|CANON_PATH:\?\}\" (?:pgrx-plan|lock-follow)\b")
 
 DEFAULT_REF = "format('refs/heads/{0}', github.event.repository.default_branch)"
 SAVE = f"${{{{ github.event_name == 'push' && github.ref == {DEFAULT_REF} }}}}"
@@ -618,10 +656,14 @@ def apart(step: Step) -> bool:
 
     Returns:
         True for a cache step over the shard times (`times_findings` holds
-        them) or over what the cached lints found (a row of its own does).
+        them), over what the cached lints found (a row of its own does) or
+        over mise's copy of the canon (`copy_findings` does).
 
     """
-    return times(step) or flat(inputs(step).get("path", "")) == RESULTS_PATH
+    return times(step) or flat(inputs(step).get("path", "")) in {
+        RESULTS_PATH,
+        COPY_PATH,
+    }
 
 
 def findings(text: str, workflow: str = CI) -> list[str]:
@@ -1776,7 +1818,7 @@ def fuzz_restores() -> dict[str, tuple[int, list[Step]]]:
         for job_id, job in workflow_yaml.jobs(parsed(real(DEEP))).items()
         for steps in [workflow_yaml.steps(job)]
         for at, step in enumerate(steps)
-        if "actions/cache/restore@" in field(step, "uses")
+        if "actions/cache/restore@" in field(step, "uses") and not apart(step)
     }
 
 
@@ -2053,3 +2095,278 @@ def test_a_second_save_of_the_shard_times_is_named() -> None:
         "gate: 'Save the shard times' saves the shard times outside shard-times" in got
     )
     assert any(g.startswith("the shard times are saved by") for g in got), got
+
+
+def reads_own_config(job: Job) -> bool:
+    """Say whether a job starts mise under the repository's own config (#3594).
+
+    jdx/mise-action does whatever its `install` says: it runs `mise ls`.
+
+    Returns:
+        True where a step does.
+
+    """
+    return any(
+        "jdx/mise-action@" in field(step, "uses") or OWN_MISE.search(field(step, "run"))
+        for step in workflow_yaml.steps(job)
+    )
+
+
+def starts_mise(step: Step) -> bool:
+    """Say whether a step starts mise, under whichever config.
+
+    Returns:
+        True for an install, the canon action's too, and a run of mise's or
+        of the belt's.
+
+    """
+    uses, run = field(step, "uses"), field(step, "run")
+    return (
+        "jdx/mise-action@" in uses
+        or uses == job_installs.CANON_ACTION
+        or bool(re.search(r"\bmise |CANON_PATH", run))
+    )
+
+
+def copy_findings(workflow: str, job_id: str, job: Job) -> list[str]:
+    """Hold a job to restoring mise's copy of the canon, or to cloning it.
+
+    Returns:
+        One message per breach: an entry the job should not have; and where
+        it should, one it does not name and then restore, exactly and on
+        every row, between its checkout and the first step that starts mise.
+
+    """
+    steps = workflow_yaml.steps(job)
+    names = [i for i, s in enumerate(steps) if field(s, "uses") == COPY_ACTION]
+    restores = [
+        i
+        for i, s in enumerate(steps)
+        if "actions/cache/restore@" in field(s, "uses")
+        and flat(inputs(s).get("path", "")) == COPY_PATH
+    ]
+    due = workflow in COPIED and (workflow, job_id) not in CLONING
+    if not (due and reads_own_config(job)):
+        had = names or restores
+        return [f"{job_id}: has mise's copy of the canon, and is to clone"] * bool(had)
+    if len(names) != 1 or len(restores) != 1:
+        return [f"{job_id}: does not name and restore mise's copy of the canon"]
+    (name,), (restore,) = names, restores
+    checkout = next(
+        i for i, s in enumerate(steps) if "actions/checkout@" in field(s, "uses")
+    )
+    first = next(i for i, step in enumerate(steps) if starts_mise(step))
+    out = []
+    if not checkout < name < restore < first:
+        out.append(f"{job_id}: starts mise before it restores the copy")
+    if inputs(steps[restore]) != {"path": COPY_PATH, "key": COPY_KEY}:
+        out.append(f"{job_id}: takes another entry than the one it names")
+    if field(steps[name], "if") or field(steps[restore], "if"):
+        out.append(f"{job_id}: restores the copy on some of its rows")
+    return out
+
+
+@pytest.mark.parametrize("path", sorted(WORKFLOWS.glob("*.yml")))
+def test_every_job_that_reads_its_own_config_has_the_copy(path: Path) -> None:
+    """And no job that signs, publishes or writes a lock (#3594)."""
+    jobs = workflow_yaml.jobs(parsed(path.read_text()))
+    found = [copy_findings(path.name, job_id, job) for job_id, job in jobs.items()]
+    assert [line for lines in found for line in lines] == []
+
+
+def test_the_jobs_that_have_the_copy_are_these() -> None:
+    """The plan, the rows held to the gate's config, a fuzz search, and the rest."""
+    has = {
+        (workflow, job_id)
+        for workflow in COPIED
+        for job_id, job in workflow_yaml.jobs(parsed(real(workflow))).items()
+        if COPY_ACTION in {field(step, "uses") for step in workflow_yaml.steps(job)}
+    }
+    assert {workflow for workflow, _ in has} == set(COPIED)
+    assert {(CI, "plan"), (CI, "gate"), (CI, "coverage"), (DEEP, "fuzz")} <= has
+    clones = {
+        (workflow, job_id)
+        for workflow, job_id in CLONING
+        if reads_own_config(workflow_yaml.jobs(parsed(real(workflow)))[job_id])
+    }
+    assert clones == CLONING
+
+
+COPY_NAME = "- name: Name mise's copy of the canon"
+COPY_RESTORE = "- name: Restore mise's copy of the canon"
+
+
+@pytest.mark.parametrize("dropped", [COPY_NAME, COPY_RESTORE])
+@pytest.mark.parametrize(
+    ("workflow", "job_id"), [(CI, "coverage"), ("repo-records.yml", "links")]
+)
+def test_a_job_that_drops_the_copy_is_named(
+    workflow: str, job_id: str, dropped: str
+) -> None:
+    """Planted: one of the two steps is gone, and the job clones again."""
+    text = job_text(real(workflow), job_id)
+    job = workflow_yaml.jobs(parsed(f"jobs:\n{text.replace(block(text, dropped), '')}"))
+    assert copy_findings(workflow, job_id, job[job_id]) == [
+        f"{job_id}: does not name and restore mise's copy of the canon"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        (
+            f"          key: {COPY_KEY}\n",
+            f"          key: {COPY_KEY}\n          restore-keys: mise-includes-\n",
+            "takes another entry than the one it names",
+        ),
+        (
+            f"      {COPY_RESTORE}\n",
+            f"      {COPY_RESTORE}\n        if: ${{{{ matrix.first }}}}\n",
+            "restores the copy on some of its rows",
+        ),
+        (
+            "      # Before any step that starts mise (#3594).\n",
+            "      - name: Early\n        run: mise ls\n\n",
+            "starts mise before it restores the copy",
+        ),
+    ],
+    ids=["a fallback", "a condition", "mise first"],
+)
+def test_a_copy_restored_otherwise_is_named(old: str, new: str, message: str) -> None:
+    """Planted: each property broken once in a job of the gate."""
+    text = job_text(real(), "pgrx")
+    assert old in text
+    job = workflow_yaml.jobs(parsed(f"jobs:\n{text.replace(old, new, 1)}"))["pgrx"]
+    assert copy_findings(CI, "pgrx", job) == [f"pgrx: {message}"]
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job_id"), [("publish.yml", "sbom"), *sorted(CLONING)]
+)
+def test_a_copy_where_a_job_is_to_clone_is_named(workflow: str, job_id: str) -> None:
+    """Planted: a job that publishes, or whose locks are committed, has it."""
+    job = workflow_yaml.jobs(parsed(real(workflow)))[job_id]
+    planted = job_installs.appended(job, {"uses": COPY_ACTION})
+    assert copy_findings(workflow, job_id, planted) == [
+        f"{job_id}: has mise's copy of the canon, and is to clone"
+    ]
+
+
+def test_the_gate_saves_the_copy_once_its_tasks_have_run() -> None:
+    """On a push that missed, from what mise says it keeps, and nowhere else."""
+    saves = [
+        (path.name, job_id, i)
+        for path in WORKFLOWS.glob("*.yml")
+        for job_id, job in workflow_yaml.jobs(parsed(path.read_text())).items()
+        for i, step in enumerate(workflow_yaml.steps(job))
+        if "actions/cache/save@" in field(step, "uses")
+        and flat(inputs(step).get("path", "")) == COPY_PATH
+    ]
+    ((workflow, job_id, at),) = saves
+    assert (workflow, job_id) == (CI, "gate")
+    steps = workflow_yaml.steps(workflow_yaml.jobs(parsed(real()))["gate"])
+    ids = [field(step, "id") for step in steps]
+    held = ids.index("includes-kept")
+    assert ids.index("includes-cache") < ids.index("gate") < held < at
+    assert flat(field(steps[held], "if")) == (
+        "${{ env.ORG_GATE_CACHE_SAVE == 'true' && matrix.first"
+        " && steps.includes-cache.outputs.cache-hit != 'true' }}"
+    )
+    assert table(steps[held], "env") == {"DIRECTORIES": COPY_PATH}
+    assert field(steps[held], "run") == (
+        'mise run belt -- gate-cache-key includes "${DIRECTORIES}"'
+    )
+    assert field(steps[at], "if") == (
+        "${{ env.ORG_GATE_CACHE_SAVE == 'true'"
+        " && steps.includes-kept.outputs.kept == 'true' }}"
+    )
+    assert inputs(steps[at]) == {"path": COPY_PATH, "key": COPY_SAVED_KEY}
+
+
+@pytest.mark.parametrize("crate", [True, False], ids=["a crate", "no crate"])
+def test_every_platform_has_a_row_that_saves_the_copy(
+    tmp_path: Path,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    crate: bool,
+) -> None:
+    """A packed test task leaves the `gate` job, and clippy's row stays (#3384)."""
+    platforms = ["linux-x64", "linux-arm64", "macos-arm64", "windows-x64"]
+    files = {
+        "mise.toml": '[tasks.test]\nrun = "x"\n',
+        "mise.lock": "",
+        gate_shard.FILE: f"platforms = {platforms}\n",
+    }
+    if crate:
+        files["Cargo.toml"] = '[package]\nname = "x"\n'
+    for name, text in files.items():
+        (tmp_path / name).write_text(text)
+    track(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    rows = gate_shard.plan(
+        gate_shard.load(),
+        "[test]\ntest = 2\n",
+        tracked.tracked(root=tmp_path),
+        tmp_path,
+    )
+    saving = {row["platform"] for row in rows if row["job"] == "legs" and row["first"]}
+    assert saving == set(platforms)
+
+
+def copy_action() -> Step:
+    """Read the one step of the action that names the entry.
+
+    Returns:
+        The step.
+
+    """
+    path = CANON / ".github" / "actions" / "mise-includes" / "action.yml"
+    runs = decoded.as_object(workflow_yaml.document(path)["runs"], "runs")
+    (step,) = workflow_yaml.steps(runs)
+    return step
+
+
+def test_the_key_of_the_copy_names_the_system_and_the_mise_configs() -> None:
+    """Every config that can include the canon, the commit in it (#3594)."""
+    step = copy_action()
+    assert table(step, "env") == {
+        "KEY": (
+            "mise-includes-${{ runner.os }}-${{ runner.arch }}-${{"
+            " hashFiles('mise.toml', 'mise.*.toml', '.config/mise/**') }}"
+        )
+    }
+    assert "uses" not in step
+
+
+CYGPATH = '#!/bin/sh\n[ "$1" = --mixed ] && echo "C:/short$2"\n'
+
+
+@pytest.mark.parametrize(
+    ("system", "directory"),
+    [
+        ("Linux", "/home/me/.cache/mise"),
+        ("macOS", "/home/me/Library/Caches/mise"),
+        ("Windows", "C:/short/temp/mise"),
+    ],
+)
+def test_the_path_of_the_copy_is_mises_default_for_the_system(
+    system: str, directory: str, tmp_path: Path, store: standins.Store
+) -> None:
+    """The two directories mise keeps what it fetched in, and the key."""
+    store.plant(tmp_path / "cygpath", CYGPATH)
+    out = tmp_path / "out"
+    env = {
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "HOME": "/home/me",
+        "TEMP": "/temp",
+        "RUNNER_OS": system,
+        "KEY": "a-key",
+        "GITHUB_OUTPUT": str(out),
+    }
+    subprocess.run(["bash", "-c", field(copy_action(), "run")], env=env, check=True)
+    assert out.read_text() == (
+        "key=a-key\npath<<DIRECTORIES\n"
+        f"{directory}/config-includes\n{directory}/remote-git-tasks-cache\n"
+        "DIRECTORIES\n"
+    )
