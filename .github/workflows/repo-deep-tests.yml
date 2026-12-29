@@ -680,10 +680,14 @@ jobs:
       # fresh proptest seed, with its own case counts. The gate draws
       # from seed 1 (the belt's `[env]`); here the seed prints first and
       # a failure prints proptest's minimal failing input:
-      # ORG_PROPERTY_SEED=<n> mise run test writes it into the
-      # *.proptest-regressions file beside the test, committed with the
-      # fix, and the gate replays it. Applies where a tracked Cargo.lock
-      # locks proptest (audit_legs.py's `rust-properties`).
+      # ORG_PROPERTY_SEED=<n> mise run test writes proptest's line, a
+      # seed, into <file>.proptest-regressions beside a test under
+      # tests/, or proptest-regressions/<the test's path under src>.txt
+      # at the crate's root for a test under src/. Committed with the
+      # fix, it is replayed by the gate while the test keeps its path and
+      # its strategy; an input that has to keep holding is a test of its
+      # own. Applies where a tracked Cargo.lock locks proptest
+      # (audit_legs.py's `rust-properties`).
       - name: Run the repository's tests at a random proptest seed
         run: mise run audit:rust-properties
 
