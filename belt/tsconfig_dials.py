@@ -52,7 +52,7 @@ import json
 from typing import TYPE_CHECKING
 
 from belt import findings, launcher, tsconfig
-from belt.decoded import UndecodableError, is_object, load_json, text_file
+from belt.decoded import UndecodableError, is_object, lines, load_json, text_file
 from belt.skipped import skipped
 from belt.tree import MISE
 
@@ -79,7 +79,7 @@ def dials(flags_file: Path) -> tuple[dict[str, bool], list[str]]:
     """
     required: dict[str, bool] = {}
     unreadable: list[str] = []
-    for raw in text_file(flags_file).splitlines():
+    for raw in lines(text_file(flags_file)):
         line = raw.partition("#")[0].strip()
         if not line:
             continue

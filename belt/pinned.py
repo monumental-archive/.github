@@ -154,7 +154,7 @@ def words_of(answer: subprocess.CompletedProcess[bytes]) -> list[str]:
         Its lines.
 
     """
-    return decoded.shown_text(answer.stderr).splitlines()
+    return decoded.lines(decoded.shown_text(answer.stderr))
 
 
 def unpinned(

@@ -148,7 +148,7 @@ def test_a_toolchain_is_what_mise_names_or_refused(
             if want is None:
                 assert refused.value.subject == "mise"
             else:
-                words = tuple(answer.err.decode(errors="backslashreplace").splitlines())
+                words = tuple(decoded.lines(decoded.shown_text(answer.err)))
                 assert refused.value.detail[: len(words)] == words
             if command in pinned.TOOLCHAINS:
                 with pytest.raises(findings.RefusedError):

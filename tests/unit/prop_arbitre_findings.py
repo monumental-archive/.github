@@ -31,6 +31,9 @@ from tests.support.prop_json import JSON
 
 TASK = "audit:actions"
 WORKFLOW = ".github/workflows/a.yml"
+# What ends a line in YAML and not in git, so arbitre and the belt number the
+# lines after one two ways, and the file is refused (.github#3566).
+YAML_ENDS = "\r\x85\u2028\u2029"
 STATUS = st.sampled_from([0, arbitre.REPORTED]) | st.integers(-64, 255)
 URI = st.sampled_from([WORKFLOW, ".", "%00", "gone.yml"]) | JSON
 LOCATION = st.fixed_dictionaries({
@@ -59,12 +62,9 @@ REPORT = st.fixed_dictionaries({
 PRINTED = st.binary(max_size=40) | (JSON | REPORT).map(
     lambda value: json.dumps(value).encode()
 )
-# A line of a file. Every character two rules for the end of a line disagree
-# on is left out until the belt has the one rule (.github#3566).
+# A line of a file, by git's count: any character but a newline.
 LINE = st.text(
-    st.characters(
-        codec="utf-8", exclude_categories=["Cc", "Zl", "Zp"], include_characters="\t"
-    ),
+    st.characters(codec="utf-8", exclude_characters="\n") | st.sampled_from(YAML_ENDS),
     max_size=12,
 )
 # A file's name: no path holds a NUL, and a `/` would name a directory. macOS
@@ -168,8 +168,13 @@ def test_a_result_is_recorded_by_its_file(
         contextlib.chdir(made),
         answering(lambda _: Answer(status, printed)),
     ):
-        Path(name).write_text("".join(f"{line}\n" for line in lines))
+        source = "".join(f"{line}\n" for line in lines).replace("\r\n", "\n")
+        Path(name).write_bytes(source.encode())
         said = ended(TASK, lambda: arbitre_findings.recorded(["arbitre"]))
+        if any(end in source for end in YAML_ENDS):
+            assert (said.status, said.out) == (1, "")
+            assert "which ends a line in YAML and not in git" in said.err
+            return
         if not 1 <= at <= len(lines):
             assert (said.status, said.out) == (1, "")
             assert f"has no line {at}" in said.err

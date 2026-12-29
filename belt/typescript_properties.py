@@ -485,7 +485,7 @@ def recorded(source: bytes) -> list[Record]:
 
     """
     out: list[Record] = []
-    for number, line in enumerate(source.splitlines(), 1):
+    for number, line in enumerate(decoded.lines(source), 1):
         where = f"property record {number}"
         fields = decoded.as_object(decoded.load_json(line), where)
         path = fields.get("path")
@@ -680,7 +680,7 @@ def collects_none(
     if listed.returncode != 0:
         raise findings.RefusedError(
             "vitest could not list the files the repository's own config collects:",
-            listed.stdout.splitlines(),
+            decoded.lines(listed.stdout),
         )
     try:
         found = leaked(listing, files)

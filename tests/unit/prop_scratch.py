@@ -18,16 +18,14 @@ from belt import scratch
 from tests.support.answering import Answer, answering
 
 # A line of a person's: any bytes, the belt's rule and what is near it. A
-# carriage return alone is left out until the belt has one rule for the end
-# of a line (.github#3566).
-OWN = st.binary(max_size=8).map(
-    lambda line: line.replace(b"\r", b"").replace(b"\n", b"")
-)
+# carriage return alone ends no line, to git or to the belt.
+OWN = st.binary(max_size=8).map(lambda line: line.replace(b"\n", b""))
 LINE = OWN | st.sampled_from([
     scratch.RULE,
     b"!" + scratch.RULE,
     b"# " + scratch.RULE,
     scratch.RULE + b" ",
+    b"*.log\r" + scratch.RULE,
 ])
 RULES = st.builds(
     lambda lines, end, last: b"".join(line + end for line in lines) + last,
@@ -58,7 +56,7 @@ def test_the_clones_rules_are_kept_and_the_line_is_there_once(
         scratch.ignore()
         assert exclude.read_bytes() == after
     own = held or b""
-    lines = [line.removesuffix(b"\r") for line in own.split(b"\n")]
+    lines = own.replace(b"\r\n", b"\n").split(b"\n")
     if scratch.RULE in lines:
         assert after == own
     else:
