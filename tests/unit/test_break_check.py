@@ -660,6 +660,21 @@ def test_a_lost_line_is_named_whole(base: str, lost: str, planted: Planted) -> N
     ), done.stdout
 
 
+def test_a_record_of_lone_carriage_returns_is_read_as_stele_reads_it(
+    planted: Planted,
+) -> None:
+    """Each one ends a line: the one line lost is named, and no other."""
+    record = "core.snapshot.jsonl"
+    planted.crates(
+        [], [], base_files={record: "a\rb\rc\r"}, head_files={record: "c\ra\r"}
+    )
+    done, _ = planted.run_check()
+    assert (done.returncode, done.stderr) == (
+        1,
+        f"{LABEL}: {record}: lost b\n{REMEDY}\n",
+    ), done.stdout
+
+
 def test_a_new_record_is_named(planted: Planted) -> None:
     """A record the base does not hold breaks nothing, and the next is read."""
     planted.crates(

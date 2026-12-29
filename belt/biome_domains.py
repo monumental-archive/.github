@@ -128,7 +128,7 @@ def _rows(path: Path) -> list[tuple[int, str]]:
     """
     return [
         (number, line)
-        for number, raw in enumerate(decoded.text_file(path).splitlines(), start=1)
+        for number, raw in enumerate(decoded.lines(decoded.text_file(path)), start=1)
         if (line := raw.partition("#")[0].strip())
     ]
 
@@ -263,7 +263,7 @@ def domains_of(explained: str) -> list[str]:
         the explanation names none.
 
     """
-    lines = iter(explained.splitlines())
+    lines = iter(decoded.lines(explained))
     for line in lines:
         if line.startswith("Domains"):
             break
@@ -294,7 +294,7 @@ def triggers_of(explained: str) -> str:
         The names, comma-separated, in biome's order.
 
     """
-    lines = iter(explained.splitlines())
+    lines = iter(decoded.lines(explained))
     for line in lines:
         if TRIGGERS_OPEN in line:
             break

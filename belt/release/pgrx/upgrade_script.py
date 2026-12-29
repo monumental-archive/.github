@@ -181,7 +181,7 @@ def split_statements(text: str) -> list[str]:
     stmts: list[str] = []
     buf: list[str] = []
     tag: str | None = None
-    for line in text.splitlines():
+    for line in decoded.lines(text):
         buf.append(line)
         for m in DOLLAR.finditer(line):
             if tag is None:
@@ -208,7 +208,7 @@ def norm(stmt: str) -> str:
 
     """
     body = "\n".join(
-        line for line in stmt.splitlines() if not line.strip().startswith("--")
+        line for line in decoded.lines(stmt) if not line.strip().startswith("--")
     )
     body = BLOCK_COMMENT.sub(" ", body)
     return re.sub(r"\s+", " ", body).strip().rstrip(";")

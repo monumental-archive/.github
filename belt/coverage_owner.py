@@ -214,7 +214,7 @@ def clean(target: Path, env: Mapping[str, str]) -> None:
         raise findings.RefusedError(
             f"{pinned.spelled(asked)} exited {done.returncode}", status=done.returncode
         )
-    if any(line.startswith(FAILED) for line in done.stderr.splitlines()):
+    if any(line.startswith(FAILED) for line in decoded.lines(done.stderr)):
         raise findings.RefusedError(
             f"the workspace clean of {target} did not"
             " happen — its old executables would join the figure with zero"

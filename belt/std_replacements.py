@@ -75,7 +75,7 @@ def decode(output: bytes) -> Scan:
         log line of level ERROR, in order, and whether a summary came.
 
     """
-    lines = [line(source) for source in output.splitlines()]
+    lines = [line(source) for source in decoded.lines(output)]
 
     def messages(kind: str, key: str, value: str) -> tuple[str, ...]:
         return tuple(
@@ -111,7 +111,7 @@ def judged(output: bytes, lock: str) -> tuple[str, ...]:
     if scan.errors:
         raise findings.RefusedError(
             "cargo-deny logged an error, so nothing was judged",
-            [said for error in scan.errors for said in error.splitlines()],
+            [said for error in scan.errors for said in decoded.lines(error)],
             subject=lock,
         )
     if not scan.finished:

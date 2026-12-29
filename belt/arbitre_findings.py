@@ -41,7 +41,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from belt import arbitre, decoded, findings
+from belt import arbitre, decoded, findings, workflow_yaml
 from belt.skipped import Skip, skipped
 
 if TYPE_CHECKING:
@@ -91,12 +91,13 @@ def source(uri: str, line: int, where: str) -> str:
         The line, as the file holds it.
 
     Raises:
-        UndecodableError: no path, no such file, or no such line in it.
+        UndecodableError: no path, no such file, one whose lines arbitre and
+            git count two ways, or no such line in it.
 
     """
     try:
-        lines = decoded.text_file(decoded.as_path(uri, "the uri")).splitlines()
-    except (OSError, decoded.UndecodableError) as err:
+        lines = decoded.lines(workflow_yaml.text_file(decoded.as_path(uri, "the uri")))
+    except decoded.UndecodableError as err:
         raise decoded.UndecodableError(f"{where}: {err}", subject=uri) from err
     if not 1 <= line <= len(lines):
         raise decoded.UndecodableError(f"{where}: {uri} has no line {line}")

@@ -356,6 +356,7 @@ def nested(path: tuple[str, ...], value: object, depth: int) -> object:
 @example("pull_request", "a\0b", 3, None, "file")
 @example("pull_request", "side", 3, None, "file")
 @example("pull_request", "apart", 3, None, "file")
+@example("push", "absent", 3, None, "file")
 @example("push", "left", 3, None, "folder")
 def test_the_base_is_the_events(
     name: str | None, field: object, depth: int, raw: bytes | None, where: str
@@ -403,21 +404,28 @@ def test_the_base_is_the_events(
         with histories.standing(history.root, environ):
             got = ended(TASK, read)
             assert queue_head.head() == ("HEAD^2" if name == "pull_request" else "HEAD")
+    unheld = NO_BASE.get((name, field)) if isinstance(field, str) else None
     if not path:
         assert (got, bases) == ((0, "", ""), [left])
     elif where == "file" and raw is None and depth >= len(path) and field in PLACED:
         assert (got, bases) == ((0, "", ""), [{"left": left, "side": root}[str(field)]])
     elif where != "file" or raw is not None or not isinstance(field, str):
         assert (got.status, got.out, bases) == (1, "", [])
-    elif name == "pull_request" and field == "apart" and depth >= len(path):
+    elif unheld is not None and depth >= len(path):
         assert (got.status, bases) == (1, [])
-        assert "HEAD has no merge base with origin/apart" in got.err
+        assert unheld in got.err
     else:
         # Any other text: a revision git knows by chance, or a refusal.
         assert (got.status, len(bases)) in {(0, 1), (1, 0)}
 
 
 PLACED = ("left", "side")
+# A name git holds nothing to measure from for, and what is said of it.
+NO_BASE: dict[tuple[str | None, str], str] = {
+    ("pull_request", "apart"): "HEAD has no merge base with origin/apart",
+    ("push", "absent"): f"base {ABSENT} is not in the checkout",
+    ("merge_group", "absent"): f"base {ABSENT} is not in the checkout",
+}
 
 
 @given(
