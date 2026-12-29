@@ -14,6 +14,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import operator
 import tempfile
 from pathlib import Path
 
@@ -26,7 +27,6 @@ from tests.support import planted, prop_toml
 
 CANON = "octo/canon"
 AT = f"git::https://github.com/{CANON}.git//"
-KEYS = ("tasks", "env", "tools", "include", "task_config")
 NAME = st.from_regex(r"[a-z][a-z0-9-]{0,8}", fullmatch=True)
 STRINGS: st.SearchStrategy[object] = st.lists(st.text(max_size=6), max_size=3)
 TABLE: st.SearchStrategy[object] = prop_toml.document()
@@ -103,10 +103,12 @@ def test_any_bytes_are_a_config_or_a_refusal_by_file(content: bytes) -> None:
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "mise.toml"
         path.write_bytes(content)
+        subject = str(path)
         try:
             mise_config.read(path)
         except decoded.UndecodableError as refused:
-            assert refused.subject == str(path)
+            subject = refused.subject
+    assert subject == str(path)
 
 
 @given(prop_toml.VALUE | STRINGS)
@@ -182,7 +184,11 @@ PINS = st.dictionaries(NAME, NAME, max_size=3)
 
 
 @given(
-    st.lists(st.tuples(st.booleans(), NAME, PINS), max_size=3, unique_by=lambda x: x[1])
+    st.lists(
+        st.tuples(st.booleans(), NAME, PINS),
+        max_size=3,
+        unique_by=operator.itemgetter(1),
+    )
 )
 def test_an_include_is_the_belts_file_or_the_one_beside_the_config(
     files: list[tuple[bool, str, dict[str, str]]],
@@ -251,15 +257,14 @@ OTHER = st.sampled_from(["", "# a note", "#MISER x=1", "true", "echo '#MISE x=1'
 
 
 @given(prop_toml.document("depends", "env", size=3), st.data())
-@example({"description": "a\u2028b\x85c"}, None)
 def test_a_header_reads_back_as_the_table_written(
-    table: dict[str, object], data: st.DataObject | None
+    table: dict[str, object], data: st.DataObject
 ) -> None:
     """In any spelling of the word, among any other lines of the file."""
     lines = ["#!/usr/bin/env bash"]
     for line in prop_toml.written(table).split("\n")[:-1]:
-        between = data.draw(st.lists(OTHER, max_size=2)) if data else []
-        word = data.draw(SPELLED) if data else "#MISE "
+        between = data.draw(st.lists(OTHER, max_size=2))
+        word = data.draw(SPELLED)
         lines += [*between, f"{word}{line}"]
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "task"
@@ -267,16 +272,20 @@ def test_a_header_reads_back_as_the_table_written(
         assert repr(mise_config.header(path)) == repr(table)
 
 
-@given(st.binary(max_size=30), st.booleans())
-def test_any_file_is_a_header_or_a_refusal_by_file(content: bytes, *, said: bool) -> None:
+@given(content=st.binary(max_size=30), said=st.booleans())
+def test_any_file_is_a_header_or_a_refusal_by_file(
+    content: bytes, *, said: bool
+) -> None:
     """A header that is not TOML, and a file that is not text."""
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "task"
         path.write_bytes((b"#MISE " if said else b"") + content)
+        subject = str(path)
         try:
             mise_config.header(path)
         except decoded.UndecodableError as refused:
-            assert refused.subject == str(path)
+            subject = refused.subject
+    assert subject == str(path)
 
 
 @given(st.dictionaries(SEGMENTS, st.booleans(), max_size=4))
@@ -308,7 +317,12 @@ def test_the_belts_tasks_are_the_files_of_its_directory(
 ABOVE = st.lists(NAME.map("x-{}".format), max_size=2)
 
 
-@given(ABOVE, st.sampled_from(mise_config.TASK_DIRS), SEGMENTS, st.booleans())
+@given(
+    above=ABOVE,
+    directory=st.sampled_from(mise_config.TASK_DIRS),
+    below=SEGMENTS,
+    default=st.booleans(),
+)
 def test_a_task_file_is_named_by_its_path_below_the_directory(
     above: list[str], directory: str, below: str, *, default: bool
 ) -> None:

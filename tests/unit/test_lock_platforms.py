@@ -1143,6 +1143,19 @@ def test_the_lookup_asks_the_tree_not_the_environments_git(
     assert (status, out, err) == (1, "", RED)
 
 
+def test_an_included_file_it_cannot_read_is_the_one_named(tmp_path: Path) -> None:
+    """The refusal's subject is the file at fault, not the config over it."""
+    (tmp_path / "own.toml").write_text("tools = 1\n")
+    config = tmp_path / "mise.toml"
+    config.write_text('include = ["own.toml"]\n')
+    with pytest.raises(findings.RefusedError) as refused:
+        lock_platforms.readable(config, lock_platforms.configured)
+    assert (refused.value.subject, str(refused.value)) == (
+        str(tmp_path / "own.toml"),
+        "cannot be read — tools is not an object",
+    )
+
+
 def test_the_included_tools_are_held(
     located: Callable[[dict[str, str]], None], capfd: pytest.CaptureFixture[str]
 ) -> None:

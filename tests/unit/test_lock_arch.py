@@ -8,7 +8,6 @@ no gh of the belt's, refused (#2706, #3544).
 """
 
 import pathlib
-import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -38,18 +37,18 @@ def test_real_org_asset_names() -> None:
         "cargo-deny-0.20.2-aarch64-apple-darwin.tar.gz": "arm64",
     }
     for asset, want in cases.items():
-        assert lock_arch.asset_arch(asset) == want
+        assert lock_arch.family(asset, lock_arch.ARCH_TOKENS) == want
 
 
 def test_longest_token_wins() -> None:
     """`x86_64` must not be read as the 32-bit `x86` it contains."""
-    assert lock_arch.asset_arch("tool-x86_64-linux.tar.gz") == "x64"
+    assert lock_arch.family("tool-x86_64-linux.tar.gz", lock_arch.ARCH_TOKENS) == "x64"
 
 
 def test_no_architecture_named() -> None:
     """A name carrying no architecture is unjudgeable, not a mismatch."""
-    assert lock_arch.asset_arch("shellcheck-v0.11.0.zip") is None
-    assert lock_arch.asset_arch("ruby-4.0.6.macos.tar.gz") is None
+    assert lock_arch.family("shellcheck-v0.11.0.zip", lock_arch.ARCH_TOKENS) is None
+    assert lock_arch.family("ruby-4.0.6.macos.tar.gz", lock_arch.ARCH_TOKENS) is None
 
 
 # The OS and architecture a mise platform key declares.
@@ -72,31 +71,37 @@ def test_unrecognised_key_is_not_evidence() -> None:
     assert lock_arch.platform_families("linux") is None
 
 
-# The expression the caller matches against a real asset list.
-def test_matches_both_naming_orders() -> None:
-    """Architecture-first and architecture-last are both real."""
-    pattern = lock_arch.native_regex("macos", "arm64")
-    assert re.search(pattern, "wasm-pack-v0.15.0-aarch64-apple-darwin.tar.gz")
-    assert re.search(pattern, "actionlint_1.7.12_darwin_arm64.tar.gz")
+# Whether a published asset is the one the key should have named.
+@pytest.mark.parametrize(
+    ("asset", "declared"),
+    [
+        ("wasm-pack-v0.15.0-aarch64-apple-darwin.tar.gz", "macos/arm64"),
+        ("actionlint_1.7.12_darwin_arm64.tar.gz", "macos/arm64"),
+        ("protoc-35.1-osx-aarch_64.zip", "macos/arm64"),
+        ("tool-macOS-ARM64.zip", "macos/arm64"),
+        ("protoc-35.1-win64.zip", "windows/x64"),
+        ("linuxkit-windows-amd64.exe", "windows/x64"),
+    ],
+)
+def test_a_native_asset_is_known_by_both_names(asset: str, declared: str) -> None:
+    """In either order, and by every spelling an architecture is read by."""
+    assert lock_arch.is_native(asset, declared)
 
 
-def test_rejects_the_wrong_architecture() -> None:
-    """The x86_64 darwin asset is what #811 is about; it must not match."""
-    pattern = lock_arch.native_regex("macos", "arm64")
-    assert not re.search(pattern, "wasm-pack-v0.15.0-x86_64-apple-darwin.tar.gz")
-
-
-def test_rejects_the_right_arch_on_the_wrong_os() -> None:
-    """An arm64 LINUX asset does not make macos-arm64 satisfiable."""
-    pattern = lock_arch.native_regex("macos", "arm64")
-    assert not re.search(pattern, "committed-v1.1.11-aarch64-unknown-linux-musl.tar.gz")
-
-
-def test_every_pair_is_a_valid_expression() -> None:
-    """Every OS and architecture the locks name builds one that compiles."""
-    for os_family in ("macos", "linux", "windows"):
-        for arch in ("x64", "arm64"):
-            re.compile(lock_arch.native_regex(os_family, arch))
+@pytest.mark.parametrize(
+    ("asset", "declared"),
+    [
+        ("wasm-pack-v0.15.0-x86_64-apple-darwin.tar.gz", "macos/arm64"),
+        ("committed-v1.1.11-aarch64-unknown-linux-musl.tar.gz", "macos/arm64"),
+        ("tool-darwin-amd64.tar.gz", "windows/x64"),
+        ("tool-amd64.tar.gz", "linux/x64"),
+        ("tool-linux.tar.gz", "linux/x64"),
+    ],
+    ids=["another architecture", "another OS", "darwin is not win", "no OS", "no arch"],
+)
+def test_an_asset_for_another_platform_is_not_native(asset: str, declared: str) -> None:
+    """#811's own x86_64 darwin asset is the first."""
+    assert not lock_arch.is_native(asset, declared)
 
 
 # Recovering owner/repo and tag from a download URL.
@@ -149,7 +154,6 @@ def test_reports_the_811_defect(tmp_path: pathlib.Path) -> None:
             "wasm-pack-v0.15.0-x86_64-apple-darwin.tar.gz",
             "wasm-bindgen/wasm-pack",
             "v0.15.0",
-            lock_arch.native_regex("macos", "arm64"),
         )
     ]
 

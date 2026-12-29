@@ -448,6 +448,32 @@ def test_a_key_of_another_shape_is_refused_by_file(
     assert (refused.value.subject, str(refused.value)) == (str(cfg), said)
 
 
+def test_an_include_that_is_not_there_is_refused_by_its_path(cfg: Path) -> None:
+    """In the system's words, as mise refuses the whole config."""
+    cfg.write_text('include = ["gone.toml"]\n')
+    gone = cfg.with_name("gone.toml")
+    with pytest.raises(decoded.UndecodableError) as refused:
+        mise_config.tools(cfg)
+    assert (refused.value.subject, str(refused.value)) == (
+        str(gone),
+        f"[Errno 2] No such file or directory: '{gone}'",
+    )
+
+
+def test_a_header_that_is_not_toml_carries_its_file(tmp_path: Path) -> None:
+    """The task file is the refusal's subject, and the words are the parser's."""
+    with pytest.raises(decoded.UndecodableError) as parser:
+        decoded.load_toml(b"hide=")
+    path = tmp_path / "a"
+    path.write_text("#!/usr/bin/env bash\n#MISE hide=\n")
+    with pytest.raises(decoded.UndecodableError) as refused:
+        mise_config.header(path)
+    assert (refused.value.subject, str(refused.value)) == (
+        str(path),
+        str(parser.value),
+    )
+
+
 def test_what_a_config_takes_from_a_remote(cfg: Path) -> None:
     """Tools and tasks alike, the canon's by path and commit, no local one."""
     cfg.write_text(

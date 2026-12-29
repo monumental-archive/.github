@@ -774,6 +774,18 @@ def test_no_config_is_one_refusal(repo: Repo) -> None:
     )
 
 
+def test_a_config_that_is_not_there_carries_its_file(tmp_path: Path) -> None:
+    """A tracked link to nothing: refused by its path, in the system's words."""
+    path = tmp_path / "mise.toml"
+    path.symlink_to("gone")
+    with pytest.raises(decoded.UndecodableError) as refused:
+        caller_pins.tools_of(path)
+    assert (refused.value.subject, str(refused.value)) == (
+        str(path),
+        f"[Errno 2] No such file or directory: '{path}'",
+    )
+
+
 def test_a_config_that_does_not_decode_carries_its_file(tmp_path: Path) -> None:
     """A mise config that is not TOML, named by its path (#3116)."""
     path = tmp_path / "mise.toml"

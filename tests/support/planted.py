@@ -10,9 +10,9 @@ captures, one for each test, can give an example its own:
 `ended` ends a command as the launcher does, so a refusal is its finding and
 its status, and any other exception still fails the property.
 
-    with planted.answering(mise):
+    with planted.answering(mise=mise):
 
-`answering` stands `mise` in for the program of that name, called with its
+`answering` stands each function in for the program of its name, called with its
 arguments and what the belt gave the call; every other program is the real one.
 """
 
@@ -27,7 +27,7 @@ from unittest import mock
 from belt import launcher
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping
+    from collections.abc import Callable, Generator, Mapping
 
     from tests.support import shared as support
 
@@ -51,7 +51,19 @@ def write(root: Path, files: Mapping[str, str]) -> None:
 
 
 @contextlib.contextmanager
-def tree(track: support.Track, files: Mapping[str, str]) -> Iterator[Path]:
+def scratch() -> Generator[Path]:
+    """Make an empty directory for the block.
+
+    Yields:
+        The directory.
+
+    """
+    with tempfile.TemporaryDirectory() as made:
+        yield Path(made).resolve()
+
+
+@contextlib.contextmanager
+def tree(track: support.Track, files: Mapping[str, str]) -> Generator[Path]:
     """Stand in a repository that tracks these files, until the block ends.
 
     Yields:
@@ -80,8 +92,8 @@ def ended(call: Callable[[], int | None]) -> tuple[int, str, str]:
 
 
 @contextlib.contextmanager
-def answering(mise: Answer) -> Iterator[None]:
-    """Have `mise` answer each call of the program of that name."""
+def answering(**programs: Answer) -> Generator[None]:
+    """Have each function answer the calls of the program of its name."""
     real = subprocess.run
 
     def run(
@@ -90,10 +102,11 @@ def answering(mise: Answer) -> Iterator[None]:
         env: Mapping[str, str] | None = None,
         cwd: Path | None = None,
         text: bool = False,
-        **options: int,
+        **options: bool | int,
     ) -> subprocess.CompletedProcess[str] | subprocess.CompletedProcess[bytes]:
-        if command[0] == "mise":
-            status, out, err = mise(command[1:], env=env, cwd=cwd or Path.cwd())
+        stood = programs.get(Path(command[0]).name)
+        if stood is not None:
+            status, out, err = stood(command[1:], env=env, cwd=cwd or Path.cwd())
             if text:
                 return subprocess.CompletedProcess(command, status, out, err)
             answer = out.encode(), err.encode()

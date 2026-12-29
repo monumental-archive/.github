@@ -537,29 +537,34 @@ def test_a_fresh_lock_of_the_wrong_shape_is_refused_naming_it(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The loader's refusal ends the task, naming the lock it read."""
+    """The loader's refusal is written, naming the lock it read."""
     tree.add("mise.lock", LOCK)
     tree.add("mise.toml", "[tools]\n")
     monkeypatch.setenv("STUB_MODE", "fresh")
     monkeypatch.setenv("STUB_FRESH", fresh)
-    with pytest.raises(decoded.UndecodableError) as refused:
-        lock_idempotent.main([])
-    capfd.readouterr()
-    [call] = tree.calls()
-    assert str(refused.value) == f"{call['cwd']}/mise.lock: {where}"
+    assert judged(capfd)[0::2] == (
+        1,
+        f"{TASK}: {tree.calls()[0]['cwd']}/mise.lock: {where}\n",
+    )
 
 
 def test_a_committed_lock_of_the_wrong_shape_is_refused_naming_it(
     tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The committed lock is named by its path in the tree."""
-    tree.add("mise.lock", "tools = 1\n")
+    """Not judged, by its path in the tree; the next directory's lock is."""
+    tree.add("a/mise.lock", "tools = 1\n")
+    tree.add("a/mise.toml", "[tools]\n")
+    tree.add("mise.lock", LOCK)
     tree.add("mise.toml", "[tools]\n")
     monkeypatch.setenv("STUB_MODE", "fresh")
-    monkeypatch.setenv("STUB_FRESH", LOCK)
-    with pytest.raises(decoded.UndecodableError, match=r"^mise\.lock: tools is not"):
-        lock_idempotent.main([])
-    capfd.readouterr()
+    monkeypatch.setenv("STUB_FRESH", FRESH)
+    status, out, err = judged(capfd)
+    assert (status, out) == (1, "")
+    assert err.startswith(
+        f"{TASK}: a/mise.lock: tools is not an object\n"
+        f"{TASK}: mise.lock is NOT what `mise lock` writes today.\n"
+    )
+    assert err.endswith(drifted("mise.lock"))
 
 
 def test_a_git_that_cannot_say_the_trees_state_ends_the_task(

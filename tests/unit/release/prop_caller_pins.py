@@ -8,6 +8,12 @@ generated mise configs:
   the one on PATH, an inline table's `version`), is read back by
   `install` as the caller's own `key@version`, and by `env`, asked by
   that key, as the version.
+- V: over pins spread among `mise.toml` and the environments' files, an
+  `install` names each tool needed, and each optional one that is pinned,
+  with the environments whose files pin them. It refuses by name every
+  needed tool unpinned or pinned at nothing and every tool pinned twice,
+  and with `--plain` every key but the tool's own name and every version
+  but an exact X.Y.Z.
 - R: on any TOML document, whatever shape its `tools` value takes, the
   reader answers or refuses by name (exit 0 or 1, the refusal on
   stderr as `::error::`); it never dies with a traceback.
@@ -17,8 +23,7 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import io
-import json
-import math
+import operator
 from contextlib import chdir, redirect_stderr, redirect_stdout
 from typing import TYPE_CHECKING
 
@@ -26,8 +31,9 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, launcher
+from belt import launcher
 from belt.release import caller_pins
+from tests.support import planted, prop_toml
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -40,84 +46,6 @@ VERSION = st.from_regex(r"[0-9a-z][0-9a-z.+-]{0,15}", fullmatch=True)
 OWNER = st.from_regex(r"[a-z][a-z0-9-]{0,8}", fullmatch=True)
 
 
-def toml_string(s: str) -> str:
-    """Render a TOML basic string.
-
-    Returns:
-        The quoted string: JSON's escapes, which TOML shares, plus DEL,
-        which TOML forbids raw and JSON leaves alone.
-
-    """
-    return json.dumps(s, ensure_ascii=False).replace("\x7f", "\\u007f")
-
-
-def toml_float(value: float) -> str:
-    """Render a TOML float, the two non-finite spellings included.
-
-    Returns:
-        The TOML text.
-
-    """
-    if math.isnan(value):
-        return "nan"
-    if math.isinf(value):
-        return "inf" if value > 0 else "-inf"
-    return repr(value)
-
-
-def toml_value(value: object) -> str:
-    """Render a value as an inline TOML value.
-
-    Returns:
-        The TOML text.
-
-    """
-    if isinstance(value, bool):
-        text = "true" if value else "false"
-    elif isinstance(value, int):
-        text = str(value)
-    elif isinstance(value, float):
-        text = toml_float(value)
-    elif isinstance(value, str):
-        text = toml_string(value)
-    elif decoded.is_array(value):
-        text = "[" + ", ".join(toml_value(v) for v in value) + "]"
-    else:
-        table = decoded.as_object(value, "a drawn value")
-        pairs = (f"{toml_string(k)} = {toml_value(v)}" for k, v in table.items())
-        text = "{" + ", ".join(pairs) + "}"
-    return text
-
-
-def toml_document(doc: dict[str, object]) -> str:
-    """Render a top-level table, one `key = value` line per key.
-
-    Returns:
-        The TOML text.
-
-    """
-    return "".join(f"{toml_string(k)} = {toml_value(v)}\n" for k, v in doc.items())
-
-
-SCALAR: st.SearchStrategy[object] = st.one_of(
-    st.text(max_size=8), st.integers(), st.booleans(), st.floats(width=64)
-)
-
-
-def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
-    """Wrap values in an array or a table.
-
-    Returns:
-        The strategy one level deeper.
-
-    """
-    arrays: st.SearchStrategy[object] = st.lists(inner, max_size=3)
-    tables: st.SearchStrategy[object] = st.dictionaries(
-        st.text(max_size=6), inner, max_size=3
-    )
-    return st.one_of(arrays, tables)
-
-
 def github_key(owner: str, name: str) -> str:
     """Spell a github-backend key.
 
@@ -128,27 +56,6 @@ def github_key(owner: str, name: str) -> str:
     return f"github:{owner}/{name}"
 
 
-def document(tools: object, rest: dict[str, object]) -> dict[str, object]:
-    """Put `[tools]` beside other keys, unless there is none.
-
-    Returns:
-        The document.
-
-    """
-    return {**rest, "tools": tools} if tools is not None else rest
-
-
-def not_tools(key: str) -> bool:
-    """Say whether a top-level key is any but `tools`.
-
-    Returns:
-        True for a key that is not `tools`.
-
-    """
-    return key != "tools"
-
-
-VALUE: st.SearchStrategy[object] = st.recursive(SCALAR, nested, max_leaves=10)
 # A key mise reads as a tool, any backend form, or any text at all.
 KEY = st.one_of(
     NAME,
@@ -156,13 +63,12 @@ KEY = st.one_of(
     st.builds(github_key, OWNER, NAME),
     st.text(max_size=10),
 )
-TABLES: st.SearchStrategy[object] = st.dictionaries(KEY, VALUE, max_size=4)
-TOOLS: st.SearchStrategy[object] = st.one_of(VALUE, TABLES)
-MAYBE_TOOLS: st.SearchStrategy[object] = st.none() | TOOLS
-REST: st.SearchStrategy[dict[str, object]] = st.dictionaries(
-    st.text(max_size=6).filter(not_tools), VALUE, max_size=2
+TABLES: st.SearchStrategy[object] = st.dictionaries(KEY, prop_toml.VALUE, max_size=4)
+DOCUMENT: st.SearchStrategy[dict[str, object]] = st.builds(
+    dict[str, object].__or__,
+    prop_toml.document("tools"),
+    st.fixed_dictionaries({}, optional={"tools": TABLES}),
 )
-DOCUMENT: st.SearchStrategy[dict[str, object]] = st.builds(document, MAYBE_TOOLS, REST)
 
 
 # A tool written under some backend key, in some value form: the
@@ -249,7 +155,7 @@ def repository(tmp_path_factory: pytest.TempPathFactory, track: support.Track) -
 def test_install_and_env_read_the_pin(repository: Path, pins: list[Pin]) -> None:
     """Every tool, named in any order, answers with its own pin."""
     tools = {key: value for _, key, _, value in pins}
-    config = toml_document({"tools": tools})
+    config = prop_toml.written({"tools": tools})
     names = [name for name, _, _, _ in pins]
     stdout, stderr = io.StringIO(), io.StringIO()
     with (
@@ -292,7 +198,7 @@ def test_answers_or_refuses(
     repository: Path, doc: dict[str, object], needed: list[str], optional: list[str]
 ) -> None:
     """Exit 0 with a pin line, or 1 with `::error::` lines; never a raise."""
-    config = toml_document(doc)
+    config = prop_toml.written(doc)
     argv = ["install", "--input-of", INPUT_OF, *needed]
     for name in optional:
         argv += ["--if-pinned", name]
@@ -316,3 +222,97 @@ def test_answers_or_refuses(
         assert err
         for line in err.splitlines():
             assert line.startswith("::error::"), line
+
+
+# Where a pin is, under which key, and at which version: "" is none.
+Placed = tuple[str, str, str]
+PLACED = st.tuples(
+    st.sampled_from(["", "", "node", "rust"]),
+    st.sampled_from(["{}", "{}", "cargo:{}", "github:o/{}"]),
+    st.sampled_from(["1.2.3", "1.2.3", "10.0.1", "1.2", "path:x", "1.2.3-rc.1", ""]),
+)
+# Whether a tool is needed or optional, and each place it is pinned.
+WANTED = st.dictionaries(
+    st.sampled_from(["node", "rust", "wasm-pack"]),
+    st.tuples(
+        st.booleans(), st.lists(PLACED, max_size=2, unique_by=operator.itemgetter(0, 1))
+    ),
+    min_size=1,
+)
+
+
+Wanted = dict[str, tuple[bool, list[Placed]]]
+
+
+def configs(wanted: Wanted) -> dict[str, str]:
+    """Write each file that pins one of the tools, and the root config.
+
+    Returns:
+        Each file's text by its name.
+
+    """
+    tools: dict[str, dict[str, object]] = {"mise.toml": {}}
+    for name, (_, placed) in wanted.items():
+        for environment, form, version in placed:
+            config = f"mise.{environment}.toml" if environment else "mise.toml"
+            tools.setdefault(config, {})[form.format(name)] = version
+    return {name: prop_toml.written({"tools": held}) for name, held in tools.items()}
+
+
+def refusals(name: str, placed: list[Placed], *, needed: bool) -> list[str]:
+    """Say why a tool an install names cannot be read.
+
+    Returns:
+        A part of its line of refusal; none for one that is read, or that is
+        optional and pinned nowhere.
+
+    """
+    if len(placed) > 1:
+        return [f"{name} is pinned {len(placed)} times"]
+    pinned = any(version for _, _, version in placed)
+    return [f"{name} missing"] if needed and not pinned else []
+
+
+def unplain(name: str, placed: Placed) -> list[str]:
+    """Say why a job that holds an identity does not take a pin.
+
+    Returns:
+        A part of each line of refusal.
+
+    """
+    _, form, version = placed
+    lines = [] if form == "{}" else [f"{name} is pinned as {form.format(name)};"]
+    exact = version in {"1.2.3", "10.0.1"}
+    return lines if exact else [*lines, f"{name} is pinned at {version!r};"]
+
+
+@given(wanted=WANTED, plain=st.booleans())
+def test_an_install_takes_each_tool_from_the_file_that_pins_it(
+    track: support.Track, *, wanted: Wanted, plain: bool
+) -> None:
+    """A second pin is refused, wherever it is; a job with an identity takes less."""
+    needed = [name for name, (need, _) in wanted.items() if need]
+    optional = [name for name in wanted if name not in needed]
+    argv = ["install", "--input-of", INPUT_OF, *(["--plain"] * plain), *needed]
+    argv += [f"--if-pinned={name}" for name in optional]
+    with planted.tree(track, configs(wanted)):
+        status, out, err = planted.ended(lambda: caller_pins.main(argv))
+    places = {name: wanted[name][1] for name in [*needed, *optional]}
+    chosen = {name: at[0] for name, at in places.items() if at and at[0][2]}
+    wrong = [
+        line
+        for name, at in places.items()
+        for line in refusals(name, at, needed=name in needed)
+    ] or [line for name, at in chosen.items() if plain for line in unplain(name, at)]
+    if wrong:
+        said = err.splitlines()
+        assert (status, out, len(said)) == (1, "", len(wrong))
+        for line, part in zip(said, wrong, strict=True):
+            assert line.startswith("::error::")
+            assert part in line
+        return
+    pins = [f"{form.format(name)}@{at}" for name, (_, form, at) in chosen.items()]
+    named = sorted({environment for environment, _, _ in chosen.values()} - {""})
+    lines = [f"install={' '.join(pins)}\n"]
+    lines += [f"environments={','.join(named)}\n"] if named else []
+    assert (status, out, err) == (0, "".join(lines), "")
