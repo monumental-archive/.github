@@ -14,6 +14,13 @@
 # `mise lock` wrote for a tool under .mise/locks/, is not the repository's
 # to lint, and is left out (#3605).
 #
+# Applies where the repository has Python, a `ruff.toml` or `.ruff.toml`,
+# or a `pyproject.toml` that holds a `[tool.ruff]` table, and skips
+# anywhere else (#3638). So a `pyproject.toml` another tool owns, in a
+# repository with none of those, is not held to `invalid-pyproject-toml`
+# (RUF200), ruff's rule that it is a valid project file: its own reader
+# refuses an invalid one.
+#
 # The config is the belt's, `mise/ruff.toml`, never ruff's default
 # selection, which is E4/E7/E9/F, a few dozen rules out of ~900. Measured
 # at standup on this repo's own script: 48 findings under `ALL`, ZERO

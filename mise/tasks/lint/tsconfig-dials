@@ -33,11 +33,12 @@
 # enforce. This task makes that true rather than advisory.
 #
 # THE COMPARISON IS DERIVED FROM tsc-flags.txt AND NOWHERE ELSE — the
-# same file `lint:types` passes to the compiler and `lint:tsc-flags`
-# holds against `tsc --all`. A bare flag means the key must be `true`;
-# `--flag false` means it must be `false`. Absent FAILS, because absent
-# is the defect. Stricter is never inspected: a repo may name dials the
-# org does not, and the hazard is one-directional.
+# same file `lint:types` passes to the compiler and the canon's own
+# tests/repo/test_tsc_flags.py holds against `tsc --all`. A bare flag
+# means the key must be `true`; `--flag false` means it must be `false`.
+# Absent FAILS, because absent is the defect. Stricter is never
+# inspected: a repo may name dials the org does not, and the hazard is
+# one-directional.
 #
 # The config being judged is what `tsc --showConfig` RESOLVES, not the
 # file's text. That is TypeScript's own parser, so JSONC comments,
