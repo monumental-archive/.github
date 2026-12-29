@@ -182,7 +182,8 @@ class Root:
     # Whether cargo's account names the members as the workspace's.
     named: bool
     fetch: Answer
-    read: int
+    # What cargo answers in place of its account, where it gives none.
+    unread: Answer | None
 
     def document(self) -> dict[str, object]:
         """Write cargo's account, its manifest under ROOT.
@@ -202,7 +203,7 @@ class Root:
     @property
     def red(self) -> bool:
         """Say whether the root is refused."""
-        if self.fetch.status or self.read:
+        if self.fetch.status or self.unread:
             return True
         return bool(self.drawn.table) and (not self.named or bool(self.drawn.inert))
 
@@ -212,7 +213,13 @@ ROOTS = st.builds(
     drawn=workspace(),
     named=st.sampled_from([True, True, True, False]),
     fetch=st.builds(Answer, st.sampled_from([0, 0, 0, 101]), err=st.binary(max_size=8)),
-    read=st.sampled_from([0, 0, 0, 101]),
+    unread=st.sampled_from([
+        *[None] * 6,
+        Answer(101),
+        Answer(0, b"{"),
+        Answer(0, b"\xff"),
+        Answer(0, b"[]"),
+    ]),
 )
 
 
@@ -227,9 +234,9 @@ def test_every_root_is_judged(*, roots: list[Root], tracked: bool) -> None:
         root = trees[call.after("--manifest-path")]
         if call.argv[1] == "fetch":
             return root.fetch
-        return Answer(root.read, json.dumps(root.document()).encode())
+        return root.unread or Answer(out=json.dumps(root.document()).encode())
 
-    tables = iter([r for r in roots if not r.fetch.status and not r.read])
+    tables = iter([r for r in roots if not r.fetch.status and not r.unread])
     with pytest.MonkeyPatch.context() as patched:
         patched.setattr(rust_workspaces, "resolved", lambda: list(trees))
         patched.setattr(wi, "workspace_package", lambda _: next(tables).drawn.table)
@@ -245,7 +252,10 @@ def test_every_root_is_judged(*, roots: list[Root], tracked: bool) -> None:
     ]
     red = [name for name, root in trees.items() if root.red]
     assert len(refused) == len(red)
-    assert all(name in line for name, line in zip(red, refused, strict=True))
+    assert all(
+        line.startswith(f"{wi.TASK}: {name}: ")
+        for name, line in zip(red, refused, strict=True)
+    )
     held = [name for name, root in trees.items() if root.drawn.table and not root.red]
     assert [
         n for n in trees if f"{n}: {len(trees[n].drawn.table)} [" in tools.out

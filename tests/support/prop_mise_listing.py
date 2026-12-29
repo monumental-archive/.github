@@ -16,7 +16,7 @@ from typing import TypedDict
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import msrv_plan, pgrx_postgres
+from belt import decoded, msrv_plan, pgrx_postgres
 
 
 class Entry(TypedDict):
@@ -60,7 +60,7 @@ def pinned(listing: list[Entry], *, installed: bool = True) -> list[Entry]:
 @given(listings(st.text(max_size=8)))
 def test_a_listing_is_what_both_readers_read(listing: list[Entry]) -> None:
     """Each entry is read as it was drawn, by either of the belt's readers."""
-    printed: object = json.loads(json.dumps(listing))
+    printed = decoded.load_json(json.dumps(listing).encode())
     want = [(e["version"], e["active"], e["installed"]) for e in listing]
     postgres = pgrx_postgres.entries(printed)
     rust = msrv_plan.toolchains(printed)

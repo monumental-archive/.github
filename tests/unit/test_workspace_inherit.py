@@ -763,9 +763,50 @@ def test_a_failing_read_is_cargos_words_then_the_finding(
     assert (status, out) == (1, "")
     assert err.startswith(
         "error: planted: no account of Cargo.toml\n"
-        f"{TASK}: {support.METADATA} --manifest-path Cargo.toml exited 101\n"
+        f"{TASK}: Cargo.toml: {support.METADATA} --manifest-path Cargo.toml"
+        " exited 101\n"
         f"{TASK}: "
     ), err
+    assert INERT_IN_FUZZ in err
+
+
+def test_a_failing_read_keeps_cargos_status(
+    two_roots: TwoRoots, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refusal raised again on its root is cargo's, status and words (#2690)."""
+    two_roots.fail("METADATA", "Cargo.toml")
+    two_roots.enter(monkeypatch)
+    with pytest.raises(findings.RefusedError) as refused:
+        wi.account("Cargo.toml")
+    said = refused.value
+    assert (said.subject, said.status) == ("Cargo.toml", 101)
+
+
+@pytest.mark.parametrize(
+    ("printed", "said"),
+    [
+        pytest.param(
+            b"\xff",
+            "cargo metadata did not give JSON\n  not UTF-8: byte 0 cannot be decoded\n",
+            id="no JSON",
+        ),
+        pytest.param(b"[]", "cargo metadata is not a JSON object\n", id="no object"),
+    ],
+)
+def test_an_account_that_is_none_names_its_root(
+    two_roots: TwoRoots,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    printed: bytes,
+    said: str,
+) -> None:
+    """The top root's read ends well and is no account: named; fuzz judged (#3666)."""
+    (two_roots.accounts / "Cargo.toml.json").write_bytes(printed)
+    two_roots.enter(monkeypatch)
+    status = launcher.ended(lambda: wi.main([]))
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err.startswith(f"{TASK}: Cargo.toml: {said}{TASK}: "), err
     assert INERT_IN_FUZZ in err
 
 

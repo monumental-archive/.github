@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 
 # A Go release as `go version` spells it: go1.27, go1.27.4, go1.28rc1. Its
 # numbers are bounded, so that each is one int() takes.
-GO_RELEASE = re.compile(r"go([0-9]{1,9})\.([0-9]{1,9})(?:\.([0-9]{1,9}))?(?![0-9])")
+GO_RELEASE = re.compile(r"go([0-9]{1,9})\.([0-9]{1,9})(?:\.([0-9]{1,9}))?(?!\.?[0-9])")
 REBUILD = "rebuild it with the repository's go:"
 
 

@@ -367,7 +367,8 @@ def account(manifest: str) -> object:
     """Fetch one workspace's dependencies and read cargo's account of it.
 
     A refused read is cargo's own stderr, as cargo wrote it, then the
-    refusal (#2455, #2690): the read is belt/cargo_workspace.py's.
+    refusal (#2455, #2690): the read is belt/cargo_workspace.py's,
+    which knows no root, so its refusal is raised again on this one.
 
     Returns:
         The decoded document.
@@ -388,7 +389,12 @@ def account(manifest: str) -> object:
             shown_text(done.stderr).strip().splitlines(),
             subject=manifest,
         )
-    return cargo_workspace.workspace(path)
+    try:
+        return cargo_workspace.workspace(path)
+    except findings.RefusedError as refused:
+        raise findings.RefusedError(
+            str(refused), refused.detail, subject=manifest, status=refused.status
+        ) from refused
 
 
 def main(argv: list[str]) -> int:

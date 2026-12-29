@@ -382,6 +382,8 @@ def test_an_equal_or_newer_build_is_not_older(have: str, need: str) -> None:
         pytest.param("devel +abc123", None, id="no release"),
         pytest.param("go1.\u0662\u0667", None, id="digits that are not ASCII"),
         pytest.param("go1." + "9" * 4301, None, id="more than int() takes"),
+        pytest.param("go1.27.12345678901", None, id="a patch too long to be one"),
+        pytest.param("go1.27.", (1, 27, 0), id="a dot and no patch"),
     ],
 )
 def test_a_release_is_read_by_its_numbers(

@@ -75,6 +75,7 @@ def test_a_release_is_its_numbers(release: Release, suffix: str) -> None:
 @example("go1.²")
 @example("go1.٣")
 @example("go1." + "9" * 5000)
+@example("go1.27.12345678901")
 def test_other_text_is_no_release(text: str) -> None:
     """None, and never an exception: `int()` refuses more digits than 4300."""
     opened = go_toolchain.release(text)
