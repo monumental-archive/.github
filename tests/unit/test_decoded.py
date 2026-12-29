@@ -225,6 +225,12 @@ def test_shown_text_writes_a_byte_that_is_not_utf8_as_its_escape() -> None:
     assert said == "gh: Not Found \u2014 \\xff\nx\ny\n"
 
 
+def test_a_nul_is_written_as_markdown_reads_it() -> None:
+    """U+FFFD in its place, and every other character as it is."""
+    kept = "a\r\n\t\x1b\u2028<b>\ufffd\U0001f600"
+    assert decoded.markdown_text(f"\0{kept}\0") == f"\ufffd{kept}\ufffd"
+
+
 def test_a_syntax_error_keeps_json_s_message() -> None:
     """The decoder's own text, which says where."""
     assert refused(b"[") == "Expecting value: line 1 column 2 (char 1)"

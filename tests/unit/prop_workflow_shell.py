@@ -13,7 +13,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import shell_ceiling, workflow_shell
-from tests.unit.prop_run_values import NAME
+from tests.support.prop_workflows import NAME
 
 
 # A debt line is an entry or a sentence, never a traceback.

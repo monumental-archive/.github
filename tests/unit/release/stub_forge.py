@@ -34,10 +34,11 @@ BRANCH_HEAD = "b" * 40
 OLD_MAIN = "d" * 40
 
 # gh: every call logged, one line each, and its whole argv to
-# ${STATE}/argv, one line each with a --body's text written `<body>`
-# and a --comment's `<comment>` (the texts themselves are kept in
-# ${STATE}/body and ${STATE}/comment). A read of a branch's head answers
-# from ${STATE}/refs (`<ref> <sha>` lines), or nothing. A tree read
+# ${STATE}/argv, one line each with a --comment's text written
+# `<comment>` (the text itself is kept in ${STATE}/comment, and a
+# --body-file's, from standard input, in ${STATE}/body). A read of a
+# branch's head answers from ${STATE}/refs (`<ref> <sha>` lines), or
+# nothing. A tree read
 # answers ${STATE}/tree-<sha> (default an empty tree), a blob read
 # ${STATE}/blob-<sha>, a compare ${STATE}/merge-base (MAIN until a row
 # says otherwise), and the open pull requests ${STATE}/open. The commit
@@ -54,7 +55,6 @@ set -uo pipefail
 log() { printf '%s\\n' "$*" >> "${STATE}/calls"; }
 argv=("$@")
 for i in "${!argv[@]}"; do
-  [[ ${argv[i]} != --body ]] || argv[i + 1]="<body>"
   [[ ${argv[i]} != --comment ]] || argv[i + 1]="<comment>"
 done
 printf '%s\\n' "${argv[*]}" >> "${STATE}/argv"
@@ -132,7 +132,7 @@ if [[ $1 == pr ]]; then
   if [[ $2 == create ]]; then echo "https://github.com/${repo}/pull/18"; fi
   if [[ $2 == edit ]]; then echo "https://github.com/${repo}/pull/$3"; fi
   while [[ $# -gt 0 ]]; do
-    [[ $1 != --body ]] || printf '%s' "$2" > "${STATE}/body"
+    [[ $1 != --body-file ]] || cat > "${STATE}/body"
     [[ $1 != --comment ]] || printf '%s' "$2" > "${STATE}/comment"
     shift
   done

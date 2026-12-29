@@ -46,18 +46,24 @@ def shfmt(source: str) -> str | None:
     Returns:
         The formatted script, or None when shfmt cannot parse it.
 
+    Raises:
+        UndecodableError: what shfmt wrote is not UTF-8.
+
     """
     r = subprocess.run(
         [*SHFMT, "-"],
         # Any line ahead keeps a value's own shebang off line 1, so shfmt
         # parses bash, its default, as GitHub runs it.
-        input="#!/usr/bin/env bash\n" + source,  # pragma: no mutate -- any line does
+        input=f"#!/usr/bin/env bash\n{source}".encode(),  # pragma: no mutate -- any line does
         capture_output=True,
-        text=True,
     )
     if r.returncode != 0:
         return None
-    return r.stdout.partition("\n")[2]  # drop the shebang we added
+    try:
+        written = decoded.load_text(r.stdout)
+    except decoded.UndecodableError as err:
+        raise decoded.UndecodableError(f"what shfmt wrote is {err}") from None
+    return written.partition("\n")[2]  # drop the shebang we added
 
 
 def rewrite(path: Path) -> int:
@@ -73,11 +79,18 @@ def rewrite(path: Path) -> int:
     Returns:
         The number of blocks rewritten.
 
+    Raises:
+        UndecodableError: what shfmt wrote of a block is not UTF-8; the
+            subject is the file.
+
     """
     # The values first: `linted` refuses a file that does not read, by name.
     found = list(linted(path))
     lines = decoded.text_file(path).split("\n")
-    changed, lines = rewritten(lines, found, shfmt)
+    try:
+        changed, lines = rewritten(lines, found, shfmt)
+    except decoded.UndecodableError as err:
+        raise decoded.UndecodableError(str(err), subject=str(path)) from None
     if changed:
         path.write_text("\n".join(lines))
     return changed
