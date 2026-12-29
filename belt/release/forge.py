@@ -121,6 +121,23 @@ def output(text: str) -> str:
     return text.rstrip("\n")
 
 
+def printed(what: str, done: subprocess.CompletedProcess[bytes]) -> str:
+    """Read what a `gh` call printed, or refuse the call by name.
+
+    Returns:
+        The text, its line breaks as `decoded.load_text` reads them.
+
+    Raises:
+        RefusedError: the bytes are not UTF-8.
+
+    """
+    try:
+        return decoded.load_text(done.stdout)
+    except decoded.UndecodableError as err:
+        message = f"could not {what}"
+        raise RefusedError(message, "", [f"gh's answer is {err}"]) from None
+
+
 def api(what: str, *args: str, stdin: bytes | None = None) -> str:
     """Make one `gh api` call a run cannot survive.
 
@@ -133,11 +150,12 @@ def api(what: str, *args: str, stdin: bytes | None = None) -> str:
 
     Raises:
         RefusedError: the forge refused the call; its finding names
-            `what` and carries the status and request lines.
+            `what` and carries the status and request lines. An answer
+            that is not text is `printed`'s refusal.
 
     """
     done = gh("api", *args, "--include", stdin=stdin)
-    answer = done.stdout.decode()
+    answer = printed(what, done)
     lines = answer.splitlines()
     if done.returncode != 0:
         message = f"could not {what}"
@@ -223,9 +241,10 @@ def planned_head(repo: str, sha: str) -> str:
         "--jq",
         ".data.repository.defaultBranchRef.target.oid",
     )
-    head = output(done.stdout.decode())
+    what = f"read the default branch head of {repo}"
+    head = output(printed(what, done))
     if done.returncode != 0 or not _OID.fullmatch(head):
-        message = f"could not read the default branch head of {repo}"
+        message = f"could not {what}"
         raise RefusedError(message, "")
     if head != sha:
         print(

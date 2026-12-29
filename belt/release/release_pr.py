@@ -86,10 +86,11 @@ def run(*args: str) -> str:
             is pages long).
 
     """
+    command = f"gh {' '.join(args[:2])}"
     done = forge.gh(*args)
     if done.returncode != 0:
-        raise findings.RefusedError(f"gh {' '.join(args[:2])} exited {done.returncode}")
-    return forge.output(done.stdout.decode())
+        raise findings.RefusedError(f"{command} exited {done.returncode}")
+    return forge.output(forge.printed(f"read what {command} printed", done))
 
 
 def text(document: dict[str, object], key: str, where: str) -> str:
@@ -144,6 +145,10 @@ def changes(plan: dict[str, object], extra: str) -> dict[str, object]:
     Returns:
         `{"additions": [...], "deletions": [...]}`.
 
+    Raises:
+        findings.RefusedError: a path is there and is no file that can
+            be read, such as a directory.
+
     """
     commit = part(plan, "commit")
     added = paths(commit, "additions")
@@ -156,7 +161,12 @@ def changes(plan: dict[str, object], extra: str) -> dict[str, object]:
         if not Path(path).exists():
             deletions.append({"path": path})
             continue
-        contents = base64.b64encode(Path(path).read_bytes()).decode()
+        try:
+            contents = base64.b64encode(Path(path).read_bytes()).decode()
+        except OSError as err:
+            raise findings.RefusedError(
+                f"the release commit cannot carry {path}: {err.strerror}"
+            ) from None
         additions.append({"path": path, "contents": contents})
     return {"additions": additions, "deletions": deletions}
 
@@ -474,11 +484,10 @@ def close_release() -> int:
         "--jq",
         ".[].number",
     )
+    what = f"list the open pull requests on {branch}"
     if done.returncode != 0:
-        raise findings.RefusedError(
-            f"could not list the open pull requests on {branch}"
-        )
-    numbers = done.stdout.decode().split()
+        raise findings.RefusedError(f"could not {what}")
+    numbers = forge.printed(what, done).split()
     if not numbers:
         print(f"no open Release PR on {branch}; nothing to close")
         return 0

@@ -336,16 +336,17 @@ def go(*args: str) -> str:
         What it printed.
 
     Raises:
-        findings.RefusedError: it failed.
+        findings.RefusedError: it failed, or printed what is not text.
 
     """
     sys.stdout.flush()
-    done = subprocess.run(
-        [pinned.toolchain("go"), *args], stdout=subprocess.PIPE, text=True
-    )
+    done = subprocess.run([pinned.toolchain("go"), *args], stdout=subprocess.PIPE)
     if done.returncode != 0:
         raise findings.RefusedError(f"go {args[0]} exited {done.returncode}")
-    return done.stdout
+    try:
+        return decoded.load_text(done.stdout)
+    except decoded.UndecodableError as exc:
+        raise findings.RefusedError(f"go {args[0]} is not readable: {exc}") from None
 
 
 def resolved_go() -> Resolved:
@@ -431,6 +432,9 @@ def compare(
     Returns:
         The findings the tree remedies, and those it still resolves.
 
+    Raises:
+        decoded.UndecodableError: an assertion has no colon, or a second.
+
     """
     ecosystems = {each.ecosystem for each in resolves}
     remedied: list[str] = []
@@ -442,7 +446,12 @@ def compare(
         ecosystem = typed_std.required(match, 1)
         if ecosystem not in ecosystems:
             continue
-        _, package = assertion.split(":")
+        _, colon, package = assertion.partition(":")
+        if not colon or ":" in package:
+            raise decoded.UndecodableError(
+                f"a finding's assertion is not <advisory>:<package>@<version>:"
+                f" {assertion}"
+            )
         if Package(ecosystem, package) in resolves:
             standing.append(assertion)
         else:
@@ -505,6 +514,7 @@ def publish_checks() -> Iterator[tuple[str, subprocess.CompletedProcess[str]]]:
 
     Each task is named in its own call: the install laws read the tasks a
     helper runs from its subprocess calls' arguments (belt/python_runs.py).
+    A byte of a log that is not UTF-8 is its backslash escape.
 
     Yields:
         Each task and how it finished; the caller stops at the first red.
@@ -517,6 +527,7 @@ def publish_checks() -> Iterator[tuple[str, subprocess.CompletedProcess[str]]]:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            errors="backslashreplace",
         ),
     )
     yield (
@@ -526,6 +537,7 @@ def publish_checks() -> Iterator[tuple[str, subprocess.CompletedProcess[str]]]:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
+            errors="backslashreplace",
         ),
     )
 
