@@ -14,6 +14,8 @@ both or changed, so what the upgrade owes is known without reading SQL.
 - V: `write` writes the script exactly where every change is derived or
   the author's fragment declares the rest, and the fragment is in it;
   otherwise it writes nothing and refuses each change by name.
+- V: the psql guard is one line within the column rule, or the
+  extension's name is refused.
 - V: the PostgreSQL floor block is dropped where it leads the previous
   schema, and refused anywhere else, in either schema.
 - R: any two texts, made of the words the reader looks for or of
@@ -384,6 +386,7 @@ def test_the_floor_block_is_packaging(
 # Every word and mark the reader looks for, to be put in any order.
 MARKS = st.lists(
     st.sampled_from([
+        *("CREATE FUNCTION f(", "CREATE TYPE (", "CREATE TABLE ;\n", ");\n"),
         *("CREATE ", "OR REPLACE ", "FUNCTION ", "TYPE ", "SCHEMA ", "TABLE "),
         *("GRANT ", "COMMENT ON ", "RETURNS ", " LANGUAGE ", " DEFAULT ", "DO "),
         *("(", ")", ",", ";", ";\n", "\n", " ", "foo", '"', "'", "é", "ﬁ"),
@@ -398,11 +401,26 @@ SCHEMA = MARKS | st.text()
 @given(SCHEMA, SCHEMA)
 @example("", "CREATE FUNCTION foo;\n")
 @example("CREATE FUNCTION ;\n", "")
+@example("", "CREATE FUNCTION f(a INT;\n")
+@example("DO $a$ $b$;\n$a$;\n", "")
 def test_any_two_texts_are_derived_or_refused(prev: str, new: str) -> None:
     """What is derived is statements, none empty."""
     with contextlib.suppress(findings.RefusedError):
         diff = upgrade.derive(prev, new, RELEASE)
         assert all([*diff.drops, *diff.body, *diff.failures])
+
+
+# V: the guard's line is within the column rule, whatever the name.
+@given(st.from_regex(r"[a-z][a-z0-9_]{0,40}", fullmatch=True))
+def test_the_guard_fits_or_the_name_is_refused(ext: str) -> None:
+    """One line of 80 columns at most, or a refusal with the name in it."""
+    line = f"\\echo Use ALTER EXTENSION {ext} UPDATE to load this file. \\quit"
+    release = upgrade.Release(ext, "1.0.0", "1.1.0")
+    if len(line) <= 80:
+        assert upgrade.render(release, upgrade.Diff(), "").startswith(f"{line}\n")
+    else:
+        with pytest.raises(findings.RefusedError, match=f"'{ext}'"):
+            upgrade.render(release, upgrade.Diff(), "")
 
 
 # R: nor do the files' bytes.

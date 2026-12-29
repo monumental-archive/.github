@@ -3,9 +3,9 @@
 The one generator of what the pgrx release path reads about the past, for
 every property that needs it. `EDGES` draws an upgrade graph and
 `scripts` spells it as the `sql/` directory's file names; `rows` draws the
-forge's listing of the tarballs its releases carry, and `Forge` answers
-`gh` from one. `model` answers the predecessor from its definition,
-independently of the code.
+forge's listing of the tarballs its releases carry, `history` draws the
+two together, and `Forge` answers `gh` from a listing. `model` answers
+the predecessor from its definition, independently of the code.
 
 The versions are a small pool, so graphs and listings meet, and 1.0.10
 beside 1.0.2 is the order a string sort gets wrong.
@@ -16,6 +16,7 @@ What the generator promises, held here:
   as drawn.
 - T: a drawn graph is one a `sql/` directory can hold: the helper reads
   back every version drawn, and no stranger's.
+- T: a history drawn together can have a predecessor, and can have none.
 
 Run by `test:python-properties` under the belt's Hypothesis profile.
 """
@@ -26,7 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from hypothesis import given
+from hypothesis import find, given
 from hypothesis import strategies as st
 
 from belt.release.pgrx import previous_release as previous
@@ -95,7 +96,9 @@ class Forge:
                 pytest.fail(f"gh is asked something else: {call.argv}")
 
 
-def released(name: str) -> st.SearchStrategy[Rows]:
+def released(
+    name: str, versions: st.SearchStrategy[str] = VERSION
+) -> st.SearchStrategy[Rows]:
     """Draw one release: some cells of one version, this extension's or another's.
 
     Returns:
@@ -114,8 +117,8 @@ def released(name: str) -> st.SearchStrategy[Rows]:
         assets,
         TAG,
         st.sampled_from([name, name, "other"]),
-        VERSION,
-        st.lists(st.sampled_from(CELLS), unique=True),
+        versions,
+        st.just(CELLS) | st.lists(st.sampled_from(CELLS), unique=True),
         st.lists(st.sampled_from(["checksums.txt", f"{name}.cdx.json"]), unique=True),
     )
 
@@ -130,6 +133,28 @@ def rows(name: str) -> st.SearchStrategy[Rows]:
     return st.lists(released(name), max_size=6).map(
         lambda drawn: [row for release in drawn for row in release]
     )
+
+
+def history(name: str) -> st.SearchStrategy[tuple[list[tuple[str, str]], Rows]]:
+    """Draw a graph, and a listing that mostly carries what it upgrades to.
+
+    Drawn apart, a graph and a listing seldom meet, and a property over a
+    whole run then derives nothing.
+
+    Returns:
+        The strategy of the graph's edges and the listing's rows.
+
+    """
+
+    def published(
+        edges: list[tuple[str, str]],
+    ) -> st.SearchStrategy[tuple[list[tuple[str, str]], Rows]]:
+        targets = st.sampled_from([to for _, to in edges]) if edges else VERSION
+        carried = st.lists(released(name, targets), min_size=1, max_size=4)
+        listing = carried.map(lambda drawn: [row for one in drawn for row in one])
+        return st.tuples(st.just(edges), listing | rows(name))
+
+    return EDGES.flatmap(published)
 
 
 def numeric(version: str) -> list[int]:
@@ -180,6 +205,19 @@ def test_a_drawn_listing_is_read_back(listing: Rows) -> None:
     """Each row, in order, through the stand-in forge the properties ask."""
     printed = Forge(listing).answer(Call(["gh", "api"], {}, None)).out
     assert previous.parse_listing(printed.decode()) == listing
+
+
+# T: a history drawn together can have a predecessor, and can have none.
+@pytest.mark.parametrize("found", [True, False], ids=["one", "none"])
+def test_a_history_reaches_both_answers(*, found: bool) -> None:
+    """For a version above every other, so a whole run derives."""
+
+    def reached(drawn: tuple[list[tuple[str, str]], Rows]) -> bool:
+        edges, listing = drawn
+        prev = model(listing, edges, "demo", "11.0.0")
+        return bool(edges) and (prev is not None) == found
+
+    assert reached(find(history("demo"), reached))
 
 
 # T: the graph's scripts name the drawn versions, newest first.

@@ -121,20 +121,24 @@ class Extension:
         return packed[: len(packed) // 2] if self.wrong == "cut archive" else packed
 
 
-def extensions(name: str) -> st.SearchStrategy[Extension]:
-    """Draw an extension of this name.
+def extensions(
+    name: str,
+) -> st.SearchStrategy[tuple[Extension, releases.Rows]]:
+    """Draw an extension of this name, and the listing of its releases.
 
     Returns:
-        The strategy; most have nothing wrong.
+        The strategy; a few have nothing wrong.
 
     """
     return st.builds(
-        Extension,
-        st.just(name),
-        releases.EDGES,
+        lambda past, fragment, top, wrong: (
+            Extension(name, past[0], fragment, top, wrong),
+            past[1],
+        ),
+        releases.history(name),
         st.sampled_from(["", FRAGMENT]),
         st.sampled_from(["pkgroot/", ""]),
-        st.just("") | st.sampled_from([*REFUSED, *FAILED]),
+        st.sampled_from(["", "", "", *REFUSED, *FAILED]),
     )
 
 
@@ -248,15 +252,17 @@ class World:
 # Two extensions at most, each with releases of its own in one listing.
 WORLD = st.sampled_from([(), ("demo",), ("demo",), ("demo", "demo_ext")]).flatmap(
     lambda names: st.builds(
-        World,
-        st.tuples(*(extensions(name) for name in names)),
-        st.tuples(*(releases.rows(name) for name in names)).map(
-            lambda drawn: [row for rows in drawn for row in rows]
+        lambda drawn, *rest: World(
+            tuple(one for one, _ in drawn),
+            [row for _, rows in drawn for row in rows],
+            *rest,
         ),
-        st.sampled_from([0, 0, 0, 0, 4]),
-        releases.VERSION,
+        st.tuples(*(extensions(name) for name in names)),
+        st.sampled_from([*[0] * 9, 4]),
+        # Mostly a version above every other, as a release's is.
+        st.just("11.0.0") | releases.VERSION,
         st.none() | releases.VERSION,
-        st.sampled_from([PINS, PINS, PINS, "[tools]\n"]),
+        st.sampled_from([*[PINS] * 9, "[tools]\n"]),
     )
 )
 
