@@ -30,7 +30,7 @@ from tests.support.prop_damaged import broken
 from tests.support.prop_json import JSON
 
 if TYPE_CHECKING:
-    from tests.support.prop_workflows import Workflow
+    from tests.support.prop_workflows import Tree, Workflow
 
 TASK = "lint:input-forwarding"
 FLOWS = ".github/workflows"
@@ -156,9 +156,7 @@ def passes(job: dict[str, object], one: Declared) -> bool:
     ),
     st.sampled_from([{}, {}, {f"{FLOWS}/c.yml": "on: [push\n"}]),
 )
-def test_each_universal_key_is_forwarded(
-    tree: dict[str, Workflow], broken: dict[str, str]
-) -> None:
+def test_each_universal_key_is_forwarded(tree: Tree, broken: dict[str, str]) -> None:
     """The refused files, then each unmarked declaration, then each call."""
     tree = dict(sorted(tree.items()))
     flows = {f"{FLOWS}/{name}": held.source for name, held in tree.items()}

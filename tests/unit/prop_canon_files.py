@@ -45,7 +45,7 @@ from tests.support.prop_damaged import broken
 from tests.support.prop_toml import VALUE
 
 if TYPE_CHECKING:
-    from tests.support.prop_workflows import Workflow
+    from tests.support.prop_workflows import Tree, Workflow
 
 CANON = "monumental-archive/.github"
 LINE = st.text(st.characters(codec="utf-8", exclude_characters="\r\n"), max_size=8)
@@ -556,9 +556,7 @@ def pinned(workflow: Workflow) -> str | None:
     ),
     st.sets(st.sampled_from(["ci.yml", "records.yml"])),
 )
-def test_a_workflow_with_no_table_is_named(
-    tree: dict[str, Workflow], tabled: set[str]
-) -> None:
+def test_a_workflow_with_no_table_is_named(tree: Tree, tabled: set[str]) -> None:
     """A copy of a master's, by its name or its call; and the pin it holds."""
     tree = dict(sorted(tree.items()))
     with trees.standing({name: held.source for name, held in tree.items()}):

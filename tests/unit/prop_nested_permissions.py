@@ -25,7 +25,7 @@ from tests.support.ended import ended
 from tests.support.prop_damaged import broken
 
 if TYPE_CHECKING:
-    from tests.support.prop_workflows import Workflow
+    from tests.support.prop_workflows import Tree
 
 TASK = "lint:nested-permissions"
 FLOWS = ".github/workflows"
@@ -38,7 +38,7 @@ JOBS = drawn.called() | drawn.built(drawn.steps())
         drawn.workflows(drawn.of_jobs(JOBS)),
     )
 )
-def test_each_call_with_no_permissions_is_named(tree: dict[str, Workflow]) -> None:
+def test_each_call_with_no_permissions_is_named(tree: Tree) -> None:
     """By its file and its job, in file order."""
     tree = dict(sorted(tree.items()))
     with trees.standing({name: held.source for name, held in tree.items()}):
