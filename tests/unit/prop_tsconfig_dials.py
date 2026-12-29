@@ -166,7 +166,6 @@ def test_check_answers_any_config(resolved: object) -> None:
         st.sampled_from(["tsconfig.json", "a/tsconfig.json", "é d/tsconfig.json"]),
         st.tuples(
             st.just(0) | st.integers(min_value=-15, max_value=255),
-            st.just(0) | st.integers(min_value=-15, max_value=255),
             st.sampled_from(["level", "level", "below", "text"]),
         ),
     ),
@@ -174,7 +173,7 @@ def test_check_answers_any_config(resolved: object) -> None:
 def test_every_tracked_config_is_judged(
     compiler: str | None,
     level: dict[str, bool],
-    configs: dict[str, tuple[int, int, str]],
+    configs: dict[str, tuple[int, str]],
 ) -> None:
     """No config is a skip, and no tsc is refused before any is read."""
     first = next(iter(level))
@@ -190,12 +189,11 @@ def test_every_tracked_config_is_judged(
             if "--error-unmatch" in call.argv:
                 return Answer(1)
             return Answer(out="".join(f"{name}\0" for name in configs).encode())
-        if "--showConfig" in call.argv:
-            shown, _, said = configs[call.after("-p")]
-            return Answer(shown, documents[said])
-        stub = json.loads(Path(call.after("-p")).read_bytes())
-        name = str(Path(stub["extends"]).relative_to(Path.cwd()))
-        return Answer(configs[name][1])
+        stand_in = json.loads(Path(call.after("-p")).read_bytes())
+        shown, said = configs[
+            str(Path(stand_in["extends"]).relative_to(Path.cwd()))
+        ]
+        return Answer(shown, documents[said])
 
     with (
         tempfile.TemporaryDirectory() as scratch,
@@ -214,7 +212,7 @@ def test_every_tracked_config_is_judged(
         assert (said.status, said.out) == (1, "")
         assert said.err.startswith(f"{TASK}: tsc missing from the belt\n")
         return
-    good = [name for name, answers in configs.items() if answers == (0, 0, "level")]
+    good = [name for name, answers in configs.items() if answers == (0, "level")]
     assert said.out == "".join(
         f"tsconfig-dials: {name}: {len(level)} dial(s) at the org's level\n"
         for name in good

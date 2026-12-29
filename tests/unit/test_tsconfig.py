@@ -1,17 +1,16 @@
 """Table tests for the one tsconfig selection and resolver (#2133, #2191).
 
 `tsconfig.resolve` is called in this process with the belt's own tsc:
-every row plants a real tsconfig and reads what the compiler did. tsc
-7.0.2's `--showConfig` exits 0 on a tsconfig it cannot parse and prints
-the keys it could read, so a row here that only checked the exit
-status of that flag would pass before the fix and after it; each
-refusal asserts the compiler's own diagnostic code on the refusal it
-raises, a `findings.RefusedError` (#2706).
+every row plants a real tsconfig and reads what the compiler did, and
+each refusal asserts the compiler's own diagnostic code on the refusal
+it raises, a `findings.RefusedError` (#2706).
 
 Both directions are held. A config tsc cannot parse is refused, through
 `extends` too; and a fact about the tree rather than the config (a
 source that does not parse, an `include` matching nothing, a type
 package that is not installed) is not, because `lint:types` owns those.
+`tsconfig.listing` is the other way round: it asks the project itself,
+so a tree with no source is refused.
 
 `tsconfig.projects` is held the same way, over a planted tracked tree.
 The callers' rows are their own: tests/unit/test_types_lint.py,
@@ -19,12 +18,11 @@ tests/unit/test_tsconfig_dials.py and tests/unit/test_biome.py. The
 canon's own scaffold stub is tests/repo/test_tsconfig.py's.
 """
 
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, tracked, tsconfig
+from belt import decoded, findings, tracked, tsconfig
 from tests.support import shared as support
 from tests.support.tsconfig import STRICT, options
 
@@ -37,11 +35,8 @@ TASK = "lint:tsconfig-dials"
 
 SOURCE = "export const a = 1;\n"
 GOOD = '{"compilerOptions": {"strict": true}, "include": ["src"]}\n'
-# The file list `--listFilesOnly` prints beside a diagnostic.
-LIB = "lib.es5.d.ts"
 
 # A tsconfig tsc cannot parse, and the diagnostic it raises for it.
-# Every one of these `--showConfig` resolves with exit 0.
 REFUSED: tuple[tuple[str, str, str], ...] = (
     ("truncated", "{", "tsconfig.json(1,2): error TS1005:"),
     (
@@ -110,6 +105,15 @@ def plant(tree: Path, config: str, source: str = SOURCE) -> None:
     (tree / "tsconfig.json").write_text(config)
 
 
+def stand_in(tree: Path, monkeypatch: pytest.MonkeyPatch, body: str) -> None:
+    """Put a stand-in tsc alone on PATH: it notes each run, then does `body`."""
+    stubs = tree / "stubs"
+    stubs.mkdir()
+    (stubs / "tsc").write_text(f"#!/bin/sh\necho run >> '{tree}/runs'\n{body}")
+    (stubs / "tsc").chmod(0o755)
+    monkeypatch.setenv("PATH", str(stubs))
+
+
 def refusal() -> findings.RefusedError:
     """Resolve the tree's tsconfig, expecting tsc to refuse it.
 
@@ -137,12 +141,11 @@ def refusal() -> findings.RefusedError:
 def test_each_malformed_config_is_refused_by_its_diagnostic(
     config: str, said: str, tree: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """One row per way `--showConfig` reads a bad config as a good one."""
+    """One row per way a config is wrong; the diagnostic comes first."""
     plant(tree, config)
     detail = refusal().detail
     assert capfd.readouterr() == ("", "")
     assert detail[0].startswith(said), detail
-    assert all(LIB not in line for line in detail), "the file list was shown"
 
 
 def test_a_malformed_parent_is_named_through_extends(
@@ -161,11 +164,11 @@ def test_a_malformed_parent_is_named_through_extends(
 def test_a_tsconfig_that_is_not_there_carries_the_reason(
     tree: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """TS5058 is printed on stdout; the refusal has it all the same."""
+    """The stand-in extends a file that does not exist, which is TS5083."""
     assert not (tree / "tsconfig.json").exists()
     detail = refusal().detail
     assert capfd.readouterr() == ("", "")
-    assert detail[0].startswith("error TS5058:"), detail
+    assert detail[0].startswith("error TS5083:"), detail
 
 
 # What `lint:types` owns is not the resolver's to refuse.
@@ -192,50 +195,50 @@ def test_a_value_inherited_through_extends_is_resolved(tree: Path) -> None:
     assert options(tsconfig.resolve("tsconfig.json"))["types"] == ["node"]
 
 
-# What a refusal shows of tsc's output.
-SAID: tuple[tuple[str, str, list[str]], ...] = (
-    (
-        "the diagnostics only, the file list dropped",
-        "/x/lib.es5.d.ts\na.json(1,2): error TS1005: '}' expected.\n/x/stub.d.ts\n",
-        ["a.json(1,2): error TS1005: '}' expected."],
-    ),
-    (
-        "every line when none is a diagnostic, blanks dropped",
-        "something else\n\n  went wrong\n",
-        ["something else", "  went wrong"],
-    ),
-    ("nothing for nothing", "", []),
-)
+def test_a_config_is_resolved_by_one_run_of_tsc(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run that prints the document is the run that judges the config."""
+    plant(tree, GOOD)
+    stand_in(tree, monkeypatch, 'printf "{}"\n')
+    assert tsconfig.resolve("tsconfig.json") == b"{}"
+    assert len((tree / "runs").read_text().splitlines()) == 1
 
 
-@pytest.mark.parametrize(
-    ("text", "want"),
-    [pytest.param(text, want, id=name) for name, text, want in SAID],
-)
-def test_what_a_refusal_shows(text: str, want: list[str]) -> None:
-    """`error TS<n>:` lines where there are any."""
-    assert tsconfig.said(text) == want
+def test_a_listing_names_the_projects_own_files(tree: Path) -> None:
+    """Relative to the tsconfig, where `resolve` names none."""
+    plant(tree, GOOD)
+    document = decoded.as_object(
+        decoded.load_json(tsconfig.listing("tsconfig.json")), "listing"
+    )
+    assert document["files"] == ["./src/a.ts"]
+    resolved = decoded.as_object(
+        decoded.load_json(tsconfig.resolve("tsconfig.json")), "resolved"
+    )
+    assert "files" not in resolved
+
+
+def test_a_listing_of_a_project_with_no_source_is_refused(tree: Path) -> None:
+    """The files are the tree's to give, so TS18003 is the refusal."""
+    plant(tree, '{"include": ["nowhere"]}')
+    with pytest.raises(
+        findings.RefusedError, match=r"^tsconfig\.json does not resolve$"
+    ) as raised:
+        tsconfig.listing("tsconfig.json")
+    assert raised.value.detail[0].startswith("error TS18003:"), raised.value.detail
 
 
 def test_what_tsc_says_on_either_stream_is_shown(
     tree: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A parse run that fails on stderr: its words shown, bytes not UTF-8 escaped."""
+    """Both streams, blank lines dropped, bytes that are not UTF-8 escaped."""
     plant(tree, GOOD)
-    stubs = tree / "stubs"
-    stubs.mkdir()
-    (stubs / "tsc").write_text(
-        f"#!{sys.executable}\n"
-        "import sys\n"
-        "if '--showConfig' in sys.argv:\n"
-        "    print('{}')\n"
-        "else:\n"
-        "    sys.stderr.buffer.write(b'error TS5024: \\xff planted\\n')\n"
-        "    sys.exit(1)\n"
+    stand_in(
+        tree,
+        monkeypatch,
+        "printf 'said\\n\\n  more\\n'\nprintf 'error \\377 planted\\n' >&2\nexit 1\n",
     )
-    (stubs / "tsc").chmod(0o755)
-    monkeypatch.setenv("PATH", str(stubs))
-    assert refusal().detail == ("error TS5024: \\xff planted",)
+    assert refusal().detail == ("said", "  more", "error \\xff planted")
     assert capfd.readouterr() == ("", "")
 
 
