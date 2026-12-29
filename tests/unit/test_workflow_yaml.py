@@ -1610,7 +1610,7 @@ def test_a_yq_that_answers_nothing_is_refused(
     ("says", "said"),
     [
         ("echo no such style >&2; ", "no such style"),
-        ("printf 'bad \\377' >&2; ", "bad \ufffd"),
+        ("printf 'bad \\377' >&2; ", "bad \\xff"),
         ("", "yq exited 3"),
     ],
 )

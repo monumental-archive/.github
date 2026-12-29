@@ -20,7 +20,7 @@
     {
       "name": "red-check",
       "color": "d93f0b",
-      "description": "A scheduled workflow is red on the default branch; the body names each red job"
+      "description": "A scheduled check is red or found something on the default branch; the body says what"
     },
     {
       "name": "kind: brief",

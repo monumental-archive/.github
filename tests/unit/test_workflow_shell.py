@@ -282,6 +282,8 @@ MALFORMED_LINES_ROWS = [
     ("w.yml\tBig\tmany\t# #1\n", f"'many' {NOT_A_COUNT}"),
     # A non-ASCII digit: isdigit took it and int() raised (#1555).
     ("w.yml\tBig\t\u00b2\t# #1\n", f"'\u00b2' {NOT_A_COUNT}"),
+    # More digits than int() reads (#3653).
+    (f"w.yml\tBig\t{'9' * 5000}\t# #1\n", f"'{'9' * 5000}' {NOT_A_COUNT}"),
     ("w.yml\tBig\t16\tsoon #1\n", NOTE),
     ("w.yml\tBig\t16\t# later\n", NOTE),
 ]

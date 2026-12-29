@@ -33,27 +33,13 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import decoded, workflow_yaml
+from belt import decoded, findings, workflow_yaml
 from tests.support import prop_workflows as drawn
+from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-
-def ended[T](
-    read: Callable[[], T],
-) -> tuple[T | None, decoded.UndecodableError | None]:
-    """Call a reader, which gives a value or the belt's own refusal.
-
-    Returns:
-        The value and None, or None and the refusal.
-
-    """
-    try:
-        return read(), None
-    except decoded.UndecodableError as refused:
-        return None, refused
 
 
 @given(drawn.workflows())
@@ -82,12 +68,12 @@ def test_every_comment_is_where_it_stands(workflow: drawn.Workflow) -> None:
     """A remark each, in file order; the file refused by any yq loses."""
     lost = workflow.lost()
     with workflow.planted() as path:
-        found, refused = ended(lambda: workflow_yaml.remarks(path))
+        found = outcome(lambda: workflow_yaml.remarks(path))
     if not lost:
-        assert (found, refused) == (workflow.remarks, None)
+        assert found == workflow.remarks
         return
-    assert refused is not None
-    assert (refused.subject, str(refused)) == (
+    assert isinstance(found, decoded.UndecodableError)
+    assert (found.subject, str(found)) == (
         str(path),
         f"its comments and yq's differ: {lost} only in the text, [] only in yq's",
     )
@@ -249,8 +235,9 @@ def test_a_document_of_any_shape_is_read_or_refused(
 ) -> None:
     """What a file another party wrote can hold, in the belt's refusal or read."""
     for read in OF_A_DOCUMENT:
-        found, refused = ended(functools.partial(read, document))
-        assert refused is None or (found is None and str(refused))
+        found = outcome(functools.partial(read, document))
+        if isinstance(found, findings.RefusedError):
+            assert isinstance(found, decoded.UndecodableError)
 
 
 # Each reader of a file, and a record of what its expression answers, every
@@ -371,11 +358,12 @@ def test_any_answer_is_read_or_refused_by_the_file(
         path = Path(scratch) / "w.yml"
         path.write_text(text)
         with mock.patch.object(subprocess, "run", return_value=answer):
-            _, refused = ended(lambda: READERS[name](path))
-    if refused is None:
+            found = outcome(lambda: READERS[name](path))
+    if not isinstance(found, findings.RefusedError):
         assert status == 0
         return
-    assert refused.subject == str(path)
+    assert isinstance(found, decoded.UndecodableError)
+    assert found.subject == str(path)
     if status:
-        words = said.decode(errors="replace").strip()
-        assert str(refused) == (words or f"yq exited {status}")
+        words = decoded.shown_text(said).strip()
+        assert str(found) == (words or f"yq exited {status}")
