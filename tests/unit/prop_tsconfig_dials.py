@@ -190,9 +190,7 @@ def test_every_tracked_config_is_judged(
                 return Answer(1)
             return Answer(out="".join(f"{name}\0" for name in configs).encode())
         stand_in = json.loads(Path(call.after("-p")).read_bytes())
-        shown, said = configs[
-            str(Path(stand_in["extends"]).relative_to(Path.cwd()))
-        ]
+        shown, said = configs[str(Path(stand_in["extends"]).relative_to(Path.cwd()))]
         return Answer(shown, documents[said])
 
     with (
