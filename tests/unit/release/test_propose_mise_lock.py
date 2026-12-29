@@ -305,6 +305,17 @@ def test_a_link_is_refused_by_name(forge: Forge) -> None:
     assert forge.calls() == []
 
 
+@pytest.mark.parametrize("mode", ["plan", "plan-follow"])
+def test_an_artifact_that_is_a_file_is_refused_by_name(forge: Forge, mode: str) -> None:
+    """The job that wrote it put a file where its directory goes (#3650)."""
+    handed = forge.tmp / "handed"
+    handed.write_text("x")
+    forge.env["CANDIDATES"] = str(handed)
+    said = f"{COMMAND}: {handed} is not the downloaded artifact directory\n"
+    assert forge.run(mode) == (1, "", said)
+    assert forge.calls() == []
+
+
 @pytest.mark.parametrize("shape", ["absent", "link", "directory"])
 def test_a_summary_that_is_no_file_is_refused(forge: Forge, shape: str) -> None:
     """The body's source must be the audit's file, never a link to another."""

@@ -292,6 +292,16 @@ def test_a_candidates_path_that_is_a_link_is_refused(forge: Forge) -> None:
     assert forge.calls() == []
 
 
+def test_an_artifact_that_is_a_file_is_refused_by_name(forge: Forge) -> None:
+    """The job that wrote it put a file where its directory goes (#3650)."""
+    handed = forge.tmp / "handed"
+    handed.write_text("x")
+    forge.env["CANDIDATES"] = str(handed)
+    said = f"{COMMAND}: {handed} is not the downloaded artifact directory\n"
+    assert forge.run("plan") == (1, "", said)
+    assert forge.calls() == []
+
+
 def test_an_artifact_that_cannot_be_listed_is_refused(forge: Forge) -> None:
     """A directory the reader cannot open fails by name, never as empty."""
     sealed = forge.artifact / "fuzz"
@@ -425,6 +435,31 @@ def test_a_carried_file_the_forge_will_not_give_is_named(forge: Forge) -> None:
     status, out, err = forge.run("plan")
     assert status == 1, out
     assert f"{COMMAND}: could not read {SEEDS}/a, blob {oid}\n" in err
+    assert not (forge.tmp / "output").exists()
+
+
+@pytest.mark.parametrize(
+    ("staged", "old"),
+    [
+        ("testdata", "testdata/fuzz/FuzzX/a"),
+        ("testdata/fuzz/FuzzX/a", "testdata"),
+    ],
+)
+def test_a_carried_file_that_cannot_stand_beside_a_staged_one_is_named(
+    forge: Forge, staged: str, old: str
+) -> None:
+    """One's path is the other's directory: no tree holds both (#3650)."""
+    seeds = "testdata/fuzz/FuzzX"
+    forge.env["FUZZ_TARGETS"] = (
+        '[{"kind":"go","target":"FuzzX","leg":"fuzz-x","package":"."},'
+        '{"kind":"go","target":"FuzzX","leg":"fuzz-y",'
+        f'"package":"{seeds}"}}]'
+    )
+    forge.plant(f"{seeds}/{staged}")
+    forge.branch("fuzz-corpus", BRANCH_HEAD, {f"{seeds}/{old}": b"one"})
+    status, out, err = forge.run("plan")
+    assert status == 1, out
+    assert err == f"{COMMAND}: could not write {seeds}/{old} from the old proposal\n"
     assert not (forge.tmp / "output").exists()
 
 
@@ -784,6 +819,18 @@ def test_a_summary_loses_only_its_trailing_newlines(forge: Forge, summary: str) 
     assert forge.words.read_text() == (
         f"{OPENING}{summary.rstrip(chr(10))}\n\n{CLOSING}"
     )
+
+
+def test_a_summary_that_is_no_file_is_refused(forge: Forge) -> None:
+    """A directory or a pipe by a summary's name ends the plan by name (#3650)."""
+    strange = forge.summaries / "fuzz-x.md"
+    said = f"{COMMAND}: {strange} is not a runner's summary; nothing is committed\n"
+    strange.mkdir()
+    assert forge.run("plan") == (1, "", said)
+    strange.rmdir()
+    os.mkfifo(strange)
+    assert forge.run("plan") == (1, "", said)
+    assert forge.calls() == []
 
 
 def test_no_summaries_tree_is_no_target_reporting(forge: Forge) -> None:

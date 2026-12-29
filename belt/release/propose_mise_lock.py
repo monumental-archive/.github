@@ -210,8 +210,7 @@ def followed() -> tuple[dict[str, bytes], list[str]]:
 
     """
     candidates = artifact()
-    # A download whose pattern matched nothing makes no directory.
-    candidates.mkdir(parents=True, exist_ok=True)
+    proposal.make_absent(candidates)
     return proposal.check(candidates, lock_path_refusal), deleted(candidates)
 
 
@@ -269,8 +268,7 @@ def plan_mode() -> int:
     inputs.required("GH_TOKEN", "the job's own token")
     repo = inputs.required("GITHUB_REPOSITORY")
     default = inputs.required("DEFAULT_BRANCH")
-    # A download whose pattern matched nothing makes no directory.
-    candidates.mkdir(parents=True, exist_ok=True)
+    proposal.make_absent(candidates)
     locks = check(candidates)
     if not locks and audit != "success":
         print("the audit handed over no lock and did not pass: no proposal is touched")
