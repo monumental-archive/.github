@@ -41,6 +41,12 @@ PYTHON = support.tool("python3")
 GATE = "test:python-properties"
 AUDIT = "audit:python-properties"
 PROFILES = {GATE: "gate", AUDIT: "audit"}
+# The budget of the audit's guided pass (#3671), where a row is about the
+# random run: long enough to start the fuzzer and end it.
+GUIDED_SECONDS = "2"
+# And where it has to reach the test: HypoFuzz collects twice, once in each
+# process it starts, before its first input.
+SEARCHES = "30"
 
 HOLDS = """\
 from hypothesis import strategies as st
@@ -60,6 +66,22 @@ from hypothesis import given
 @given(st.integers(min_value=0))
 def test_small(n):
     assert n < 10
+"""
+
+# A property that holds until HypoFuzz runs it, and fails for 10 ever after.
+FAILS_ONCE_FUZZED = """\
+from pathlib import Path
+from hypothesis import given, strategies as st
+from hypothesis.extra.hypofuzz import in_hypofuzz_run
+
+FUZZED = Path(__file__).parent.parent / "fuzzed"
+
+
+@given(st.integers(min_value=0))
+def test_small(n):
+    if in_hypofuzz_run():
+        FUZZED.touch()
+    assert n < 10 or not FUZZED.exists()
 """
 
 NO_PROPERTY = """\
@@ -177,6 +199,7 @@ def run(
             "PATH": os.pathsep.join(path),
             "HOME": str(scratch),
             "MISE_TASK_NAME": task,
+            "FUZZ_SECONDS": GUIDED_SECONDS,
         }
         for name, value in (environ | (env or {})).items():
             monkeypatch.setenv(name, value)
@@ -342,11 +365,34 @@ def test_the_audit_times_its_slowest_tests(run: Run) -> None:
         AUDIT,
         {"prop_ok.py": HOLDS},
         tool_dir=real_tool_dir(),
-        env={"ORG_PROPERTY_SEED": "7"},
+        env={"ORG_PROPERTY_SEED": "7", "FUZZ_SECONDS": SEARCHES},
     )
-    assert done.returncode == 0, done.stderr
+    assert done.returncode == 0, done.stdout + done.stderr
     assert "slowest 10 durations" in done.stdout
-    assert done.stdout.endswith("audit:python-properties: 1 file(s) held\n")
+    assert "audit:python-properties: 1 file(s) held\n" in done.stdout
+    assert " to fuzz 1 test\n" in done.stdout
+    assert done.stdout.endswith(
+        "audit:python-properties: guided pass ran its 30s, no failing input saved\n"
+    )
+
+
+def test_an_input_only_the_guided_pass_found_is_red(run: Run) -> None:
+    """The random run holds, HypoFuzz saves an input, and the replay prints it."""
+    done = run(
+        AUDIT,
+        {"prop_late.py": FAILS_ONCE_FUZZED},
+        tool_dir=real_tool_dir(),
+        env={"FUZZ_SECONDS": SEARCHES},
+    )
+    assert done.returncode == 1, done.stdout + done.stderr
+    held, replayed = done.stdout.split("replaying what the guided pass saved\n")
+    assert "audit:python-properties: 1 file(s) held\n" in held
+    assert " to fuzz 1 test\n" in held
+    assert "    n=10,\n" in replayed
+    assert done.stderr == (
+        "audit:python-properties: the guided pass's replay exited 1 — commit each"
+        " falsifying example above as an @example row with its fix\n"
+    )
 
 
 # A property file whose test meets its siblings' before its first

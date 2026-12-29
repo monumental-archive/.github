@@ -584,7 +584,8 @@ jobs:
       # The cron half of #1332, the Python mirror of the Go fuzz step:
       # every tracked prop_*.py at a fresh random seed and far wider
       # bounds than the gate's fixed-seed run. Not the gate, because a
-      # random seed is not deterministic. The seed prints first and a
+      # random seed is not deterministic. Then the same files by coverage
+      # (#3671), each shard's for FUZZ_SECONDS. The seed prints first and a
       # failure prints Hypothesis's shrunk example: commit it as an
       # @example row with its fix and the gate replays it. Nothing to
       # upload, since the log carries both. Skips clean with no

@@ -1,9 +1,9 @@
-"""The belt's two Hypothesis profiles and its collection refusals (#1332, #2177).
+"""The belt's Hypothesis profiles and its collection refusals (#1332, #2177).
 
 The pytest plugin `belt property-runner` runs every property file
 under (`-p belt.testing.property_profiles`): each process pytest starts, every
-pytest-xdist worker included, imports it before any file, so the two
-profiles are registered wherever a property runs. They live here and
+pytest-xdist worker and every HypoFuzz worker included, imports it before
+any file, so the profiles are registered wherever a property runs. They live here and
 nowhere else, so no repository sets its own bounds:
 
 - `gate`: `derandomize=True`, so each test's examples are derived from
@@ -11,8 +11,14 @@ nowhere else, so no repository sets its own bounds:
   `max_examples`, no example database, no deadline.
 - `audit`: a random seed (property_runner.py chooses and prints it);
   a larger `max_examples`; no example database, no deadline.
+- `fuzz`: the audit's guided pass (#3671), under HypoFuzz, which needs a
+  database: Hypothesis's default one, `examples` in the storage directory
+  the runner made for this run.
+- `replay`: that database again and no new input, so a test fails for a
+  failing input the guided pass saved and for nothing else. A test with
+  none saved is a skip, in Hypothesis's words "told to run no test cases".
 
-Neither profile has a deadline or the `too_slow` health check: both
+No profile has a deadline or the `too_slow` health check: both
 measure wall time, and wall time on a shared runner is not a property of
 the code.
 
@@ -30,7 +36,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from hypothesis import HealthCheck, is_hypothesis_test, settings
+from hypothesis import HealthCheck, Phase, is_hypothesis_test, settings
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -58,6 +64,21 @@ settings.register_profile(
     database=None,
     deadline=None,
     suppress_health_check=SUPPRESSED,
+)
+settings.register_profile(
+    "fuzz",
+    derandomize=False,
+    max_examples=AUDIT_EXAMPLES,
+    # The default profile's, named: on CI Hypothesis loads its own `ci`
+    # profile, which has none.
+    database=settings.get_profile("default").database,
+    deadline=None,
+    suppress_health_check=SUPPRESSED,
+)
+settings.register_profile(
+    "replay",
+    settings.get_profile("fuzz"),
+    phases=(Phase.reuse, Phase.shrink, Phase.explain),
 )
 
 
