@@ -102,6 +102,7 @@ class Graph:
             "manifest_path": str(source / "Cargo.toml"),
             "license": licence,
             "license_file": licence_file,
+            "source": None if member else notices_rust.CRATES_IO,
         })
         self.nodes.append({
             "id": f"{name}-id",
@@ -248,6 +249,22 @@ def test_a_rust_artifact_carries_what_is_compiled_into_it(
         "deep@1.0.0/terms.txt": "terms.txt\n",
         "_toolchain/COPYRIGHT-library.html": "share/doc/rust/COPYRIGHT-library.html\n",
     }
+
+
+def test_two_crates_of_one_name_and_version_each_keep_their_directory(
+    cargo: Callable[[Graph], Path], tmp_path: Path
+) -> None:
+    """Cargo 1.97.1 builds both into one program, from crates.io and from git."""
+    graph = Graph(tmp_path / "sources")
+    graph.add("tool", member=True, deps={"twin": [None], "other": [None]})
+    graph.add("twin", "LICENSE").add("other", "NOTICE", "COPYING")
+    graph.packages[-1] |= {"name": "twin", "source": "git+https://example.com/t#0a"}
+    cargo(graph)
+    out = tmp_path / "out"
+    notices_rust.rust(notices.Shipment(["tool"], "x86_64-unknown-linux-gnu"), out)
+    carried = {path for path in texts.held(out) if path.startswith("twin@")}
+    git = "twin@1.0.0@git%2Bhttps%3A%2F%2Fexample.com%2Ft%230a"
+    assert carried == {"twin@1.0.0/LICENSE", f"{git}/COPYING", f"{git}/NOTICE"}
 
 
 @pytest.mark.parametrize("arch", ARCHES)
@@ -414,7 +431,13 @@ def test_a_package_the_workspace_lacks_is_refused(graph: Graph, name: str) -> No
     )
 
 
-PACKAGE = {"id": "a", "name": "a", "version": "1", "manifest_path": "/a/Cargo.toml"}
+PACKAGE = {
+    "id": "a",
+    "name": "a",
+    "version": "1",
+    "manifest_path": "/a/Cargo.toml",
+    "source": notices_rust.CRATES_IO,
+}
 
 
 @pytest.mark.parametrize(
@@ -435,8 +458,25 @@ def test_a_crate_is_read_with_what_its_manifest_names(
     """With no licence file, and no licence, where it names none."""
     manifest = Path("/a/Cargo.toml")
     assert notices_rust.crate(PACKAGE | named, "p") == notices_rust.Crate(
-        "a", "a", "1", manifest, licence, licence_file
+        "a", "a", "1", manifest, licence, licence_file, ""
     )
+
+
+@pytest.mark.parametrize(
+    ("source", "origin"),
+    [
+        (notices_rust.CRATES_IO, ""),
+        (None, "path"),
+        (
+            "git+https://example.com/o/r?branch=x#0a1b",
+            "git%2Bhttps%3A%2F%2Fexample.com%2Fo%2Fr%3Fbranch%3Dx%230a1b",
+        ),
+        ("registry+https://example.com/x", "registry%2Bhttps%3A%2F%2Fexample.com%2Fx"),
+    ],
+)
+def test_a_crate_s_origin_is_one_name(source: str | None, origin: str) -> None:
+    """None for crates.io, and one every platform can hold for another."""
+    assert notices_rust.crate(PACKAGE | {"source": source}, "p").origin == origin
 
 
 @pytest.mark.parametrize(
@@ -461,6 +501,18 @@ def test_a_crate_is_read_with_what_its_manifest_names(
         (
             {"packages": [PACKAGE, PACKAGE | {"license_file": 1}]},
             "packages[1].license_file is not a string",
+        ),
+        (
+            {"packages": [PACKAGE | {"source": 1}]},
+            "packages[0].source is not a string",
+        ),
+        (
+            {"packages": [PACKAGE | {"manifest_path": "\0"}]},
+            "packages[0].manifest_path is not a path",
+        ),
+        (
+            {"packages": [PACKAGE | {"license_file": "\0"}]},
+            "packages[0].license_file is not a path",
         ),
         ({"packages": []}, "workspace_members is not a list"),
         ({"packages": [], "workspace_members": []}, "resolve is not an object"),

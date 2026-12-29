@@ -9,7 +9,9 @@ beside it, the same in every class:
   THIRD-PARTY-LICENSES/
     <name>@<version>/          one for each package of another project
                                compiled in: its own licence and notice
-                               files, whole and unedited
+                               files, whole and unedited; `@<origin>`
+                               after it for one that is not from its
+                               language's own registry
     _toolchain/                the notices of the language's standard
                                library, from the toolchain that built it
     _texts/<id>.txt            the full text of each licence those
@@ -32,8 +34,11 @@ a notice's name is carried, anywhere in a package's source, at its own
 path: a package holds other projects' code below its root, with that
 code's own notice (libmimalloc-sys has Microsoft's at
 `c_src/mimalloc/v2/LICENSE`), and nothing here decides which of its code
-is compiled. That carries more than is owed, a fixture's licence and a
-`licenses.rs` among it, and leaves none out.
+is compiled. A file a manifest names outside the package, as a crate of a
+workspace names the workspace's, has no path in it: it is carried at the
+package's root under its own name, where `cargo package` puts it. That
+carries more than is owed, a fixture's licence and a `licenses.rs` among
+it, and leaves none out.
 
 A package with no licence file is one the repository being released
 tracks the files of, at its root, in
@@ -46,10 +51,11 @@ whose only match is a `licenses.rs` has none.
 Imported, never run; stdlib only.
 """
 
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import findings, tracked, tree
+from belt import findings, tracked, tree, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -101,13 +107,22 @@ class Package(NamedTuple):
     """A package of another project, and the source the build used.
 
     `licence_file` is one its manifest names, relative to the source,
-    whatever that file is called.
+    whatever that file is called. `origin` is where the package is from,
+    as one path component, where that is not its language's own registry:
+    a program can hold two of one name and version, from two places.
     """
 
     name: str
     version: str
     source: Path
     licence_file: Path | None = None
+    origin: str = ""
+
+    @property
+    def directory(self) -> str:
+        """Name the directory its files are carried in, and tracked in."""
+        named = f"{self.name}@{self.version}"
+        return f"{named}@{self.origin}" if self.origin else named
 
 
 def write(text: bytes, path: Path) -> None:
@@ -134,23 +149,57 @@ def own(stage: Path) -> None:
         write(Path(path).read_bytes(), stage / path)
 
 
-def shipped(package: Package) -> list[Path]:
-    """Name every licence and notice file in a package's source.
+def placed(licence_file: Path) -> Path:
+    """Say where in its package the file a manifest names is carried.
+
+    Returns:
+        Its own path; its name alone, at the root, where that path leaves
+        the package.
+
+    """
+    path = Path(os.path.normpath(licence_file))
+    return Path(path.name) if path.is_absolute() or ".." in path.parts else path
+
+
+def same(own: Path, outside: Path) -> bool:
+    """Say whether what a package has is the text of a file outside it.
+
+    Returns:
+        True for a file of the same bytes, itself among them.
+
+    """
+    return own.is_file() and own.read_bytes() == outside.read_bytes()
+
+
+def shipped(package: Package) -> dict[Path, Path]:
+    """Find every licence and notice file of a package.
 
     Returns:
         Each file with such a name or under a directory of one, and the
-        one its manifest names, relative to the source, in order.
+        one its manifest names, by the path it is carried at. What the
+        source has where one from outside would go stands, with a warning
+        where that is not the same text, as `cargo package` has it.
 
     """
-    inside = [path.relative_to(package.source) for path in package.source.rglob("*")]
+    inside = {
+        path.relative_to(package.source): path for path in package.source.rglob("*")
+    }
     named = {
-        path
-        for path in inside
+        path: file
+        for path, file in inside.items()
         if any(part.lower().startswith(BEGINS) for part in path.parts)
     }
     if package.licence_file:
-        named.add(package.licence_file)
-    return sorted(path for path in named if (package.source / path).is_file())
+        path = placed(package.licence_file)
+        outside = Path(os.path.normpath(package.source / package.licence_file))
+        own = inside.get(path)
+        named[path] = own or outside
+        if own and outside.is_file() and not same(own, outside):
+            workflow_command.warning(
+                f"{package.directory} names {package.licence_file} as"
+                f" its licence file, and has a {path} of its own: that is carried"
+            )
+    return {path: file for path, file in named.items() if file.is_file()}
 
 
 def own_text(package: Package, path: Path) -> bool:
@@ -162,7 +211,7 @@ def own_text(package: Package, path: Path) -> bool:
 
     """
     at_root = path.parts[0].lower().startswith(BEGINS)
-    named = path == package.licence_file
+    named = package.licence_file is not None and path == placed(package.licence_file)
     return (at_root or named) and path.suffix.lower() not in SOURCE
 
 
@@ -180,9 +229,9 @@ def carry(packages: Iterable[Package], directory: Path) -> None:
     kept = tracked.tracked(f"{THIRD_PARTY}/")
     refused: list[Exception] = []
     for package in packages:
-        ours = f"{package.name}@{package.version}"
+        ours = package.directory
         found = shipped(package)
-        texts = {str(path): package.source / path for path in found}
+        texts = {str(path): file for path, file in found.items()}
         if not any(own_text(package, path) for path in found):
             tracked_at = f"{THIRD_PARTY}/{ours}/"
             mine = [path for path in kept if path.startswith(tracked_at)]
@@ -202,7 +251,7 @@ def untracked(package: Package, kept: list[str]) -> findings.RefusedError:
         The refusal, its detail each other version the repository tracks.
 
     """
-    name = f"{package.name}@{package.version}"
+    name = package.directory
     any_version = f"{THIRD_PARTY}/{package.name}@"
     others = {
         path.removeprefix(any_version).partition("/")[0]
