@@ -10,6 +10,8 @@ The properties of `test_decoded.py`'s rows:
   writes.
 - Depth (D): nesting up to MAX_DEPTH decodes and deeper is refused by
   the bound, whatever the interpreter's stack, arrays and objects alike.
+- Markdown (M): a text `markdown_text` gives holds no NUL, and every
+  character that is not one is as it was (#3721).
 - Lines (L): `lines` gives as many as the text has newlines, and one
   more where text follows the last; none holds one. `ended_lines` gives
   as many, which joined are the text. Bytes read as their text does.
@@ -128,6 +130,16 @@ def test_any_words_are_shown(source: bytes) -> None:
         assert "\\x" in said
         return
     assert said == read
+
+
+# M: a text given to GitHub to show holds no NUL.
+@given(st.text() | st.text("\0a"))
+def test_a_text_to_show_holds_no_nul(text: str) -> None:
+    """Each is U+FFFD, and every other character is where it was."""
+    shown = decoded.markdown_text(text)
+    assert "\0" not in shown
+    was = zip(text, shown, strict=True)
+    assert all(now == ("\ufffd" if old == "\0" else old) for old, now in was)
 
 
 # N: what a caller could not print, open or count is refused where it is read.

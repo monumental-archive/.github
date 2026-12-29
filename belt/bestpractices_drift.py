@@ -72,7 +72,8 @@ def project(readme: str, repo: str) -> str | None:
 
     """
     live = COMMENT.sub("", readme)
-    ids = sorted({required(m, 1) for m in SHIELD.finditer(live)}, key=int)
+    named = {required(m, 1) for m in SHIELD.finditer(live)}
+    ids = sorted(sorted(named), key=len)
     if len(ids) > 1:
         raise findings.RefusedError(
             "cannot tell which entry to compare",

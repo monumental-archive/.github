@@ -48,9 +48,11 @@ TESTDATA = Path(__file__).resolve().parents[1] / "testdata"
 
 STUB = """\
 import json, os, sys
-with open(os.environ["STUB_CALLS"], "a") as f:
-    f.write(json.dumps(sys.argv[1:]) + "\\n")
 args = sys.argv[1:]
+with open(os.environ["STUB_CALLS"], "a") as f:
+    # A body on standard input is logged where the argv says to read it.
+    read = lambda: sys.stdin.buffer.read().decode()
+    f.write(json.dumps([read() if a == "-" else a for a in args]) + "\\n")
 if args[:2] == ["issue", "list"]:
     if "STUB_LIST_FAIL" in os.environ:
         print(os.environ["STUB_LIST_FAIL"], file=sys.stderr)
@@ -385,13 +387,13 @@ def reported(argv: list[str]) -> int:
 
 
 def body_of(call: list[str]) -> str:
-    """Read the --body a create or edit sent.
+    """Read the body a create or edit sent on standard input.
 
     Returns:
         The body.
 
     """
-    return call[call.index("--body") + 1]
+    return call[call.index("--body-file") + 1]
 
 
 def test_red_creates_with_title_and_label(
@@ -1063,7 +1065,7 @@ def test_a_cancelled_leg_is_said_in_the_open_issue(
     out, err = capfd.readouterr()
     assert status == 0, err
     text = f"{before}{SINCE.format(RUN)}{after}"
-    edit = ["issue", "edit", "42", "--repo", REPO, "--body", text]
+    edit = ["issue", "edit", "42", "--repo", REPO, "--body-file", text]
     assert per_job.gh_calls() == [JOBS, asked(2), LIST, edit]
     assert out == "red-check: cancelled: said in #42; neither red nor green: shard\n"
 
@@ -1080,7 +1082,7 @@ def test_a_job_whose_only_leg_was_cancelled_is_said(
     err = capfd.readouterr().err
     assert status == 0, err
     text = previous(FIRST, 2) + SINCE.format(RUN)
-    edit = ["issue", "edit", "42", "--repo", REPO, "--body", text]
+    edit = ["issue", "edit", "42", "--repo", REPO, "--body-file", text]
     assert per_job.gh_calls() == [JOBS, asked(1), LIST, edit]
 
 
@@ -2395,16 +2397,16 @@ def test_the_step_is_read_from_its_markers(
     assert standing.tail(logged(*lines)) == cut
 
 
-def test_a_log_that_is_not_utf8_is_shown_replaced(
+def test_a_log_that_is_not_utf8_is_shown(
     stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Bytes that are not UTF-8 are shown as U+FFFD, never fatal."""
+    """A byte that is not UTF-8 is shown as its escape, never fatal."""
     (stubbed.logs / "2.log").write_bytes(b"\xff boom\n")
     argv = stubbed.enter(monkeypatch)
     status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
-    assert "```text\n� boom\n```" in body_of(stubbed.gh_calls()[-1])
+    assert "```text\n\\xff boom\n```" in body_of(stubbed.gh_calls()[-1])
 
 
 @pytest.mark.parametrize(
@@ -2802,6 +2804,94 @@ def test_no_repository_is_refused_before_any_call(
     assert capfd.readouterr() == ("", "")
 
 
+# What gh is handed, and what it hands back, in any bytes (#3668).
+def test_a_nul_in_a_log_is_filed(
+    stubbed: Stubbed, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A step that printed one: the red job's issue holds it as U+FFFD."""
+    stubbed.log(2, failing("mise run lint:caller", "a\0b"))
+    status = reported(stubbed.enter(monkeypatch))
+    assert (status, capfd.readouterr().err) == (0, "")
+    assert "```text\na\ufffdb\n```" in body_of(stubbed.gh_calls()[-1])
+
+
+def test_a_listed_name_is_the_one_its_title_holds(
+    stubbed: Stubbed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name is read as the issue's title will hold it, so the two match."""
+    stubbed.env["STUB_JOBS"] = json.dumps(job(1, "a\0b", "success"))
+    stubbed.enter(monkeypatch)
+    assert [each.name for each in standing.jobs(REPO, RUN_ID)] == ["a\ufffdb"]
+
+
+def test_a_body_a_browser_saved_keeps_its_lines() -> None:
+    """CRLF line ends: since, the count and the hashes are still read."""
+    text = f"{previous(FIRST, 3)}<!-- findings: 0a -->".replace("\n", "\r\n")
+    issue = standing.labelled({"number": 3, "title": "t", "body": text}, 0)
+    assert standing.carried(issue, RUN) == (FIRST, 4)
+    assert standing.seen_hashes(issue) == {"0a"}
+
+
+def test_a_count_no_report_wrote_is_none() -> None:
+    """More digits than an integer reader takes: counted from this run."""
+    text = previous(FIRST, 0).replace("runs: 0", f"runs: {'9' * 4301}")
+    assert standing.carried(standing.Issue(1, text), RUN) == (FIRST, 1)
+
+
+def test_a_cancelled_run_s_url_is_written_as_it_is(
+    per_job: PerJob, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A backslash in the server's name is no escape of a pattern's."""
+    per_job.jobs([job(1, "shard (1)", "cancelled")])
+    per_job.annotated(job_1="by-hand")
+    per_job.env["STUB_LIST"] = issues((42, "red: shard (slsa)", previous(FIRST, 2)))
+    argv = per_job.enter(monkeypatch)
+    monkeypatch.setenv("GITHUB_SERVER_URL", r"https://a\9")
+    status = reported(argv)
+    assert (status, capfd.readouterr().err) == (0, "")
+    run = rf"https://a\9/{REPO}/actions/runs/{RUN_ID}"
+    assert body_of(per_job.gh_calls()[-1]) == previous(FIRST, 2) + SINCE.format(run)
+
+
+def planted_gh(
+    text: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> None:
+    """Put a gh that runs `text` alone on PATH."""
+    store.plant(tmp_path / "bin" / "gh", f"#!/bin/sh\n{text}\n")
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+
+
+def test_gh_reads_the_body_it_is_given_and_no_other(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> None:
+    """A call with no body gives gh an empty input, not the report's own."""
+    planted_gh("exec /bin/cat", tmp_path, monkeypatch, store)
+    assert standing.gh("issue", "list") == b""
+    assert standing.gh("issue", "create", stdin="a body\n") == b"a body\n"
+
+
+def test_words_that_are_not_utf8_are_still_said(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> None:
+    """What gh garbled is said with its escape, never a traceback."""
+    planted_gh(r"printf 'no \377' >&2; exit 1", tmp_path, monkeypatch, store)
+    with pytest.raises(standing.UnansweredError) as refused:
+        standing.gh("issue", "list")
+    assert str(refused.value) == "gh issue list failed (exit 1): no \\xff"
+
+
+def test_a_default_branch_that_is_not_utf8_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> None:
+    """The branch is not known, so nothing is filed: the read's own refusal."""
+    planted_gh(r"printf '\377'", tmp_path, monkeypatch, store)
+    with pytest.raises(standing.StandingIssueError) as refused:
+        standing.default_branch(REPO, None)
+    assert str(refused.value) == (
+        "cannot read the default branch: not UTF-8: byte 0 cannot be decoded"
+    )
+
+
 def test_an_issue_is_filed_with_its_labels(
     stubbed: Stubbed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2809,10 +2899,10 @@ def test_an_issue_is_filed_with_its_labels(
     stubbed.env["STUB_LIST"] = issues((7, f"{TITLE} again", ""))
     stubbed.enter(monkeypatch)
     assert standing.file_issue(REPO, TITLE, "the body", ("red-check", "hold")) is None
-    create = ["issue", "create", "--repo", REPO, "--title", TITLE, "--body", "the body"]
+    create = ["issue", "create", "--repo", REPO, "--title", TITLE]
     assert stubbed.gh_calls() == [
         LIST,
-        [*create, "--label", "red-check", "--label", "hold"],
+        [*create, "--body-file", "the body", "--label", "red-check", "--label", "hold"],
     ]
 
 

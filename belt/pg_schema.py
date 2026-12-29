@@ -100,7 +100,7 @@ def surface(raw: str) -> str:
     """
     try:
         text = decoded.text_file(Path(raw))
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise findings.RefusedError(
             f"cannot read the generated schema: {err}", subject=raw
         ) from err
@@ -130,7 +130,7 @@ def recorded(snapshot: str) -> str:
         )
     try:
         return decoded.text_file(Path(snapshot))
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise findings.RefusedError(f"cannot be read: {err}", subject=snapshot) from err
 
 

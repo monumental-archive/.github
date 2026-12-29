@@ -827,3 +827,11 @@ def test_a_target_listing_that_is_no_utf_8_is_refused(
         fuzz_corpus.main([])
     assert str(refused.value) == "not UTF-8: byte 0 cannot be decoded"
     assert tools.calls[-1].argv == ["cargo", "fuzz", "list"]
+
+
+def test_a_fuzz_manifest_that_is_not_there_roots_no_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As one TOML refuses: cargo is started, and says so itself (#3712)."""
+    monkeypatch.chdir(tmp_path)
+    assert not fuzz_corpus.rooted()

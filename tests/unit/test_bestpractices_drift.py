@@ -546,3 +546,16 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
     assert capfd.readouterr().err.splitlines()[-1] == (
         "belt bestpractices-drift: error: unrecognized arguments: .bestpractices.json"
     )
+
+
+def test_entries_too_long_to_count_are_named() -> None:
+    """A run of digits no integer reader takes is named, never a traceback."""
+    ids = ("9" * 4301, "8")
+    readme = "".join(
+        f"![b](https://bestpractices.dev/projects/{n}/badge)\n" for n in ids
+    )
+    with pytest.raises(findings.RefusedError) as refused:
+        drift.project(readme, REPO)
+    assert refused.value.detail == (
+        f"README shields name more than one entry: 8, {ids[0]}",
+    )

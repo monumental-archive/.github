@@ -146,3 +146,17 @@ def test_a_release_with_a_suffix_is_replaced_whole() -> None:
     """`v1.0.0-rc.1` leaves nothing of itself behind."""
     text = f'"github>{CANON}#v1.0.0-rc.1"'
     assert canon_bump.moved(text, CANON, "v2.0.0", NEW) == f'"github>{CANON}#v2.0.0"'
+
+
+def test_a_repository_whose_name_ends_in_the_canons_is_left() -> None:
+    """Its include is another tree's, and the canon's commit is not in it."""
+    text = f'include = ["git::https://github.com/not{CANON}.git//mise?ref={OLD}"]\n'
+    assert canon_bump.moved(text, CANON, "v2.0.0", NEW) == text
+
+
+@pytest.mark.parametrize("quote", ['"', "'"])
+def test_a_quoted_pin_is_moved(quote: str) -> None:
+    """The form lint:canon-pins and Renovate read as one too."""
+    text = f"  - uses: {quote}{CANON}/x.yml@%s{quote} # %s\n"
+    moved = canon_bump.moved(text % (OLD, "v1.0.0"), CANON, "v2.0.0", NEW)
+    assert moved == text % (NEW, "v2.0.0")

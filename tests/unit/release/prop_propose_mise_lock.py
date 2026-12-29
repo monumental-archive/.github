@@ -34,7 +34,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings, lock_follow
+from belt import decoded, findings, lock_follow
 from belt.release import propose_mise_lock
 from tests.support import ended as endings
 from tests.support import prop_artifact, prop_held_forge
@@ -76,10 +76,10 @@ ARTIFACT: st.SearchStrategy[prop_artifact.Download] = prop_artifact.downloads(
 # Most are a file, so that what follows a good one comes up.
 KINDS: st.SearchStrategy[prop_artifact.Kind] = ONLY_FILES | prop_artifact.KIND
 BESIDE: st.SearchStrategy[prop_artifact.Kind | None] = st.none() | KINDS
-# What the audit said: any bytes, and lines of what a fence is made of. No
-# NUL: the body is an argument of `gh` until #3721, and an argument holds none.
-SAID: st.SearchStrategy[bytes] = st.lists(st.integers(1, 255), max_size=20).map(
-    bytes
+# What the audit said: any bytes, a NUL among them, and lines of what a fence
+# is made of.
+SAID: st.SearchStrategy[bytes] = st.one_of(
+    st.binary(max_size=20), st.sampled_from([b"\0", b"a\0b\n"])
 ) | st.lists(st.sampled_from(["a", "", "```", "`````", "~~~", "``` text"])).map(
     "\n".join
 ).map(str.encode)
@@ -395,6 +395,10 @@ def test_a_proposal_is_the_locks_the_default_branch_lacks(
             - 2
         )
         assert lines[closed] == fence
+        assert summary is not None
+        # GitHub shows a NUL as U+FFFD, and takes the body with it there.
+        said = decoded.load_text(summary.text).replace("\0", "\ufffd")
+        assert "\n".join(lines[opened + 1 : closed]) == said.rstrip("\n")
         # Markdown ends a fence at a line of as many backticks or more.
         assert not any(
             line.strip().startswith(fence) for line in lines[opened + 1 : closed]

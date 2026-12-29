@@ -20,39 +20,34 @@ The properties of `test_certificate_issues.py`'s fixed rows (#1332):
   condition never read as two conditions and a finding's text never
   adds a line of its own. Adding a finding of a new condition adds its
   line; a finding of a condition already named adds none.
+- V (#3668): the command files one issue for each certificate no issue
+  names yet, open or closed, says which were filed before, and ends 0;
+  where `gh` refuses, garbles or tears an answer, or the report does not
+  read, it ends 2 saying the checkpoint is not saved, never a traceback.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
 import json
+import tempfile
+from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple
 
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, findings
+from belt import decoded, findings, launcher
 from belt.rekor_monitor import certificate_issues
+from tests.support import answering, prop_gh
 from tests.support import shared as support
+from tests.support.prop_json import JSON
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 INDEX = st.integers(0, 10**12)
 CONDITIONS = st.lists(st.text(max_size=20), max_size=4)
-SCALAR: st.SearchStrategy[object] = (
-    st.none() | st.booleans() | st.integers() | st.text(max_size=12)
-)
-
-
-def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
-    """Wrap values in an array or an object.
-
-    Returns:
-        The strategy one level deeper.
-
-    """
-    arrays: st.SearchStrategy[object] = st.lists(inner, max_size=4)
-    objects: st.SearchStrategy[object] = st.dictionaries(
-        st.text(max_size=8), inner, max_size=4
-    )
-    return arrays | objects
 
 
 def ct_subject(index: int) -> str:
@@ -75,7 +70,6 @@ def dumps(value: object) -> str:
     return json.dumps(value)
 
 
-JSON: st.SearchStrategy[object] = st.recursive(SCALAR, nested, max_leaves=12)
 SUBJECT: st.SearchStrategy[object] = st.one_of(
     INDEX.map(ct_subject),
     st.text(max_size=16),
@@ -226,3 +220,141 @@ def assert_names(lines: list[str], conditions: list[str]) -> None:
         assert line.startswith(f"- **{certificate_issues.one_line(condition)}**: "), (
             line
         )
+
+
+TASK = "certificate-issues"
+REPO = "example-owner/example"
+RUN = "https://github.com/example-owner/example/actions/runs/300"
+
+
+def filed(
+    report: object, answer: Callable[[answering.Call], answering.Answer], repo: str
+) -> tuple[int, str, str]:
+    """Run the command over a report.
+
+    Returns:
+        Its status, stdout and stderr.
+
+    """
+    with (
+        tempfile.TemporaryDirectory() as top,
+        answering.answering(
+            answer,
+            GITHUB_REPOSITORY=repo,
+            MISE_TASK_NAME=TASK,
+            ORG_FINDINGS="",
+        ) as tools,
+    ):
+        path = Path(top) / "report.json"
+        path.write_text(dumps(report))
+        argv = ["--report", str(path), "--run-url", RUN]
+        status = launcher.ended(lambda: certificate_issues.main(argv))
+    return status, tools.out, tools.err
+
+
+# Indexes of which one is another's beginning, and how each failed.
+CONDITION = st.sampled_from(["run", "chain", "a\0b"])
+FAILED = st.lists(
+    st.tuples(st.sampled_from([1, 12, 123, 7]), CONDITION, st.text(max_size=5)),
+    max_size=5,
+)
+
+
+class Listed(NamedTuple):
+    """An issue the search gives: the index its title names, and its number."""
+
+    of: int
+    number: int
+
+
+LISTED = st.lists(
+    st.builds(Listed, st.sampled_from([1, 12, 123]), st.integers(1, 99)), max_size=3
+)
+
+
+@given(FAILED, LISTED)
+def test_each_certificate_is_filed_once(
+    failed: list[tuple[int, str, str]], listed: list[Listed]
+) -> None:
+    """The search answers with every title near it: its own alone counts."""
+    created: list[str] = []
+
+    def answer(call: answering.Call) -> answering.Answer:
+        if call.argv[2] == "create":
+            created.append(call.after("--title"))
+            assert call.stdin
+            return answering.Answer()
+        issues = [
+            {"number": i.number, "title": certificate_issues.title(i.of, ["run"])}
+            for i in listed
+        ]
+        return answering.Answer(out=dumps(issues).encode())
+
+    report: dict[str, object] = {
+        "target": certificate_issues.TARGET,
+        "findings": [
+            {"subject": ct_subject(index), "assertion": condition, "detail": why}
+            for index, condition, why in failed
+        ],
+    }
+    status, out, err = filed(report, answer, REPO)
+    assert (status, err) == (0, "")
+    held = {i.of: i.number for i in reversed(listed)}
+    lines = []
+    titles = []
+    for index in sorted({index for index, _, _ in failed}):
+        if index in held:
+            lines.append(f"CT index {index}: already filed as #{held[index]}")
+            continue
+        conditions = list(dict.fromkeys(c for at, c, _ in failed if at == index))
+        titles.append(
+            certificate_issues.title(index, conditions).replace("\0", "\ufffd")
+        )
+        lines.append(f"CT index {index}: filed ({', '.join(conditions)})")
+    assert created == titles
+    lines.append(f"{len(lines)} certificate(s) did not reconcile")
+    assert out == "".join(f"findings: {line}\n" for line in lines)
+
+
+ISSUE: st.SearchStrategy[object] = st.fixed_dictionaries(
+    {},
+    optional={
+        "number": st.integers(1, 9) | JSON,
+        "title": st.just(certificate_issues.title(1, IDENTITY)) | JSON,
+    },
+)
+SEARCHED = prop_gh.single(st.lists(ISSUE, max_size=3) | JSON)
+
+
+ONE: dict[str, object] = {
+    "target": certificate_issues.TARGET,
+    "findings": [{"subject": "CT index 1"}, {"subject": "CT index 12"}],
+}
+
+
+@given(
+    st.just(ONE) | REPORT,
+    st.integers(0, 5),
+    prop_gh.answers(SEARCHED),
+    st.sampled_from([REPO, REPO, REPO, ""]),
+)
+def test_any_answer_is_filed_or_refused(
+    report: object, garbled: int, drawn: prop_gh.Answer, repo: str
+) -> None:
+    """One call's answer is anything: 0, or 2 saying nothing is saved."""
+    calls = iter(range(100))
+
+    def answer(_call: answering.Call) -> answering.Answer:
+        if next(calls) == garbled:
+            return answering.Answer(drawn.status, drawn.out, drawn.err)
+        return answering.Answer(out=b"[]")
+
+    status, out, err = filed(report, answer, repo)
+    if status == 0:
+        assert (bool(out), err) == (True, "")
+        return
+    assert (status, out) == (certificate_issues.EXIT_ERROR, "")
+    if repo:
+        assert err.endswith("; the checkpoint is not saved\n")
+    else:
+        assert err == f"{TASK}: GITHUB_REPOSITORY must be set\n"

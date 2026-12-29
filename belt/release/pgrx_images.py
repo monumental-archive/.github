@@ -239,7 +239,7 @@ def read_object(path: Path, load: Callable[[Path], object]) -> dict[str, object]
     """
     try:
         return decoded.as_object(load(path), "the document")
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise findings.RefusedError(str(err), subject=str(path), annotate=True) from err
 
 

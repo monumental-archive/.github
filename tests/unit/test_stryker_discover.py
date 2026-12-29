@@ -197,6 +197,13 @@ def test_an_answer_of_another_shape_is_refused_by_name(
             b"Content-Length: 2\r\nX: y\r\n\r\n{}",
             "its message does not begin as one: b'Content-Length: 2\\r\\nX: y\\r\\n'",
         ),
+        (
+            b"Content-Length: 9999999999999999999\r\n\r\n{}",
+            (
+                "its message does not begin as one:"
+                " b'Content-Length: 9999999999999999999\\r\\n\\r\\n'"
+            ),
+        ),
         (b"Content-Length: 2\r\n\r\n[]", "its answer is not an object"),
         (
             b"Content-Length: 2\r\n\r\n{]",
@@ -206,7 +213,7 @@ def test_an_answer_of_another_shape_is_refused_by_name(
             ),
         ),
     ],
-    ids=["no-header", "another-header", "a-list", "not-json"],
+    ids=["no-header", "another-header", "too-long", "a-list", "not-json"],
 )
 def test_bytes_that_are_no_message_are_refused(
     received: bytes, why: str, server: str

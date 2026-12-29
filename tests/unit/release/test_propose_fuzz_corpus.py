@@ -668,7 +668,7 @@ def test_what_is_planned_is_what_is_proposed(forge: Forge) -> None:
     assert (forge.state / "body").read_text() == forge.words.read_text()
     assert forge.argv()[-1] == (
         f"pr create --repo {REPO} --head fuzz-corpus --base main"
-        f" --title {TITLE} --body <body>"
+        f" --title {TITLE} --body-file -"
     )
     assert out == (
         f"fuzz-corpus is {MAIN} plus {OID}, signature verified\n"
