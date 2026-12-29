@@ -268,9 +268,9 @@ def icu_of(major: str, env: Mapping[str, str]) -> str:
 
     """
     for entry in listing(POSTGRES, env):
-        if major_of(entry.version) != major or not entry.install_path:
+        root = entry.install_path
+        if major_of(entry.version) != major or root is None:
             continue
-        root = Path(entry.install_path)
         for config in [
             root / "bin" / "pg_config",
             *sorted(root.glob("*/bin/pg_config")),
@@ -297,7 +297,8 @@ def icu_headers(icu: str, pg: str, env: Mapping[str, str]) -> Path | Missing:
     entries = listing(ICU, env)
     pinned = " ".join(entry.version for entry in entries)
     matching = [entry for entry in entries if major_of(entry.version) == icu]
-    if not matching or not matching[-1].install_path:
+    where = matching[-1].install_path if matching else None
+    if where is None:
         if not pinned:
             return Missing(
                 f"pg{pg} was built against ICU {icu},"
@@ -311,13 +312,11 @@ def icu_headers(icu: str, pg: str, env: Mapping[str, str]) -> Path | Missing:
             "the headers must be the major the shipped dylibs are,"
             " one pin per ICU major",
         )
-    last = matching[-1]
-    where = Path(last.install_path)
     common = where / "source" / "common" / "unicode" / "utypes.h"
     i18n = where / "source" / "i18n" / "unicode" / "ucol.h"
     if not common.is_file() or not i18n.is_file():
         raise findings.RefusedError(
-            f"ICU {last.version} at {where} carries no headers under"
+            f"ICU {matching[-1].version} at {where} carries no headers under"
             " source/common and source/i18n",
             [SOURCE_ARCHIVE],
         )

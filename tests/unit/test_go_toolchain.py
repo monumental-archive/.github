@@ -220,6 +220,20 @@ def test_a_go_nothing_names_is_refused(
     assert str(caught.value) == standins.unasked("go")
 
 
+def test_a_go_that_prints_no_text_is_refused(
+    plant: Plant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Named with the command, never a UnicodeDecodeError (#3666)."""
+    plant('{"GoVersion": "go1.27.4"}')
+    monkeypatch.setenv("STUB_RUNNING", os.fsdecode(b"go1.27.4\xff"))
+    with pytest.raises(GoRefusedError) as caught:
+        go_toolchain.toolchain("probe")
+    assert (str(caught.value), caught.value.detail) == (
+        "go env GOVERSION did not print text",
+        ("not UTF-8: byte 8 cannot be decoded",),
+    )
+
+
 def test_a_missing_tool_is_refused_with_its_install(plant: Plant) -> None:
     """The belt pins it lazy: the install that brings it."""
     plant('{"GoVersion": "go1.27.4"}')
@@ -366,6 +380,8 @@ def test_an_equal_or_newer_build_is_not_older(have: str, need: str) -> None:
         pytest.param("go2.0.1", (2, 0, 1), id="a major"),
         pytest.param("go1.27rc1", (1, 27, 0), id="a release candidate"),
         pytest.param("devel +abc123", None, id="no release"),
+        pytest.param("go1.\u0662\u0667", None, id="digits that are not ASCII"),
+        pytest.param("go1." + "9" * 4301, None, id="more than int() takes"),
     ],
 )
 def test_a_release_is_read_by_its_numbers(

@@ -21,6 +21,7 @@ import pytest
 from belt import findings, rust_workspaces, tracked
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from tests.support import shared as support
@@ -48,6 +49,11 @@ case "${STUB_MODE:-}:$4" in
     echo "error: planted: failed to parse manifest at $4" >&2
     exit 101
     ;;
+  bytes:fuzz/Cargo.toml)
+    printf 'error: \\377\\n' >&2
+    exit 101
+    ;;
+  noise:fuzz/Cargo.toml) printf '/a\\377\\n' ;;
   outside:fuzz/Cargo.toml) echo "${STUB_OUTSIDE}/Cargo.toml" ;;
   *:fuzz/Cargo.toml) echo "${STUB_TOP}/fuzz/Cargo.toml" ;;
   *) echo "${STUB_TOP}/Cargo.toml" ;;
@@ -123,6 +129,19 @@ class Planted:
         monkeypatch.chdir(cwd or self.tree)
 
 
+@pytest.fixture
+def plant(
+    tmp_path: Path, env: support.Env, store: standins.Store
+) -> Callable[[str], Planted]:
+    """Give a row the planted tree, cargo answering in the mode it names.
+
+    Returns:
+        A function that plants it.
+
+    """
+    return lambda mode: Planted(tmp_path, mode, env=env, store=store)
+
+
 # resolved(): the distinct workspaces, the top one first.
 def test_two_roots_top_first_vendor_never_asked(
     tmp_path: Path,
@@ -189,6 +208,53 @@ def test_a_root_outside_the_tree_is_red_by_name(
     )
     out, err = capfd.readouterr()
     assert (out, err) == ("", OUTSIDE_MESSAGE.format(root=root))
+
+
+def test_a_manifest_linked_from_outside_the_tree_is_outside_it(
+    tmp_path: Path,
+    env: support.Env,
+    store: standins.Store,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A tracked link is its file, which no path from the top names (#3666)."""
+    planted = Planted(tmp_path, env=env, store=store)
+    planted.outside.mkdir()
+    linked = planted.outside / "Cargo.toml"
+    linked.touch()
+    manifest = planted.tree / "fuzz" / "Cargo.toml"
+    manifest.unlink()
+    manifest.symlink_to(linked)
+    planted.enter(monkeypatch)
+    said = f"fuzz/Cargo.toml belongs to a workspace outside this tree: {linked}"
+    assert str(refusal()) == said
+
+
+@pytest.mark.parametrize(
+    ("mode", "said", "detail"),
+    [
+        (
+            "bytes",
+            "cargo locate-project failed for fuzz/Cargo.toml",
+            r"error: \xff",
+        ),
+        (
+            "noise",
+            "cargo locate-project names no root for fuzz/Cargo.toml",
+            "not UTF-8: byte 2 cannot be decoded",
+        ),
+    ],
+)
+def test_a_cargo_that_prints_no_text_is_refused_by_name(
+    plant: Callable[[str], Planted],
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    said: str,
+    detail: str,
+) -> None:
+    """Its words shown where it failed, its answer refused where it did not (#3666)."""
+    plant(mode).enter(monkeypatch)
+    refused = refusal()
+    assert (str(refused), refused.detail) == (said, (detail,))
 
 
 def test_a_failing_locate_project_carries_cargos_text(

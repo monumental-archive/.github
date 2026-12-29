@@ -29,6 +29,7 @@ from hypothesis import strategies as st
 
 from belt import findings, go_toolchain, lazy_tools
 from tests.support.answering import Answer, Call, answering
+from tests.support.outcome import outcome
 
 Release = tuple[int, int, int | None]
 PART = st.integers(0, 40)
@@ -216,21 +217,21 @@ def test_the_tool_is_one_the_running_go_can_feed(
         why = [build.unfit(running) for build in builds]
         found = present and noise is None
         with answering(machine.answer, PATH="/none"):
-            try:
-                got = go_toolchain.toolchain("gomu")
-            except go_toolchain.GoRefusedError as refused:
-                if had[0] and not found:
-                    assert "go resolves to" in str(refused) or noise is not None
-                elif had[0] and had[1]:
-                    assert all(why)
-                    assert str(refused) == why[1]
-                    assert refused.detail[0] == go_toolchain.REBUILD
-                else:
-                    assert (str(refused), refused.detail) == ("no tool", tuple(WORDS))
+            got = outcome(lambda: go_toolchain.toolchain("gomu"))
+        if isinstance(got, go_toolchain.Toolchain):
+            assert had[0]
+            assert found
+            assert not why[machine.rebuilt]
+            assert (got.go, got.binary) == (go, "/bin/gomu")
+            assert got.env["PATH"].startswith(f"{goroot}/bin:")
+        else:
+            assert isinstance(got, go_toolchain.GoRefusedError)
+            if had[0] and not found:
+                assert "go resolves to" in str(got) or noise is not None
+            elif had[0] and had[1]:
+                assert all(why)
+                assert str(got) == why[1]
+                assert got.detail[0] == go_toolchain.REBUILD
             else:
-                assert had[0]
-                assert found
-                assert not why[machine.rebuilt]
-                assert (got.go, got.binary) == (go, "/bin/gomu")
-                assert got.env["PATH"].startswith(f"{goroot}/bin:")
+                assert (str(got), got.detail) == ("no tool", tuple(WORDS))
     assert machine.rebuilt == int(had[0] and found and bool(why[0]))

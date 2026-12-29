@@ -31,6 +31,7 @@ Run through the gate as `mise run test`, which `ci` collects.
 """
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -707,6 +708,30 @@ def test_a_failing_cargo_is_red_with_its_text_and_the_rest_judged(
         "  error: planted: failed to fetch for Cargo.toml\n"
     ) in err
     assert INERT_IN_FUZZ in err
+
+
+def test_a_failing_fetch_that_prints_no_text_is_shown(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store: standins.Store
+) -> None:
+    """Its bytes escaped in the refusal, never a UnicodeDecodeError (#3666)."""
+    failing = "#!/usr/bin/env bash\nprintf 'error: \\377\\n' >&2\nexit 101\n"
+    store.toolchain(tmp_path / "cargo", failing)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    with pytest.raises(findings.RefusedError) as refused:
+        wi.account("Cargo.toml")
+    assert (str(refused.value), refused.value.detail) == (
+        "cargo fetch failed",
+        (r"error: \xff",),
+    )
+
+
+def test_a_root_no_path_can_be_is_refused() -> None:
+    """A NUL in cargo's account: named, never a ValueError at the read (#3666)."""
+    with pytest.raises(findings.RefusedError) as refused:
+        wi.check({"workspace_root": "/a\0b"}, "Cargo.toml")
+    assert str(refused.value) == (
+        "cargo metadata is unreadable (workspace_root is not a path)"
+    )
 
 
 def test_an_unreadable_top_manifest_is_red_and_the_rest_judged(

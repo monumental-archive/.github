@@ -21,6 +21,7 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import json
+import os
 import platform
 import tempfile
 from pathlib import Path
@@ -51,7 +52,8 @@ def test_a_command_is_its_status_and_its_bytes(
         assert rust_task.output(["tool", "word"]) == (answer.status, answer.out)
         assert rust_task.run(["tool", "word"], given_env) == answer.status
     assert [call.argv for call in tools.calls] == [["tool", "word"]] * 2
-    assert tools.calls[1].env == (environ if given_env is None else given_env)
+    own = {**os.environ, **environ}
+    assert tools.calls[1].env == (own if given_env is None else given_env)
 
 
 @given(st.none() | st.lists(st.tuples(GAP, WORD), max_size=4), st.just("") | GAP)
@@ -75,12 +77,14 @@ def test_a_crate_is_built_in_the_callers_environment(
     *, environ: dict[str, str], flags: str | None, harness: bool
 ) -> None:
     """A harness's flags beside the caller's, and never debugging information."""
-    had = environ if flags is None else environ | {"RUSTFLAGS": flags}
+    had = {**os.environ, **environ, **({} if flags is None else {"RUSTFLAGS": flags})}
     crate = gate_surface.Crate("a", "a@1.0.0", (), "a", harness=harness)
     with answering(lambda _: Answer(), **had):
         built = rust_task.built_as(crate)
     if harness:
-        had = had | {"RUSTFLAGS": f"{flags} --cfg fuzzing" if flags else "--cfg fuzzing"}
+        had = had | {
+            "RUSTFLAGS": f"{flags} --cfg fuzzing" if flags else "--cfg fuzzing"
+        }
     assert built == had | NO_DEBUG
 
 
@@ -94,7 +98,7 @@ def test_a_crate_is_built_in_the_callers_environment(
 def test_a_machine_is_ready_when_every_major_has_its_postgres(
     majors: list[int], pinned_majors: set[int], kernel: str, xcrun: int, listed: int
 ) -> None:
-    """mise's status and the SDK's correction; else 1, nothing, and a finding."""
+    """Mise's status and the SDK's correction; else 1, nothing, and a finding."""
     with (
         tempfile.TemporaryDirectory() as scratch,
         pytest.MonkeyPatch.context() as patched,
@@ -125,7 +129,8 @@ def test_a_machine_is_ready_when_every_major_has_its_postgres(
     mac = kernel == "Darwin"
     ready = set(majors) <= pinned_majors and not (mac and (xcrun or listed))
     assert status == (listed if ready else 1)
-    assert set(prepared) == ({pgrx_env.BINDGEN, pgrx_env.CFLAGS} if ready and mac else set())
+    corrected = [pgrx_env.BINDGEN, pgrx_env.CFLAGS] if ready and mac else []
+    assert list(prepared) == corrected
     assert bool(tools.err) is not ready
 
 
@@ -144,10 +149,11 @@ def test_a_compile_runs_at_its_major_or_not_at_all(
     status: int,
 ) -> None:
     """Its status, under what the major adds; a major not had is 1 and a finding."""
+    had = {**os.environ, **environ, **prepared, **NO_DEBUG}
 
     def at(asked: str, env: dict[str, str]) -> dict[str, str]:
         assert asked == major
-        assert env == environ | prepared | NO_DEBUG
+        assert env == had
         if added is None:
             raise findings.RefusedError("no major")
         return added
@@ -162,7 +168,7 @@ def test_a_compile_runs_at_its_major_or_not_at_all(
         return
     [call] = tools.calls
     assert (got, call.argv) == (status, ["cargo", "check"])
-    assert call.env == environ | prepared | NO_DEBUG | ((major and added) or {})
+    assert call.env == had | ((major and added) or {})
 
 
 @given(

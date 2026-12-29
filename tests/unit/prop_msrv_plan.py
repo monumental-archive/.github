@@ -37,6 +37,7 @@ from hypothesis import strategies as st
 from belt import decoded, findings, gate_surface, pgrx_env
 from belt import msrv_plan as mp
 from tests.support import prop_mise_listing
+from tests.support.outcome import outcome
 from tests.support.prop_cargo_metadata import WORKSPACES, Package, Workspace
 from tests.support.prop_damaged import broken
 from tests.support.prop_mise_listing import Entry, listings
@@ -153,12 +154,11 @@ def test_the_floor_is_the_packages_major_and_minor(
 @example({mp.FLOOR_KEY: "1.85"})
 def test_another_floor_is_refused_by_name(table: dict[str, object]) -> None:
     """A version, or the refusal naming the key."""
-    try:
-        floor = mp.read_floor(table)
-    except decoded.UndecodableError as refused:
-        assert mp.FLOOR_KEY in str(refused)
-    else:
+    floor = outcome(lambda: mp.read_floor(table))
+    if isinstance(floor, mp.Floor):
         assert floor.debian == table[mp.FLOOR_KEY]
+    else:
+        assert mp.FLOOR_KEY in str(floor)
 
 
 FLOOR = (1, 85, 0)
@@ -259,11 +259,11 @@ def test_a_plan_is_every_promise_the_rule_derives(
     ]
     pins = {parts(e["version"]) for e in prop_mise_listing.pinned(listing)}
     lacking = {p.spec for p in ours if derived(workspace, p) not in pins}
-    try:
-        plan = planned(workspace.document(), json.dumps(listing).encode())
-    except findings.RefusedError as refused:
-        said = "\n".join(refused.detail)
-        assert refused.subject == "Cargo.toml"
+    listed = json.dumps(listing).encode()
+    plan = outcome(lambda: planned(workspace.document(), listed))
+    if isinstance(plan, findings.RefusedError):
+        said = "\n".join(plan.detail)
+        assert plan.subject == "Cargo.toml"
         assert broken_rule or lacking
         assert all(spec in said for spec in broken_rule or lacking)
         return
@@ -300,9 +300,9 @@ def test_any_account_is_planned_or_refused(
         document = {"packages": document}
     other = data.draw(st.just(listing) | broken(listing))
     printed = json.dumps(other).encode() if noise is None else noise
-    try:
-        plan = planned(document, printed)
-    except findings.RefusedError as refused:
-        assert str(refused)
-    else:
+    account = document
+    plan = outcome(lambda: planned(account, printed))
+    if isinstance(plan, mp.Plan):
         assert all(check.specs for check in plan.checks)
+    else:
+        assert str(plan)

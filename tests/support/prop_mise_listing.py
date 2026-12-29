@@ -10,6 +10,7 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import json
+from pathlib import Path
 from typing import TypedDict
 
 from hypothesis import given
@@ -41,7 +42,7 @@ def listings(
         version=versions,
         active=st.booleans(),
         installed=st.booleans(),
-        install_path=st.just("") | versions.map("/mise/installs/tool/{}".format),
+        install_path=st.sampled_from(["", "/mise/installs/tool/1", "/sp ace/2"]),
     )
     return st.lists(entry, max_size=max_size)
 
@@ -65,4 +66,5 @@ def test_a_listing_is_what_both_readers_read(listing: list[Entry]) -> None:
     rust = msrv_plan.toolchains(printed)
     assert [(e.version, e.active, e.installed) for e in postgres] == want
     assert [(e.version, e.active, e.installed) for e in rust] == want
-    assert [e.install_path for e in postgres] == [e["install_path"] for e in listing]
+    paths = [Path(e["install_path"]) if e["install_path"] else None for e in listing]
+    assert [e.install_path for e in postgres] == paths

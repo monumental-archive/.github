@@ -196,6 +196,14 @@ def test_only_the_majors_declared_are_returned() -> None:
     ) == [17, 18]
 
 
+def test_a_number_no_major_can_be_is_refused() -> None:
+    """More digits than int() takes: named, never a ValueError (#3666)."""
+    feature = "pg" + "9" * 4301
+    with pytest.raises(decoded.UndecodableError) as refused:
+        majors_of(member("ext", features={feature: []}, pgrx=True))
+    assert str(refused.value) == f"{feature!r} names no Postgres major"
+
+
 def test_the_majors_come_back_ascending() -> None:
     """Declaration order in a manifest is not a promise."""
     assert majors_of(

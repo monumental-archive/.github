@@ -51,8 +51,10 @@ from belt.decoded import (
     UndecodableError,
     as_array,
     as_object,
+    as_path,
     as_str,
     is_strings,
+    shown_text,
     toml_file,
 )
 from belt.skipped import skipped
@@ -137,7 +139,7 @@ class Member:
     """One workspace member, as cargo metadata reports it."""
 
     name: str
-    manifest_path: str
+    manifest_path: Path
     # Each REPORTED field cargo gives for this package, None where absent:
     # opaque values, only ever compared with a declaration.
     reported: dict[str, object]
@@ -147,13 +149,14 @@ def read_member(raw: dict[str, object], where: str) -> Member:
     """Decode one package of cargo metadata into a member.
 
     Returns:
-        The member. A package whose name or manifest_path is not a
-        string is refused by `decoded`'s readers, naming where.
+        The member. A package whose name is not a string, or whose
+        manifest_path no path, is refused by `decoded`'s readers,
+        naming where.
 
     """
     return Member(
         name=as_str(raw.get("name"), f"{where}.name"),
-        manifest_path=as_str(raw.get("manifest_path"), f"{where}.manifest_path"),
+        manifest_path=as_path(raw.get("manifest_path"), f"{where}.manifest_path"),
         reported={field: raw.get(field) for field in REPORTED.values()},
     )
 
@@ -221,7 +224,7 @@ def inherits(key: str, declared: object, package: Member, root: Path) -> bool | 
     if key == "readme" and declared is True:
         return reported is not None
     if key in PATH_KEYS and isinstance(declared, str) and isinstance(reported, str):
-        return same_file(declared, reported, root, Path(package.manifest_path))
+        return same_file(declared, reported, root, package.manifest_path)
     return False
 
 
@@ -292,7 +295,7 @@ def metadata(document: object) -> tuple[Path, list[Member]]:
 
     """
     data = as_object(document, "the document")
-    root = Path(as_str(data.get("workspace_root"), "workspace_root"))
+    root = as_path(data.get("workspace_root"), "workspace_root")
     listed = data.get("workspace_members", [])
     if not is_strings(listed):
         raise UndecodableError("workspace_members is not a list of strings")
@@ -380,7 +383,7 @@ def account(manifest: str) -> object:
     if done.returncode != 0:
         raise findings.RefusedError(
             "cargo fetch failed",
-            os.fsdecode(done.stderr).strip().splitlines(),
+            shown_text(done.stderr).strip().splitlines(),
             subject=manifest,
         )
     return cargo_workspace.workspace(path)

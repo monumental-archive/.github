@@ -77,7 +77,7 @@ def locate(manifest: str) -> Path:
 
     Raises:
         findings.RefusedError: cargo refused, carrying cargo's text, or
-            printed what is not text.
+            printed what names no path.
 
     """
     done = subprocess.run(
@@ -95,15 +95,15 @@ def locate(manifest: str) -> Path:
     if done.returncode != 0:
         raise findings.RefusedError(
             f"cargo locate-project failed for {manifest}",
-            os.fsdecode(done.stderr + done.stdout).strip().splitlines(),
+            decoded.shown_text(done.stderr + done.stdout).strip().splitlines(),
         )
     try:
-        root = decoded.load_text(done.stdout).strip()
+        root = decoded.as_path(decoded.load_text(done.stdout).strip(), "its answer")
     except decoded.UndecodableError as bad:
         raise findings.RefusedError(
-            f"cargo locate-project did not print text for {manifest}", [str(bad)]
+            f"cargo locate-project names no root for {manifest}", [str(bad)]
         ) from bad
-    return Path(root).resolve()
+    return root.resolve()
 
 
 def ordered(found: set[str]) -> list[str]:

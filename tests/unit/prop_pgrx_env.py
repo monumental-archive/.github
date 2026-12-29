@@ -33,10 +33,11 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings, pgrx_postgres
+from belt import findings
 from belt import pgrx_env as pe
 from tests.support import prop_mise_listing
 from tests.support.answering import Answer, Call, answering
+from tests.support.outcome import outcome
 from tests.support.prop_damaged import broken
 from tests.support.prop_mise_listing import Entry, listings
 
@@ -88,13 +89,12 @@ def test_a_command_is_what_it_printed_or_refused(ends: Answer | int) -> None:
                     read(["tool", "word"], {})
             return
         assert pe.captured(["tool", "word"], {}) == ends.out
-        try:
-            text = pe.told(["tool", "word"], {})
-        except findings.RefusedError as refused:
-            assert str(refused) == "tool word did not print text"
-            assert "�" in ends.out.decode(errors="replace")
-        else:
+        text = outcome(lambda: pe.told(["tool", "word"], {}))
+        if isinstance(text, str):
             assert text.splitlines() == ends.out.decode().splitlines()
+        else:
+            assert str(text) == "tool word did not print text"
+            assert "\ufffd" in ends.out.decode(errors="replace")
 
 
 @given(listings(VERSION))
@@ -114,12 +114,11 @@ def test_the_pins_are_the_active_and_installed(listing: list[Entry]) -> None:
 def test_any_listing_is_read_or_refused(printed: bytes) -> None:
     """Entries, or the refusal naming the package, whatever mise prints."""
     with answering(lambda _: Answer(out=printed)):
-        try:
-            entries = pe.listing(pe.ICU, {})
-        except findings.RefusedError as refused:
-            assert str(refused) == f"`mise ls {pe.ICU}` did not give JSON"
-        else:
-            assert all(isinstance(e, pgrx_postgres.Entry) for e in entries)
+        entries = outcome(lambda: pe.listing(pe.ICU, {}))
+    if isinstance(entries, list):
+        assert all(entry.active and entry.installed for entry in entries)
+    else:
+        assert str(entries) == f"`mise ls {pe.ICU}` did not give JSON"
 
 
 @given(st.text(st.characters(exclude_characters="."), max_size=4), st.text(max_size=4))
@@ -179,7 +178,8 @@ class Mac:
             named = f" -I/opt/homebrew/opt/icu4c@{icu}/include" if icu else ""
             return Answer(out=f"-D_X{named}\n".encode())
         assert call.argv[:2] == ["mise", "ls"]
-        kind, pins = ("pg", self.postgres) if call.argv[2] == pe.POSTGRES else ("icu", self.icu)
+        kind = "pg" if call.argv[2] == pe.POSTGRES else "icu"
+        pins = [*(self.postgres if kind == "pg" else self.icu)]
         listing = [
             Entry(
                 version=f"{major}.1",
@@ -309,11 +309,16 @@ def test_the_driver_is_the_callers_or_the_machines(
 
         with answering(answer, PATH=path):
             if not named and not found:
-                with pytest.raises(findings.RefusedError, match="^no clang on PATH"):
+                with pytest.raises(findings.RefusedError, match=r"^no clang on PATH"):
                     pe.clang(environ)
                 return
             got = pe.clang(environ)
-    beside = held in {"libclang.so", "libclang.so.18", "libclang-18.so.1", "libclang.dylib"}
+    beside = held in {
+        "libclang.so",
+        "libclang.so.18",
+        "libclang-18.so.1",
+        "libclang.dylib",
+    }
     want = {} if named else {"CLANG_PATH": str(real)}
     if not named and not library and beside:
         want["LIBCLANG_PATH"] = str(base / "llvm" / "lib")

@@ -111,7 +111,9 @@ def answer(tree: Tree, top: Path, git: int, call: Call) -> Answer:
     if call.argv[:2] == ["git", "rev-parse"]:
         return Answer(git, os.fsencode(top) + b"\n", b"fatal: no")
     if call.program == "git":
-        return Answer(out=b"".join(os.fsencode(manifest(d)) + b"\0" for d in tree.kinds))
+        return Answer(
+            out=b"".join(os.fsencode(manifest(d)) + b"\0" for d in tree.kinds)
+        )
     said = tree.placed[str(PurePosixPath(call.after("--manifest-path")).parent)]
     if said.failed:
         return said.failed

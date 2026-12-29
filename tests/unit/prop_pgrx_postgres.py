@@ -6,9 +6,10 @@ generated `mise ls` listings, installs and declared majors:
 - Invariance (V): only an active entry is a pin, and only an
   installed one serves; the majors served are the leading components
   of those versions, in whatever order the listing comes.
-- Refusal (R): `pinned` reads any listing, whatever its versions say,
-  and never raises (#1555: a version `²` passed `isdigit` and `int()`
-  raised; and `int()` takes no more than 4300 digits, #3666).
+- Refusal (R): `pinned` reads any listing, whatever its versions say
+  (#1555: a version `²` passed `isdigit` and `int()` raised), and refuses
+  by name a number no major can be (#3666: `int()` takes no more than 4300
+  digits).
 - Invariance (V): a plan is all or nothing: each declared major's
   `pg_config`, in order, when every one is pinned with one, and none
   at all, with one finding per major missing, when any is not. An
@@ -25,6 +26,7 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import json
 import tempfile
+from decimal import Decimal
 from pathlib import Path
 
 from hypothesis import example, given
@@ -33,6 +35,7 @@ from hypothesis import strategies as st
 from belt import decoded, findings
 from belt import pgrx_postgres as pp
 from tests.support import prop_mise_listing
+from tests.support.outcome import outcome
 from tests.support.prop_damaged import broken
 from tests.support.prop_mise_listing import Entry, listings
 
@@ -94,8 +97,12 @@ def test_active_installed_serve_in_any_order(
 @example([entry("٣")])
 @example([entry("9" * 5000)])
 def test_any_versions(listing: list[Entry]) -> None:
-    """Every major is one of the versions' own; nothing raises."""
-    found, _ = pp.pinned(pp.entries(listing))
+    """Every major is one of the versions' own, or one of them is refused."""
+    pins = outcome(lambda: pp.pinned(pp.entries(listing)))
+    if isinstance(pins, findings.RefusedError):
+        assert str(pins).endswith(" names no Postgres major")
+        return
+    found, _ = pins
     heads = [e["version"].partition(".")[0].lstrip("0") for e in listing]
     assert {str(major) for major in found} <= {head or "0" for head in heads}
 
@@ -142,12 +149,26 @@ def test_all_or_nothing(declared: list[int], installs: dict[int, str]) -> None:
 @example("²", b"[]")
 def test_resolved_answers_or_refuses(majors: str, listed: bytes) -> None:
     """A path for each major named, or the refusal; the majors name one at least."""
-    try:
-        configs = pp.resolved(majors, listed)
-    except findings.RefusedError as refused:
-        assert str(refused)
+    configs = outcome(lambda: pp.resolved(majors, listed))
+    assert configs
+    assert isinstance(configs, list) or str(configs)
+
+
+# A major's digits: every number a major can be, and no other.
+@given(st.integers(0, 3 * pp.LARGEST), st.integers(0, 1))
+@example(pp.LARGEST, 0)
+@example(pp.LARGEST + 1, 0)
+@example(10**4300, 0)
+def test_a_major_is_a_number_postgres_can_give(number: int, zeros: int) -> None:
+    """Up to the largest its version number holds; past it, refused by name."""
+    text = "0" * zeros + Decimal(number).to_eng_string()
+    read = outcome(lambda: pp.major(text, "it"))
+    if isinstance(read, findings.RefusedError):
+        assert str(read) == "'it' names no Postgres major"
+        assert number > pp.LARGEST or len(text) > len(str(pp.LARGEST))
     else:
-        assert configs
+        assert read == number
+        assert number <= pp.LARGEST
 
 
 def cells(versions: list[str]) -> dict[str, object]:
@@ -170,7 +191,8 @@ def test_the_plan_is_its_cells_majors(versions: list[str]) -> None:
 
 
 @given(
-    st.lists(VERSION | st.text(max_size=6), min_size=1, max_size=3)
+    st
+    .lists(VERSION | st.text(max_size=6), min_size=1, max_size=3)
     .map(cells)
     .flatmap(broken)
     .map(json.dumps)
@@ -180,9 +202,8 @@ def test_the_plan_is_its_cells_majors(versions: list[str]) -> None:
 @example(json.dumps(cells(["018.1"])))
 def test_another_plan_is_refused_by_name(text: str) -> None:
     """Majors, each from 1, or the reader's own refusal."""
-    try:
-        majors = pp.planned(text)
-    except decoded.UndecodableError as refused:
-        assert str(refused)
-    else:
+    majors = outcome(lambda: pp.planned(text))
+    if isinstance(majors, list):
         assert all(major >= 1 for major in majors)
+    else:
+        assert isinstance(majors, decoded.UndecodableError)

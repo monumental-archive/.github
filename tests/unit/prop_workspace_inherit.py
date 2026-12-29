@@ -34,10 +34,11 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import decoded, findings, rust_workspaces
+from belt import decoded, rust_workspaces
 from belt import workspace_inherit as wi
 from tests.support import prop_toml
 from tests.support.answering import Answer, Call, answering
+from tests.support.outcome import outcome
 from tests.support.prop_cargo_metadata import WORKSPACES, Workspace
 from tests.support.prop_damaged import broken
 
@@ -109,7 +110,7 @@ def draw_workspace(draw: st.DrawFn) -> Drawn:
         }
         for key, declared in table.items():
             takes = draw(st.booleans())
-            own = st.sampled_from([None, [], "own"])
+            own: st.SearchStrategy[object] = st.sampled_from([None, [], "own"])
             if key == "readme" and declared is True:
                 own = st.none()
             reported = inherited(key, declared, directory) if takes else draw(own)
@@ -215,8 +216,8 @@ ROOTS = st.builds(
 )
 
 
-@given(st.lists(ROOTS, max_size=3), st.booleans())
-def test_every_root_is_judged(roots: list[Root], tracked: bool) -> None:
+@given(roots=st.lists(ROOTS, max_size=3), tracked=st.booleans())
+def test_every_root_is_judged(*, roots: list[Root], tracked: bool) -> None:
     """One finding for each red one, one line for each that holds."""
     trees = {f"r{index}/Cargo.toml": root for index, root in enumerate(roots)}
 
@@ -231,22 +232,24 @@ def test_every_root_is_judged(roots: list[Root], tracked: bool) -> None:
     tables = iter([r for r in roots if not r.fetch.status and not r.read])
     with pytest.MonkeyPatch.context() as patched:
         patched.setattr(rust_workspaces, "resolved", lambda: list(trees))
-        patched.setattr(
-            wi, "workspace_package", lambda _: next(tables).drawn.table
-        )
+        patched.setattr(wi, "workspace_package", lambda _: next(tables).drawn.table)
         with answering(answer, MISE_TASK_NAME=wi.TASK) as tools:
             assert wi.main([]) == 0
     if not tracked:
         assert "no Cargo.toml tracked" in tools.out
         return
-    refused = {
-        line.split(": ")[1]
+    refused = [
+        line
         for line in tools.err.split("\n")
         if line.startswith(f"{wi.TASK}: ") and ": unjudged — " not in line
-    }
-    assert refused == {name for name, root in trees.items() if root.red}
+    ]
+    red = [name for name, root in trees.items() if root.red]
+    assert len(refused) == len(red)
+    assert all(name in line for name, line in zip(red, refused, strict=True))
     held = [name for name, root in trees.items() if root.drawn.table and not root.red]
-    assert [n for n in trees if f"{n}: {len(trees[n].drawn.table)} [" in tools.out] == held
+    assert [
+        n for n in trees if f"{n}: {len(trees[n].drawn.table)} [" in tools.out
+    ] == held
 
 
 @given(
@@ -269,12 +272,10 @@ def test_any_account_and_manifest_are_judged_or_refused(
             document = {**document, "workspace_root": scratch}
         if manifest is not None:
             Path(scratch, "Cargo.toml").write_bytes(manifest)
+        account = document
         with answering(lambda _: Answer()) as tools:
-            try:
-                wi.check(document, "Cargo.toml")
-            except findings.RefusedError as refused:
-                assert refused.subject in {"Cargo.toml", f"{scratch}/Cargo.toml"} or (
-                    refused.subject.endswith("/Cargo.toml")
-                )
-            else:
-                assert "Cargo.toml" in tools.out
+            judged = outcome(lambda: wi.check(account, "Cargo.toml"))
+    if judged is None:
+        assert "Cargo.toml" in tools.out
+    else:
+        assert judged.subject.endswith("Cargo.toml")

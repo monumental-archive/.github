@@ -34,7 +34,6 @@ shimmed by mise`. `mise ls --json` plus that single nested directory is
 the equivalent, and it resolves identically on both platforms.
 """
 
-import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -43,6 +42,7 @@ from belt.decoded import (
     UndecodableError,
     as_array,
     as_object,
+    as_path,
     as_str,
     is_array,
     load_json,
@@ -52,9 +52,10 @@ from belt.decoded import (
 # task, so a repository's remedy line and the check that produced it can
 # never name different packages.
 PACKAGE = "aqua:theseus-rs/postgresql-binaries"
-# A major as a version spells it: ASCII digits, which `str.isdecimal` alone
-# does not hold it to, and few enough that int() takes them (#1555).
-NUMBER = re.compile(r"[0-9]{1,9}")
+# The largest major there can be. Postgres gives its version as one number,
+# `server_version_num`, the major times 10000 and the minor, in an int of 32
+# bits.
+LARGEST = (2**31 - 1) // 10_000
 
 
 @dataclass(frozen=True)
@@ -64,42 +65,69 @@ class Entry:
     version: str
     active: bool
     installed: bool
-    install_path: str
+    # None where mise names none.
+    install_path: Path | None
 
 
 def entries(listing: object) -> list[Entry]:
     """Decode `mise ls <pkg> --json` into its entries.
 
     The fields are read as the check always read them: `active` and
-    `installed` by truth, `version` and `install_path` as text.
+    `installed` by truth, `version` as text, `install_path` as a path.
 
     Returns:
         The entries, in listing order. A listing that is not a list of
-        objects is refused by `decoded`'s readers, naming where.
+        objects, or an install path no path can be, is refused by
+        `decoded`'s readers, naming where.
 
     """
     out: list[Entry] = []
     for index, item in enumerate(as_array(listing, "the listing")):
         raw = as_object(item, f"listing[{index}]")
+        path = raw.get("install_path")
         out.append(
             Entry(
                 version=str(raw.get("version", "")),
                 active=bool(raw.get("active")),
                 installed=bool(raw.get("installed")),
-                install_path=str(raw.get("install_path", "")),
+                install_path=(
+                    as_path(path, f"listing[{index}].install_path") if path else None
+                ),
             )
         )
     return out
 
 
-def number(text: str) -> int | None:
-    """Read a major's digits.
+def digits(text: str) -> bool:
+    """Say whether text is a run of ASCII digits.
+
+    `str.isdecimal` alone also accepts `٣` and the other non-ASCII
+    decimal digits, and no major spells one (#1555: a version `²`
+    passed `isdigit` and `int()` raised ValueError).
 
     Returns:
-        The number; None for text that is not one.
+        True for one or more of 0-9 and nothing else.
 
     """
-    return int(text) if NUMBER.fullmatch(text) else None
+    return text.isascii() and text.isdecimal()
+
+
+def major(text: str, within: str) -> int:
+    """Read a major's digits, the one way the belt does (#3666).
+
+    `within` is what holds them, a version or a feature, for the refusal.
+    The length is held first: `int()` takes no more than 4300 digits.
+
+    Returns:
+        The major.
+
+    Raises:
+        UndecodableError: they are no number a Postgres major can be.
+
+    """
+    if len(text) <= len(str(LARGEST)) and digits(text) and int(text) <= LARGEST:
+        return int(text)
+    raise UndecodableError(f"{within!r} names no Postgres major")
 
 
 def major_of(version: str) -> int:
@@ -113,10 +141,9 @@ def major_of(version: str) -> int:
 
     """
     head = version.partition(".")[0]
-    major = number(head)
-    if major is None or head.startswith("0"):
+    if head.startswith("0"):
         raise UndecodableError(f"{version!r} names no Postgres major")
-    return major
+    return major(head, version)
 
 
 def planned(text: str) -> list[int]:
@@ -150,6 +177,9 @@ def pinned(listing: list[Entry]) -> tuple[dict[int, Entry], list[str]]:
     package somebody installed by hand is not a pin — it would pass
     locally and be absent in CI.
 
+    A version that begins with no number, as a channel's name does, is no
+    pin; one whose number no major can be is `major`'s refusal.
+
     Returns:
         Each pinned major mapped to its entry, and the majors that are
         declared but not installed.
@@ -160,11 +190,11 @@ def pinned(listing: list[Entry]) -> tuple[dict[int, Entry], list[str]]:
     for entry in listing:
         if not entry.active:
             continue
-        major = number(entry.version.partition(".")[0])
-        if major is None:
+        head = entry.version.partition(".")[0]
+        if not digits(head):
             continue
         if entry.installed:
-            found[major] = entry
+            found[major(head, entry.version)] = entry
         else:
             absent.append(entry.version)
     return found, absent
@@ -178,8 +208,8 @@ def pg_config(entry: Entry) -> Path | None:
         broken install rather than a missing pin, and is worded as one.
 
     """
-    root = Path(entry.install_path)
-    if not root.is_dir():
+    root = entry.install_path
+    if root is None or not root.is_dir():
         return None
     direct = root / "bin" / "pg_config"
     if direct.is_file():
@@ -204,18 +234,18 @@ def plan(
     found, absent = pinned(listing)
     configs: list[Path] = []
     found_lines: list[str] = []
-    for major in majors:
-        entry = found.get(major)
+    for each in majors:
+        entry = found.get(each)
         if entry is None:
             found_lines.append(
-                f"pg{major} is declared by the crate's features and no "
-                f"Postgres {major}.x is pinned",
+                f"pg{each} is declared by the crate's features and no "
+                f"Postgres {each}.x is pinned",
             )
             continue
         where = pg_config(entry)
         if where is None:
             found_lines.append(
-                f"pg{major} is pinned at {entry.version} and that "
+                f"pg{each} is pinned at {entry.version} and that "
                 "install carries no bin/pg_config — reinstall it",
             )
             continue
@@ -265,8 +295,8 @@ def resolved(majors: str, listed: bytes) -> list[Path]:
     except UndecodableError as bad:
         raise findings.RefusedError(str(bad), subject=f"`mise ls {PACKAGE}`") from bad
 
-    named = (number(major.strip()) for major in majors.split(","))
-    wanted = [major for major in named if major is not None]
+    named = (part.strip() for part in majors.split(","))
+    wanted = [major(part, majors) for part in named if digits(part)]
     if not wanted:
         raise findings.RefusedError(f"{majors!r} names no Postgres major")
 
