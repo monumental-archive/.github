@@ -271,8 +271,11 @@ Every "no" is a sentence in the run summary naming the question that
 failed. Questions 4 and 5 failing is the one outcome that needs a
 person — the supported release is affected and `main` does not fix
 it — so it opens an issue in the repository, once, labelled
-`red-check`. The next run that would release, or that finds the
-supported release unaffected, closes it (#3563).
+`red-check`. A run that would release, or that finds the supported
+release unaffected, closes it (#3563). A run that stops at question 1 or
+2 while the issue is open asks question 3 for the issue alone, so a
+release a person merged by hand closes it too; the run still releases
+nothing. A scan that cannot judge closes nothing.
 
 **What this takes out of a maintainer's hands, stated plainly.** For
 the releases it cuts, nobody reads the Release PR before it merges.

@@ -43,13 +43,15 @@ Questions 4 and 5 failing is the one case that needs a human (the
 supported release is affected and main does not fix it), so it is said
 in an issue, once, rather than in a log nobody opens: labelled
 `red-check`, opened by the belt's one way to open an issue
-(belt/standing_issue.py, #3563). A run that finds the supported release
-unaffected, or that would release, closes it. A "no" to question 1 or 2,
-or from a scan that cannot judge, says nothing of the advisory and
-leaves it open.
+(belt/standing_issue.py, #3563). A run that would release, or finds the
+supported release unaffected, closes it. A "no" to question 1 or 2 comes
+before question 3, so where the issue is open the run asks question 3
+for it alone, and the "no" stands. A scan that cannot judge closes
+nothing.
 
 INPUTS, from the environment: `PLAN` (the release plan `belt
-prepare-release` wrote), `GITHUB_REPOSITORY`, `GH_TOKEN` (read access
+prepare-release` wrote, blank where it found nothing to release),
+`GITHUB_REPOSITORY`, `GH_TOKEN` (read access
 to this repository; issues: write when `FILE_ISSUE` is true),
 `FILE_ISSUE` ("true" to open and close the needs-a-human issue: the
 workflow sets it, a local run leaves it unset), and, where an issue is
@@ -141,6 +143,11 @@ class Package(NamedTuple):
 type Resolved = set[Package]
 
 
+NOTHING_TO_RELEASE = (
+    "nothing to release: main carries no releasable change since the last tag"
+)
+
+
 class DeclinedError(Exception):
     """The decision is "do not release", in the sentence that says why."""
 
@@ -180,9 +187,7 @@ def releasable(plan: dict[str, object]) -> tuple[str, str]:
 
     """
     if plan.get("release") is not True:
-        raise DeclinedError(
-            "nothing to release: main carries no releasable change since the last tag"
-        )
+        raise DeclinedError(NOTHING_TO_RELEASE)
     commit = decoded.as_object(plan.get("commit"), "the plan's commit")
     subject = decoded.as_str(commit.get("subject"), "the plan's commit subject")
     branch = decoded.as_object(plan.get("branch"), "the plan's branch")
@@ -500,22 +505,58 @@ def needs_human(repo: str, supported: str, why: str, detail: str) -> NoReturn:
     raise DeclinedError(why)
 
 
-def needs_nobody(repo: str, why: str) -> None:
-    """Close the issue `needs_human` filed: what it says no longer holds.
+def open_issues(repo: str) -> list[standing_issue.Issue]:
+    """List the open issues `needs_human` filed.
 
-    When asked to (`FILE_ISSUE`), every open issue of its title is closed
-    with a comment that gives `why` and names the run.
+    Returns:
+        Every open issue of its title; none, and nothing is asked, in a
+        run that keeps no issue.
+
     """
     if not keeps_issue():
+        return []
+    return [i for i in standing_issue.every_open(repo) if i.title == ISSUE_TITLE]
+
+
+def close(repo: str, issues: list[standing_issue.Issue], why: str) -> None:
+    """Close issues that no longer hold, saying `why` and naming the run."""
+    for issue in issues:
+        server = inputs.required("GITHUB_SERVER_URL")
+        run_id = inputs.required("GITHUB_RUN_ID")
+        run_url = f"{server}/{repo}/actions/runs/{run_id}"
+        said = f"No longer needed: {why}, by {run_url}."
+        standing_issue.close(repo, issue.number, said)
+        print(f"security-release: closed #{issue.number} — nobody is needed")
+
+
+def unaffected(supported: str) -> str:
+    """Word question 3's "no".
+
+    Returns:
+        The sentence, for the decision and the issue it closes.
+
+    """
+    return f"the supported release {supported} carries no undecided advisory"
+
+
+def ask_for_the_issue(repo: str, name: str) -> None:
+    """Ask question 3 for an open issue, in a run that stopped before it.
+
+    With none open nothing is scanned. The issue is closed where the
+    supported release is not affected, and stands where it is or where
+    that cannot be judged.
+    """
+    issues = open_issues(repo)
+    if not issues:
         return
-    for issue in standing_issue.every_open(repo):
-        if issue.title == ISSUE_TITLE:
-            server = inputs.required("GITHUB_SERVER_URL")
-            run_id = inputs.required("GITHUB_RUN_ID")
-            run_url = f"{server}/{repo}/actions/runs/{run_id}"
-            said = f"No longer needed: {why}, by {run_url}."
-            standing_issue.close(repo, issue.number, said)
-            print(f"security-release: closed #{issue.number} — nobody is needed")
+    try:
+        report = blast_radius(repo)
+        supported = supported_release(report, name)
+    except DeclinedError as unknown:
+        print(f"security-release: the open issue stands — {unknown}")
+        return
+    if not is_affected(report, name):
+        close(repo, issues, unaffected(supported))
 
 
 def publish_checks() -> Iterator[tuple[str, subprocess.CompletedProcess[str]]]:
@@ -548,7 +589,24 @@ def publish_checks() -> Iterator[tuple[str, subprocess.CompletedProcess[str]]]:
     )
 
 
-def decide(plan_path: Path, repo: str) -> tuple[int, str]:
+def candidate(plan_path: str, repo: str) -> tuple[int, str]:
+    """Questions 1 and 2: the release that could be cut, if there is one.
+
+    Returns:
+        The Release PR's number and subject.
+
+    Raises:
+        DeclinedError: the first "no".
+
+    """
+    if not plan_path:
+        raise DeclinedError(NOTHING_TO_RELEASE)
+    plan = decoded.as_object(decoded.json_file(Path(plan_path)), "the plan")
+    subject, branch = releasable(plan)
+    return release_pr(repo, branch, subject), subject
+
+
+def decide(plan_path: str, repo: str) -> tuple[int, str]:
     """Ask the five questions, in order.
 
     Returns:
@@ -559,14 +617,16 @@ def decide(plan_path: Path, repo: str) -> tuple[int, str]:
 
     """
     _, name = repo.split("/")
-    plan = decoded.as_object(decoded.json_file(plan_path), "the plan")
-    subject, branch = releasable(plan)
-    number = release_pr(repo, branch, subject)
+    try:
+        number, subject = candidate(plan_path, repo)
+    except DeclinedError:
+        ask_for_the_issue(repo, name)
+        raise
     report = blast_radius(repo)
     supported = supported_release(report, name)
     if not is_affected(report, name):
-        why = f"the supported release {supported} carries no undecided advisory"
-        needs_nobody(repo, why)
+        why = unaffected(supported)
+        close(repo, open_issues(repo), why)
         raise DeclinedError(why)
     remedied, standing = compare(supported_findings(report, supported), resolved())
     # Nothing comparable is not "nothing remedied". An image whose only
@@ -596,7 +656,7 @@ def decide(plan_path: Path, repo: str) -> tuple[int, str]:
             last = "\n".join(done.stdout.splitlines()[-TAIL:])
             needs_human(repo, supported, why, last)
     reason = f"{supported} is affected and main remedies it"
-    needs_nobody(repo, reason)
+    close(repo, open_issues(repo), reason)
     print(f"security-release: yes — merge Release PR #{number} ({subject})")
     return number, reason
 
@@ -616,12 +676,12 @@ def main(argv: list[str]) -> int:
         prog="belt security-release",
         description="Decide whether to release to remedy an advisory",
     ).parse_args(argv)
-    plan = inputs.required("PLAN", "belt prepare-release writes it")
+    plan = inputs.stated("PLAN", "belt prepare-release writes it")
     repo = inputs.required("GITHUB_REPOSITORY")
     pinned.tool("gh")
     pinned.tool("stele")
     try:
-        number, reason = decide(Path(plan), repo)
+        number, reason = decide(plan, repo)
     except DeclinedError as no:
         print(f"security-release: no — {no}")
         emit("merge=false", f"reason={no}")

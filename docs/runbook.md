@@ -467,7 +467,8 @@ roll-forward.
   security release found the supported release affected and declined to
   cut a new one, for the reason in the body. Bump the dependency on
   `main`, or record a decision in the canon's `security/vex/`. The next
-  run that would release, or finds the release unaffected, closes it
+  run that would release, or finds the supported release unaffected,
+  closes it, whether or not a release is pending
   ([`release.md`](release.md), "A fixed main becomes a release").
 
 - **`audit:source-vsa` red on a ledger fork** (a link's

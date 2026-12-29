@@ -391,7 +391,7 @@ def file_issue(
     """
     if not labels:
         raise StandingIssueError(f"no label was given for the issue {title!r}")
-    found = one([i for i in every_open(repo) if i.title == title], title)
+    found = one(every_open(repo), title)
     if found is None:
         flags = [arg for label in labels for arg in ("--label", label)]
         gh("issue", "create", "--repo", repo, "--title", title, "--body", body, *flags)
@@ -408,8 +408,8 @@ def close(repo: str, number: int, comment: str) -> None:
     gh("issue", "close", str(number), "--repo", repo, "--comment", comment)
 
 
-def one(found: list[Issue], title: str) -> Issue | None:
-    """Take the one open standing issue, if there is one.
+def one(listed: list[Issue], title: str) -> Issue | None:
+    """Take the one listed issue with exactly this title, if there is one.
 
     Returns:
         The issue, or None when none is open.
@@ -419,6 +419,7 @@ def one(found: list[Issue], title: str) -> Issue | None:
             person's call, and a third is never filed.
 
     """
+    found = [issue for issue in listed if issue.title == title]
     if len(found) > 1:
         numbers = ", ".join(f"#{i.number}" for i in found)
         raise StandingIssueError(
@@ -1277,7 +1278,7 @@ def keep_red(
     writes: list[Write] = []
     for name, legs in entries.items():
         title = red_title(name, run.workflow)
-        found = one([i for i in listed if i.title == title], title)
+        found = one(listed, title)
         since, runs = carried(found, run.url)
         red = Red(
             run.workflow, name, run.branch, run.url, since, runs, len(named[name])

@@ -2757,7 +2757,8 @@ def test_five_thousand_bad_lines_stay_under_the_limit(
 
 def test_two_open_is_the_one_refusal() -> None:
     """Two open issues with the title: a kind of the refusal, its exact words."""
-    found = [standing.Issue(n, "", TITLE, frozenset()) for n in (41, 42)]
+    titles = {40: f"{TITLE} again", 41: TITLE, 42: TITLE}
+    found = [standing.Issue(n, "", title) for n, title in titles.items()]
     with pytest.raises(findings.RefusedError) as refused:
         standing.one(found, TITLE)
     assert type(refused.value) is standing.StandingIssueError

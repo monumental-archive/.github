@@ -673,13 +673,12 @@ def test_a_run_that_needs_nobody_closes_the_issue(
     title = security_release.ISSUE_TITLE
     repo.issues(f"{title} again", title)
     if not affected:
-        clean = report_of(AFFECTED)
-        clean["facts"] = [{"name": "supportedReleases", "value": "stele@v0.20.0"}]
-        repo.report(dumps(clean), 0)
+        repo.report(clean_report(), 0)
     status, out, err = repo.run(FILE_ISSUE="true")
     assert status == 0, err
     why = REMEDY if affected else UNAFFECTED
     assert repo.outputs()["reason"] == why
+    assert repo.calls().count("stele assert") == 1
     run = "https://github.com/monumental-archive/stele/actions/runs/300"
     asked = [c for c in repo.calls().splitlines() if c.startswith("gh issue")]
     assert asked == [
@@ -706,16 +705,96 @@ def test_a_run_that_needs_nobody_closes_nothing_else(
     assert "nobody is needed" not in out
 
 
-def test_a_no_that_says_nothing_of_the_advisory_closes_nothing(repo: Repo) -> None:
-    """A held Release PR, or a scan that cannot judge: the issue still stands."""
+def clean_report() -> bytes:
+    """Write the affected report as it reads once a release fixed it.
+
+    Returns:
+        The report: the release supported, and not affected.
+
+    """
+    clean = report_of(AFFECTED)
+    clean["facts"] = [{"name": "supportedReleases", "value": "stele@v0.20.0"}]
+    return dumps(clean)
+
+
+HELD: dict[str, object] = {**PR, "labels": [{"name": "hold"}]}
+HELD_NO = "Release PR #274 carries the hold label"
+NO_RELEASE = "nothing to release: main carries no releasable change since the last tag"
+
+
+@pytest.mark.parametrize(
+    ("plan", "reason"), [(None, HELD_NO), ("", NO_RELEASE)], ids=["held", "no plan"]
+)
+def test_a_run_that_stops_early_closes_an_issue_that_is_settled(
+    repo: Repo, plan: str | None, reason: str
+) -> None:
+    """Question 3 is asked for the open issue; the "no" is still its own."""
     repo.issues(security_release.ISSUE_TITLE)
-    repo.pr({**PR, "labels": [{"name": "hold"}]})
-    repo.run(FILE_ISSUE="true")
-    assert repo.outputs()["merge"] == "false"
-    repo.pr(PR)
+    repo.pr(HELD)
+    repo.report(clean_report(), 0)
+    given = {} if plan is None else {"PLAN": plan}
+    status, out, err = repo.run(FILE_ISSUE="true", **given)
+    assert status == 0, err
+    assert repo.outputs() == {"merge": "false", "reason": reason}
+    assert repo.calls().count("stele assert") == 1
+    run = "https://github.com/monumental-archive/stele/actions/runs/300"
+    assert repo.calls().endswith(
+        "gh issue close 1 --repo monumental-archive/stele"
+        f" --comment No longer needed: {UNAFFECTED}, by {run}.\n"
+    )
+    assert "security-release: closed #1 — nobody is needed\n" in out
+
+
+@pytest.mark.parametrize(
+    ("status", "said"),
+    [
+        (1, ""),
+        (
+            4,
+            (
+                "security-release: the open issue stands — the published SBOMs"
+                " could not be judged (stele: CANNOT_JUDGE)\n"
+            ),
+        ),
+    ],
+    ids=["affected", "cannot judge"],
+)
+def test_a_run_that_stops_early_leaves_an_issue_that_may_hold(
+    repo: Repo, status: int, said: str
+) -> None:
+    """Still affected, or not known to be clean: the issue stands."""
+    repo.issues(security_release.ISSUE_TITLE)
+    repo.pr(HELD)
+    repo.report(AFFECTED.read_bytes(), status)
+    ended, out, err = repo.run(FILE_ISSUE="true")
+    assert ended == 0, err
+    assert out == f"{said}security-release: no — {HELD_NO}\n"
+    assert repo.outputs() == {"merge": "false", "reason": HELD_NO}
+    assert repo.calls().count("stele assert") == 1
+    assert "gh issue close" not in repo.calls()
+
+
+@pytest.mark.parametrize("asked", ["true", None])
+def test_a_run_that_stops_early_scans_nothing_with_none_open(
+    repo: Repo, asked: str | None
+) -> None:
+    """None open, or not asked to keep the issue: no scan and no close."""
+    repo.issues(*(["another issue"] if asked else [security_release.ISSUE_TITLE]))
+    repo.pr(HELD)
+    repo.report(clean_report(), 0)
+    repo.run(FILE_ISSUE=asked)
+    assert repo.outputs() == {"merge": "false", "reason": HELD_NO}
+    calls = repo.calls().splitlines()
+    assert calls[1:] == ([LISTING] if asked else [])
+
+
+def test_a_scan_that_cannot_judge_leaves_the_issue(repo: Repo) -> None:
+    """Question 3 reached and not answered: scanned once, nothing closed."""
+    repo.issues(security_release.ISSUE_TITLE)
     repo.report(AFFECTED.read_bytes(), 4)
     repo.run(FILE_ISSUE="true")
     assert repo.outputs()["merge"] == "false"
+    assert repo.calls().count("stele assert") == 1
     assert "gh issue" not in repo.calls()
 
 
