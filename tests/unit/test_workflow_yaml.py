@@ -579,18 +579,18 @@ def test_a_script_is_given_once_where_it_is_written(
 
 
 @pytest.mark.parametrize(
-    "anchors",
+    "other",
     [
-        pytest.param([ANCHOR | {"line": 2}], id="one below it"),
-        pytest.param([ANCHOR | {"name": "b"}], id="one of another name"),
+        pytest.param({"line": 2}, id="one below it"),
+        pytest.param({"name": "b"}, id="one of another name"),
     ],
 )
 def test_an_alias_yq_names_no_anchor_for_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, anchors: list[object]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, other: dict[str, object]
 ) -> None:
     """Never a script left out: one below the alias is not the one it names."""
     stub = tmp_path / "yq"
-    answer = RAN | {"anchors": anchors}
+    answer = RAN | {"anchors": [ANCHOR | other]}
     stub.write_text(f"#!/bin/sh\nprintf '%s\\n' '{json.dumps(answer)}'\n")
     stub.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path))
