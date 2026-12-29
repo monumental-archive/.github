@@ -270,7 +270,9 @@ a second job holds that token and does nothing but merge):
 Every "no" is a sentence in the run summary naming the question that
 failed. Questions 4 and 5 failing is the one outcome that needs a
 person — the supported release is affected and `main` does not fix
-it — so it opens an issue in the repository, once.
+it — so it opens an issue in the repository, once, labelled
+`red-check`. The next run that would release, or that finds the
+supported release unaffected, closes it (#3563).
 
 **What this takes out of a maintainer's hands, stated plainly.** For
 the releases it cuts, nobody reads the Release PR before it merges.

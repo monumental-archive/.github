@@ -148,7 +148,7 @@ RULES = {
     "release-stub": (
         "lint:release-stub: a versioned repo carries its release stubs and changelog."
     ),
-    "repro-issue": "File the issue",
+    "repro-issue": "Say what a failed audit found",
     "repro-resolve": "Resolve the release and hand its facts to the next jobs",
     "reuse-lint": "lint:reuse: the tracked files comply with the REUSE specification.",
     "rust-build": "Build, stage and plan a Rust release binary",

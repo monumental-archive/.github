@@ -56,7 +56,7 @@ jobs:
       contents: read # checkout; this repository's release listing and SBOM assets
       attestations: read # every SBOM is held against the store before it is scanned
       pull-requests: read # the Release PR's title, labels and merge state
-      issues: write # the needs-a-maintainer issue, filed once
+      issues: write # the needs-a-maintainer issue, filed once and closed when it is settled
     outputs:
       merge: ${{ steps.decide.outputs.merge }}
       pr: ${{ steps.decide.outputs.pr }}
