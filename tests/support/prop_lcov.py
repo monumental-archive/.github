@@ -7,8 +7,8 @@ between them that no reader here takes: a test's name and functions. A
 count is one whose sums a float holds exactly, as the belt's reader takes
 them.
 
-`JUNK` draws a line that opens as a record and holds anything but a
-carriage return, which the belt's readers of a file take for a line's end.
+`JUNK` draws a line that opens as a record and holds any text a file can: a
+lone surrogate alone is left out, which UTF-8 cannot carry.
 
 What `TRACEFILES` promises, held here: its text states each file's lines
 found and hit as its records do, so a reader of the totals and a reader
@@ -45,7 +45,7 @@ JUNK = st.builds(
     st.sampled_from(["DA:", "BRDA:", "SF:", "LF:", "LH:", "end_of_record", ""]),
     st.one_of(
         st.text(
-            st.characters(exclude_characters="\r", exclude_categories=["Cs"]),
+            st.characters(exclude_categories=["Cs"]),
             max_size=8,
         ),
         st.lists(

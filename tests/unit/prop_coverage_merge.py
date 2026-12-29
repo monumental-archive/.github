@@ -83,6 +83,7 @@ def test_a_merge_is_the_union_in_either_order(one: Tracefile, two: Tracefile) ->
 @example(["SF:a", "BRDA:1,0"])
 @example(["SF:a", "DA:1,inf"])
 @example(["SF:a", "BRDA:x,0,0,1"])
+@example(["SF:a\r"])
 def test_any_text_is_read_or_refused_by_its_record(lines: list[str]) -> None:
     """The refusal quotes a line of the report, and what is read can be written."""
     text = "\n".join(lines)
@@ -94,18 +95,23 @@ def test_any_text_is_read_or_refused_by_its_record(lines: list[str]) -> None:
     if read is None:
         quoted = [f"{line!r} is not an lcov " for line in decoded.lines(text)]
         assert any(said.startswith(line) for line in quoted)
-    else:
+    # A carriage return that ends a name is part of the line's end once the
+    # name is written, so only a report without one comes back the same.
+    elif not any(name.endswith("\r") for name in read):
         assert cm.read_lcov(cm.write_lcov(read)) == read
 
 
 @given(TRACEFILES, JUNK, st.sampled_from(["there", "there", "none", "bytes"]))
 @example(Tracefile("LF:4\nLH:1\n", {}, {}), "LF:²", "there")
+@example(Tracefile("", {}, {}), "LF:x\r\r\n", "there")
 def test_a_reports_figure_is_every_total_or_its_refusal(
     report: Tracefile, junk: str, how: str
 ) -> None:
     """Lines hit of those found, and a total that is no number named."""
     text = f"{report.text}{junk}"
-    stated = [line.partition(":") for line in decoded.lines(text)]
+    # As a file is read: its line ends folded, then its lines.
+    read = decoded.lines(decoded.load_text(text.encode()))
+    stated = [line.partition(":") for line in read]
     counts = {"LF": 0, "LH": 0}
     wrong = ""
     for record, _, value in stated:
