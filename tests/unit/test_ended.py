@@ -5,6 +5,7 @@ status and the streams a property reads, and nothing of the call left in
 the caller's own.
 """
 
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -82,3 +83,19 @@ def test_a_body_that_raises_is_raised_through(
     with pytest.raises(KeyError, match="gone"):
         ended(TASK, dies)
     assert capfd.readouterr() == ("", "")
+
+
+def test_the_streams_take_what_a_job_s_do() -> None:
+    """A CR is seen, and only standard error writes a character UTF-8 lacks."""
+
+    def says() -> None:
+        print("a\r\nb")
+        print("a\r\udcff", file=sys.stderr)
+
+    assert ended(TASK, says) == Ended(0, "a\r\nb\n", "a\r\\udcff\n")
+
+    def cannot() -> None:
+        print("\udcff")
+
+    with pytest.raises(UnicodeEncodeError):
+        ended(TASK, cannot)
