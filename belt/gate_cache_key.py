@@ -274,7 +274,7 @@ def cache_directory() -> Path:
         raise findings.RefusedError(f"{asked} could not run: {err}") from err
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"{asked} exited {done.returncode}", done.stderr.splitlines()
+            f"{asked} exited {done.returncode}", decoded.lines(done.stderr)
         )
     return Path(done.stdout.strip())
 
@@ -678,7 +678,7 @@ def includes(paths: str) -> int:
 
     """
     said = cache_directory()
-    named = [Path(line) for line in paths.splitlines()]
+    named = [Path(line) for line in decoded.lines(paths)]
     for path in named:
         if path.parent.resolve() != said.resolve():
             raise findings.RefusedError(

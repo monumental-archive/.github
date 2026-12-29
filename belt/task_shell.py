@@ -353,8 +353,8 @@ def opens(source: str) -> bool:
         is neither blank nor a comment is strict mode.
 
     """
-    first, *rest = decoded.lines(source) or [""]
-    return first == SHEBANG and next(filter(counted, rest), None) == STRICT
+    rest = iter(decoded.lines(source))
+    return next(rest, None) == SHEBANG and next(filter(counted, rest), None) == STRICT
 
 
 def unopened(bodies: list[TaskBody]) -> list[str]:
