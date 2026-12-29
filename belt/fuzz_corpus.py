@@ -299,7 +299,7 @@ def locked() -> bool:
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
-        text=True,
+        errors="replace",
     )
     if probe.returncode == 0:
         return True
@@ -377,7 +377,7 @@ def replayed(targets: list[str], scratch: Path) -> bool:
             env=environment(),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
+            errors="replace",
         )
         if run.returncode:
             findings.finding(
@@ -412,7 +412,9 @@ def main(argv: list[str]) -> int:
     if build.returncode:
         return build.returncode
     listed = subprocess.run(
-        [pinned.toolchain("cargo"), "fuzz", "list"], stdout=subprocess.PIPE, text=True
+        [pinned.toolchain("cargo"), "fuzz", "list"],
+        stdout=subprocess.PIPE,
+        errors="replace",
     )
     if listed.returncode:
         return listed.returncode

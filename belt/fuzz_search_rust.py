@@ -86,7 +86,7 @@ def _listed(argv: list[str], prefix: str) -> bool:
         Whether it succeeded and printed a line starting `prefix`.
 
     """
-    done = subprocess.run(argv, capture_output=True, text=True)
+    done = subprocess.run(argv, capture_output=True, errors="replace")
     lines = done.stdout.splitlines()
     return done.returncode == 0 and any(line.startswith(prefix) for line in lines)
 
@@ -170,7 +170,9 @@ def targets() -> list[str]:
 
     """
     listed = subprocess.run(
-        [pinned.toolchain("cargo"), "fuzz", "list"], stdout=subprocess.PIPE, text=True
+        [pinned.toolchain("cargo"), "fuzz", "list"],
+        stdout=subprocess.PIPE,
+        errors="replace",
     )
     if listed.returncode != 0:
         raise findings.RefusedError("cargo fuzz list failed (above)")
@@ -233,7 +235,8 @@ def build(target: str, env: dict[str, str], work: Path) -> None:
     refusals pass through.
 
     Raises:
-        findings.RefusedError: the sanitized build fails.
+        findings.RefusedError: the sanitized build fails, or a tool the
+            measurement asks does, its own words above.
 
     """
     built = subprocess.run(
@@ -244,7 +247,12 @@ def build(target: str, env: dict[str, str], work: Path) -> None:
     corpus = work / target
     fuzz_corpus.copy(target, corpus)
     leg = audit_legs.leg_name(target)
-    figure = fuzz_measure.rust(leg, target, corpus, work / f"{leg}.log")
+    try:
+        figure = fuzz_measure.rust(leg, target, corpus, work / f"{leg}.log")
+    except subprocess.CalledProcessError as err:
+        raise findings.RefusedError(
+            f"{target}: its corpus could not be measured (above)"
+        ) from err
     print(f"{TASK}: {target} built, and its corpus reaches {figure}%")
 
 

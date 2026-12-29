@@ -69,7 +69,7 @@ def _lines(argv: list[str], cwd: str) -> list[str]:
         cwd=cwd,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        text=True,
+        errors="replace",
     )
     return [] if done.returncode != 0 else [s for s in done.stdout.splitlines() if s]
 
@@ -199,6 +199,13 @@ class Search:
                 lambda f: fuzz_search.stage(f, self.stage, f"{target.seeds}/{f.name}"),
                 candidates,
             )
+            plain_says, race_says = (
+                fuzz_search.timing(
+                    fuzz_search.last_new_go(decoded.text_file(log)),
+                    self.half,
+                )
+                for log in (logs["plain"], logs["race"])
+            )
         except findings.RefusedError as refused:
             refused.write()
             self.failed.append(f"{target.where}(measure)")
@@ -207,13 +214,6 @@ class Search:
             # Go's own words are above; the closing finding names it.
             self.failed.append(f"{target.where}(measure)")
             return
-        plain_says, race_says = (
-            fuzz_search.timing(
-                fuzz_search.last_new_go(decoded.text_file(log)),
-                self.half,
-            )
-            for log in (logs["plain"], logs["race"])
-        )
         fuzz_search.summary(
             f"- `{target.name}` in {target.package} ({target.leg}): corpus {start}%"
             f" to {end}%, {n} input(s) kept, {crashes} crash(es);"
@@ -329,7 +329,8 @@ def targets(modules: list[str], root: Path) -> tuple[list[Target], list[str]]:
     Returns:
         The targets, in module and package order, and each
         `<package>.<target>(list)` whose package directory go could not
-        name.
+        name, or named outside the module: a find would be staged where
+        the target is not.
 
     """
     one = os.environ.get("FUZZ_TARGET")
@@ -348,17 +349,14 @@ def targets(modules: list[str], root: Path) -> tuple[list[Target], list[str]]:
                     [pinned.toolchain("go"), "list", "-f", "{{.Dir}}", package],
                     cwd=module,
                     stdout=subprocess.PIPE,
-                    text=True,
                 )
-                if listed.returncode != 0:
+                directory = Path(os.fsdecode(listed.stdout).strip())
+                if listed.returncode != 0 or not directory.is_relative_to(
+                    root / module
+                ):
                     failed.append(f"{package}.{name}(list)")
                     continue
-                directory = listed.stdout.strip()
-                rel = (
-                    "."
-                    if directory == str(root)
-                    else directory.removeprefix(f"{root}/")
-                )
+                rel = str(directory.relative_to(root))
                 if not package_dir or rel == package_dir:
                     found.append(Target(module, package, name, rel))
     return found, failed

@@ -68,7 +68,7 @@ def module(directory: str) -> int:
         [pinned.toolchain("go"), "test", "-list", TARGETS, "./..."],
         cwd=directory,
         stdout=subprocess.PIPE,
-        text=True,
+        errors="replace",
     )
     listed = done.stdout
     if done.returncode != 0:
