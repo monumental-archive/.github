@@ -91,12 +91,12 @@ def source(uri: str, line: int, where: str) -> str:
         The line, as the file holds it.
 
     Raises:
-        UndecodableError: no such file, one whose lines arbitre and git
-            count two ways, or no such line in it.
+        UndecodableError: no path, no such file, one whose lines arbitre and
+            git count two ways, or no such line in it.
 
     """
     try:
-        lines = decoded.lines(workflow_yaml.text_file(uri))
+        lines = decoded.lines(workflow_yaml.text_file(decoded.as_path(uri, "the uri")))
     except decoded.UndecodableError as err:
         raise decoded.UndecodableError(f"{where}: {err}", subject=uri) from err
     if not 1 <= line <= len(lines):

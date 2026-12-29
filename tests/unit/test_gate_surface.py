@@ -234,6 +234,15 @@ def test_a_member_outside_the_root_resolves_to_nothing() -> None:
     assert not directory_of(odd, ROOT)
 
 
+def test_a_manifest_path_that_is_no_path_is_refused() -> None:
+    """A NUL in it: refused by name, never read as no path reported."""
+    odd = member("ext")
+    odd["manifest_path"] = f"{ROOT}/crates/e\0xt/Cargo.toml"
+    with pytest.raises(decoded.UndecodableError) as caught:
+        directory_of(odd, ROOT)
+    assert str(caught.value) == "a package's manifest_path is not a path"
+
+
 def test_no_workspace_root_locates_nothing() -> None:
     """A manifest path is read against the root, never alone."""
     odd = member("ext")

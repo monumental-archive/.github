@@ -360,7 +360,7 @@ def _every[T](
     printed = _answer(["-o=json", "-I=0", expression, "-"], text.encode(), subject)
     try:
         answers = [decoded.load_json(line) for line in decoded.lines(printed)]
-        return narrow(answers, decoded.lines(text) or [""])
+        return narrow(answers, decoded.lines(text))
     except decoded.UndecodableError as err:
         raise decoded.UndecodableError(str(err), subject=subject) from None
 
@@ -672,7 +672,8 @@ SCALAR = re.compile(
     re.VERBOSE,
 )
 OPENS = re.compile(r"(?<!\S)#")
-# What ends a line for yq and not for git.
+# What ends a line in YAML and not in git: yq numbers by it, and so does
+# arbitre, whose findings `arbitre_findings.source` reads.
 BREAK = re.compile(r"[\r\x85\u2028\u2029]")
 
 
