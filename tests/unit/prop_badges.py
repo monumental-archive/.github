@@ -389,7 +389,7 @@ SOUND = st.lists(
     ]),
     unique=True,
 ).map(lambda lines: ["crates demo", "npm demo", *lines])
-STATE_LINES = SOUND | st.lists(
+STATE_LINES = st.lists(
     st.sampled_from([
         "bestpractices 7",
         "bestpractices pending",
@@ -457,14 +457,32 @@ REPOSITORY = st.builds(
     LAYOUT
     | st.tuples(BODY, STRAY).map(lambda d: [*d[0], badges.BEGIN, badges.END, d[1]]),
     SOURCE,
-    st.sampled_from([None]) | STATE_LINES,
+    st.one_of(SOUND, SOUND, STATE_LINES, STATE_LINES, st.none()),
     st.booleans(),
     st.sampled_from([False, False, True]),
     WORKFLOWS,
 )
 
 
+BLOCK = [badges.BEGIN, "stale", badges.END]
+
+
 @given(REPOSITORY)
+@example(
+    Drawn(
+        BLOCK, REUSE_TEXT, ["reuse registered"], cited=False, floor=False, workflows={}
+    )
+)
+@example(
+    Drawn(
+        [*BLOCK, "![x](https://img.shields.io/badge/a-b-blue)"],
+        REUSE_TEXT,
+        ["reuse registered"],
+        cited=False,
+        floor=False,
+        workflows={},
+    )
+)
 def test_what_fix_writes_lint_agrees_with(drawn: Drawn) -> None:
     """A render stands; what is left is red or a skip, and not a byte moved."""
     files = drawn.files()
