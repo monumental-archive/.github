@@ -304,13 +304,14 @@ def configuration() -> dict[str, str] | Skip:
     if has(SETUP):
         try:
             parser.read_string(decoded.text_file(Path(SETUP)))
-        except (OSError, configparser.Error) as bad:
+            # A value is interpolated as it is read, and can refuse it.
+            if parser.has_section("mutmut"):
+                return dict(parser.items("mutmut"))
+        except (decoded.UnreadableError, configparser.Error) as bad:
             raise findings.RefusedError(
                 f"does not parse: {bad}", subject=SETUP
             ) from bad
-    if not parser.has_section("mutmut"):
-        return Skip(f"no mutmut configuration tracked ({SETUP} [mutmut])")
-    return dict(parser.items("mutmut"))
+    return Skip(f"no mutmut configuration tracked ({SETUP} [mutmut])")
 
 
 def source_paths(keys: dict[str, str]) -> list[str]:
@@ -344,8 +345,9 @@ def pattern(unit: str) -> str:
     """Name a unit's mutants as mutmut matches them.
 
     A mutant is `<module>.x<mangled function>__mutmut_<n>`, so a
-    module's pattern reaches its functions and none of a submodule's,
-    and a function's reaches that function alone.
+    module's pattern reaches its functions, and a submodule's only where
+    that is named with a leading `x`; `results` keeps the module's own. A
+    function's reaches that function alone.
 
     Returns:
         The pattern.
@@ -462,8 +464,17 @@ def environment() -> dict[str, str]:
     Returns:
         The environment mutmut is started in.
 
+    Raises:
+        findings.RefusedError: the caller's `PYTEST_ADDOPTS` is no list of
+            words.
+
     """
-    given = shlex.split(os.environ.get("PYTEST_ADDOPTS", ""))
+    try:
+        given = shlex.split(os.environ.get("PYTEST_ADDOPTS", ""))
+    except ValueError as bad:
+        raise findings.RefusedError(
+            f"PYTEST_ADDOPTS does not parse: {bad}", subject=LANGUAGE
+        ) from bad
     added = shlex.join([*given, "-c", str(pytest_run.CONFIG)])
     return os.environ | {"PYTEST_ADDOPTS": added}
 
@@ -515,9 +526,18 @@ def listing(venv: str, tree: Path) -> str:
     Returns:
         What `mutmut results --all true` prints.
 
+    Raises:
+        findings.RefusedError: it is not text.
+
     """
     argv = mutmut(venv, "results", "--all", "true")
-    return subprocess.run(argv, capture_output=True, text=True, cwd=tree).stdout
+    done = subprocess.run(argv, capture_output=True, cwd=tree)
+    try:
+        return decoded.load_text(done.stdout)
+    except decoded.UndecodableError as bad:
+        raise findings.RefusedError(
+            f"mutmut's list does not read: {bad}", subject=LANGUAGE
+        ) from bad
 
 
 def show(venv: str, name: str) -> None:
@@ -544,10 +564,8 @@ def tests_ran(venv: str, name: str) -> None:
 
     """
     argv = mutmut(venv, "tests-for-mutant", name)
-    done = subprocess.run(
-        argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
-    )
-    said = decoded.lines(done.stdout)
+    done = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    said = decoded.lines(decoded.shown_text(done.stdout))
     if done.returncode != 0:
         raise findings.RefusedError(
             f"mutmut tests-for-mutant {name} exited {done.returncode}:",
@@ -631,7 +649,7 @@ def at_cap(judged: dict[str, str], paths: dict[str, str]) -> dict[str, str]:
     read = functools.cache(codes)
     told = dict(judged)
     for name, status in judged.items():
-        with suppress(OSError, decoded.UndecodableError):
+        with suppress(decoded.UndecodableError):
             if (
                 status == "segfault"
                 and read(kept_for(name, paths)).get(name) == -signal.SIGKILL
@@ -656,7 +674,7 @@ def endings(names: list[str], paths: dict[str, str]) -> list[str]:
         meta = kept_for(name, paths)
         try:
             lines.append(f"{name}: {ending(name, read(meta))}")
-        except (OSError, decoded.UndecodableError) as bad:
+        except decoded.UndecodableError as bad:
             findings.finding(str(meta), f"the ending of {name} does not read: {bad}")
             lines.append(name)
     return lines
@@ -812,7 +830,8 @@ def adoption() -> list[str] | Skip:
         raise findings.RefusedError(
             f"{SETUP} [mutmut] names no source_paths", subject=LANGUAGE
         )
-    return tracked(*(str(Path(s) / "*.py") for s in sources))
+    where = f"a line of {SETUP} [mutmut] source_paths"
+    return tracked(*(str(decoded.as_path(s, where) / "*.py") for s in sources))
 
 
 def prepare() -> list[str] | Skip:

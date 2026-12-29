@@ -259,3 +259,16 @@ def test_a_list_of_expressions_is_read_whole_in_annotation_order() -> None:
         ]
     }
     assert pl.expressions(config) == ["MIT", "CC0-1.0", "0BSD"]
+
+
+@pytest.mark.parametrize("gone", ["REUSE.toml", ".badge-states"])
+def test_a_source_gone_from_disk_is_refused_by_name(
+    repo: Callable[[dict[str, str]], None], gone: str
+) -> None:
+    """Tracked, then deleted: never read as stating nothing (#3712)."""
+    annotation = '[[annotations]]\nSPDX-License-Identifier = "MIT"\n'
+    repo({"REUSE.toml": annotation, ".badge-states": "licence MIT\n"})
+    Path(gone).unlink()
+    with pytest.raises(decoded.AbsentError) as refused:
+        read()
+    assert refused.value.subject == gone
