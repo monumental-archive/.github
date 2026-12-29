@@ -31,15 +31,15 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import cargo_workspace
+from belt import cargo_workspace, decoded
 from belt.release import crates_io_members
 from belt.release import package_crates as crates
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.endings import ending
 from tests.support.prop_cargo_metadata import WORKSPACES, Package, Workspace
+from tests.support.prop_damaged import broken
 from tests.support.prop_json import JSON
-from tests.support.prop_misshapen import misshapen
 
 VERIFIED = "cargo package --workspace --locked"
 
@@ -286,7 +286,7 @@ def test_what_is_left_is_what_crates_io_receives(
     )
 
 
-@given(misshapen(WORKSPACES.map(Workspace.document)))
+@given(WORKSPACES.map(Workspace.document).flatmap(broken).filter(decoded.is_object))
 @example({"workspace_members": []})
 def test_the_step_refuses_a_document_that_is_not_cargo_s(
     drawn: dict[str, object],
@@ -301,7 +301,7 @@ def test_the_step_refuses_a_document_that_is_not_cargo_s(
         assert did.status in {0, 1}
 
 
-@given(misshapen(WORKSPACES.map(Workspace.document)) | JSON)
+@given(WORKSPACES.map(Workspace.document).flatmap(broken) | JSON)
 def test_any_metadata_names_members_or_is_refused(drawn: object) -> None:
     """R: never an empty set for a document that is not cargo's."""
     end = ending(lambda: crates_io_members.members(drawn))

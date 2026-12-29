@@ -19,8 +19,8 @@ from hypothesis import given
 from belt import rust_api
 from tests.support.endings import ending
 from tests.support.prop_cargo_metadata import WORKSPACES, Package, Workspace
+from tests.support.prop_damaged import broken
 from tests.support.prop_json import JSON
-from tests.support.prop_misshapen import misshapen
 
 LIBRARY = {"lib", "rlib", "dylib", "cdylib", "staticlib"}
 
@@ -51,7 +51,7 @@ def test_the_population_is_the_members(workspace: Workspace) -> None:
     ]
 
 
-@given(misshapen(WORKSPACES.map(Workspace.document)) | JSON)
+@given(WORKSPACES.map(Workspace.document).flatmap(broken) | JSON)
 def test_any_document_is_read_or_refused(drawn: object) -> None:
     """R: one refusal, naming what it could not read, or a population."""
     end = ending(lambda: rust_api.population(drawn))

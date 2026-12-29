@@ -24,8 +24,8 @@ from belt import cargo_workspace, decoded
 from belt.release import wasm_inventory_plan
 from tests.support.ended import Ended, ended
 from tests.support.prop_cargo_metadata import NAME, WORKSPACES, Workspace
+from tests.support.prop_damaged import broken
 from tests.support.prop_json import JSON
-from tests.support.prop_misshapen import misshapen
 
 CRATE_DIR = st.lists(st.sampled_from(["crates", "wasm", ".", "é x"]), min_size=1).map(
     "/".join
@@ -91,7 +91,7 @@ PACKAGE = st.fixed_dictionaries(
 
 
 @given(
-    misshapen(WORKSPACES.map(Workspace.document))
+    WORKSPACES.map(Workspace.document).flatmap(broken).filter(decoded.is_object)
     | st.fixed_dictionaries({"packages": st.lists(PACKAGE | JSON, max_size=2)})
 )
 def test_any_metadata_is_counted_or_refused(drawn: dict[str, object]) -> None:

@@ -14,11 +14,11 @@ the ordinary suite (`mise run test`) never imports this file.
 import pytest
 from hypothesis import given
 
-from belt import cargo_workspace
+from belt import cargo_workspace, decoded
 from belt.release import exclude_flags
 from tests.support.ended import ended
 from tests.support.prop_cargo_metadata import WORKSPACES, Workspace
-from tests.support.prop_misshapen import misshapen
+from tests.support.prop_damaged import broken
 
 
 def printed(described: dict[str, object]) -> str:
@@ -43,7 +43,7 @@ def test_the_line_names_what_a_release_leaves_out(workspace: Workspace) -> None:
     assert printed(workspace.document()) == f"EXCLUDE_FLAGS={flags}\n"
 
 
-@given(misshapen(WORKSPACES.map(Workspace.document)))
+@given(WORKSPACES.map(Workspace.document).flatmap(broken).filter(decoded.is_object))
 def test_any_document_gives_a_line(drawn: dict[str, object]) -> None:
     """A field that is not cargo's shape reads as absent."""
     assert printed(drawn).startswith("EXCLUDE_FLAGS=")

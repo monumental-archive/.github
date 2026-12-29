@@ -35,8 +35,8 @@ from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.endings import ending
 from tests.support.prop_cargo_metadata import WORKSPACES, Package, Workspace
+from tests.support.prop_damaged import broken
 from tests.support.prop_json import JSON
-from tests.support.prop_misshapen import misshapen
 from tests.unit.release import texts
 
 if TYPE_CHECKING:
@@ -393,7 +393,10 @@ def test_a_release_ships_every_program_or_is_refused(
     ]
 
 
-@given(misshapen(WORKSPACES.map(Workspace.document)), st.none() | st.just("a"))
+@given(
+    WORKSPACES.map(Workspace.document).flatmap(broken).filter(decoded.is_object),
+    st.none() | st.just("a"),
+)
 def test_any_metadata_is_a_scope_or_refused(
     drawn: dict[str, object], package: str | None
 ) -> None:
