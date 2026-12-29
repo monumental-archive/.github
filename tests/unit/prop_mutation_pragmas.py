@@ -9,6 +9,8 @@ generated modules:
 - Invariance (V): `without` takes one pragma's comment off and leaves
   every line in its place: the module's other pragmas are found where they
   were, and the source is what it was but for that comment (#3660).
+- Invariance (V): `main` names each pragma of a region's form and each with
+  no reason, at its line, and nothing else, and is red where it names one.
 - Refusal (R): `main` answers any file with 0, or 1 and the file
   named on stderr, and never raises, whatever bytes the file holds.
 
@@ -16,8 +18,6 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import contextlib
-import io
 import tempfile
 from pathlib import Path
 
@@ -26,6 +26,7 @@ from hypothesis import strategies as st
 
 from belt import decoded
 from belt import mutation_pragmas as mp
+from tests.support.ended import ended
 
 PRAGMA = "# pragma: no mutate"
 # One logical statement each, as (source lines, the offsets of the lines
@@ -102,6 +103,38 @@ def test_a_pragma_taken_off_leaves_the_rest(
     assert [*were[: line - 1], *were[line:]] == [*are[: line - 1], *are[line:]]
 
 
+# What follows `no mutate`, and whether it is the line form with its reason.
+SAID = {
+    "": False,
+    " -- a reason": True,
+    ": -- a reason": True,
+    " -- ": False,
+    " --a reason": False,
+    " block -- a reason": False,
+    ": start, more -- a reason": False,
+    " end": False,
+    " blocks -- a reason": True,
+}
+
+
+@given(st.lists(st.sampled_from(sorted(SAID)), max_size=5))
+def test_main_names_each_pragma_that_is_refused(said: list[str]) -> None:
+    """Its file and line, and its form or its missing reason."""
+    text = "".join(f"x = 1  {PRAGMA}{after}\n" for after in said)
+    with tempfile.TemporaryDirectory() as scratch:
+        path = written(Path(scratch) / "m.py", text.encode())
+        ran = ended("lint:pragmas", lambda: mp.main([str(path)]))
+    heads = [line for line in ran.err.splitlines() if not line.startswith("  ")]
+    want = [n for n, after in enumerate(said, 1) if not SAID[after]]
+    assert ran.status == int(bool(want))
+    assert len(heads) == len(want)
+    for n, head in zip(want, heads, strict=True):
+        assert head.startswith(f"lint:pragmas: {path}:{n}: {PRAGMA}")
+        region = said[n - 1].strip(" :").partition(" ")[0].strip(",")
+        only = f"{region} — only the line form exists"
+        assert (only if region in mp.REGIONS else "with no reason") in head
+
+
 # Any file is answered by name, never a traceback.
 @given(st.binary(max_size=200))
 @example(b"x = '\xff'\n")
@@ -111,9 +144,7 @@ def test_main_answers_any_bytes(data: bytes) -> None:
     """0, or 1 and the file named on stderr."""
     with tempfile.TemporaryDirectory() as scratch:
         path = written(Path(scratch) / "m.py", data)
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            status = mp.main([str(path)])
-    assert status in {0, 1}
-    if status == 1:
-        assert str(path) in err.getvalue()
+        ran = ended("lint:pragmas", lambda: mp.main([str(path)]))
+    assert ran.status in {0, 1}
+    if ran.status == 1:
+        assert str(path) in ran.err

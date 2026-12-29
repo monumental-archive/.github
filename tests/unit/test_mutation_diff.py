@@ -147,6 +147,7 @@ def test_a_users_diff_settings_change_nothing(change: Change) -> None:
     change.write("b.rs", LINES.replace("line 5", "line five"))
     # A submodule moved: a listing of its commits is no part of a diff (#3660).
     change.git("update-index", "--add", "--cacheinfo", f"160000,{base},sub")
+    (change.root / "sub").mkdir()
     change.commit()
     plain = mutation_diff.patch(base)
     assert b"rename from a.rs\nrename to b.rs\n" in plain

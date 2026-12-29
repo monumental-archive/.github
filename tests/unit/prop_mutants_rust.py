@@ -548,9 +548,20 @@ class World(NamedTuple):
     fails: frozenset[int]
     # Whether the survivors' measurement fails.
     unmeasured: bool
+    # What the first run leaves for its counts, and why they are not read; the
+    # document it owes, and "", in most.
+    counts: tuple[str | None, str]
 
 
 FLAG = st.sampled_from([False, False, False, True])
+COUNTED = ("", "")
+# A run that leaves no counts, or a document that does not state them all.
+COUNTS = st.sampled_from([
+    *[COUNTED] * 5,
+    (None, "cargo mutants wrote no outcomes.json"),
+    ("{", "outcomes.json: Expecting property name"),
+    ("[]", "outcomes.json states no total_mutants"),
+])
 
 
 def draw_world(draw: st.DrawFn) -> World:
@@ -560,17 +571,17 @@ def draw_world(draw: st.DrawFn) -> World:
         The world.
 
     """
-    members = draw(MEMBERS.filter(bool))
+    members = draw(MEMBERS.filter(lambda held: any(not m.pgrx for m in held)))
     mutants: list[Mutant] = []
     files: dict[str, list[str]] = {}
     stale: list[tuple[str, int]] = []
     for member in members:
-        for number in range(draw(st.integers(0, 4))):
+        for number in range(draw(st.integers(1, 5))):
             mutant = Mutant(
                 member.name,
                 "",
                 0,
-                *(draw(FLAG), draw(FLAG), draw(st.booleans())),
+                *(draw(FLAG), draw(FLAG), not draw(FLAG)),
                 *(draw(OUTCOME), draw(OUTCOME)),
                 draw(st.sampled_from([True, True, False])),
                 draw(st.sampled_from([None, 0, 3])),
@@ -594,8 +605,9 @@ def draw_world(draw: st.DrawFn) -> World:
         (draw(st.integers(1, n)), n),
         *(draw(st.booleans()), draw(st.booleans())),
         draw(st.sampled_from([0, 0, 0, 1, 2])),
-        frozenset(draw(st.lists(st.integers(1, 3), max_size=1))),
+        frozenset({draw(st.sampled_from([0, 0, 0, 1, 2, 3]))}),
         draw(FLAG),
+        draw(COUNTS),
     )
 
 
@@ -689,9 +701,10 @@ class Cargo:
             text = "".join(f"{name}\n" for name in names)
             (out / "mutants.out" / f"{outcome}.txt").write_text(text)
         counts = {outcome: len(names) for outcome, names in held.items()}
-        (out / "mutants.out" / "outcomes.json").write_text(
-            json.dumps(counts | {"total_mutants": len(judged)})
-        )
+        owed = json.dumps(counts | {"total_mutants": len(judged)})
+        left = self.world.counts[0] if self.starts == 1 else ""
+        if left is not None:
+            (out / "mutants.out" / "outcomes.json").write_text(left or owed)
         return 2 if held["missed"] else 3 if held["timeout"] else 0
 
     def unrestored(self, language: str, tool: str) -> list[findings.RefusedError]:
@@ -765,6 +778,25 @@ class Owed:
         return bool(survived or self.runs or self.unmeasured or self.left)
 
 
+def uncounted(world: World, target: mr.Target, asked: Owed, *, survived: bool) -> int:
+    """Add what the first run comes to where its counts do not read.
+
+    Its doc tests are started before its counts are read, and say nothing.
+
+    Returns:
+        How many times cargo-mutants has been started by its end.
+
+    """
+    starts = 1
+    if survived and target.documented and asked.left:
+        asked.runs.append(f"{target.name}'s doc tests: {mr.NOT_STARTED}")
+    elif survived and target.documented:
+        starts = 2
+        asked.left = world.in_place and 0 < world.leaves <= starts
+    asked.runs.append(f"{target.name}: {world.counts[1]}")
+    return starts
+
+
 def judged_by(world: World, target: mr.Target, asked: Owed, starts: int) -> int:
     """Add what one target's run comes to.
 
@@ -791,6 +823,8 @@ def judged_by(world: World, target: mr.Target, asked: Owed, starts: int) -> int:
         asked.runs.append(mr.exited(target.name, NEVER_JUDGED))
         return starts
     missed = [m for m in here if m.tests == "missed"]
+    if starts == 1 and world.counts != COUNTED:
+        return uncounted(world, target, asked, survived=bool(missed))
     asked.total += len(here)
     asked.killed += sum(m.tests in {"caught", "timeout"} for m in here)
     asked.timed_out += [m.name for m in here if m.tests == "timeout"]
@@ -922,7 +956,10 @@ def test_every_mutant_is_counted_where_its_tests_put_it(
     assert verdict.not_covered == want.not_covered
     assert verdict.not_built == want.not_built
     assert verdict.timed_out == want.timed_out
-    assert verdict.runs == want.runs
+    # A document that is empty states none of its counts, a line for each.
+    runs = [line for line in verdict.runs if not line.endswith(tuple(mr.COUNTS[1:]))]
+    assert len(runs) == len(want.runs)
+    assert all(map(str.startswith, runs, want.runs, strict=True))
     assert len(verdict.unmeasured) == want.unmeasured
     assert bool(verdict.left) == want.left
     assert said.status == int(want.red or bool(verdict.records))
@@ -959,6 +996,94 @@ def test_the_listing_starts_no_more_than_the_mutants_fill(
     shards = json.dumps(list(range(1, of + 1)))
     want = f"count={sum(counts)}\nshards={shards}\nof={of}\n"
     assert written == (None if world.stale else want)
+
+
+# `build` makes what every run starts from, and stops at the first that fails.
+@given(MEMBERS.filter(bool), POSTGRES, st.sampled_from([0, 0, 1, 2]))
+def test_the_build_makes_each_run_its_start(
+    members: Members, postgres: Postgres, fails: int
+) -> None:
+    """Every plain crate alone, then all, then each extension; or a refusal."""
+    world = World(
+        *(members, [], {}, [], (1, 1)),
+        gating=False,
+        in_place=False,
+        leaves=0,
+        fails=frozenset(),
+        unmeasured=False,
+        counts=COUNTED,
+    )
+    started: list[list[str]] = []
+
+    def echoed(argv: list[str], env: Mapping[str, str]) -> int:
+        assert env["CARGO_INCREMENTAL"] == "1"
+        started.append(argv)
+        return 101 if len(started) == fails else 0
+
+    want: list[list[str]] = []
+    why = ""
+    for run in planned(members, postgres):
+        if isinstance(run, str):
+            why = run
+            break
+        if run.pgrx:
+            want.append(["cargo", "test", "--no-run", *run.flags])
+            continue
+        alone = [flags([crate.name]) for crate in run.crates]
+        every = [*alone, flags([crate.name for crate in run.crates])]
+        nextest = ["cargo", "nextest", "run", "--no-run"]
+        want += [
+            [*nextest, *named, "--all-features"]
+            for named in (every if len(alone) > 1 else alone)
+        ]
+    if 0 < fails <= len(want):
+        want = want[:fails]
+        why = f"{' '.join(want[-1])} exited 101"
+    with (
+        standing(world, postgres, {}),
+        pytest.MonkeyPatch.context() as patched,
+    ):
+        patched.setattr(session, "echoed", echoed)
+        said = ended("test:rust-mutants", lambda: mr.main(["build"]))
+    assert started == want
+    assert said.status == int(bool(why))
+    assert said.err.endswith(f"test:rust-mutants: rust: {why}\n" if why else "")
+
+
+# What stops the leg before it starts a tool, whichever use it is put to.
+@given(
+    st.sampled_from([[], ["gate"], ["listing", "2"], ["build"]]),
+    st.sampled_from(["unadopted", "skip", "malformed", "edited"]),
+)
+def test_a_tree_that_cannot_be_judged_starts_nothing(
+    argv: list[str], fault: str
+) -> None:
+    """Skipped, or red by name: a skip, a malformed record, an edited tree."""
+    source = {"skip": f"#[{mr.SKIP}]", "malformed": f"{mr.MARK} delete !:"}
+    files = {"src/lib.rs": f"{source.get(fault, 'code')}\n"}
+    if fault != "unadopted":
+        files[mr.ADOPTION] = ""
+    dirty = [" M src/lib.rs"] if fault == "edited" else []
+    with trees.standing(files), pytest.MonkeyPatch.context() as patched:
+        patched.setenv("CI", "true")
+        patched.setattr(mr, "tools", lambda: None)
+        patched.setattr(mutation_diff, "dirty", lambda: dirty)
+        patched.setattr(cargo_workspace, "workspace", dict)
+        said = ended("audit:mutants", lambda: mr.main(argv))
+    whys = {
+        "unadopted": "",
+        "skip": "#[mutants::skip] in the tree:",
+        "malformed": f"src/lib.rs:1: {mr.MARK} delete ! gives no reason",
+        "edited": "uncommitted:  M src/lib.rs",
+    }
+    why = whys[fault]
+    # `build` reads no record, and neither it nor `listing` writes in the tree.
+    late = argv == ["build"] or (argv[:1] == ["listing"] and fault == "edited")
+    if why and late:
+        why = f"{mr.ADOPTION} tracked but no crate in the workspace"
+    assert said.status == int(bool(why))
+    assert said.err.startswith(f"audit:mutants: rust: {why}\n" if why else "")
+    assert bool(said.out) == (fault == "unadopted")
 
 
 # What a tool prints, some of it no text, and the status it ends with.
