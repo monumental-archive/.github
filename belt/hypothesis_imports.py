@@ -9,8 +9,9 @@ and an import inside a function or a `try` is.
 
 Stdlib only: belt/python_properties.py calls it on the belt's Python,
 before the Hypothesis venv is looked for. `importers(names)` names each
-importing file; a file that does not parse is named with the reason: it
-cannot be cleared.
+importing file; a file that does not parse, or nests deeper than Python's
+parser holds (its `MemoryError`), is named with the reason: it cannot be
+cleared.
 """
 
 import ast
@@ -51,7 +52,7 @@ def importers(names: list[str]) -> list[str]:
     for name in names:
         try:
             tree = ast.parse(decoded.text_file(Path(name)), filename=name)
-        except (OSError, SyntaxError, decoded.UndecodableError) as err:
+        except (OSError, SyntaxError, MemoryError, decoded.UndecodableError) as err:
             named.append(f"{name} (could not be read: {err})")
             continue
         if imports_hypothesis(tree):

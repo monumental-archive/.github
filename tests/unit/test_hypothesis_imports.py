@@ -92,3 +92,9 @@ def test_a_file_not_utf8_is_named_with_the_refusal(tmp_path: Path) -> None:
 def test_no_file_names_nothing(tmp_path: Path) -> None:
     """No file given is no importer."""
     assert judged(tmp_path) == []
+
+
+def test_a_file_nested_past_the_parser_is_named(tmp_path: Path) -> None:
+    """Python's own parser ends in a `MemoryError` (#3658)."""
+    (line,) = judged(tmp_path, deep="-" * 20_000 + "1")
+    assert line.startswith("deep.py (could not be read: Parser stack overflowed")

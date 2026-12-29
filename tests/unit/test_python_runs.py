@@ -9,7 +9,7 @@ import ast
 
 import pytest
 
-from belt import python_runs
+from belt import decoded, python_runs
 
 
 def calls(helper: str) -> set[str]:
@@ -141,3 +141,11 @@ def test_a_helper_reads_as_its_calls_its_imports_and_its_strings() -> None:
     assert python_runs.python_code(helper, "helper.py") == python_runs.Runs(
         commands={"mise", "ruff", "subprocess"}, tasks=["mise", "run", "a:b"]
     )
+
+
+def test_a_helper_nested_past_the_parser_is_refused_by_name() -> None:
+    """Python's own parser ends in a `MemoryError` (#3658)."""
+    with pytest.raises(
+        decoded.UndecodableError, match=r"^helper\.py: the parser cannot read it \("
+    ):
+        python_runs.python_code("-" * 20_000 + "1", "helper.py")

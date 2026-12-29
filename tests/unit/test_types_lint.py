@@ -764,3 +764,12 @@ def test_a_flags_file_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> Non
         "usage: belt types-lint [-h]",
         "belt types-lint: error: unrecognized arguments: --flags x",
     ]
+
+
+def test_a_listed_name_that_is_not_utf8_is_the_name_git_lists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> None:
+    """It was a traceback (#3658)."""
+    store.plant(tmp_path / "bin" / "tsc", "#!/bin/sh\nprintf 'a\\377.ts\\n'\n")
+    monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
+    assert types_lint.check(["tsconfig.json"], []) == (0, {"a\udcff.ts"})

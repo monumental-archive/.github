@@ -36,8 +36,8 @@ none it walks the directory). A tracked file gone from the working tree
 is no regular file, so it is passed over, and is in no count: only
 shfmt can say a file is shell. A shfmt that ends with a
 status that is not 0 is refused in its own words and with that status,
-and one that cannot be started by name (belt/tool_run.py). With no
-workflow, action or shell file it says it skipped.
+and one that cannot be started by name (belt/shell.py's `shell_files`).
+With no workflow, action or shell file it says it skipped.
 
 A shell file is read as bytes, as grep reads it. Exit 0 when clean, 1 on
 a finding, 2 on a usage error or a file that cannot be read or parsed,
@@ -47,20 +47,16 @@ the refusal naming the file. Stdlib only, and yq and shfmt.
 from __future__ import annotations
 
 import argparse
-import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 
-from belt import decoded, exit_trap, findings, run_values, selections, tool_run
+from belt import decoded, exit_trap, findings, run_values, selections, shell
 from belt.skipped import skipped
 from belt.tracked import tracked
 
 EXIT_RED = 1
 EXIT_ERROR = 2
-# What names the shell files among a list of files.
-FIND = ["shfmt", "--find"]
 # POSIX [[:space:]] within one line.
 SPACE = r"[ \t\r\f\v]"
 COMMENT = re.compile(rf"{SPACE}*#")
@@ -256,37 +252,6 @@ def traps(names: list[str]) -> int:
     return exit_trap.main(names)
 
 
-def shell_files(files: list[str]) -> list[str]:
-    """Name the shell files among some files, as `shfmt --find` names them.
-
-    The files are handed to shfmt as `xargs` hands them, in as many
-    invocations as the argument limit needs; none is no invocation.
-
-    Returns:
-        The names it printed, in its order.
-
-    Raises:
-        findings.RefusedError: shfmt could not name them, in its own
-            words and with its status.
-
-    """
-    names: list[str] = []
-    for batch in tool_run.batches(FIND, files, tool_run.capacity()):
-        try:
-            done = subprocess.run([*FIND, *batch], capture_output=True)
-        except OSError as err:
-            tool_run.unstarted(err, FIND[0])
-        if done.returncode != 0:
-            raise findings.RefusedError(
-                "could not name the shell files:",
-                os.fsdecode(done.stderr).splitlines(),
-                subject=FIND[0],
-                status=tool_run.status(done.returncode),
-            )
-        names += [os.fsdecode(line) for line in done.stdout.split(b"\n") if line]
-    return names
-
-
 def main(argv: list[str]) -> int:
     """Check the tracked workflows, actions and shell files, then their EXIT traps.
 
@@ -303,7 +268,9 @@ def main(argv: list[str]) -> int:
         ),
     )
     parser.parse_args(argv)
-    scripts = shell_files([n for n in tracked(":!vendor/**") if Path(n).is_file()])
+    scripts = shell.shell_files([
+        n for n in tracked(":!vendor/**") if Path(n).is_file()
+    ])
     actions = selections.selected("actions")
     if not actions and not scripts:
         return skipped("nothing to check")

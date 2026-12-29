@@ -26,14 +26,14 @@ variable or a function name is no call. A command computed at run
 time is not read at all: a tool only such a command starts, and the
 job's list omits, is not installed, so the job fails by name.
 
-Stdlib plus belt/call_names.py.
+Stdlib plus belt/call_names.py, and belt/decoded.py's refusal.
 """
 
 import ast
 import re
 from typing import NamedTuple
 
-from belt import call_names
+from belt import call_names, decoded
 
 # The subprocess calls whose first argument is the command (#1499).
 SUBPROCESS = frozenset(
@@ -68,15 +68,16 @@ def parsed(text: str, name: str) -> ast.Module:
         The helper's syntax tree.
 
     Raises:
-        ValueError: the parser cannot read the helper. Read as "calls
-            nothing", it would hide a real call.
+        decoded.UndecodableError: the parser cannot read the helper. Read
+            as "calls nothing", it would hide a real call.
 
     """
     try:
         return ast.parse(text)
-    except SyntaxError as error:
-        message = f"{name}: the parser cannot read it ({error})"
-        raise ValueError(message) from error
+    except (SyntaxError, MemoryError) as error:
+        raise decoded.UndecodableError(
+            f"{name}: the parser cannot read it ({error})"
+        ) from error
 
 
 def constants(tree: ast.Module) -> dict[str, str]:

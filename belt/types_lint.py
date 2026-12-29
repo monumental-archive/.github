@@ -170,7 +170,8 @@ def check(configs: list[str], flags: list[str]) -> tuple[int, set[str]]:
             files = subprocess.run(
                 ["tsc", "-p", cfg, "--noEmit", "--listFilesOnly"],
                 capture_output=True,
-                text=True,
+                # A name as git's listing spells it, UTF-8 or not.
+                errors="surrogateescape",
                 env=env,
             )
             if files.returncode != 0:

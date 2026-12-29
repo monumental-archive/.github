@@ -20,3 +20,10 @@ def test_a_file_that_is_not_utf8_is_named_with_the_reader_s_reason(
     assert python_types_seams.findings(path) == [
         (0, "not UTF-8: byte 8 cannot be decoded")
     ]
+
+
+def test_a_file_nested_past_the_parser_cannot_be_read(tmp_path: Path) -> None:
+    """Python's own parser ends in a `MemoryError` (#3658)."""
+    path = tmp_path / "a.py"
+    path.write_text("-" * 20_000 + "1\n")
+    assert python_types_seams.findings(path) == [(0, "cannot be read: MemoryError")]

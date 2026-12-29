@@ -551,3 +551,17 @@ def test_the_pin_is_the_belt_config_s_mypy(tmp_path: Path) -> None:
     """The version `pipx:mypy` is pinned at."""
     including(tmp_path, '[tools]\n"pipx:mypy" = "1.2.3"\n')
     assert python_types.pinned(tmp_path) == "1.2.3"
+
+
+def test_output_that_is_not_utf8_is_shown_escaped(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    store: standins.Store,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The version is read past it, and a finding is shown with it (#3658)."""
+    store.plant(tmp_path / "mypy", "#!/bin/sh\nprintf 'mypy 1.0 \\377\\n'\n")
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    assert python_types.running() == "1.0"
+    python_types.check(tmp_path / "mypy.ini", "python3", ["a.py"], "")
+    assert capfd.readouterr() == ("mypy 1.0 \\xff\n", "")
