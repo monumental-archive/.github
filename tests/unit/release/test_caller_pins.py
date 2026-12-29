@@ -396,6 +396,23 @@ def test_a_version_cannot_add_an_output(
     assert read_back(runner.outputs() + runner.variables()) == [(read, want)]
 
 
+def test_a_configs_name_cannot_choose_a_publish_jobs_tool(
+    runner: Runner, repo: Repo
+) -> None:
+    """A config file named with a newline and an `install` of its own (#3708).
+
+    The job hands `install` to `mise exec` beside its signing identity.
+    """
+    named = "rust\ninstall=npm:some-package@1.0.0"
+    repo(None, **{named: '[tools]\nrust = "1.90.0"\n'})
+    argv = ["install", "--plain", "--input-of", INPUT_OF, "rust"]
+    assert launcher.ended(lambda: caller_pins.main(argv)) == 0
+    assert read_back(runner.outputs()) == [
+        ("install", "rust@1.90.0"),
+        ("environments", named),
+    ]
+
+
 # An input a job needs only where the repository has it.
 CONFIG = '[tools]\nrust = "1.97.1"\n"go:golang.org/x/vuln/cmd/govulncheck" = "v1.1.4"\n'
 

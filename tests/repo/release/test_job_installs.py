@@ -1158,7 +1158,7 @@ def test_every_job_installs_what_it_calls(env: support.Env) -> None:
 def test_a_dropped_caller_input_is_named(env: support.Env) -> None:
     """Planted: the binary build without cargo-auditable."""
     job = planted_job(
-        "build-rust-binary.yml", "build", "rust cargo-auditable >>", "rust >>"
+        "build-rust-binary.yml", "build", " rust cargo-auditable\n", " rust\n"
     )
     assert uninstalled("build-rust-binary.yml", "build", job, env=env) == [
         "build-rust-binary.yml build: calls cargo-auditable and does not install it"
