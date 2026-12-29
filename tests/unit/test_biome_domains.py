@@ -119,7 +119,8 @@ def test_no_biome_is_red(
 ) -> None:
     """No biome on PATH: red by name, before any row is read."""
     monkeypatch.setenv("PATH", support.git_only(planted.stubs / "none"))
-    assert run(capfd) == (1, [], [f"{TASK}: biome missing from the belt"])
+    said = f"{TASK}: biome: No such file or directory"
+    assert run(capfd) == (support.NOT_FOUND, [], [said])
 
 
 def test_an_unknown_domain_rule_is_red(
@@ -620,18 +621,47 @@ def test_a_version_that_is_not_one_is_refused(
     )
 
 
-def test_a_missing_biome_has_no_version(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("directory", "refusal"),
+    [
+        pytest.param("empty", (127, "No such file or directory"), id="none"),
+        pytest.param("file", (126, "Not a directory"), id="a file on PATH"),
+    ],
+)
+def test_a_biome_that_cannot_start_is_refused(
+    directory: str,
+    refusal: tuple[int, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """No biome on PATH: the refusal, the reason named."""
+    """Each question of it ends in the belt's one answer, by its name."""
+    (tmp_path / "file").touch()
+    git = support.git_only(tmp_path / "git")
+    monkeypatch.setenv("PATH", f"{git}{os.pathsep}{tmp_path / directory}")
+    asks: tuple[Callable[[], object], ...] = (
+        biome_domains.version,
+        lambda: biome_domains.explain("useHook"),
+    )
+    for ask in asks:
+        with pytest.raises(findings.RefusedError) as raised:
+            ask()
+        got = raised.value
+        assert (got.status, str(got), got.subject) == (*refusal, "biome")
+
+
+def test_output_that_is_not_utf_8_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> None:
+    """A biome that prints other bytes: each question's refusal, no traceback."""
+    store.plant(tmp_path / "biome", "#!/bin/sh\nprintf 'Version: \\377\\n'\n")
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(findings.RefusedError) as raised:
         biome_domains.version()
-    said = "biome --version cannot start: No such file or directory"
-    assert (str(raised.value), raised.value.subject, raised.value.status) == (
-        said,
-        "",
-        1,
+    assert str(raised.value) == ("biome --version: not UTF-8: byte 9 cannot be decoded")
+    with pytest.raises(findings.RefusedError) as raised:
+        biome_domains.explain("useHook")
+    assert str(raised.value) == (
+        "biome explain useHook: not UTF-8: byte 9 cannot be decoded"
     )
 
 

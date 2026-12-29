@@ -78,6 +78,7 @@ pytest.register_assert_rewrite("tests.support")
 from belt import pinned, session, tool_run
 from tests.support import sessions, standins
 from tests.support import shared as support
+from tests.support.workflow_command import Runner, runner_in
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator, Mapping
@@ -333,6 +334,19 @@ def mutants_gate(
             subprocess.run(["git", *args], env=support.environment(), check=True)
 
     return enter
+
+
+@pytest.fixture
+def runner(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> Runner:
+    """Name the files a step's outputs and a job's variables go to (#3708).
+
+    Returns:
+        Both files, empty.
+
+    """
+    return runner_in(tmp_path_factory.mktemp("runner"), monkeypatch)
 
 
 @pytest.fixture
