@@ -921,6 +921,23 @@ def test_a_branch_named_as_a_pull_requests_head_is_no_layer(
     passed(step.run(stack.repos, base, group), group, head, base)
 
 
+def test_only_the_refs_asked_for_are_read(tmp_path: Path) -> None:
+    """A branch no pull request is in, in any encoding, is not origin's answer.
+
+    git's own rule gives the one ref asked for, and any ref that ends as it
+    does: a branch whose name holds a no-break space is one name still.
+    """
+    history = histories.History(tmp_path)
+    head, other = history.commit(histories.Commit(), histories.Commit(b"other"))
+    ending = "refs/heads/a\u00a0b/refs/pull/5/head"
+    history.refs({"refs/pull/5/head": head, ending: other})
+    (history.store / "packed-refs").write_bytes(
+        b"%s refs/heads/\xff\n" % other.encode()
+    )
+    with histories.standing(tmp_path, {}):
+        assert queue_head.current_heads(["5"], None) == [head]
+
+
 def test_the_joined_commit_is_made_where_git_has_no_identity(
     stack: Stack, step: Step
 ) -> None:

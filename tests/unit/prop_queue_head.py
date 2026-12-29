@@ -10,9 +10,12 @@ git's own:
 - V: the base of a change is the commit the event names, or where HEAD left the
   branch it names; the head is the merge's second parent on a pull request.
 - V: the pull request's number is read from a queue's ref and from no other.
-- R: an event file that is not named, is not JSON or spells a field as anything
-  but a name git can be handed, a base the checkout lacks, an `origin` that
-  cannot answer, in any encoding, and a git that will not run are refusals.
+- V: the heads read are those of the pull requests asked for that origin has,
+  and of no other ref, one that ends as theirs do among them.
+- R: an event file that is not named or cannot be read, is not JSON or spells
+  a field as anything but a name git can be handed, a base the checkout lacks,
+  a head that is no commit or of another history, an `origin` that cannot
+  answer, in any encoding, and a git that will not run are refusals.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -85,6 +88,7 @@ class Step(NamedTuple):
     settings: str | None = None
     origin: str = "."
     branch: str = "main"
+    head: str = "own"
 
 
 STEP = st.builds(
@@ -94,6 +98,9 @@ STEP = st.builds(
     st.sampled_from([None, "", "0", " 0", "1", "x", "1_0"]),
     st.sampled_from([".", ".", ".", "\udce9t\udce9"]),
     st.sampled_from(["main", "release/1.x"]),
+    # What the pull request's ref names: its head, a commit of another
+    # history, or a file's content, which is no commit.
+    st.sampled_from(["own", "own", "own", "unrelated", "blob"]),
 )
 
 
@@ -177,6 +184,23 @@ def planted(history: histories.History, drawn: Queued) -> Made:
     return Made(head, base, group, tree)
 
 
+def moved(history: histories.History, made: Made, head: str) -> Made:
+    """Point the pull request's ref at what its step draws.
+
+    Returns:
+        The commits, the head the one the ref names now.
+
+    """
+    if head == "own":
+        return made
+    if head == "blob":
+        named = history.git("rev-parse", f"{made.head}:line").decode().strip()
+    else:
+        [named] = history.commit(histories.Commit(b"unrelated", {"line": "own"}))
+    history.refs({f"refs/pull/{NUMBER}/head": named})
+    return made._replace(head=named)
+
+
 def stated(history: histories.History, made: Made, step: Step) -> dict[str, str]:
     """Write the event's file, and state what the step does.
 
@@ -210,15 +234,15 @@ def refusal(drawn: Queued, step: Step, made: Made) -> str | None:
         Words of its refusal; None where the group is the head on its base.
 
     """
-    if step.settings in {"x", "1_0"}:
-        return "bogus count in GIT_CONFIG_COUNT"
-    if step.origin != ".":
-        return "from origin failed, so the group is unverified:"
-    if drawn.line == "theirs":
-        return f"current head {made.head} conflicts with the"
-    if drawn.group != "current":
-        return f"the group's tree is {made.tree},"
-    return None
+    reasons = [
+        (step.settings in {"x", "1_0"}, "bogus count in GIT_CONFIG_COUNT"),
+        (step.origin != ".", "from origin failed, so the group is unverified:"),
+        (step.head == "blob", "from origin left no commit, so the group is"),
+        (step.head == "unrelated", "fatal: refusing to merge unrelated histories"),
+        (drawn.line == "theirs", f"current head {made.head} conflicts with the"),
+        (drawn.group != "current", f"the group's tree is {made.tree},"),
+    ]
+    return next((words for holds, words in reasons if holds), None)
 
 
 @given(QUEUED, STEP)
@@ -227,13 +251,15 @@ def refusal(drawn: Queued, step: Step, made: Made) -> str | None:
 @example(STACK, Step(support.FAKE_CREDENTIAL, ""))
 @example(STACK, Step(origin="\udce9t\udce9"))
 @example(STACK._replace(line="theirs"), Step())
+@example(STACK, Step(head="blob"))
+@example(STACK, Step(head="unrelated"))
 def test_a_group_is_its_pull_requests_head_on_its_base(
     drawn: Queued, step: Step
 ) -> None:
     """Green for the current head's tree on the base, and for no other."""
     with tempfile.TemporaryDirectory() as scratch:
         history = histories.History(Path(scratch))
-        made = planted(history, drawn)
+        made = moved(history, planted(history, drawn), step.head)
         history.origin(step.origin)
         environ = stated(history, made, step)
         with histories.standing(history.root, environ):
@@ -248,10 +274,50 @@ def test_a_group_is_its_pull_requests_head_on_its_base(
         assert why in got.err
 
 
+# Branches git lists for `refs/pull/<n>/head`, since it matches a ref by its end.
+ENDING = st.sampled_from(["refs/heads/", "refs/heads/a\u00a0b/", "refs/x/"])
+
+
+@given(
+    st.sets(st.integers(1, 6)),
+    st.lists(st.integers(1, 6), min_size=1, max_size=4),
+    st.lists(st.tuples(ENDING, st.integers(1, 6)), max_size=2),
+    st.sampled_from([".", ".", ".", "\udce9t\udce9"]),
+)
+@example({1, 2}, [1], [("refs/heads/a\u00a0b/", 1)], ".")
+@example({1}, [1], [], "\udce9t\udce9")
+def test_the_heads_are_of_the_pull_requests_asked_for(
+    held: set[int], numbers: list[int], branches: list[tuple[str, int]], origin: str
+) -> None:
+    """The head of each one origin has, of no other ref; or origin's words."""
+    heads: list[str] = []
+
+    def read() -> None:
+        heads.extend(queue_head.current_heads([str(n) for n in numbers], None))
+
+    with tempfile.TemporaryDirectory() as scratch:
+        history = histories.History(Path(scratch))
+        other, *made = history.commit(
+            histories.Commit(b"a branch"),
+            *(histories.Commit(b"%d" % number) for number in range(1, 7)),
+        )
+        history.refs({f"{at}refs/pull/{number}/head": other for at, number in branches})
+        history.refs({f"refs/pull/{number}/head": made[number - 1] for number in held})
+        history.origin(origin)
+        with histories.standing(history.root, {}):
+            got = ended(TASK, read)
+    if origin == ".":
+        wanted = [made[number - 1] for number in held & set(numbers)]
+        assert (got, sorted(heads)) == ((0, "", ""), sorted(wanted))
+    else:
+        assert (got.status, got.out, heads) == (1, "", [])
+        assert "the base landed failed, so the group is unverified:" in got.err
+
+
 # What an event's field holds: a commit or a branch of the history, or what a
 # writer of JSON can put there, a NUL and half a surrogate pair included.
 FIELD: st.SearchStrategy[object] = st.one_of(
-    st.sampled_from(["left", "left", "side", "absent", "a\0b", "\ud800"]),
+    st.sampled_from(["left", "left", "side", "apart", "absent", "a\0b", "\ud800"]),
     JSON,
 )
 PLACES = {
@@ -259,7 +325,10 @@ PLACES = {
     "merge_group": ("merge_group", "base_sha"),
     "push": ("before",),
 }
-WHERE = st.sampled_from(["file", "file", "file", "empty", "unset"])
+WHERE = st.sampled_from([
+    *("file", "file", "file"),
+    *("folder", "missing", "empty", "unset"),
+])
 
 
 def nested(path: tuple[str, ...], value: object, depth: int) -> object:
@@ -286,6 +355,8 @@ def nested(path: tuple[str, ...], value: object, depth: int) -> object:
 @example("merge_group", "\ud800", 3, None, "file")
 @example("pull_request", "a\0b", 3, None, "file")
 @example("pull_request", "side", 3, None, "file")
+@example("pull_request", "apart", 3, None, "file")
+@example("push", "left", 3, None, "folder")
 def test_the_base_is_the_events(
     name: str | None, field: object, depth: int, raw: bytes | None, where: str
 ) -> None:
@@ -297,18 +368,21 @@ def test_the_base_is_the_events(
 
     with tempfile.TemporaryDirectory() as scratch:
         history = histories.History(Path(scratch))
-        root, left, moved, head = history.commit(
+        root, left, moved_on, head, apart = history.commit(
             histories.Commit(),
             histories.Commit(b"left", parents=(0,)),
             histories.Commit(b"moved", parents=(1,)),
             histories.Commit(b"head", parents=(1,)),
+            histories.Commit(b"apart"),
         )
         history.refs({
             "HEAD": head,
-            "refs/remotes/origin/main": moved,
-            "refs/remotes/origin/left": moved,
+            "refs/remotes/origin/main": moved_on,
+            "refs/remotes/origin/left": moved_on,
             "refs/remotes/origin/side": root,
+            "refs/remotes/origin/apart": apart,
         })
+        (Path(scratch) / "folder").mkdir()
         path = PLACES.get(name or "", ())
         value = field
         if name in {"merge_group", "push"}:
@@ -323,7 +397,9 @@ def test_the_base_is_the_events(
         event.write_bytes(json.dumps(document).encode() if raw is None else raw)
         environ = {} if name is None else {"GITHUB_EVENT_NAME": name}
         if where != "unset":
-            environ["GITHUB_EVENT_PATH"] = "" if where == "empty" else str(event)
+            environ["GITHUB_EVENT_PATH"] = (
+                "" if where == "empty" else str(Path(scratch) / where)
+            )
         with histories.standing(history.root, environ):
             got = ended(TASK, read)
             assert queue_head.head() == ("HEAD^2" if name == "pull_request" else "HEAD")
@@ -333,6 +409,9 @@ def test_the_base_is_the_events(
         assert (got, bases) == ((0, "", ""), [{"left": left, "side": root}[str(field)]])
     elif where != "file" or raw is not None or not isinstance(field, str):
         assert (got.status, got.out, bases) == (1, "", [])
+    elif name == "pull_request" and field == "apart" and depth >= len(path):
+        assert (got.status, bases) == (1, [])
+        assert "HEAD has no merge base with origin/apart" in got.err
     else:
         # Any other text: a revision git knows by chance, or a refusal.
         assert (got.status, len(bases)) in {(0, 1), (1, 0)}

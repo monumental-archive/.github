@@ -15,6 +15,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import re
 import tempfile
 from pathlib import Path
 from typing import NamedTuple
@@ -67,10 +68,11 @@ TASK = "lint:workflow-shell"
 # A debt file's line: an entry, one that is wrong, a comment, a blank.
 LINE = st.one_of(
     st.builds(
-        "{}\t{}\t{}\t# #1".format,
+        "{}\t{}\t{}\t{}".format,
         st.sampled_from(["a.yml", "b.yml"]),
         st.sampled_from(["Build", "a b", "é"]),
         st.sampled_from([15, 16, 40, "x", "9" * 5000]),
+        st.sampled_from(["# #1", "# #1", "# later", "soon #1"]),
     ),
     st.sampled_from(["", "  ", "# a note", "a.yml\tBuild\t16", "\t\t\t"]),
     st.text(max_size=6),
@@ -133,7 +135,8 @@ def test_any_debt_file_is_read(content: bytes | None) -> None:
     said = [int(line.removeprefix(f"{path}:").partition(":")[0]) for line in errors]
     assert sorted([*(entry.lineno for entry in entries), *said]) == list(stated)
     for entry in entries:
-        file, step, count, _ = stated[entry.lineno].split("\t")
+        file, step, count, note = stated[entry.lineno].split("\t")
+        assert re.match(r"#.*#\d", note)
         assert (entry.file, entry.step, entry.lines) == (file, step, int(count))
     keys = [(entry.file, entry.step) for entry in entries]
     assert len(set(keys)) == len(keys)
