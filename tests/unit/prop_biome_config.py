@@ -142,6 +142,7 @@ PATH = st.sampled_from(["package.json", "a/package.json", "b/package.json"])
 
 @given(st.dictionaries(PATH, MANIFEST | UNREAD))
 @example({"package.json": None, "a/package.json": {"dependencies": {"vue"}}})
+@example({"package.json": b"[]", "a/package.json": {"dependencies": {"vue"}}})
 def test_a_package_is_declared_by_each_manifest_naming_it(
     manifests: dict[str, dict[str, set[str]] | bytes | None],
 ) -> None:

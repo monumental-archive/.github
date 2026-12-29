@@ -143,6 +143,8 @@ def startable(words: list[str]) -> bool:
 @given(DOCUMENT)
 @example({"build": ["make"], "case": [{"name": "x", "run": ["a"], "stdin": "\0"}]})
 @example({"build": ["make"], "case": [{"name": "x", "run": ["a\0b"]}]})
+@example({"build": ["make"], "serve": {"run": ["a"]}, "case": []})
+@example({"build": ["make"], "serve": {"run": [speed.ADDRESS]}, "case": []})
 def test_any_document_is_a_plan_or_a_refusal(document: dict[str, object]) -> None:
     """What is read can be started: words, and a server for each request."""
     plan = outcome(lambda: speed.plan_of(document))
@@ -160,6 +162,9 @@ def test_any_document_is_a_plan_or_a_refusal(document: dict[str, object]) -> Non
 
 
 @given(entry=ENTRY, served=st.booleans())
+@example(entry={"name": "x"}, served=True)
+@example(entry={"name": "x", "run": ["a"], "get": "/"}, served=True)
+@example(entry={"name": "x", "get": "/", "stdin": "a"}, served=True)
 def test_a_case_is_one_of_its_two_kinds(
     *, entry: dict[str, object], served: bool
 ) -> None:
@@ -576,6 +581,15 @@ def test_an_answer_is_its_status_once_it_is_whole(
         else:
             assert (status, short) == (200, 0)
             assert took > 0
+
+
+@given(NAME, st.integers(0, 255))
+def test_a_server_that_ended_refuses_every_request(get: str, status: int) -> None:
+    """With the status it ended with, and it is not asked."""
+    tree = speed.Tree("a tree", Path("/"), 1, Path(), ended=status)
+    took = tried(lambda: speed.request(speed.Request("a tile", get), tree))
+    assert isinstance(took, speed.CaseRefusedError)
+    assert str(took) == f"its server exited {status}"
 
 
 @given(st.binary() | st.binary().map(lambda rest: b"HTTP/1.1 200 " + rest), NAME)

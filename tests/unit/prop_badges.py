@@ -366,7 +366,7 @@ WORKFLOWS = st.dictionaries(
     )
     | st.just(workflow(STUB, {}))
     | st.just(workflow(".github/workflows/level.yml", {"tracks": "build source"}))
-    | st.sampled_from(['{"on": "workflow_call", "jobs": {}}', BROKEN]),
+    | st.sampled_from([None, '{"on": "workflow_call", "jobs": {}}', BROKEN]),
     max_size=2,
 )
 REUSE_TEXT = (
@@ -379,7 +379,17 @@ SOURCE = st.one_of(
     st.just(REUSE_TEXT),
     st.sampled_from([None, "annotations = 1", UNPARSED, "version = 1"]),
 )
-STATE_LINES = st.lists(
+# Lines nothing refuses, whatever the workflows are.
+SOUND = st.lists(
+    st.sampled_from([
+        "bestpractices 7",
+        "reuse registered",
+        "licence 0BSD",
+        "static README.md held=yes",
+    ]),
+    unique=True,
+).map(lambda lines: ["crates demo", "npm demo", *lines])
+STATE_LINES = SOUND | st.lists(
     st.sampled_from([
         "bestpractices 7",
         "bestpractices pending",
@@ -407,7 +417,7 @@ class Drawn(NamedTuple):
     states: list[str] | None
     cited: bool
     floor: bool
-    workflows: dict[str, str]
+    workflows: dict[str, str | None]
 
     def files(self) -> dict[str, str | bytes | None]:
         """Lay the tree out.
@@ -429,7 +439,7 @@ class Drawn(NamedTuple):
         """Say whether a file the render reads cannot be read.
 
         A workflow that is sound is not among them, so a yq that did not run
-        fails the property.
+        fails the property; nor is one gone from disk, which calls nothing.
 
         Returns:
             True where one cannot, and nothing is refused before it.
@@ -459,6 +469,9 @@ def test_what_fix_writes_lint_agrees_with(drawn: Drawn) -> None:
     """A render stands; what is left is red or a skip, and not a byte moved."""
     files = drawn.files()
     with trees.standing(files):
+        gone = [path for path, text in drawn.workflows.items() if text is None]
+        assert [badges.calls(path) for path in gone] == [[]] * len(gone)
+        found = ended(TASK, lambda: badges.main(["lint"]))
         fixed = ended(TASK, lambda: badges.main(["fix"]))
         left = Path(README).read_bytes()
         judged = ended(TASK, lambda: badges.main(["lint"]))
@@ -486,3 +499,6 @@ def test_what_fix_writes_lint_agrees_with(drawn: Drawn) -> None:
     assert fixed.status == 0
     assert judged.status == int(stray)
     assert ("outside the rendered block" in judged.err) == stray
+    drifted = was != left.decode()
+    assert found.status == int(drifted or stray)
+    assert ("drifted from the tree's facts" in found.err) == drifted

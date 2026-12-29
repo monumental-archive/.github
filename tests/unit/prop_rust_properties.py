@@ -275,7 +275,15 @@ def test_lint_is_red_on_a_lock_that_holds_no_seed(drawn: Drawn) -> None:
     assert mise.seeds == []
 
 
+LOCKED: dict[str, list[tuple[str, Version]] | bytes | None] = {
+    "Cargo.lock": [("proptest", Version((1, 7, 0), None, None))]
+}
+
+
 @given(RUN)
+@example(Drawn(LOCKED, "x", ["test"], 0))
+@example(Drawn(LOCKED, "7", ["build"], 0))
+@example(Drawn(LOCKED, None, ["test"], 101))
 def test_audit_runs_the_task_at_the_seed_it_says(drawn: Drawn) -> None:
     """Once, where there is a proptest, a `test` task and a seed to hand on."""
     done, mise = ran("audit", drawn)
