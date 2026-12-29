@@ -189,10 +189,10 @@ def one_line(text: str) -> str:
     """Fold text onto one line, so it cannot add a line of the body.
 
     Returns:
-        The text, each line break a space.
+        The text, each run of whitespace a space.
 
     """
-    return " ".join(text.splitlines())
+    return " ".join(text.split())
 
 
 def by_condition(findings: list[Finding]) -> dict[str, list[str]]:

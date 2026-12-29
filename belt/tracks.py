@@ -166,12 +166,9 @@ def spliced(text: str, marker: str, table: list[str]) -> str:
     """
     begin = f"<!-- tracks:{marker}:begin -->"
     end = f"<!-- tracks:{marker}:end -->"
-    lines = text.split("\n")
-    if not lines[-1]:
-        lines.pop()
     out: list[str] = []
     skip = False  # pragma: no mutate -- only `not skip` reads it, and None is as false
-    for line in lines:
+    for line in decoded.lines(text):
         if line == begin:
             out.extend([line, "", *table])
             skip = True
@@ -196,7 +193,7 @@ def document(path: str) -> str:
     """
     try:
         return decoded.text_file(Path(path))
-    except (OSError, decoded.UndecodableError) as error:
+    except decoded.UndecodableError as error:
         raise RenderError(str(error), subject=path) from error
 
 
@@ -214,7 +211,7 @@ def render() -> dict[str, str]:
     for source in (LEVELS, REQUIREMENTS):
         try:
             data[source] = decoded.toml_file(Path(source))
-        except (OSError, decoded.UndecodableError) as error:
+        except decoded.UndecodableError as error:
             raise RenderError(str(error), subject=source) from error
     out: dict[str, str] = {}
     for table in TABLES:
@@ -275,8 +272,8 @@ def lint() -> int:
         line
         for doc, text in rendered.items()
         for line in difflib.unified_diff(
-            document(doc).splitlines(keepends=True),
-            text.splitlines(keepends=True),
+            decoded.ended_lines(document(doc)),
+            decoded.ended_lines(text),
             fromfile=doc,
             tofile=f"{doc} (rendered)",
         )

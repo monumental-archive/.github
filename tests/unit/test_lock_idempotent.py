@@ -537,29 +537,34 @@ def test_a_fresh_lock_of_the_wrong_shape_is_refused_naming_it(
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The loader's refusal ends the task, naming the lock it read."""
+    """The loader's refusal is written, naming the lock it read."""
     tree.add("mise.lock", LOCK)
     tree.add("mise.toml", "[tools]\n")
     monkeypatch.setenv("STUB_MODE", "fresh")
     monkeypatch.setenv("STUB_FRESH", fresh)
-    with pytest.raises(decoded.UndecodableError) as refused:
-        lock_idempotent.main([])
-    capfd.readouterr()
-    [call] = tree.calls()
-    assert str(refused.value) == f"{call['cwd']}/mise.lock: {where}"
+    assert judged(capfd)[0::2] == (
+        1,
+        f"{TASK}: {tree.calls()[0]['cwd']}/mise.lock: {where}\n",
+    )
 
 
 def test_a_committed_lock_of_the_wrong_shape_is_refused_naming_it(
     tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The committed lock is named by its path in the tree."""
-    tree.add("mise.lock", "tools = 1\n")
+    """Not judged, by its path in the tree; the next directory's lock is."""
+    tree.add("a/mise.lock", "tools = 1\n")
+    tree.add("a/mise.toml", "[tools]\n")
+    tree.add("mise.lock", LOCK)
     tree.add("mise.toml", "[tools]\n")
     monkeypatch.setenv("STUB_MODE", "fresh")
-    monkeypatch.setenv("STUB_FRESH", LOCK)
-    with pytest.raises(decoded.UndecodableError, match=r"^mise\.lock: tools is not"):
-        lock_idempotent.main([])
-    capfd.readouterr()
+    monkeypatch.setenv("STUB_FRESH", FRESH)
+    status, out, err = judged(capfd)
+    assert (status, out) == (1, "")
+    assert err.startswith(
+        f"{TASK}: a/mise.lock: tools is not an object\n"
+        f"{TASK}: mise.lock is NOT what `mise lock` writes today.\n"
+    )
+    assert err.endswith(drifted("mise.lock"))
 
 
 def test_a_git_that_cannot_say_the_trees_state_ends_the_task(
@@ -765,6 +770,86 @@ def test_no_lock_prints_the_skip_line(
     tree.add("mise.lock", LOCK, track=False)
     assert judged(capfd) == (0, f"{TASK}: no mise.lock tracked, skipped\n", "")
     assert tree.calls() == []
+
+
+def test_output_that_is_not_utf_8_is_shown(
+    tree: Tree, capfd: pytest.CaptureFixture[str], store: standins.Store
+) -> None:
+    """Mise's words with each such byte as its escape, then the refusal."""
+    tree.add("mise.lock", LOCK)
+    tree.add("mise.toml", "[tools]\n")
+    failing = "#!/bin/sh\nprintf 'no \\377\\n'\nexit 1\n"
+    store.plant(tree.log.parent / "mise", failing)
+    status, out, err = judged(capfd)
+    assert (status, out) == (1, "")
+    assert err.startswith(f"no \\xff\n{TASK}: CANNOT_JUDGE mise.lock")
+
+
+@pytest.mark.parametrize("above", ["", "../.."], ids=["absolute", "climbing"])
+def test_an_include_from_outside_the_repository_is_refused(
+    above: str, tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Named as this audit's limit; the file is not touched, and mise not asked."""
+    beside = tree.dir.parent / "beside.toml"
+    beside.write_text("[tools]\n")
+    beside.chmod(0o444)
+    entry = f"{above or beside.parent}/beside.toml"
+    tree.add("a/mise.lock", LOCK)
+    tree.add("a/mise.toml", f'include = ["{entry}"]\n')
+    assert judged(capfd) == (
+        1,
+        "",
+        (
+            f"{TASK}: a/mise.toml: includes {entry}, which this audit does not"
+            " follow —\n"
+            "  it runs `mise lock` on a copy of the repository's own files, and\n"
+            "  an entry that is absolute or leaves the repository is none.\n"
+        ),
+    )
+    assert tree.calls() == []
+
+
+def test_a_file_included_after_a_remote_one_is_named(tree: Tree) -> None:
+    """The remote is mise's to fetch, and ends no list."""
+    tree.add("mise.toml", 'include = ["git::https://x.org/y.git//z", "own.toml"]\n')
+    assert lock_idempotent.included_by("mise.toml") == ["own.toml"]
+
+
+def test_an_include_no_path_can_hold_is_refused(tree: Tree) -> None:
+    """By the entry and the config it is in."""
+    tree.add("a/mise.toml", 'include = ["a\\u0000b"]\n')
+    with pytest.raises(decoded.UndecodableError) as refused:
+        lock_idempotent.included_by("a/mise.toml")
+    assert str(refused.value) == "an entry of a/mise.toml's include is not a path"
+
+
+def test_an_include_above_the_config_and_in_the_repository_is_copied(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """At its own path in the scratch tree, where the copied config finds it."""
+    tree.add("own.toml", "[tools]\n")
+    tree.add("a/mise.lock", LOCK)
+    tree.add("a/mise.toml", 'include = ["../own.toml"]\n')
+    scratch = tree.dir.parent / "scratch"
+    (scratch / "conf").mkdir(parents=True)
+    top = lock_idempotent.regenerated(["a/mise.lock"], scratch, 1)
+    assert (top / "own.toml").read_text() == "[tools]\n"
+    assert capfd.readouterr() == ("", "")
+
+
+def test_no_mise_leaves_each_lock_unjudged(
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Refused by name for each directory, and never a traceback."""
+    for name in ("mise", "a/mise"):
+        tree.add(f"{name}.lock", LOCK)
+        tree.add(f"{name}.toml", "[tools]\n")
+    monkeypatch.setenv("PATH", support.git_only(tmp_path / "bare"))
+    said = f"{TASK}: mise: No such file or directory\n"
+    assert judged(capfd) == (1, "", said * 2)
 
 
 def test_a_failed_lock_is_refused_after_its_output(

@@ -225,7 +225,7 @@ def test_each_citation_that_resolves_to_nothing_is_named(org: Org) -> None:
         )
         return
     assert (status, out) == (1, "")
-    said = err.splitlines()
+    said = decoded.lines(err)
     assert said[0] == f"{TASK}: citations that resolve to nothing:"
     assert said[1:-2] == [f"  {line}" for line in gone]
 
@@ -290,7 +290,7 @@ def test_what_is_missing_is_said_before_the_walk(start: Start) -> None:
         missing.append("could not enumerate org repos — nothing was resolved")
     elif not missing and start.empty:
         missing.append("the org listing named zero repositories — the walk is")
-    said = [line for line in err.splitlines() if not line.startswith("  ")]
+    said = [line for line in decoded.lines(err) if not line.startswith("  ")]
     assert said == [f"{TASK}: {line}" for line in missing]
     assert (status, bool(out)) == (int(bool(missing)), not missing)
 

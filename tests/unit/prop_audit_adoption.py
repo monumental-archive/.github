@@ -31,6 +31,7 @@ from hypothesis import strategies as st
 from belt import (
     adoption_population,
     audit_adoption,
+    decoded,
     findings,
     identity,
     launcher,
@@ -136,7 +137,7 @@ def walked(
         Path(identity.DECLARATION).write_text(f'repo = "{CANON}"\n')
         Path(audit_adoption.OPTOUT).write_text(optout)
         status = launcher.ended(lambda: audit_adoption.main([]))
-    heads = [x for x in tools.err.splitlines() if not x.startswith("  ")]
+    heads = [x for x in decoded.lines(tools.err) if not x.startswith("  ")]
     return status, tools.out, heads
 
 

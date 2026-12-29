@@ -47,12 +47,11 @@ def is_an_id(text: str) -> bool:
     return not text.startswith("#")
 
 
-# An id as HTML has it: any characters but the space, the control and the
-# line-breaking ones, a no-break space among them, in its quotes.
+# An id as HTML has it: any character but its five spaces, so a no-break one
+# and each that ends a line to some reader are among them, in its quotes. No
+# DEL, which a TOML string cannot hold as it is.
 ANCHOR = st.text(
-    st.characters(
-        exclude_categories=("Cs", "Cc", "Zl", "Zp"), exclude_characters=' "<'
-    ),
+    st.characters(exclude_categories=["Cs"], exclude_characters=' \t\n\f\r"<\x7f'),
     min_size=1,
     max_size=6,
 ).filter(is_an_id)

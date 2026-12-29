@@ -721,3 +721,9 @@ def test_a_nul_in_a_finding_is_filed(
     call = harness.gh_calls()[-1]
     assert call[5] == f"{PREFIX} 5 did not reconcile (a\ufffdb)"
     assert "\n- **a\ufffdb**: c\ufffdd\n" in call[7]
+
+
+@pytest.mark.parametrize("breaks", ["\r", "\f", "\u2028", "\r\n"])
+def test_a_field_opens_no_line_of_the_body(breaks: str) -> None:
+    """Markdown ends a line at a carriage return, so a field is folded (#3566)."""
+    assert certificate_issues.one_line(f"a{breaks}- b") == "a - b"

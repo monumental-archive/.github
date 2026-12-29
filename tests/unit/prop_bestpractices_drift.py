@@ -281,7 +281,7 @@ def test_each_criterion_that_differs_is_named(
     head = f"{REPO} (bestpractices.dev project 7): the published entry"
     said = [f"{TASK}: {head} differs from {drift.FILE}:"]
     said += [f"  {line}" for line in [*red, *drift.STEP]]
-    assert err.splitlines() == said
+    assert decoded.lines(err) == said
 
 
 DOCUMENTED: st.SearchStrategy[dict[str, object]] = st.dictionaries(

@@ -47,10 +47,23 @@ WORKFLOW = "slsa"
 RUN = f"https://github.com/{REPO}/actions/runs/200"
 BEFORE = f"https://github.com/{REPO}/actions/runs/100"
 
-# A line of text: what a name, a message or a step's output line can hold.
+
+def ends_as_written(line: str) -> bool:
+    r"""Say whether a newline after a line leaves it whole: `\r\n` is one end.
+
+    Returns:
+        True for a line with no carriage return last.
+
+    """
+    return not line.endswith("\r")
+
+
+# A line of text: what a name, a message or a step's output line can hold, each
+# character that ends a line to some other reader among it. No escape, which
+# opens a colour code.
 LINE_TEXT = st.text(
-    st.characters(exclude_categories=("Cs", "Zl", "Zp", "Cc")), max_size=12
-)
+    st.characters(exclude_categories=["Cs"], exclude_characters="\n\x1b"), max_size=12
+).filter(ends_as_written)
 
 
 # How a job's leg ended: its status, its conclusion, what the forge wrote.
@@ -369,6 +382,13 @@ def reported(
     st.sampled_from([support.FAKE_CREDENTIAL, ""]),
     st.sampled_from(["", "https://api.example/", "ftp://nowhere"]),
 )
+@example(
+    [Leg("a", "a", Ending("completed", "failure"))],
+    [],
+    typed_std.Answer(410, b"gone", ""),
+    support.FAKE_CREDENTIAL,
+    "",
+)
 def test_each_job_s_issue_is_kept(
     legs: list[Leg],
     issues: list[Open],
@@ -407,9 +427,9 @@ def test_each_job_s_issue_is_kept(
     for at in said:
         line = f"- Cancelled since: {RUN} was stopped before this job"
         assert world.replaced[at].count(line) == 1
-        kept = world.replaced[at].splitlines()
+        kept = decoded.lines(world.replaced[at])
         assert [x for x in kept if not x.startswith(line)] == (
-            last_body(issues[at - 1]).splitlines()
+            decoded.lines(last_body(issues[at - 1]))
         )
 
 
@@ -471,6 +491,8 @@ PRINTED = prop_gh.single(SHAPE | st.lists(SHAPE, max_size=3))
 
 
 @given(st.lists(LEG, max_size=3), st.integers(0, 3), prop_gh.answers(PRINTED), LOG)
+# A default branch that is not UTF-8.
+@example([], 0, prop_gh.Answer(0, b"\xff", b""), None)
 def test_any_answer_is_reported_or_refused(
     legs: list[Leg],
     garbled: int,

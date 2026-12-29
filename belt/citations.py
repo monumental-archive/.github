@@ -101,7 +101,8 @@ class Network:
         )
         if done.returncode != 0:
             return None
-        return [line for line in decoded.load_text(done.stdout).splitlines() if line]
+        listed = decoded.lines(decoded.load_text(done.stdout))
+        return [line for line in listed if line]
 
     @staticmethod
     def repo_tags(owner: str, repo: str) -> set[str]:
@@ -116,7 +117,7 @@ class Network:
             ["git", "ls-remote", "--tags", url, "v[0-9]*"],
             capture_output=True,
         )
-        listed = decoded.load_text(done.stdout).splitlines()
+        listed = decoded.lines(decoded.load_text(done.stdout))
         found = (TAG_REF.search(line) for line in listed)
         return {m.group(1) for m in found if m is not None}
 

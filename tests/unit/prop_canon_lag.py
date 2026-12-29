@@ -12,9 +12,6 @@ another repository's. All are drawn, and so is how each command ends.
   earliest tag newer than it, and names each it could not age.
 - R: whatever GitHub answers, an age, None or the one refusal.
 
-A version's digits stay under the 4300 an integer reads: past them is
-`version_order.key`'s, whose property is .github#3669's.
-
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
@@ -27,7 +24,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import canon_lag, decoded
@@ -85,6 +82,7 @@ def test_the_tags_in_version_order(
 
 
 @given(st.binary(max_size=30))
+@example(b"x\trefs/tags/v" + b"9" * 4301 + b"\nx\trefs/tags/v1\n")
 def test_any_listing_is_tags_or_a_refusal(listing: bytes) -> None:
     """Bytes that are not UTF-8 are the one refusal."""
     with answering.answering(lambda _: answering.Answer(out=listing)):

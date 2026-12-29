@@ -71,7 +71,7 @@ def _lines(argv: list[str], cwd: str) -> list[str]:
         stderr=subprocess.DEVNULL,
         text=True,
     )
-    return [] if done.returncode != 0 else [s for s in done.stdout.splitlines() if s]
+    return [] if done.returncode != 0 else [s for s in decoded.lines(done.stdout) if s]
 
 
 class Target:

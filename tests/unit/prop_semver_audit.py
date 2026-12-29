@@ -178,7 +178,9 @@ def worlds(draw: st.DrawFn) -> World:
     lacks = st.just(at_default) | st.sets(st.sampled_from(majors), max_size=1)
     world = World(
         codes={one.name: draw(CODE) for one in members},
-        failing=draw(st.sets(st.sampled_from(asked))) if asked else set(),
+        failing=draw(st.just({*asked}) | st.sets(st.sampled_from(asked)))
+        if asked
+        else set(),
         default=default,
         provisioned=draw(st.sampled_from([True, True, False])),
         lacking=draw(lacks) if majors else set(),
@@ -206,7 +208,7 @@ def test_every_member_has_its_verdict(world: World) -> None:
         assert (status, tools.err) == (0, "")
         assert tools.out == f"{LABEL}: no Cargo.toml tracked, skipped\n"
         return
-    lines = tools.out.splitlines()
+    lines = decoded.lines(tools.out)
     judging = [line for line in lines if line.startswith(f"{LABEL}: judging ")]
     calls = [
         call.argv[3:] for call in tools.calls if call.program == semver_audit.JUDGE[0]
