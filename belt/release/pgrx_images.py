@@ -123,7 +123,7 @@ def major(pg: str, subject: str = "") -> int:
 
     """
     with contextlib.suppress(decoded.UndecodableError):
-        number = pg_major.major(pg, pg)
+        number = pg_major.major_of(pg)
         if str(number) == pg:
             return number
     raise findings.RefusedError(
