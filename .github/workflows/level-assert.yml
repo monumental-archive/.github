@@ -201,7 +201,7 @@ jobs:
               stale="${stale} ${repo}(${age}d)"
             fi
           done < ages.txt
-          echo "stale=${stale}" >> "${GITHUB_ENV}"
+          python -I . step-output text --variable stale <<< "${stale}"
       - name: Report
         # The board's own findings are named above by stele (the
         # `level: drift:` lines and the exit-4 line) and flagged by the

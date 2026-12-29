@@ -28,7 +28,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import inputs, pinned, stele_findings, workflow_command
+from belt import inputs, pinned, stele_findings, step_output, workflow_command
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -72,14 +72,8 @@ def facts(env: Mapping[str, str]) -> int:
     )
     if done.returncode != 0:
         return done.returncode
-    outputs: dict[str, str] = {}
-    for line in done.stdout.splitlines():
-        name, _, value = line.partition("=")
-        if name in OUTPUTS:
-            outputs[name] = value
-        else:
-            workflow_command.say(line)
-    workflow_command.assign(Path(inputs.required("GITHUB_OUTPUT", env=env)), outputs)
+    file = Path(inputs.required("GITHUB_OUTPUT", env=env))
+    workflow_command.assign(file, step_output.named(done.stdout, OUTPUTS))
     return 0
 
 

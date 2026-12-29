@@ -102,7 +102,7 @@ runs:
         digest=$(stele derive signer-digest \
           --policy "${CANON_PATH}/slsa/policy.json" --workflow "${caller}" --repo "${GITHUB_REPOSITORY}")
         echo "signer digest, derived from ${path}: ${digest}"
-        echo "digest=${digest}" >> "${GITHUB_OUTPUT}"
+        python -I "${CANON_PATH:?}" step-output text digest <<< "${digest}"
     - name: Verify each artifact under both identity flags
       shell: bash
       env:

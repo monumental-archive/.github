@@ -1059,7 +1059,9 @@ jobs:
         id: cell
         env:
           VERSION: ${{ matrix['aqua:theseus-rs/postgresql-binaries'] }}
-        run: echo "major=${VERSION%%.*}" >> "${GITHUB_OUTPUT}"
+        # The digits the version begins with, so nothing of the caller's
+        # but a number is in the line.
+        run: echo "major=${VERSION%%[!0-9]*}" >> "${GITHUB_OUTPUT}"
 
       # The tool cache's name (#1406, #1414), apart from the gate's. The
       # leg installs by running its task, as a row of the gate does
@@ -2814,11 +2816,12 @@ jobs:
           HAS_TOKEN: ${{ secrets.codecov-token != '' }}
         run: |
           set -euo pipefail
+          # Each name is one written here, a major's two digits aside.
           files=""
           if [[ ${HAS_TOKEN} != "true" ]]; then
             echo "::notice::no token; badge upload skipped"
           else
-            for f in lcov.info lcov-typescript.info coverage.txt coverage.xml lcov-pgrx-pg*.info; do
+            for f in lcov.info lcov-typescript.info coverage.txt coverage.xml lcov-pgrx-pg[0-9][0-9].info; do
               [[ ! -f ${f} ]] || files="${files:+${files},}${f}"
             done
             if [[ -z ${files} ]]; then

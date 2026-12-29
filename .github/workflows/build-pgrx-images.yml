@@ -166,12 +166,13 @@ jobs:
       - name: Resolve the image name
         id: name
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           UNTRUSTED_CRATE_DIR: ${{ inputs.crate-dir }}
         run: |
           set -euo pipefail
           base=$(basename "${UNTRUSTED_CRATE_DIR}" | tr '[:upper:]' '[:lower:]')
           owner=$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
-          echo "image=ghcr.io/${owner}/${base}" >> "${GITHUB_OUTPUT}"
+          python -I "${CANON_PATH:?}" step-output text image <<< "ghcr.io/${owner}/${base}"
       - name: Create a container-driver builder
         run: docker buildx create --use --name org-pgrx --driver docker-container
 
@@ -277,7 +278,5 @@ jobs:
             --registry-subjects-out "${RUNNER_TEMP}/registry" <<< "${EXPECTED}"
           images=$(jq -sc '.' digests/*.json)
           echo "images=${images}" >> "${GITHUB_OUTPUT}"
-          {
-            echo "registry-subjects<<REGISTRY_EOF" && cat "${RUNNER_TEMP}/registry" && echo "REGISTRY_EOF"
-          } >> "${GITHUB_OUTPUT}"
+          python -I "${CANON_PATH:?}" step-output text registry-subjects < "${RUNNER_TEMP}/registry"
 ...

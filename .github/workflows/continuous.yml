@@ -195,15 +195,14 @@ jobs:
             org_finding_annotated "" "stele is not on the runner — it is a belt tool"
             exit 1
           }
-          out=$(stele derive facts \
+          stele derive facts \
             --archetype continuous \
             --repo "${GITHUB_REPOSITORY}" \
             --server-url "${GITHUB_SERVER_URL}" \
             --git-dir . \
             --title "${IMAGE_TITLE}" \
-            --description "${IMAGE_DESCRIPTION}")
-          grep -E '^(facts|epoch)=' <<< "${out}" >> "${GITHUB_OUTPUT}"
-          grep -Ev '^(facts|epoch)=' <<< "${out}" || true
+            --description "${IMAGE_DESCRIPTION}" \
+            | python -I "${CANON_PATH:?}" step-output lines facts epoch
       # This job's findings records, for the report job (#1933).
       - name: Hand the findings to the report job
         if: ${{ always() }}
@@ -530,7 +529,8 @@ jobs:
             --also "${AMD64#sha256:}  ${IMAGE}@${AMD64} (amd64)" \
             --also "${ARM64#sha256:}  ${IMAGE}@${ARM64} (arm64)" \
             --predicate-out "${RUNNER_TEMP}/decision-predicate.json" \
-            --subjects-out "${RUNNER_TEMP}/decision-subjects.sha256" >> "${GITHUB_OUTPUT}"
+            --subjects-out "${RUNNER_TEMP}/decision-subjects.sha256" \
+            | python -I "${CANON_PATH:?}" step-output lines predicate-type
       # The inventories, each keyed by the image it inventories (#859).
       # This is what makes the SBOM bytes durable: the run artifact
       # below expires in seven days and is unsigned, so it is a
