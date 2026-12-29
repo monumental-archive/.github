@@ -46,8 +46,8 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import contextlib
 import json
+import os
 import re
-import subprocess
 import tempfile
 from collections import Counter
 from dataclasses import dataclass, field
@@ -63,6 +63,7 @@ from belt import decoded, go_toolchain, mutation_diff
 from belt import mutants_go as mg
 from belt.typed_std import group, required
 from tests.support import trees
+from tests.support.answering import Answer, Call, answering
 from tests.support.ended import Ended, ended
 from tests.support.prop_json import JSON
 
@@ -747,15 +748,16 @@ class Machine:
         """
         return [f" M {path}" for path in self.edited]
 
-    def go(self, argv: list[str], env: object) -> subprocess.CompletedProcess[str]:
+    def go(self, call: Call) -> Answer | None:
         """Answer `go list`.
 
         Returns:
             The planted packages, under the planted status.
 
         """
-        del env
-        return subprocess.CompletedProcess(argv, self.list_status, self.listed)
+        if call.argv[:2] != ["go", "list"]:
+            return None
+        return Answer(self.list_status, self.listed.encode())
 
     @contextlib.contextmanager
     def gomu(
@@ -789,12 +791,12 @@ def run(
         How it ended.
 
     """
-    tools = go_toolchain.Toolchain("go", "gomu", {})
-    with pytest.MonkeyPatch.context() as patched:
-        for name, value in environment.items():
-            patched.setenv(name, value)
+    tools = go_toolchain.Toolchain("go", "gomu", dict(os.environ))
+    with (
+        answering(machine.go, real=["git"], **environment),
+        pytest.MonkeyPatch.context() as patched,
+    ):
         patched.setattr(go_toolchain, "toolchain", lambda _: tools)
-        patched.setattr(mg, "run_tool", machine.go)
         patched.setattr(mg, "started", machine.gomu)
         patched.setattr(mg, "TICK", 0)
         patched.setattr(mutation_diff, "measured", lambda _: "base")

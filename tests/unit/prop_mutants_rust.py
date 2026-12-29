@@ -36,12 +36,10 @@ import io
 import json
 import os
 import re
-import subprocess
 from dataclasses import dataclass, field
 from functools import partial
 from itertools import chain, pairwise, starmap
 from pathlib import Path
-from types import SimpleNamespace
 from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
@@ -54,12 +52,12 @@ from belt import (
     findings,
     mutation_diff,
     pgrx_env,
-    pinned,
     session,
 )
 from belt import mutants_rust as mr
 from belt.gate_surface import Crate, surface
 from tests.support import trees
+from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.prop_cargo_metadata import MAJOR, ROOT, WORKSPACES, Package
 from tests.support.prop_json import JSON
@@ -656,21 +654,19 @@ class Cargo:
             found = found[k::n]
         return found
 
-    def run(
-        self, argv: list[str], *, stdout: int, env: object = None
-    ) -> subprocess.CompletedProcess[bytes]:
+    def answer(self, call: Call) -> Answer | None:
         """Answer a listing, or rustc's platform.
 
         Returns:
-            The finished process.
+            What it prints; None for a command the leg does not start here.
 
         """
-        del stdout, env
-        said = "planted-host\n"
-        if argv[0] == "cargo":
-            assert argv[:3] == ["cargo", "mutants", "--list"]
-            said = "".join(f"{mutant.name}\n" for mutant in self.selected(argv))
-        return subprocess.CompletedProcess(argv, 0, said.encode())
+        if call.argv == ["rustc", "--print", "host-tuple"]:
+            return Answer(out=b"planted-host\n")
+        if call.argv[:3] != ["cargo", "mutants", "--list"]:
+            return None
+        names = (f"{mutant.name}\n" for mutant in self.selected(call.argv))
+        return Answer(out="".join(names).encode())
 
     def echoed(self, argv: list[str], env: Mapping[str, str]) -> int:
         """Mutate as cargo-mutants does: judge what is named, and say so.
@@ -744,9 +740,6 @@ class Cargo:
         workspace = document(self.world.members)
         patched.setattr(mr, "tools", lambda: None)
         patched.setattr(cargo_workspace, "workspace", lambda: workspace)
-        patched.setattr(pinned, "toolchain", lambda command: command)
-        here = SimpleNamespace(run=self.run, PIPE=subprocess.PIPE)
-        patched.setattr(mr, "subprocess", here)
         patched.setattr(session, "echoed", self.echoed)
         patched.setattr(mr, "measure", self.measure)
         patched.setattr(mutation_diff, "measured", lambda _: "base")
@@ -896,14 +889,15 @@ def standing(
         The tree.
 
     """
+    cargo = Cargo(world)
     with (
         trees.standing(world.files | {mr.ADOPTION: ""}) as root,
+        answering(cargo.answer, real=["git"], **environment),
         pytest.MonkeyPatch.context() as patched,
     ):
-        patched.delenv("CI", raising=False)
-        for name, value in environment.items():
-            patched.setenv(name, value)
-        Cargo(world).stand_in(patched, postgres)
+        if "CI" not in environment:
+            patched.delenv("CI", raising=False)
+        cargo.stand_in(patched, postgres)
         yield root
 
 
@@ -1101,20 +1095,10 @@ def test_a_tools_answer_is_read_or_refused(
     tool: str, status: int, printed: bytes
 ) -> None:
     """Its lines, or its one; a failure, or bytes that are no text, by name."""
-
-    def run(
-        argv: list[str], *, stdout: int, env: object = None
-    ) -> subprocess.CompletedProcess[bytes]:
-        del stdout, env
-        return subprocess.CompletedProcess(argv, status, printed)
-
-    here = SimpleNamespace(run=run, PIPE=subprocess.PIPE)
     asked = (
         "cargo mutants --list --x" if tool == "cargo" else "rustc --print host-tuple"
     )
-    with pytest.MonkeyPatch.context() as patched:
-        patched.setattr(pinned, "toolchain", lambda command: command)
-        patched.setattr(mr, "subprocess", here)
+    with answering(lambda _: Answer(status, printed)):
         ask = partial(mr.listing, ["--x"]) if tool == "cargo" else mr.host
         if status:
             with pytest.raises(findings.RefusedError, match="exited") as refused:
