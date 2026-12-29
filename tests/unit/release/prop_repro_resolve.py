@@ -122,8 +122,11 @@ LIST = st.lists(
     | st.text(st.characters(codec="utf-8", exclude_characters="\r"), max_size=8),
     max_size=4,
 ).map(lambda lines: "".join(f"{line}\n" for line in lines))
+NAMED: st.SearchStrategy[dict[str, object]] = st.fixed_dictionaries({
+    "name": st.sampled_from(["tool", "tool.sig"])
+})
 TYPED: st.SearchStrategy[object] = st.fixed_dictionaries(
-    {"entries": st.lists(ENTRY, min_size=1, max_size=2)},
+    {"entries": st.lists(NAMED | ENTRY, min_size=1, max_size=2)},
     optional={"note": st.sampled_from(["MANIFEST_EOF", "x\nMANIFEST_EOF\ny"])},
 )
 
@@ -139,7 +142,11 @@ def dumped(value: object) -> str:
 
 
 ASSET = LIST.map(str.encode) | st.sampled_from([b"\xff\n", b""])
-PUBLISHED = st.none() | (TYPED | ENTRIES | JSON).map(dumped).map(str.encode) | ASSET
+PUBLISHED = st.one_of(
+    TYPED.map(dumped).map(str.encode),
+    (ENTRIES | JSON).map(dumped).map(str.encode),
+    st.none() | ASSET,
+)
 
 
 def runner_reads(output: str) -> list[tuple[str, str]]:
@@ -185,8 +192,8 @@ def text_of(raw: bytes) -> str:
 
 # T: the runner reads back what the release holds.
 @given(
-    TAG | st.text(st.characters(codec="utf-8"), max_size=6),
-    st.none() | ASSET,
+    st.one_of(TAG, TAG, st.text(st.characters(codec="utf-8"), max_size=6)),
+    st.one_of(LIST.map(str.encode), LIST.map(str.encode), st.none() | ASSET),
     PUBLISHED,
     st.sampled_from([0, 0, 0, 4]),
 )
