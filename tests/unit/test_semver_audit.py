@@ -796,3 +796,12 @@ def test_the_tracked_manifests_or_the_skip(
     planted.write_text("")
     track(tmp_path)
     assert semver_audit.manifests() == ["Cargo.toml"]
+
+
+def test_a_status_that_is_not_utf8_is_refused(planted: Planted) -> None:
+    """A status curl garbled is a refusal, never a traceback."""
+    planted.plant(package("alpha", str(planted.tree)))
+    (planted.index / "alpha").write_bytes(b"\xff")
+    done, _ = planted.run_helper()
+    assert done.returncode == 1
+    assert done.stderr == f"{LABEL}: not UTF-8: byte 0 cannot be decoded\n"

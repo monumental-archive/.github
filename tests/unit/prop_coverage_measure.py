@@ -55,6 +55,7 @@ LABEL = "coverage:check"
 STATUS = st.sampled_from([0, 0, 1, 101])
 NIGHTLY = "nightly-2026-07-20"
 EMPTY = Tracefile("", {}, {})
+HALF = Tracefile("SF:a\nDA:1,1\nDA:2,0\nLF:2\nLH:1\n", {"a": {1: 1, 2: 0}}, {"a": {}})
 
 
 # The three ways a tool is started.
@@ -441,6 +442,7 @@ MAJORS = st.lists(st.integers(14, 19), max_size=3, unique=True).map(tuple)
     st.tuples(MAJORS, st.sampled_from(["crates/ext/", "./", ""])),
     st.sampled_from(["all", "rust-export"]),
 )
+@example(HALF, "profiles", "", ((18,), ""), "all")
 def test_the_rust_leg_gives_the_runs_report(
     report: Tracefile,
     left: str,
@@ -694,6 +696,8 @@ LOCKS = {
 
 
 @given(TASKS, st.sampled_from(["v8", "v8", "v8", "none", "both", "no run"]))
+@example([({"total": "Unknown"}, HALF)], "v8")
+@example([({}, HALF), ({}, HALF)], "v8")
 def test_the_typescript_leg_gives_every_tasks_figure(
     tasks: list[tuple[object, Tracefile | None]], provider: str
 ) -> None:
@@ -778,7 +782,6 @@ def test_the_legs_named_are_the_trees_and_the_records(
     assert (done.status, done.lines) == (0, want)
 
 
-HALF = Tracefile("SF:a\nLF:2\nLH:1\n", {"a": {1: 1, 2: 0}}, {})
 TOTALS = {"percent_statements_covered": 80.5, "percent_branches_covered": 70}
 HALF_SUMMARY = {"total": {"lines": {"pct": 50}, "branches": {"pct": 25}}}
 DATABASE: dict[str, object] = {

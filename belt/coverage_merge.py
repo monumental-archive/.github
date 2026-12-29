@@ -110,7 +110,7 @@ def read_lcov(text: str) -> Lcov:
     out: Lcov = {}
     # The records of the file open, from its SF to its end_of_record.
     current: Hits | None = None
-    for raw in text.splitlines():
+    for raw in decoded.lines(text):
         record, _, value = raw.partition(":")
         if record == "SF":
             current = out.setdefault(value.replace("\\", "/"), ({}, {}))
@@ -181,10 +181,10 @@ def lines_percent(report: Path) -> str:
     """
     try:
         text = decoded.text_file(report)
-    except OSError:
+    except decoded.UnreadableError:
         return ""
     totals = {"LF": 0, "LH": 0}
-    for line in text.splitlines():
+    for line in decoded.lines(text):
         record, _, value = line.partition(":")
         if record not in totals:
             continue

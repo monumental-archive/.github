@@ -249,5 +249,5 @@ def test_any_figures_text(text: str) -> None:
         got = figures.figures(text)
     except findings.RefusedError:
         return
-    for line in got.splitlines():
+    for line in decoded.lines(got):
         assert re.search(figures.LEG, line)

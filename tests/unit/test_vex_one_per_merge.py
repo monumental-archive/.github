@@ -125,6 +125,16 @@ def test_one_changed_decision_passes(
     assert "1 VEX decision(s) changed ahead of origin/main" in out
 
 
+def test_a_decision_is_one_whatever_its_name_holds(
+    tree: Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A space cuts no name in two, and git's quotes are no part of one (#3653)."""
+    named = "security/vex/é one.openvex.json"
+    tree.commit(named)
+    tree.enter(monkeypatch, tree.task_env(""))
+    assert vex_one_per_merge.changed("origin/main...HEAD") == [named]
+
+
 def test_two_are_red_naming_both(
     tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

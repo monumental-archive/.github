@@ -42,7 +42,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import coverage_floor as cf
-from belt import findings, launcher, pgrx_postgres
+from belt import decoded, findings, launcher, pgrx_postgres
 from tests.support.answering import Answer, answering
 from tests.support.prop_json import JSON
 
@@ -405,5 +405,5 @@ def test_parse_answers_any_text(text: str) -> None:
 def test_legs_answers_any_text(text: str) -> None:
     """Every non-blank line is a leg or a problem."""
     measured, problems = cf.legs(text)
-    lines = [line for line in text.splitlines() if line.strip()]
+    lines = [line for line in decoded.lines(text) if line.strip()]
     assert len(measured) + len(problems) == len(lines)

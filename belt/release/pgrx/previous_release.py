@@ -65,7 +65,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import archives, findings, pinned, workflow_command
+from belt import archives, decoded, findings, pinned, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable
@@ -127,9 +127,17 @@ def version_key(version: str) -> tuple[int, ...]:
         The core's parts as integers: `1.3.0-rc.1` keys as 1.3.0, so
         1.3.0 is not lower than it and 1.2.x is.
 
+    Raises:
+        findings.RefusedError: a part of the core is not a number.
+
     """
     core = re.sub(r"[-+].*", "", version)
-    return tuple(int(part) for part in core.split("."))
+    try:
+        return tuple(int(part) for part in core.split("."))
+    except ValueError as error:
+        raise findings.RefusedError(
+            f"{version!r} is not a version, X.Y.Z", annotate=True
+        ) from error
 
 
 def graph_of(scripts: Iterable[str], name: str) -> Graph:
@@ -213,9 +221,11 @@ def listing(repo: str) -> tuple[int, list[tuple[str, str]]]:
     """List every non-draft release's assets, one call for all of them.
 
     Returns:
-        `gh`'s status, and `(tag, asset)` per asset. A repository with no
-        release answers an empty listing, not an error, so a non-zero
-        status is a failed read and never a first publish.
+        `gh`'s status, and `(tag, asset)` per asset, none where it
+        failed. A repository with no release answers an empty listing,
+        not an error, so a non-zero status is a failed read and never a
+        first publish. A listing that is not UTF-8 is `load_text`'s
+        refusal.
 
     """
     result = subprocess.run(
@@ -228,9 +238,10 @@ def listing(repo: str) -> tuple[int, list[tuple[str, str]]]:
             LISTING_JQ,
         ],
         stdout=subprocess.PIPE,
-        text=True,
     )
-    return result.returncode, parse_listing(result.stdout)
+    if result.returncode != 0:
+        return result.returncode, []
+    return 0, parse_listing(decoded.load_text(result.stdout))
 
 
 def parse_listing(text: str) -> list[tuple[str, str]]:
@@ -241,7 +252,7 @@ def parse_listing(text: str) -> list[tuple[str, str]]:
         other line is not an asset and is passed over.
 
     """
-    lines = (line.partition("\t") for line in text.splitlines())
+    lines = (line.partition("\t") for line in decoded.lines(text))
     return [(tag, asset) for tag, sep, asset in lines if sep]
 
 

@@ -67,7 +67,7 @@ def module_path(directory: str) -> str:
     if ran.returncode:
         raise findings.RefusedError(
             f"go mod edit -json exited {ran.returncode}",
-            decoded.shown_text(ran.stderr).splitlines(),
+            decoded.lines(decoded.shown_text(ran.stderr)),
             subject=directory,
         )
     doc = decoded.as_object(decoded.load_json(ran.stdout), "go mod edit -json")

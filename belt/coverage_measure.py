@@ -286,7 +286,7 @@ def json_file(path: Path, name: str) -> object:
     """
     try:
         return decoded.json_file(path)
-    except OSError:
+    except decoded.UnreadableError:
         return None
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
@@ -610,9 +610,9 @@ def go_leg(leg: Leg) -> list[str]:
         words[COVER_TOTAL].removesuffix("%")
         for words in (
             line.split()
-            for line in decoded.load_text(
-                read([go, "tool", "cover", f"-func={profile}"])
-            ).splitlines()
+            for line in decoded.lines(
+                decoded.load_text(read([go, "tool", "cover", f"-func={profile}"]))
+            )
         )
         if len(words) > COVER_TOTAL and words[0].startswith("total:")
     ]
@@ -799,7 +799,7 @@ def rust_branches_leg() -> list[str]:
                 '  [env] FUZZ_TOOLCHAIN = "nightly-YYYY-MM-DD"',
             ],
         )
-    installed = quiet([pinned.toolchain("rustup"), "toolchain", "list"]).splitlines()
+    installed = decoded.lines(quiet([pinned.toolchain("rustup"), "toolchain", "list"]))
     if not any(line.startswith(toolchain) for line in installed):
         raise findings.RefusedError(
             f"FUZZ_TOOLCHAIN='{toolchain}' is declared but not installed",
@@ -867,7 +867,7 @@ def py_report(python: str, *args: str) -> None:
             say(out)
         return
     missing = next(
-        (m.group(1) for m in map(NO_SOURCE.match, out.splitlines()) if m), None
+        (m.group(1) for m in map(NO_SOURCE.match, decoded.lines(out)) if m), None
     )
     if missing is None:
         say(out)

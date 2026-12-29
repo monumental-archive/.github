@@ -44,7 +44,8 @@ from belt import decoded, findings, inputs, standing_issue
 TARGET = "assert signer-certificates"
 EXIT_ERROR = 2
 UNSAVED = "the checkpoint is not saved"
-SUBJECT = re.compile(r"^CT index (\d+)$")
+# A log numbers its entries in 64 bits: a longer run of digits is no index.
+SUBJECT = re.compile(r"^CT index (\d{1,19})$")
 PREFIX = "rekor-monitor: certificate at CT index"
 
 
@@ -188,10 +189,10 @@ def one_line(text: str) -> str:
     """Fold text onto one line, so it cannot add a line of the body.
 
     Returns:
-        The text, each line break a space.
+        The text, each run of whitespace a space.
 
     """
-    return " ".join(text.splitlines())
+    return " ".join(text.split())
 
 
 def by_condition(findings: list[Finding]) -> dict[str, list[str]]:

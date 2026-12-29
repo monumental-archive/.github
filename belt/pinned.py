@@ -51,7 +51,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import findings, mise_config
+from belt import decoded, findings, mise_config, tool_run
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -102,33 +102,63 @@ def tool(name: str, environment: str = "") -> str:
 
 def which(
     command: str, env: Mapping[str, str], *at: str, pin: str = ""
-) -> subprocess.CompletedProcess[str]:
+) -> subprocess.CompletedProcess[bytes]:
     """Ask mise for a command, in `env`.
 
     `at` is mise's own flags, and `pin` the one tool asked of.
 
     Returns:
-        mise's finished answer: status 0 and the path, or its own words.
+        mise's finished answer, for `path_of`: the path, or its own words.
 
     Raises:
-        findings.RefusedError: there is no mise to ask.
+        findings.RefusedError: there is no mise to ask; one that cannot be
+            started is `tool_run.unstarted`'s refusal.
 
     """
     asked = ["mise", *at, "which", command]
     if pin:
         asked += ["--tool", pin]
     try:
-        return subprocess.run(
-            asked, capture_output=True, text=True, env={**env, "NO_COLOR": "1"}
-        )
+        return subprocess.run(asked, capture_output=True, env={**env, "NO_COLOR": "1"})
     except FileNotFoundError as err:
         raise findings.RefusedError(
             f"mise is not on PATH, so nothing names this repository's {command}"
         ) from err
+    except OSError as err:
+        tool_run.unstarted(err, "mise")
+
+
+def path_of(answer: subprocess.CompletedProcess[bytes]) -> str:
+    """Read the path mise named, from `which`'s answer.
+
+    Returns:
+        The path; "" where mise named none.
+
+    Raises:
+        UndecodableError: it is no path; the subject is mise.
+
+    """
+    if answer.returncode:
+        return ""
+    try:
+        path = decoded.load_text(answer.stdout).strip()
+        return path and str(decoded.as_path(path, "what it names"))
+    except decoded.UndecodableError as err:
+        raise decoded.UndecodableError(str(err), subject="mise") from err
+
+
+def words_of(answer: subprocess.CompletedProcess[bytes]) -> list[str]:
+    """Read what mise said of a command it named no path for.
+
+    Returns:
+        Its lines.
+
+    """
+    return decoded.lines(decoded.shown_text(answer.stderr))
 
 
 def unpinned(
-    command: str, answer: subprocess.CompletedProcess[str]
+    command: str, answer: subprocess.CompletedProcess[bytes]
 ) -> tuple[str, list[str]]:
     """Word the refusal of a command no config pins.
 
@@ -137,7 +167,7 @@ def unpinned(
 
     """
     said = f"mise names no {command} that this repository pins"
-    return said, [*answer.stderr.splitlines(), *PIN]
+    return said, [*words_of(answer), *PIN]
 
 
 def named(command: str, pin: str = "") -> str:
@@ -156,15 +186,15 @@ def named(command: str, pin: str = "") -> str:
     """
     if not pin:
         answer = which(command, os.environ)
-        if answer.returncode != 0:
-            raise findings.RefusedError(*unpinned(command, answer))
-        return answer.stdout.strip()
+        if path := path_of(answer):
+            return path
+        raise findings.RefusedError(*unpinned(command, answer))
     answer = which(command, os.environ, "-C", str(ROOT), pin=pin)
-    if answer.returncode != 0:
-        raise findings.RefusedError(
-            f"mise names no {command} that {pin} provides", answer.stderr.splitlines()
-        )
-    return answer.stdout.strip()
+    if path := path_of(answer):
+        return path
+    raise findings.RefusedError(
+        f"mise names no {command} that {pin} provides", words_of(answer)
+    )
 
 
 # `named`, asked once for each command of a pin in a process.
@@ -185,7 +215,7 @@ def held(command: str, tree: Path, env: Mapping[str, str], label: str) -> None:
     if command not in TOOLCHAINS:
         return
     answer = which(command, env, "-C", str(tree))
-    if answer.returncode != 0:
+    if not path_of(answer):
         raise findings.RefusedError(*unpinned(command, answer), subject=label)
 
 

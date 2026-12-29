@@ -4,10 +4,11 @@
 beside its text. A writer names a file once, in either platform's
 spelling, repeats a line or a branch, adds a checksum, and puts records
 between them that no reader here takes: a test's name and functions. A
-count is at most what a float holds exactly, as a JavaScript writer's is
-and as the belt's reader takes one.
+count is one whose sums a float holds exactly, as the belt's reader takes
+them.
 
-`JUNK` draws a line that opens as a record and holds anything.
+`JUNK` draws a line that opens as a record and holds anything but a
+carriage return, which the belt's readers of a file take for a line's end.
 
 What `TRACEFILES` promises, held here: its text states each file's lines
 found and hit as its records do, so a reader of the totals and a reader
@@ -22,7 +23,9 @@ from dataclasses import dataclass
 from hypothesis import given
 from hypothesis import strategies as st
 
-COUNT = st.one_of(st.just(0), st.integers(0, 3), st.integers(0, 2**53))
+from belt import decoded
+
+COUNT = st.one_of(st.just(0), st.integers(0, 3), st.integers(0, 2**40))
 # A path from the workspace's root, as each platform writes one.
 SOURCE = st.sampled_from(["a.ts", "src/a.ts", "src\\a.ts", "src/b:c.rs", "é/x.rs"])
 LINES = st.lists(st.tuples(st.integers(1, 30), COUNT), max_size=6)
@@ -41,7 +44,10 @@ JUNK = st.builds(
     "{}{}".format,
     st.sampled_from(["DA:", "BRDA:", "SF:", "LF:", "LH:", "end_of_record", ""]),
     st.one_of(
-        st.text(max_size=8),
+        st.text(
+            st.characters(exclude_characters="\r", exclude_categories=["Cs"]),
+            max_size=8,
+        ),
         st.lists(
             st.sampled_from(["1", "0", "-", "-1", "x", "", "nan", "inf", "1e999"]),
             max_size=5,
@@ -121,7 +127,7 @@ TRACEFILES = tracefile()
 @given(TRACEFILES)
 def test_the_totals_are_the_records(report: Tracefile) -> None:
     """LF and LH, summed over the text, are the lines found and hit."""
-    stated = [line.partition(":") for line in report.text.splitlines()]
+    stated = [line.partition(":") for line in decoded.lines(report.text)]
     totals = {
         name: sum(int(value) for record, _, value in stated if record == name)
         for name in ("LF", "LH")

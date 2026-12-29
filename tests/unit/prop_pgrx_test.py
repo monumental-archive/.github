@@ -274,6 +274,12 @@ def cell(draw: st.DrawFn) -> Cell:
 @given(cell(), TRACEFILES, FAULT, FLOOR)
 @example(Cell([18], 18), ONE_LINE, "suite", Decimal(50))
 @example(Cell([18], 18), ONE_LINE, "suite", None)
+@example(Cell([18], 18), ONE_LINE, "fetch", Decimal(50))
+@example(Cell([18], 18), ONE_LINE, "register", Decimal(50))
+@example(Cell([18], 18), ONE_LINE, "show-env", Decimal(50))
+@example(Cell([18], 18), ONE_LINE, "relative", Decimal(50))
+@example(Cell([18], 18), ONE_LINE, "no profile", Decimal(50))
+@example(Cell([18], 18), ONE_LINE, "report", Decimal(50))
 def test_a_cell_runs_its_major_and_holds_it(
     drawn: Cell, report: Tracefile, fault: str, floor: Decimal | None
 ) -> None:
@@ -401,6 +407,8 @@ def majors_of(named: list[str] | str) -> list[str] | None:
     extension=st.booleans(),
     cells=st.sampled_from([0, 0, 2]),
 )
+@example(pinned=["latest"], fanned=None, extension=True, cells=0)
+@example(pinned=[], fanned="[", extension=True, cells=0)
 def test_one_cell_for_each_pin_or_the_gates_plan(
     *,
     pinned: list[str] | str,

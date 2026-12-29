@@ -22,7 +22,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import findings, rust_workspaces, std_replacements
+from belt import decoded, findings, rust_workspaces, std_replacements
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.prop_json import JSON
@@ -101,7 +101,7 @@ def test_a_scan_is_judged_only_where_it_finished(lines: list[Line]) -> None:
     said = "logged an error" if want.errors else "wrote no summary"
     assert str(refused.value).startswith(f"cargo-deny {said}")
     assert refused.value.subject == LOCK
-    assert bool(refused.value.detail) == any(e.splitlines() for e in want.errors)
+    assert bool(refused.value.detail) == any(decoded.lines(e) for e in want.errors)
 
 
 @given(

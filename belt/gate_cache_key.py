@@ -149,7 +149,15 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, inputs, pinned, selections, tracked
+from belt import (
+    decoded,
+    findings,
+    inputs,
+    pinned,
+    selections,
+    tracked,
+    workflow_command,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -249,7 +257,7 @@ def reported() -> Mise:
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
             f"{asked} did not name mise's version and data directory: {err}",
-            os.fsdecode(done.stderr).splitlines(),
+            decoded.lines(os.fsdecode(done.stderr)),
         ) from err
 
 
@@ -274,7 +282,7 @@ def cache_directory() -> Path:
         raise findings.RefusedError(f"{asked} could not run: {err}") from err
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"{asked} exited {done.returncode}", done.stderr.splitlines()
+            f"{asked} exited {done.returncode}", decoded.lines(done.stderr)
         )
     return Path(done.stdout.strip())
 
@@ -558,7 +566,7 @@ def libc_identity() -> str:
     done = subprocess.run(["ldd", "--version"], capture_output=True, text=True)
     if done.returncode != 0 or not done.stdout.strip():
         return ABSENT
-    return done.stdout.splitlines()[0]
+    return decoded.lines(done.stdout)[0]
 
 
 def toolchain(env: Mapping[str, str]) -> str:
@@ -630,19 +638,6 @@ def parse(argv: list[str] | None) -> Args:
     )
 
 
-def write_outputs(out: dict[str, str]) -> None:
-    """Append a step's outputs to GITHUB_OUTPUT, which the runner names.
-
-    One of several lines stands between delimiters, as GitHub reads it.
-    """
-    lines = "".join(
-        f"{k}<<{NAME}\n{v}\n{NAME}\n" if "\n" in v else f"{k}={v}\n"
-        for k, v in out.items()
-    )
-    with Path(inputs.required("GITHUB_OUTPUT")).open("a") as fh:
-        fh.write(lines)
-
-
 def cargo(env: Mapping[str, str]) -> int:
     """Write the cargo caches' compiler digest and inputs (#1864, #2045).
 
@@ -659,8 +654,10 @@ def cargo(env: Mapping[str, str]) -> int:
         named = cargo_inputs(Path.cwd(), env)
     except OSError as err:
         raise findings.RefusedError(str(err)) from err
-    write_outputs({"digest": digest, "inputs": named})
-    print(f"{NAME}: {digest} for {verbose.splitlines()[0]}, inputs {named}")
+    workflow_command.assign(
+        Path(inputs.required("GITHUB_OUTPUT")), {"digest": digest, "inputs": named}
+    )
+    print(f"{NAME}: {digest} for {decoded.lines(verbose)[0]}, inputs {named}")
     return 0
 
 
@@ -678,7 +675,7 @@ def includes(paths: str) -> int:
 
     """
     said = cache_directory()
-    named = [Path(line) for line in paths.splitlines()]
+    named = [Path(line) for line in decoded.lines(paths)]
     for path in named:
         if path.parent.resolve() != said.resolve():
             raise findings.RefusedError(
@@ -686,7 +683,10 @@ def includes(paths: str) -> int:
                 [".github/actions/mise-includes names the directory for each system"],
             )
     kept = any(path.is_dir() for path in named)
-    write_outputs({"kept": "true" if kept else "false"})
+    workflow_command.assign(
+        Path(inputs.required("GITHUB_OUTPUT")),
+        {"kept": "true" if kept else "false"},
+    )
     print(f"{NAME}: {'a copy to keep' if kept else 'nothing fetched, no entry'}")
     return 0
 
@@ -727,7 +727,10 @@ def main(argv: list[str], now: float | None = None) -> int:
         return includes(args.paths)
     if args.cache == "built":
         kept = built(reported().data)
-        write_outputs({"built": "true" if kept else "false"})
+        workflow_command.assign(
+            Path(inputs.required("GITHUB_OUTPUT")),
+            {"built": "true" if kept else "false"},
+        )
         print(f"{NAME}: {'a tool to keep' if kept else 'nothing built, no entry'}")
         return 0
     try:
@@ -739,6 +742,6 @@ def main(argv: list[str], now: float | None = None) -> int:
     mise = reported()
     facts = Facts(mise.version, plat, clock, config, mise.data)
     out = names(args.name, env, facts)
-    write_outputs(out)
+    workflow_command.assign(Path(inputs.required("GITHUB_OUTPUT")), out)
     print(f"{NAME}: {out['key']} (fallback {out['prefix']}, of {facts.data})")
     return 0

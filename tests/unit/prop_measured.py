@@ -413,6 +413,7 @@ WRAPPED = replace(WHOLE, env=WHOLE.env | {"RUSTC_WRAPPER": "sccache"})
 @example(WRAPPED, [], "nextest")
 @example(WHOLE, [], "vitest")
 @example(replace(WHOLE, again=True), [], "vitest")
+@example(replace(WHOLE, env=WHOLE.env | {"MISE_TASK_NAME": ""}), [], "vitest")
 @example(WHOLE, ["env", "A=1"], "nothing")
 def test_a_command_is_measured_refused_or_left_as_it_is(
     tree: Tree, behind: list[str], name: str

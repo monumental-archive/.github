@@ -123,13 +123,19 @@ def collected_by_the_plugin(
     return property_runner.run("gate", paths, environ, pytest_main=inprocess)
 
 
+@pytest.mark.parametrize("name", ["prop_holds.py", "prop_x_test.py"])
 def test_the_plugin_lets_a_property_file_run(
+    name: str,
     pytester: pytest.Pytester,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """A file whose one test is a property, under the profile's bounds, holds."""
-    status = collected_by_the_plugin(pytester, monkeypatch, {"prop_holds.py": HOLDS})
+    """A file whose one test is a property, under the profile's bounds, holds.
+
+    Whatever its name: the runner names the file, so the config's
+    `python_files` leaves out none (#3771).
+    """
+    status = collected_by_the_plugin(pytester, monkeypatch, {name: HOLDS})
     out, err = capfd.readouterr()
     assert (status, err) == (0, ""), out
     assert out.endswith(f"{GATE_LABEL}: 1 file(s) held\n")

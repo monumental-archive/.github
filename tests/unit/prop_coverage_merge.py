@@ -92,7 +92,7 @@ def test_any_text_is_read_or_refused_by_its_record(lines: list[str]) -> None:
     except decoded.UndecodableError as refused:
         said = str(refused)
     if read is None:
-        quoted = [f"{line!r} is not an lcov " for line in text.splitlines()]
+        quoted = [f"{line!r} is not an lcov " for line in decoded.lines(text)]
         assert any(said.startswith(line) for line in quoted)
     else:
         assert cm.read_lcov(cm.write_lcov(read)) == read
@@ -105,7 +105,7 @@ def test_a_reports_figure_is_every_total_or_its_refusal(
 ) -> None:
     """Lines hit of those found, and a total that is no number named."""
     text = f"{report.text}{junk}"
-    stated = [line.partition(":") for line in text.splitlines()]
+    stated = [line.partition(":") for line in decoded.lines(text)]
     counts = {"LF": 0, "LH": 0}
     wrong = ""
     for record, _, value in stated:

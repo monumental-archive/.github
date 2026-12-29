@@ -137,7 +137,7 @@ def outermost_mise() -> int | None:
             REMEDY,
         ) from err
     parents: dict[int, tuple[int, str]] = {}
-    for line in os.fsdecode(listed.stdout).splitlines():
+    for line in decoded.lines(os.fsdecode(listed.stdout)):
         process = PROCESS.fullmatch(line)
         if process is None:
             raise findings.RefusedError(

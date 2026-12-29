@@ -30,10 +30,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, launcher
+from belt import decoded, findings, launcher
 from belt import go_fuzz_seeds as command
 from tests.support import shared as support
 from tests.support import standins
+from tests.support.answering import Answer, answering
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -351,3 +352,18 @@ def test_a_listing_that_fails_raises_its_refusal(
         1,
     )
     assert go_fuzz_seeds.capfd.readouterr().err == BROKEN
+
+
+def test_a_listing_that_is_no_utf_8_is_shown_or_refused() -> None:
+    """Shown where go failed, refused where its targets are read (#3664)."""
+    with (
+        answering(lambda _: Answer(1, b"\xff\n")) as tools,
+        pytest.raises(findings.RefusedError, match=r"^go test -list failed in \. "),
+    ):
+        command.module(".")
+    assert tools.err == "\\xff\n"
+    with (
+        answering(lambda _: Answer(0, b"\xff\n")),
+        pytest.raises(decoded.UndecodableError, match=r"^not UTF-8: byte 0 "),
+    ):
+        command.module(".")
