@@ -526,7 +526,7 @@ def test_published_refuses_a_site_answer_not_a_string(key: str, named: str) -> N
     [
         pytest.param('{"a":\n"b"}\n200', 0, ("200", b'{"a":\n"b"}'), id="a body"),
         pytest.param("\n000", 7, ("000", b""), id="curl failed"),
-        pytest.param("x\n\udcff", 0, ("�", b"x"), id="a status not UTF-8"),
+        pytest.param("x\n\udcff", 0, ("\\xff", b"x"), id="a status not UTF-8"),
     ],
 )
 def test_the_fetch_splits_the_status_from_the_last_line(
@@ -545,4 +545,17 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
     assert exited.value.code == support.USAGE
     assert capfd.readouterr().err.splitlines()[-1] == (
         "belt bestpractices-drift: error: unrecognized arguments: .bestpractices.json"
+    )
+
+
+def test_entries_too_long_to_count_are_named() -> None:
+    """A run of digits no integer reader takes is named, never a traceback."""
+    ids = ("9" * 4301, "8")
+    readme = "".join(
+        f"![b](https://bestpractices.dev/projects/{n}/badge)\n" for n in ids
+    )
+    with pytest.raises(findings.RefusedError) as refused:
+        drift.project(readme, REPO)
+    assert refused.value.detail == (
+        f"README shields name more than one entry: 8, {ids[0]}",
     )

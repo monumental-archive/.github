@@ -23,7 +23,7 @@ Exit status: 0 every stamp holds, 1 refused, else go's own.
 import argparse
 from pathlib import Path
 
-from belt import findings, go_toolchain, pinned, tracked
+from belt import decoded, findings, go_toolchain, pinned, tracked
 
 
 def check(binary: Path, head: str) -> None:
@@ -70,7 +70,8 @@ def check_staged() -> None:
 
     """
     command = ["rev-parse", "HEAD"]
-    head = tracked.answer("name the released commit", command).decode().strip()
+    answered = tracked.answer("name the released commit", command)
+    head = decoded.load_text(answered).strip()
     binaries = sorted(p for p in Path("staged").glob("*") if p.is_file())
     if not binaries:
         raise findings.RefusedError(

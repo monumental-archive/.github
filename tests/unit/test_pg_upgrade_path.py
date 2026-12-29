@@ -812,6 +812,16 @@ def test_a_failed_cargo_resolves_no_version(
     assert not pg_upgrade_path.crate_version("crate")
 
 
+def test_a_version_that_is_not_utf_8_is_refused(
+    cargo_saying: Callable[[str], None],
+) -> None:
+    """In the reader's words, never a UnicodeDecodeError (#3656)."""
+    cargo_saying("printf 'x#\\377'")
+    with pytest.raises(decoded.UndecodableError) as refused:
+        pg_upgrade_path.crate_version("crate")
+    assert str(refused.value) == "not UTF-8: byte 2 cannot be decoded"
+
+
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:
     """The command takes no arguments: the tree is the working directory."""
     with pytest.raises(SystemExit) as stopped:

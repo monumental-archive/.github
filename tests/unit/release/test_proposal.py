@@ -455,7 +455,7 @@ def test_a_proposal_is_one_commit_on_the_default_branch_s_head(
         moved(BRANCH, OID),
         deleted(NEXT),
         PULLS,
-        f"pr edit 17 --repo {REPO} --title {TITLE} --body <body>",
+        f"pr edit 17 --repo {REPO} --title {TITLE} --body-file -",
     ]
     assert (forge.state / "body").read_text() == "the body"
     assert forge.capfd.readouterr().out == (
@@ -473,13 +473,23 @@ def test_an_absent_branch_is_created_at_the_commit(forge: stub_forge.Forge) -> N
         PULLS,
         (
             f"pr create --repo {REPO} --head {BRANCH} --base main"
-            f" --title {TITLE} --body <body>"
+            f" --title {TITLE} --body-file -"
         ),
     ]
     assert forge.capfd.readouterr().out == (
         f"{BRANCH} is {MAIN} plus {OID}, signature verified\n"
         f"opened https://github.com/{REPO}/pull/18\n"
     )
+
+
+def test_a_nul_in_the_words_is_proposed(forge: stub_forge.Forge) -> None:
+    """In the title and the body, where no argument holds one: U+FFFD (#3721)."""
+    proposal.propose(AT, proposal.Proposal(BRANCH, "a\0b", "c\0d\n", {"a": b"one"}))
+    assert forge.argv()[-1] == (
+        f"pr create --repo {REPO} --head {BRANCH} --base main"
+        " --title a\ufffdb --body-file -"
+    )
+    assert (forge.state / "body").read_text() == "c\ufffdd\n"
 
 
 def test_a_next_branch_left_by_a_dead_run_is_moved(
