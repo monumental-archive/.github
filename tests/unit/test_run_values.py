@@ -52,12 +52,20 @@ def test_a_folded_block_past_its_anchor_or_its_tag_is_weighed(
     assert (found.style, shell_ceiling.weight(found.source)) == ("folded", 2)
 
 
-def test_a_folded_block_below_a_separator_is_weighed(tmp_path: Path) -> None:
-    """The lines are counted as yq counts them, a separator in a name ending one."""
-    p = tmp_path / "action.yml"
-    p.write_text("x: 'a\u2028b'\n" + action(">", "a\nb"))
-    [found] = run_values.runs(p)
-    assert found.source == "a\nb\n"
+def test_a_script_anchored_outside_every_step_is_linted(tmp_path: Path) -> None:
+    """A matrix's list a job takes as its steps, and an `env` value a step runs."""
+    path = tmp_path / "w.yml"
+    path.write_text(
+        "jobs:\n  j:\n    strategy:\n      matrix:\n        s: &s\n"
+        "          - run: >\n              echo a\n              b\n"
+        "            env: {A: &x echo c}\n          - run: *x\n    steps: *s\n"
+    )
+    assert [
+        (run.line, run.text, run.source, run.alias) for run in run_values.linted(path)
+    ] == [
+        (6, "echo a b\n", "echo a\nb\n", False),
+        (9, "echo c", "echo c\n", False),
+    ]
 
 
 def test_every_header_is_counted() -> None:

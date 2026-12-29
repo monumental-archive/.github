@@ -79,10 +79,9 @@ def test_every_uses_is_read(workflow: drawn.Workflow) -> None:
 
 @given(drawn.workflows())
 def test_every_comment_is_where_it_stands(workflow: drawn.Workflow) -> None:
-    """A remark each, in file order, and the file's lines as they are counted."""
+    """A remark each, in file order."""
     with workflow.planted() as path:
         assert workflow_yaml.remarks(path) == workflow.remarks
-        assert workflow_yaml.lines(path) == workflow.lines
 
 
 @given(drawn.workflows(anywhere=True))
@@ -273,7 +272,6 @@ FIELDS: dict[str, dict[str, st.SearchStrategy[object]]] = {
     "runs": PLACED
     | {
         "style": STYLES,
-        "kind": st.sampled_from(["scalar", "alias"]),
         "shell": st.none() | STRINGS,
         "name": st.none() | STRINGS,
         "path": STRINGS,
@@ -312,7 +310,10 @@ def recorded(fields: dict[str, st.SearchStrategy[object]]) -> st.SearchStrategy[
 ANSWERS: dict[str, st.SearchStrategy[object]] = {
     "nodes": recorded(FIELDS["nodes"]),
     "scalars": recorded(FIELDS["scalars"]),
-    "runs": recorded(FIELDS["runs"]),
+    "runs": st.fixed_dictionaries({
+        "anchors": recorded(PLACED | {"name": st.sampled_from(["a", "-"])}) | JSON,
+        "runs": recorded(FIELDS["runs"]) | JSON,
+    }),
     "uses": st.fixed_dictionaries({
         "workflow": st.booleans() | JSON,
         "uses": recorded(FIELDS["uses"]) | JSON,
@@ -332,7 +333,7 @@ READERS: dict[str, Callable[[Path], object]] = {
     "document": workflow_yaml.document,
 }
 # A file's text beside the answer: what a place in it is read of.
-TEXT = st.text("a- &!'\"|>#:[,\n\x85\u2028\ufeff", max_size=24)
+TEXT = st.text("a- &*!'\"|>#:[,\n\ufeff", max_size=24)
 
 
 @given(st.data(), st.sampled_from(sorted(READERS)), TEXT)

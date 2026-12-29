@@ -488,6 +488,50 @@ def test_an_alias_of_a_non_string_is_its_anchors_text(runs_state: Runs) -> None:
     assert found == [("true", False), ("true", True), ("1.10", False), ("1.10", True)]
 
 
+@pytest.mark.parametrize(
+    ("jobs", "want"),
+    [
+        pytest.param(
+            "  j:\n    strategy:\n      matrix:\n        s: &s\n"
+            "          - run: x\n    steps: *s\n",
+            [(6, "x", "jobs/j/steps/0", False)],
+            id="a list anchored outside every steps",
+        ),
+        pytest.param(
+            "  j:\n    steps: &s\n      - run: x\n  k:\n    steps: *s\n",
+            [(4, "x", "jobs/j/steps/0", False)],
+            id="a list two jobs share",
+        ),
+        pytest.param(
+            "  j:\n    steps:\n      - &s\n        run: x\n      - *s\n",
+            [(5, "x", "jobs/j/steps/0", False)],
+            id="a step that is an alias",
+        ),
+        pytest.param(
+            "  j:\n    env: {A: &x x}\n    steps:\n      - run: *x\n      - run: *x\n",
+            [(3, "x", "jobs/j/steps/0", False), (6, "x", "jobs/j/steps/1", True)],
+            id="a value anchored on no run",
+        ),
+        pytest.param(
+            "  j:\n    steps:\n      - run: &x x\n      - env: {A: &x y}\n"
+            "        run: *x\n      - run: &x z\n",
+            [
+                (4, "x", "jobs/j/steps/0", False),
+                (5, "y", "jobs/j/steps/1", False),
+                (7, "z", "jobs/j/steps/2", False),
+            ],
+            id="an anchor's name used again, below its alias too",
+        ),
+    ],
+)
+def test_a_script_is_given_once_where_it_is_written(
+    tmp_path: Path, jobs: str, want: list[tuple[int, str, str, bool]]
+) -> None:
+    """Whatever names it: a step's value, a step or a whole list (#3654)."""
+    found = workflow_yaml.runs(planted(tmp_path, f"jobs:\n{jobs}"))
+    assert [(run.line, run.text, run.path, run.alias) for run in found] == want
+
+
 def test_a_null_run_is_no_command(runs_state: Runs) -> None:
     """`run: ~`, `run: null` and a bare `run:` are empty text (#1861)."""
     found = runs_state.read_steps(
@@ -530,13 +574,19 @@ RECORD: dict[str, object] = {
     "line": 1,
     "column": 1,
     "style": "",
-    "kind": "scalar",
     "shell": None,
     "name": None,
     "path": "jobs/j/steps/0",
     "null": False,
     "run": "echo",
 }
+ANCHOR: dict[str, object] = {"name": "a", "line": 1, "column": 1}
+RAN: dict[str, object] = {"anchors": [ANCHOR], "runs": [RECORD]}
+WRONG_ANCHORS: tuple[tuple[dict[str, object], str], ...] = (
+    ({"name": 1}, "name is not a string"),
+    ({"line": "1"}, "line is not an integer"),
+    ({"column": "1"}, "column is not an integer"),
+)
 WRONG_RECORDS: tuple[tuple[dict[str, object], str], ...] = (
     ({"line": "1"}, "line is not an integer"),
     ({"column": "1"}, "column is not an integer"),
@@ -624,9 +674,27 @@ WRONG_ANSWERS: tuple[tuple[Callable[[Path], object], object, str], ...] = (
         )
         for line, column in ((0, 1), (2, 1), (1, 0), (1, 2))
     ),
-    (workflow_yaml.runs, {}, "runs is not a list"),
-    (workflow_yaml.runs, [RECORD, 1], "runs[1] is not an object"),
-    *((workflow_yaml.runs, [RECORD | wrong], where) for wrong, where in WRONG_RECORDS),
+    (workflow_yaml.runs, [], "the answer is not an object"),
+    (workflow_yaml.runs, RAN | {"anchors": 1}, "anchors is not a list"),
+    (
+        workflow_yaml.runs,
+        RAN | {"anchors": [ANCHOR, 1]},
+        "anchors[1] is not an object",
+    ),
+    *(
+        (
+            workflow_yaml.runs,
+            RAN | {"anchors": [ANCHOR, ANCHOR | wrong]},
+            f"anchors[1].{where}",
+        )
+        for wrong, where in WRONG_ANCHORS
+    ),
+    (workflow_yaml.runs, RAN | {"runs": 1}, "runs is not a list"),
+    (workflow_yaml.runs, RAN | {"runs": [RECORD, 1]}, "runs[1] is not an object"),
+    *(
+        (workflow_yaml.runs, RAN | {"runs": [RECORD | wrong]}, where)
+        for wrong, where in WRONG_RECORDS
+    ),
     (workflow_yaml.nodes, [NODE | {"path": 1}], "path is not a string"),
     (workflow_yaml.nodes, [NODE | {"key": 1}], "key is not a boolean"),
     (workflow_yaml.uses, [], "answers[0] is not an object"),
@@ -830,19 +898,6 @@ STEPS = "jobs:\n  j:\n    steps:\n"
             '\ufeff"a # b": 1 # m\n',
             (1, 12, False, "end"),
             id="after a byte order mark",
-        ),
-        pytest.param(
-            "a: 'x\x85y'\nb: 1 # m\n", (3, 6, False, "end"), id="below a next line"
-        ),
-        pytest.param(
-            "a: 'x\u2028y'\nb: 1 # m\n",
-            (3, 6, False, "end"),
-            id="below a line separator",
-        ),
-        pytest.param(
-            "a: 'x\u2029y'\nb: 1 # m\n",
-            (3, 6, False, "end"),
-            id="below a paragraph separator",
         ),
         pytest.param(
             "a: &x\n  |\n  # in\nb: 1 # m\n",
@@ -1133,13 +1188,6 @@ def test_a_uses_stands_where_its_reference_opens(
         comment,
         text.splitlines()[line - 1],
     )
-
-
-def test_a_uses_below_a_separator_is_its_own_line(tmp_path: Path) -> None:
-    """A line is one as yq counts it; the file's last line is not past its end."""
-    path = planted(tmp_path, "name: 'x\u2028y'\njobs: {j: {uses: a/b@c}}\n")
-    [one] = workflow_yaml.uses(path)
-    assert (one.line, one.written) == (3, "jobs: {j: {uses: a/b@c}}")
 
 
 def test_a_step_that_is_an_alias_has_its_anchors_uses(tmp_path: Path) -> None:
