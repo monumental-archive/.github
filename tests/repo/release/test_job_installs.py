@@ -1158,7 +1158,7 @@ def test_every_job_installs_what_it_calls(env: support.Env) -> None:
 def test_a_dropped_caller_input_is_named(env: support.Env) -> None:
     """Planted: the binary build without cargo-auditable."""
     job = planted_job(
-        "build-rust-binary.yml", "build", "rust cargo-auditable >>", "rust >>"
+        "build-rust-binary.yml", "build", " rust cargo-auditable\n", " rust\n"
     )
     assert uninstalled("build-rust-binary.yml", "build", job, env=env) == [
         "build-rust-binary.yml build: calls cargo-auditable and does not install it"
@@ -1186,7 +1186,7 @@ def test_a_tool_named_only_in_caller_pins_env_is_not_a_call(
             "name": "Planted",
             "run": (
                 'python -I "${CANON_PATH:?}" caller-pins env \\\n'
-                '  --input-of "x" PGRX_VERSION=cargo:cargo-pgrx >> "${GITHUB_ENV}"\n'
+                '  --input-of "x" PGRX_VERSION=cargo:cargo-pgrx\n'
             ),
         },
     )

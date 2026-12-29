@@ -128,7 +128,7 @@ jobs:
           UNTRUSTED_MAJORS: ${{ inputs.pg-majors }}
         # One derivation and its tests (#1385).
         run: |
-          python -I "${CANON_PATH:?}" matrix pgrx-images -- "${UNTRUSTED_MAJORS}" >> "${GITHUB_OUTPUT}"
+          python -I "${CANON_PATH:?}" matrix pgrx-images -- "${UNTRUSTED_MAJORS}"
   image:
     name: Assemble and prove the pg${{ matrix.pg }} artifact image
     needs: plan
