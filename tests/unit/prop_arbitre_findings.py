@@ -15,6 +15,7 @@ the ordinary suite (`mise run test`) never imports this file.
 import contextlib
 import errno
 import json
+import os
 import tempfile
 from pathlib import Path
 from typing import NamedTuple
@@ -100,6 +101,16 @@ def test_any_output_is_read_or_refused(printed: bytes, held: bytes) -> None:
             arbitre_findings.read_report(printed)
 
 
+def unstartable(code: int) -> OSError:
+    """Make the system's own error for a program it does not start.
+
+    Returns:
+        The error, of the kind its number has.
+
+    """
+    return OSError(code, os.strerror(code))
+
+
 class Result(NamedTuple):
     """What arbitre says of one line."""
 
@@ -163,9 +174,11 @@ def test_a_result_is_recorded_by_its_file(
     st.lists(NAME, max_size=2),
     st.lists(NAME, max_size=2),
     st.none() | st.sampled_from(["", "token"]),
-    STATUS | st.sampled_from([errno.ENOENT, errno.ENOTDIR, errno.EACCES]).map(OSError),
+    STATUS
+    | st.sampled_from([errno.ENOENT, errno.ENOTDIR, errno.EACCES]).map(unstartable),
 )
-@example(["a"], [], "token", OSError(errno.ENOTDIR))
+@example(["a"], [], "token", unstartable(errno.ENOTDIR))
+@example(["a"], [], "token", unstartable(errno.ENOENT))
 def test_arbitre_is_started_once_on_every_file(
     actions: list[str],
     templates: list[str],

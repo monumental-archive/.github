@@ -29,7 +29,7 @@ NAME = st.sampled_from(HOLDING) | st.text(
 )
 ENV = st.dictionaries(NAME, WORD, max_size=6)
 # A command opens with a program: a dash first is an option of own-config's.
-COMMAND = st.builds(
+COMMAND: st.SearchStrategy[list[str]] = st.builds(
     lambda program, words: [program, *words],
     WORD.filter(lambda word: not word.startswith("-")),
     st.lists(WORD | st.sampled_from(["--", "-h"]), max_size=3),
