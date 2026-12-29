@@ -792,7 +792,7 @@ def refusing() -> Generator[None]:
     """
     try:
         yield
-    except OSError as err:
+    except (OSError, decoded.UnreadableError) as err:
         raise findings.RefusedError(str(err), subject=LANGUAGE) from err
     except findings.RefusedError as err:
         raise findings.RefusedError(str(err), subject=err.subject or LANGUAGE) from err
