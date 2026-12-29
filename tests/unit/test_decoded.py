@@ -88,8 +88,10 @@ def test_a_number_past_a_finite_float_is_refused() -> None:
         (rb'"\udc80"', "$"),
         (rb'{"a": ["x", "b\ud800c"]}', '$["a"][1]'),
         (rb'{"a": {"\ud800": 1}}', r'$["a"]["\ud800"]'),
+        (rb'["\ud800", [1]]', "$[0]"),
+        (rb'{"a": "\ud800", "b": {"c": 1}}', '$["a"]'),
     ],
-    ids=["document", "string", "key"],
+    ids=["document", "string", "key", "before a list", "before an object"],
 )
 def test_a_lone_surrogate_is_refused_where_it_is(source: bytes, where: str) -> None:
     """Half a pair is no text: the string or the key that holds it is named."""
