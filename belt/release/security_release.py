@@ -566,7 +566,8 @@ def decide(plan_path: Path, repo: str) -> tuple[int, str]:
         needs_human(repo, supported, why, "\n".join(standing))
     if remedied:
         workflow_command.say("security-release: releasing would remedy:")
-        workflow_command.say("\n".join(f"  {each}" for each in remedied))
+        for each in remedied:
+            workflow_command.say(f"  {each}")
     else:
         workflow_command.say(
             f"security-release: no finding of {supported} is in an ecosystem"

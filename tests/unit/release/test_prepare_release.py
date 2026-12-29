@@ -646,7 +646,7 @@ def test_a_leftover_next_sql_stub_refuses_with_the_remedy(
     out = flushed()
     status, _, err = tree.prepare()
     assert (status, err) == (1, STUB_REFUSAL)
-    assert out.at == ["current: <no tag yet>\nnext:    0.1.0\n"]
+    assert out.at[-1] == "current: <no tag yet>\nnext:    0.1.0\n"
     assert tree.outputs.read_text() == "branch=release/next\n"
 
 

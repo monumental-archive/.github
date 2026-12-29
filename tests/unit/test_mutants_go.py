@@ -680,7 +680,7 @@ def test_what_gomu_says_is_in_the_log_as_it_is_said(
     planted.report(KILLED)
     out = flushed()
     assert planted.run_leg().returncode == 0
-    said = "gomu: testing 1 mutants\nhalf a line \ufffd"
+    said = "gomu: testing 1 mutants\nhalf a line \ufffd\n"
     assert out.getvalue() == said + summary_line((1, 1, 0, 0, 0, 0))
     assert said in out.at
 

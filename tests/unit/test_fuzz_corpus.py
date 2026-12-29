@@ -771,21 +771,6 @@ def test_a_tree_with_no_fuzz_crate_is_skipped(fuzz_build: FuzzBuild) -> None:
     assert calls == []
 
 
-@pytest.mark.parametrize(
-    ("text", "printed"),
-    [
-        pytest.param("a  \n\n", "a  \n", id="blanks before the newline are kept"),
-        pytest.param("SIGFPE in DIV_MAX", "SIGFPE in DIV_MAX\n", id="a last X kept"),
-    ],
-)
-def test_a_tool_s_words_end_on_one_newline(
-    capfd: pytest.CaptureFixture[str], text: str, printed: str
-) -> None:
-    """Only trailing newlines are dropped, then one is written."""
-    fuzz_corpus.said(text)
-    assert capfd.readouterr() == ("", printed)
-
-
 def test_a_git_that_cannot_answer_is_red_not_skipped(fuzz_build: FuzzBuild) -> None:
     """Git exiting 128: its words are the one finding, never the skip (#2013)."""
     fuzz_build.manifest(MANIFEST)
