@@ -361,10 +361,11 @@ def test_a_header_http_cannot_carry_is_refused_without_its_value(bad: str) -> No
     )
 
 
-def test_a_header_s_last_character_http_carries_is_sent() -> None:
-    """ISO-8859-1 to its end, a blank and a tab among it."""
-    built = typed_std.request(URL, headers={"X-A": "a \t\xff"})
-    assert built.get_header("X-a") == "a \t\xff"
+def test_every_other_character_of_iso_8859_1_is_sent() -> None:
+    """All 256 but the CR, the LF and the NUL."""
+    value = "".join(char for char in map(chr, range(256)) if char not in "\r\n\0")
+    built = typed_std.request(URL, headers={"X-A": value})
+    assert built.get_header("X-a") == value
 
 
 def test_a_url_nothing_can_be_asked_at_is_no_answer() -> None:

@@ -72,6 +72,17 @@ def lacking(env: dict[str, str], *names: str) -> bool:
 @given(GIVEN, st.lists(LINE, max_size=5), STATUS)
 @example(
     {
+        "VERSION": "--description",
+        "IMAGE_TITLE": "--title",
+        "IMAGE_DESCRIPTION": "",
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_SERVER_URL": "--title",
+    },
+    [],
+    0,
+)
+@example(
+    {
         "VERSION": "1",
         "IMAGE_TITLE": "",
         "IMAGE_DESCRIPTION": "",
@@ -101,8 +112,11 @@ def test_each_line_is_an_output_or_is_printed(
         assert derive_release.facts(given_env) == status
         written, printed = output.read_bytes().decode(), tools.out
     (call,) = tools.calls
-    assert call.after("--title") == env["IMAGE_TITLE"]
-    assert call.after("--description") == env["IMAGE_DESCRIPTION"]
+    # A value drawn can be an option's own name, so each is read beside its own.
+    assert {
+        ("--title", env["IMAGE_TITLE"]),
+        ("--description", env["IMAGE_DESCRIPTION"]),
+    } <= {*itertools.pairwise(call.argv)}
     stated = [line for line in lines if line.startswith(("facts=", "epoch="))]
     others = [line for line in lines if line not in stated]
     if status:
@@ -137,6 +151,10 @@ def test_any_bytes_are_routed_or_refused(said: bytes) -> None:
 
 # V: the documents' names, and stele's status.
 @given(VEX, STATUS)
+@example(
+    {"VERSION": "1", "GITHUB_REPOSITORY": "o/r", "SBOM_CREATED": "--out"},
+    0,
+)
 def test_the_vex_is_named_by_the_basename_or_the_repository(
     env: dict[str, str], status: int
 ) -> None:

@@ -443,6 +443,16 @@ def tree_of(files: dict[str, bytes]) -> dict[str, bytes]:
     [{"kind": "rust", "target": "t", "leg": "fuzz-t"}],
     {},
 )
+# A runner whose summary holds a NUL.
+@example(
+    proposed({}, None, {}, None),
+    prop_artifact.Download(
+        "directory", [prop_artifact.Entry("fuzz/corpus/t/a", "file", b"one")]
+    ),
+    [prop_artifact.Entry("fuzz-t.md", "file", b"a\0b\n")],
+    [{"kind": "rust", "target": "t", "leg": "fuzz-t"}],
+    {},
+)
 def test_what_is_planned_is_what_is_proposed(
     forge: prop_held_forge.Held,
     staged: prop_artifact.Download,
@@ -495,9 +505,6 @@ def test_what_is_planned_is_what_is_proposed(
                 assert path in old
                 assert path not in kept or path in tonight
                 assert f"- `{path}`" in words
-        if "\0" in words:
-            # An argument holds no NUL, and the body is one until #3721.
-            return
         ended = step.run(forge, "propose", {})
     assert forge.files("main") == main
     if forge.struck:
@@ -506,7 +513,9 @@ def test_what_is_planned_is_what_is_proposed(
     assert (ended.status, ended.err) == (0, "")
     if fresh:
         assert forge.files(propose_fuzz_corpus.BRANCH) == main | kept
-        assert forge.pulls[propose_fuzz_corpus.BRANCH].body == words
+        # GitHub shows a NUL as U+FFFD, and takes the body with it there.
+        shown = words.replace("\0", "\ufffd")
+        assert forge.pulls[propose_fuzz_corpus.BRANCH].body == shown
     else:
         assert propose_fuzz_corpus.BRANCH not in forge.refs
         assert not forge.pulls

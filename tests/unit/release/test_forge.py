@@ -332,23 +332,32 @@ def test_a_head_that_is_no_text_is_refused_by_name(stub: Forge) -> None:
 @pytest.mark.parametrize(
     ("read", "what"),
     [
-        (lambda: forge.head(REPO, "next"), "read the head of next"),
+        (lambda _: forge.head(REPO, "next"), "read the head of next"),
         (
-            lambda: forge.merge_base(REPO, "main", "next"),
+            lambda _: forge.merge_base(REPO, "main", "next"),
             "read the merge base of main and next",
         ),
+        (
+            lambda commit: forge.signed_commit(REPO, commit),
+            "create the release commit on release-please",
+        ),
     ],
-    ids=["head", "merge-base"],
+    ids=["head", "merge-base", "new-commit"],
 )
 def test_an_answer_that_is_no_commit_is_refused_by_name(
-    stub: Forge, read: Callable[[], str], what: str, said: str
+    stub: Forge,
+    commit: forge.Commit,
+    read: Callable[[forge.Commit], str],
+    what: str,
+    said: str,
 ) -> None:
     """It is not handed on, to end the next call in a traceback (#3649)."""
     stub.answer(HEADERS + said)
     with pytest.raises(forge.RefusedError) as refused:
-        read()
+        read(commit)
     assert str(refused.value) == f"could not {what}"
     assert list(refused.value.detail) == [f"gh's answer is no commit id: {said!r}"]
+    assert refused.value.answer == said
 
 
 @pytest.mark.parametrize("said", [f"{OID}\n", ""])
