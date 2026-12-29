@@ -16,9 +16,9 @@ import json
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import cargo_workspace, decoded
+from belt import cargo_workspace, decoded, findings
 from tests.support.answering import Answer, Call, answering
-from tests.support.endings import ending
+from tests.support.outcome import outcome
 from tests.support.prop_cargo_metadata import WORKSPACES, Workspace
 from tests.support.prop_json import JSON
 
@@ -46,8 +46,10 @@ def answered(
         return Answer(status, printed)
 
     with answering(cargo):
-        end = ending(lambda: cargo_workspace.workspace(where))
-    return end.returned, end.said, [refusal.status for refusal in end.refusals]
+        found = outcome(lambda: cargo_workspace.workspace(where))
+    if isinstance(found, findings.RefusedError):
+        return None, [str(found)], [found.status]
+    return found, [], []
 
 
 @given(STATUS, WORKSPACES.map(Workspace.document) | JSON, WHERE)
@@ -74,13 +76,13 @@ def test_a_document_is_read_from_a_cargo_that_ended_well(
 @example(b'{"a": 1, "a": 2}')
 def test_bytes_that_are_no_document_are_refused(printed: bytes) -> None:
     """What the belt's reader refuses, or reads as no object, is never read."""
-    document = ending(lambda: decoded.load_json(printed))
+    document = outcome(lambda: decoded.load_json(printed))
     returned, said, statuses = answered(0, printed, [])
-    if document.said:
+    if isinstance(document, findings.RefusedError):
         want = (None, ["cargo metadata did not give JSON"], [1])
         assert (returned, said, statuses) == want
-    elif isinstance(document.returned, dict):
-        assert (returned, said) == (document.returned, [])
+    elif isinstance(document, dict):
+        assert (returned, said) == (document, [])
     else:
         want = (None, ["cargo metadata is not a JSON object"], [1])
         assert (returned, said, statuses) == want

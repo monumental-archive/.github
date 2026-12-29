@@ -31,12 +31,12 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import cargo_workspace, decoded
+from belt import cargo_workspace, decoded, findings
 from belt.release import crates_io_members
 from belt.release import package_crates as crates
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
-from tests.support.endings import ending
+from tests.support.outcome import outcome
 from tests.support.prop_cargo_metadata import WORKSPACES, Package, Workspace
 from tests.support.prop_damaged import broken
 from tests.support.prop_json import JSON
@@ -292,10 +292,10 @@ def test_the_step_refuses_a_document_that_is_not_cargo_s(
     drawn: dict[str, object],
 ) -> None:
     """R: with the words of the reader the publisher shares, before any cut."""
-    end = ending(lambda: crates_io_members.members(drawn))
+    names = outcome(lambda: crates_io_members.members(drawn))
     did = stepped(drawn, Cargo({"x-1.crate": b""}, {"x-1.crate": b""}, None))
-    if end.said:
-        assert (did.status, did.printed) == (1, found(end.said))
+    if isinstance(names, findings.RefusedError):
+        assert (did.status, did.printed) == (1, found([str(names)]))
         assert did.left == {"x-1.crate": b""}
     else:
         assert did.status in {0, 1}
@@ -304,9 +304,8 @@ def test_the_step_refuses_a_document_that_is_not_cargo_s(
 @given(WORKSPACES.map(Workspace.document).flatmap(broken) | JSON)
 def test_any_metadata_names_members_or_is_refused(drawn: object) -> None:
     """R: never an empty set for a document that is not cargo's."""
-    end = ending(lambda: crates_io_members.members(drawn))
-    if end.returned is None:
-        assert len(end.said) == 1
-        assert " is not a" in end.said[0]
+    names = outcome(lambda: crates_io_members.members(drawn))
+    if isinstance(names, findings.RefusedError):
+        assert " is not a" in str(names)
     else:
         assert isinstance(drawn, dict)

@@ -29,11 +29,11 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import cargo_workspace, decoded, tracked
+from belt import cargo_workspace, decoded, findings, tracked
 from belt.release import notices, rust_build
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
-from tests.support.endings import ending
+from tests.support.outcome import outcome
 from tests.support.prop_cargo_metadata import WORKSPACES, Package, Workspace
 from tests.support.prop_damaged import broken
 from tests.support.prop_json import JSON
@@ -401,11 +401,10 @@ def test_any_metadata_is_a_scope_or_refused(
     drawn: dict[str, object], package: str | None
 ) -> None:
     """R, by the field's name."""
-    end = ending(lambda: rust_build.scope(drawn, package))
-    if end.returned is None:
-        assert len(end.said) == 1
-        assert end.said[0].startswith("cargo metadata: ")
-        assert " is not a" in end.said[0]
+    found = outcome(lambda: rust_build.scope(drawn, package))
+    if isinstance(found, findings.RefusedError):
+        assert str(found).startswith("cargo metadata: ")
+        assert " is not a" in str(found)
 
 
 MESSAGE = st.fixed_dictionaries(
@@ -428,10 +427,9 @@ MESSAGE = st.fixed_dictionaries(
 @example(b"{")
 def test_any_messages_name_programs_or_are_refused(said: bytes) -> None:
     """R: a program is a path cargo named, by a package and a target."""
-    end = ending(lambda: rust_build.programs(said))
-    if end.returned is None:
-        assert len(end.said) == 1
-        assert end.said[0].startswith("cargo build: ")
+    found = outcome(lambda: rust_build.programs(said))
+    if isinstance(found, findings.RefusedError):
+        assert str(found).startswith("cargo build: ")
     else:
         named = {}
         for line in said.splitlines():
@@ -440,4 +438,4 @@ def test_any_messages_name_programs_or_are_refused(said: bytes) -> None:
             if each.get("executable") is not None:
                 target = decoded.as_object(each["target"], "target")
                 named[each["package_id"], target["name"]] = each["executable"]
-        assert named == {key: str(path) for key, path in end.returned.items()}
+        assert named == {key: str(path) for key, path in found.items()}

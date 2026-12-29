@@ -1296,7 +1296,11 @@ the half of the language it ships (#3446):
 - `LICENSES/`: the repository's own tracked `LICENSES/`, whole.
 - `THIRD-PARTY-LICENSES/<name>@<version>/`: one directory for each
   package of another project compiled in, holding that package's own
-  licence and notice files, unedited.
+  licence and notice files, unedited. A crate that is not from crates.io
+  has where it is from after that, `<name>@<version>@<source>/`: cargo's
+  own word for a git repository or another registry, percent-encoded, or
+  `path`. Two crates of one name and version from two sources build into
+  one program, and each keeps its texts.
 - `THIRD-PARTY-LICENSES/_toolchain/`: the notices of the language's
   standard library, from the toolchain that built the artifact.
 - `THIRD-PARTY-LICENSES/_texts/<id>.txt`: the full text of each licence
@@ -1349,7 +1353,8 @@ version, until the repository being released tracks its text:
 
 1. Copy the licence file from the package's own repository, at the
    version the lock resolves, to
-   `THIRD-PARTY-LICENSES/<name>@<version>/` at the repository's root.
+   `THIRD-PARTY-LICENSES/<name>@<version>/` at the repository's root, or
+   the directory the refusal names for a crate from another source.
 2. Keep each file's name as its source has it, since the name decides
    what `REUSE.toml` says of it (CONTRIBUTING.md, "A copied fixture
    keeps its source's licence"):

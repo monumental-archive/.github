@@ -772,6 +772,7 @@ def test_a_staged_rust_archive_holds_both_licence_directories(
         "name": "library",
         "version": "2.0.0",
         "manifest_path": str(tmp_path / "library" / "Cargo.toml"),
+        "source": notices_rust.CRATES_IO,
         "license": "MIT",
         "targets": [],
     }

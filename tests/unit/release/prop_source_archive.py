@@ -31,10 +31,10 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import tracked
+from belt import findings, tracked
 from belt.release import source_archive as source
 from tests.support.ended import ended
-from tests.support.endings import ending
+from tests.support.outcome import outcome
 
 # GitHub's own alphabets: an owner is letters, digits and hyphens; a
 # repository name adds dots and underscores, and is never `.` or `..`.
@@ -206,7 +206,6 @@ def test_bytes_that_are_no_archive_are_refused(data: bytes) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         shipped = Path(tmp, "x.tar.gz")
         shipped.write_bytes(data)
-        end = ending(lambda: source.entries(shipped))
-    assert end.returned is None
-    assert len(end.said) == 1
-    assert end.said[0].startswith("the archive does not read: ")
+        found = outcome(lambda: source.entries(shipped))
+    assert isinstance(found, findings.RefusedError)
+    assert str(found).startswith("the archive does not read: ")

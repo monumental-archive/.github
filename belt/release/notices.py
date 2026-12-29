@@ -9,7 +9,9 @@ beside it, the same in every class:
   THIRD-PARTY-LICENSES/
     <name>@<version>/          one for each package of another project
                                compiled in: its own licence and notice
-                               files, whole and unedited
+                               files, whole and unedited; `@<origin>`
+                               after it for one that is not from its
+                               language's own registry
     _toolchain/                the notices of the language's standard
                                library, from the toolchain that built it
     _texts/<id>.txt            the full text of each licence those
@@ -105,13 +107,22 @@ class Package(NamedTuple):
     """A package of another project, and the source the build used.
 
     `licence_file` is one its manifest names, relative to the source,
-    whatever that file is called.
+    whatever that file is called. `origin` is where the package is from,
+    as one path component, where that is not its language's own registry:
+    a program can hold two of one name and version, from two places.
     """
 
     name: str
     version: str
     source: Path
     licence_file: Path | None = None
+    origin: str = ""
+
+    @property
+    def directory(self) -> str:
+        """Name the directory its files are carried in, and tracked in."""
+        named = f"{self.name}@{self.version}"
+        return f"{named}@{self.origin}" if self.origin else named
 
 
 def write(text: bytes, path: Path) -> None:
@@ -185,7 +196,7 @@ def shipped(package: Package) -> dict[Path, Path]:
         named[path] = own or outside
         if own and outside.is_file() and not same(own, outside):
             workflow_command.warning(
-                f"{package.name}@{package.version} names {package.licence_file} as"
+                f"{package.directory} names {package.licence_file} as"
                 f" its licence file, and has a {path} of its own: that is carried"
             )
     return {path: file for path, file in named.items() if file.is_file()}
@@ -218,7 +229,7 @@ def carry(packages: Iterable[Package], directory: Path) -> None:
     kept = tracked.tracked(f"{THIRD_PARTY}/")
     refused: list[Exception] = []
     for package in packages:
-        ours = f"{package.name}@{package.version}"
+        ours = package.directory
         found = shipped(package)
         texts = {str(path): file for path, file in found.items()}
         if not any(own_text(package, path) for path in found):
@@ -240,7 +251,7 @@ def untracked(package: Package, kept: list[str]) -> findings.RefusedError:
         The refusal, its detail each other version the repository tracks.
 
     """
-    name = f"{package.name}@{package.version}"
+    name = package.directory
     any_version = f"{THIRD_PARTY}/{package.name}@"
     others = {
         path.removeprefix(any_version).partition("/")[0]

@@ -18,7 +18,7 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import subprocess
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 from hypothesis import example, given
@@ -26,7 +26,10 @@ from hypothesis import strategies as st
 
 from belt.release import notices, notices_go
 from tests.support.answering import Answer, Call, answering
-from tests.support.endings import Ending, ending
+from tests.support.outcome import outcome
+
+if TYPE_CHECKING:
+    from belt import findings
 
 COMMANDS = ["example.com/m/cmd/a"]
 
@@ -94,7 +97,7 @@ LISTED = st.lists(
 
 def modules(
     target: str, listed: list[Module | None], status: int
-) -> tuple[Ending[list[notices.Package]], list[tuple[str, str]]]:
+) -> tuple[list[notices.Package] | findings.RefusedError, list[tuple[str, str]]]:
     """List the modules, go answering so.
 
     Returns:
@@ -110,8 +113,8 @@ def modules(
 
     with answering(go) as tools:
         shipment = notices.Shipment(COMMANDS, target)
-        end = ending(lambda: notices_go.modules(shipment))
-    return end, [(call.env["GOOS"], call.env["GOARCH"]) for call in tools.calls]
+        found = outcome(lambda: notices_go.modules(shipment))
+    return found, [(call.env["GOOS"], call.env["GOARCH"]) for call in tools.calls]
 
 
 @given(LISTED)
@@ -122,22 +125,19 @@ def test_each_module_is_listed_once_or_refused(
 ) -> None:
     """V, whatever order go prints them in, and each as often as it likes."""
     others = [module for module in listed if module and not module.main]
-    end, asked = modules("linux-arm64", [*listed, *listed], 0)
+    found, asked = modules("linux-arm64", [*listed, *listed], 0)
     assert asked == [("linux", "arm64")]
     if None in {text(module.directory) for module in listed if module}:
-        assert len(end.said) == 1
-        assert end.said[0].startswith("not UTF-8: ")
+        assert str(found).startswith("not UTF-8: ")
         return
     lost = [module for module in others if not module.directory]
     if lost:
-        assert end.said == [
-            (
-                f"go names no directory for {lost[0].name}@{lost[0].version},"
-                " whose licence files are owed"
-            )
-        ]
+        assert str(found) == (
+            f"go names no directory for {lost[0].name}@{lost[0].version},"
+            " whose licence files are owed"
+        )
     else:
-        assert end.returned == sorted({
+        assert found == sorted({
             notices.Package(
                 module.name, module.version, Path(module.directory.decode())
             )
@@ -153,12 +153,12 @@ def test_go_is_asked_for_the_target_or_not_at_all(target: str, status: int) -> N
     """V: the platform before the first dash, the architecture after it."""
     goos, _, goarch = target.partition("-")
     if not goos or not goarch:
-        end, asked = modules(target, [], status)
-        assert (end.said, asked) == ([f"{target!r} is not <goos>-<goarch>"], [])
+        found, asked = modules(target, [], status)
+        assert (str(found), asked) == (f"{target!r} is not <goos>-<goarch>", [])
     elif status:
         with pytest.raises(subprocess.CalledProcessError) as failed:
             modules(target, [], status)
         assert failed.value.returncode == status
     else:
-        end, asked = modules(target, [], status)
-        assert (end.returned, asked) == ([], [(goos, goarch)])
+        found, asked = modules(target, [], status)
+        assert (found, asked) == ([], [(goos, goarch)])

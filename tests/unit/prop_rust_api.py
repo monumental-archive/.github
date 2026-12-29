@@ -16,8 +16,8 @@ the ordinary suite (`mise run test`) never imports this file.
 
 from hypothesis import given
 
-from belt import rust_api
-from tests.support.endings import ending
+from belt import findings, rust_api
+from tests.support.outcome import outcome
 from tests.support.prop_cargo_metadata import WORKSPACES, Package, Workspace
 from tests.support.prop_damaged import broken
 from tests.support.prop_json import JSON
@@ -54,15 +54,14 @@ def test_the_population_is_the_members(workspace: Workspace) -> None:
 @given(WORKSPACES.map(Workspace.document).flatmap(broken) | JSON)
 def test_any_document_is_read_or_refused(drawn: object) -> None:
     """R: one refusal, naming what it could not read, or a population."""
-    end = ending(lambda: rust_api.population(drawn))
-    if end.returned is None:
-        assert len(end.said) == 1
-        assert " is not a" in end.said[0]
+    found = outcome(lambda: rust_api.population(drawn))
+    if isinstance(found, findings.RefusedError):
+        assert " is not a" in str(found)
 
 
 @given(JSON)
 def test_a_publish_key_is_a_list_of_names_or_refused(value: object) -> None:
     """A member's own field, in any shape."""
-    end = ending(lambda: rust_api.where(value, "a"))
+    found = outcome(lambda: rust_api.where(value, "a"))
     names = isinstance(value, list) and all(isinstance(v, str) for v in value)
-    assert (end.returned is not None) == (value is None or names)
+    assert isinstance(found, findings.RefusedError) != (value is None or names)

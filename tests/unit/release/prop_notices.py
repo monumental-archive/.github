@@ -22,6 +22,7 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import contextlib
 import io
+import operator
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -32,7 +33,7 @@ from hypothesis import strategies as st
 
 from belt import tracked
 from belt.release import notices
-from tests.support.endings import ending
+from tests.support.outcome import words
 from tests.unit.release import texts
 
 if TYPE_CHECKING:
@@ -89,6 +90,17 @@ FILES = st.lists(
 ).map(standing)
 VERSION = st.sampled_from(["0.9.0", "1.0.0", "1.0.1"])
 PACKAGE = st.sampled_from(["a", "ab", "host/a", "b"])
+ORIGIN = st.sampled_from(["", "", "path", "git%2Bx"])
+
+
+def directory(name: str, version: str, origin: str) -> str:
+    """Name a package's directory.
+
+    Returns:
+        The name, its origin last where it has one.
+
+    """
+    return "@".join([name, version, *([origin] if origin else [])])
 
 
 class Source(NamedTuple):
@@ -100,6 +112,7 @@ class Source(NamedTuple):
 
     name: str
     version: str
+    origin: str
     files: list[str]
     licence_file: str | None
     beside: str | None
@@ -119,19 +132,25 @@ def sources(draw: st.DrawFn) -> Source:
     if beside:
         named += [f"../{beside}", f"src/../../{beside}"]
     return Source(
-        draw(PACKAGE), draw(VERSION), files, draw(st.sampled_from(named)), beside
+        draw(PACKAGE),
+        draw(VERSION),
+        draw(ORIGIN),
+        files,
+        draw(st.sampled_from(named)),
+        beside,
     )
 
 
-SOURCES = st.lists(
-    sources(), max_size=3, unique_by=lambda source: (source.name, source.version)
-)
+SOURCES = st.lists(sources(), max_size=3, unique_by=operator.itemgetter(slice(3)))
 # What the repository tracks, by package and version.
 KEPT = st.lists(
-    st.tuples(PACKAGE, VERSION, st.sampled_from(["COPYING-T", "more/NOTICE-T"])),
+    st.tuples(
+        st.builds(directory, PACKAGE, VERSION, ORIGIN),
+        st.sampled_from(["COPYING-T", "more/NOTICE-T"]),
+    ),
     max_size=4,
     unique=True,
-).map(lambda kept: [f"THIRD-PARTY-LICENSES/{n}@{v}/{f}" for n, v, f in kept])
+).map(lambda kept: [f"THIRD-PARTY-LICENSES/{name}/{file}" for name, file in kept])
 
 
 def owed(source: Source) -> tuple[dict[str, str], bool]:
@@ -193,14 +212,16 @@ def laid(source: Source, root: Path) -> notices.Package:
     unpacked = texts.unpacked(root / "package", *source.files)
     if source.beside:
         (root / source.beside).write_text(f"{source.beside} beside\n")
-    named = None if source.licence_file is None else Path(source.licence_file)
-    return notices.Package(source.name, source.version, unpacked, named)
+    licence_file = None if source.licence_file is None else Path(source.licence_file)
+    return notices.Package(
+        source.name, source.version, unpacked, licence_file, source.origin
+    )
 
 
 @given(SOURCES, KEPT)
-@example([Source("a", "1.0.0", [], "../LICENSE", "LICENSE")], [])
-@example([Source("a", "1.0.0", ["terms.txt"], "../terms.txt", "terms.txt")], [])
-@example([Source("a", "1.0.0", ["docs"], "docs", None)], [])
+@example([Source("a", "1.0.0", "", [], "../LICENSE", "LICENSE")], [])
+@example([Source("a", "1.0.0", "", ["terms.txt"], "../terms.txt", "terms.txt")], [])
+@example([Source("a", "1.0.0", "", ["docs"], "docs", None)], [])
 def test_each_package_s_files_are_carried_or_it_is_refused(
     packages: list[Source], kept: list[str]
 ) -> None:
@@ -208,7 +229,7 @@ def test_each_package_s_files_are_carried_or_it_is_refused(
     want: dict[str, str] = {}
     refused = []
     for source in packages:
-        ours = f"{source.name}@{source.version}"
+        ours = directory(*source[:3])
         carried, own = owed(source)
         at = f"THIRD-PARTY-LICENSES/{ours}/"
         mine = [path for path in kept if path.startswith(at)]
@@ -225,7 +246,7 @@ def test_each_package_s_files_are_carried_or_it_is_refused(
         stage = beside / "stage"
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            end = ending(lambda: notices.carry(given_packages, stage / "out"))
+            said = words(lambda: notices.carry(given_packages, stage / "out"))
         written = texts.names(stage)
     # Each text a package's own file or directory stands in the place of.
     hidden = [
@@ -236,15 +257,19 @@ def test_each_package_s_files_are_carried_or_it_is_refused(
         and any(f"{file}/".startswith(f"{source.beside}/") for file in source.files)
     ]
     assert out.getvalue().count("::warning::") == len(hidden)
-    assert end.said == [
+    assert said == [
         f"{ours} ships no licence file, and this repository tracks none for it"
         f" at THIRD-PARTY-LICENSES/{ours}/"
         for ours in refused
     ]
-    for ours, refusal in zip(refused, end.refusals, strict=True):
-        prefix = f"THIRD-PARTY-LICENSES/{ours.partition('@')[0]}@"
-        others = {p.removeprefix(prefix)[:5] for p in kept if p.startswith(prefix)}
-        assert refusal.detail == tuple(
+    for package in given_packages:
+        prefix = f"THIRD-PARTY-LICENSES/{package.name}@"
+        others = {
+            path.removeprefix(prefix).split("/")[0]
+            for path in kept
+            if path.startswith(prefix)
+        }
+        assert notices.untracked(package, kept).detail == tuple(
             f"tracked at another version: {other}" for other in sorted(others)
         )
     assert written == {f"out/{path}": text for path, text in want.items()}
@@ -258,10 +283,10 @@ def test_the_repository_s_own_texts_are_carried_or_refused(
     own = [f"LICENSES/{name}" for name in tracks]
     kept = [*own, *(f"other/{name}" for name in dict.fromkeys(others))]
     with repository(kept) as beside:
-        end = ending(lambda: notices.own(beside / "stage"))
+        said = words(lambda: notices.own(beside / "stage"))
         written = texts.names(beside / "stage")
     assert written == {path: f"{path}\n" for path in own}
-    assert end.said == (
+    assert said == (
         []
         if own
         else [
@@ -289,9 +314,9 @@ def test_each_full_text_is_carried_or_refused(
         )
         patched.setattr(notices, "TEXTS", folder)
         assert notices.held() == sorted(held)
-        end = ending(lambda: notices.full_texts(named, root / "out"))
+        said = words(lambda: notices.full_texts(named, root / "out"))
         written = texts.names(root / "out")
-    assert end.said == [
+    assert said == [
         f"the canon holds no text for {name}: mise/licence-texts/{name}.txt"
         for name in missing
     ]
@@ -310,10 +335,10 @@ def test_a_toolchain_s_notices_are_carried_or_the_first_missing_refused(
     with tempfile.TemporaryDirectory() as scratch:
         root = texts.unpacked(Path(scratch, "toolchain"), *there)
         out = Path(scratch, "out")
-        end = ending(lambda: notices.toolchain([root / name for name in names], out))
+        said = words(lambda: notices.toolchain([root / name for name in names], out))
         written = texts.names(out)
     assert written == {f"_toolchain/{name}": f"{name}\n" for name in names[:first]}
-    assert end.said == [
+    assert said == [
         f"the toolchain ships no {root / name}, its standard library's notices"
         for name in names[first : first + 1]
     ]

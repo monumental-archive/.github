@@ -248,6 +248,28 @@ def test_two_packages_that_name_one_path_outside_each_keep_their_text(
     }
 
 
+def test_two_packages_of_one_name_and_version_each_keep_their_text(
+    repo: Callable[[dict[str, str]], Path], tmp_path: Path
+) -> None:
+    """Told apart by where they are from; and so is what is tracked for each."""
+    repo({"THIRD-PARTY-LICENSES/a@1.0.0@three/COPYING": "three's\n"})
+    registry = texts.unpacked(tmp_path / "registry", "LICENSE")
+    git = texts.unpacked(tmp_path / "git", "docs/README.md")
+    (git / "LICENSE").write_text("git's\n")
+    bare = texts.unpacked(tmp_path / "bare", "README.md")
+    packages = [
+        notices.Package("a", "1.0.0", registry),
+        notices.Package("a", "1.0.0", git, origin="git%2Bx"),
+        notices.Package("a", "1.0.0", bare, origin="three"),
+    ]
+    notices.carry(packages, tmp_path / "out")
+    assert texts.names(tmp_path / "out") == {
+        "a@1.0.0/LICENSE": "LICENSE\n",
+        "a@1.0.0@git%2Bx/LICENSE": "git's\n",
+        "a@1.0.0@three/COPYING": "three's\n",
+    }
+
+
 @pytest.mark.parametrize(
     ("own", "said"),
     [

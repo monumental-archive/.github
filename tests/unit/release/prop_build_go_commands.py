@@ -26,11 +26,12 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
+from belt import findings
 from belt.release import build_go_commands as commands
 from belt.release import notices
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
-from tests.support.endings import ending
+from tests.support.outcome import outcome
 
 # An import path as `go list` prints one; lowercase, as the shipped
 # names are on a case-sensitive runner.
@@ -129,8 +130,8 @@ def test_any_list_is_read_or_refused(printed: bytes) -> None:
         answering(go) as tools,
     ):
         patched.chdir(tmp)
-        end = ending(commands.build)
-    if end.returned is None:
-        assert len(end.said) == 1
+        found = outcome(commands.build)
+    if isinstance(found, findings.RefusedError):
+        assert all(call.argv[1] in {"list", "build"} for call in tools.calls)
     else:
-        assert [call.argv[-1] for call in tools.calls[1:]] == end.returned
+        assert [call.argv[-1] for call in tools.calls[1:]] == found
