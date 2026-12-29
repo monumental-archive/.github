@@ -68,3 +68,4 @@ runs:
           echo "${cache}/remote-git-tasks-cache"
           echo "DIRECTORIES"
         } >> "${GITHUB_OUTPUT:?}"
+...
