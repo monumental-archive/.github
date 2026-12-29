@@ -353,6 +353,21 @@ def test_a_field_with_no_number_reads_as_zero(totals: Totals) -> None:
     assert totals.out == want
 
 
+def test_a_number_python_does_not_read_is_refused(totals: Totals) -> None:
+    """More digits than the interpreter takes: a finding, in its words (#3660)."""
+    totals.shard(1, f"1/1\t{'1' * 5000}\t0\t0\t0\twhole")
+    assert totals.run_totals() == 1
+    (said,) = totals.err
+    assert said.startswith("mutation-totals: Exceeds the limit (4300 digits)")
+    assert not totals.out
+
+
+def test_a_digit_awk_does_not_read_is_no_number(totals: Totals) -> None:
+    """An Arabic-Indic three: awk's digits are ASCII's (#3660)."""
+    totals.shard(1, "1/1\t4\t4\t\u0663\t0\twhole")
+    assert totals.run_totals() == 0, totals.err
+
+
 def test_a_workflow_step_records_under_the_command(
     totals: Totals, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -47,7 +47,6 @@ the ordinary suite (`mise run test`) never imports this file.
 import contextlib
 import io
 import json
-import os
 import re
 import subprocess
 import tempfile
@@ -61,7 +60,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, findings, go_toolchain, mutation_diff
+from belt import decoded, go_toolchain, launcher, mutation_diff
 from belt import mutants_go as mg
 from belt.typed_std import group, required
 
@@ -240,7 +239,9 @@ def test_three_classes(
     )
     status = "NOT_COVERED" if unrun else "SURVIVED"
     verdict = mg.classify([mg.Result(mutant, status, "", "")])
-    mg.explain(mg.sound(records, {path}), verdict, None if added is None else {path: added})
+    mg.explain(
+        mg.sound(records, {path}), verdict, None if added is None else {path: added}
+    )
     red = [mutant.spelled] if how == "red" else []
     assert (verdict.survived, verdict.not_covered) == (
         ([], red) if unrun else (red, [])
@@ -319,9 +320,21 @@ class Planted:
             start + span.stop,
         )
 
-    def judge(self, mutant: mg.Mutant, status: str, error: str = "") -> None:
-        """Have gomu give a mutant a status."""
+    def judge(self, mutant: mg.Mutant, status: str, *, explained: bool) -> None:
+        """Have gomu give a mutant a status, and file what that comes to."""
+        error = COMPILER if status == "NOT_VIABLE" else ""
         self.results.append(mg.Result(mutant, status, error, ""))
+        if explained and status in mg.TAKES:
+            return
+        {
+            "KILLED": self.expected.killed,
+            mg.TIMED_OUT: self.expected.killed,
+            "SURVIVED": self.expected.survived,
+            "NOT_COVERED": self.expected.not_covered,
+            "NOT_VIABLE": self.expected.not_viable,
+        }[status].append(mutant.spelled)
+        if status == mg.TIMED_OUT:
+            self.expected.timed_out.append(mutant.spelled)
 
     def record(self, mark: mg.Mark, name: mg.Name, why: str | None = None) -> None:
         """Write a sound record alone on a line, idle for `why` where given."""
@@ -342,145 +355,177 @@ def draw_unasked(draw: st.DrawFn, planted: Planted, mutant: mg.Mutant) -> None:
         planted.expected.unjudged.append(f"{status}: {mutant.spelled} — {reason}")
 
 
-ALONE = ["none", "right", "other mark", "misnamed", "no type", "no name", "no reason"]
+# Each record that names no mutant: what follows its mark, and why it is red.
+MALFORMED = [
+    ("", " names no mutator"),
+    (
+        " kind because",
+        (
+            " kind names no mutant: write its column, what it replaced and what"
+            " it wrote after its type"
+        ),
+    ),
+    (" kind 5 < <=", " kind gives no reason"),
+]
+RECORDED = st.sampled_from(["none", "right", "other mark", "misnamed", "malformed"])
+
+
+def draw_record(
+    draw: st.DrawFn, planted: Planted, name: mg.Name, takes: mg.Mark | None
+) -> bool:
+    """Write a record above the mutant of this name, or none.
+
+    `takes` is the mark the mutant takes, None where it does not survive.
+
+    Returns:
+        Whether it explains the mutant.
+
+    """
+    mark = takes or draw(MARK)
+    why = f"is stale: nothing survives at line {len(planted.lines) + 2} — delete it"
+    match draw(RECORDED):
+        case "right":
+            planted.record(mark, name, None if takes else why)
+            return takes is not None
+        case "other mark":
+            other = next(m for m in mg.Mark if m is not mark)
+            planted.record(other, name, mg.REFUSED[other] if takes else why)
+        case "misnamed":
+            wrong = name._replace(column=name.column + 1)
+            if takes:
+                why = f"names {wrong.spelled}, but what survives here is {name.spelled}"
+            planted.record(mark, wrong, why)
+        case "malformed":
+            form, red = draw(st.sampled_from(MALFORMED))
+            planted.add(f"\t{mark}{form}")
+            at = f"{planted.path}:{len(planted.lines)}: {mark}"
+            planted.expected.malformed.append(f"{at}{red}")
+        case _:
+            pass
+    return False
 
 
 def draw_statement(draw: st.DrawFn, planted: Planted) -> None:
-    """Write a statement with one mutant, or two of one name, and its records."""
-    kind = draw(KIND)
-    # `false` is a guard's own, and no statement's.
+    """Write a statement with one mutant, or two of one name under one record."""
+    # The mutant that writes `false` is a guard's own, and no statement's.
     change = (text_of(draw(TEXT)), text_of(draw(TEXT)))
     status = draw(st.sampled_from([*mg.TAKES, *mg.TAKES, "KILLED", "TIMED_OUT", ""]))
-    how = draw(st.sampled_from(ALONE))
-    twin = status in mg.TAKES and how == "right" and draw(st.booleans())
-    expected = planted.expected
-    line = len(planted.lines) + (2 if how != "none" else 1)
-    name = mg.Name(kind, 2, *map(mg.word, change))
-    survives = status in mg.TAKES
-    mark = mg.TAKES.get(status, draw(MARK))
-    stale = f"is stale: nothing survives at line {line} — delete it"
-    match how:
-        case "none":
-            pass
-        case "right":
-            planted.record(mark, name, None if survives else stale)
-        case "other mark":
-            other = next(m for m in mg.Mark if m is not mark)
-            planted.record(other, name, mg.REFUSED[other] if survives else stale)
-        case "misnamed":
-            wrong = name._replace(column=3)
-            here = f"names {wrong.spelled}, but what survives here is {name.spelled}"
-            planted.record(mark, wrong, here if survives else stale)
-        case _:
-            form, why = {
-                "no type": ("", " names no mutator"),
-                "no name": (
-                    f" {kind} because",
-                    f" {kind} names no mutant: write its column, what it replaced"
-                    " and what it wrote after its type",
-                ),
-                "no reason": (f" {name.spelled}", f" {kind} gives no reason"),
-            }[how]
-            planted.add(f"\t{mark}{form}")
-            at = f"{planted.path}:{len(planted.lines)}: {mark}"
-            expected.malformed.append(f"{at}{why}")
-    mutant = planted.mutant(kind, change, range(1, 2))
+    kind, span = draw(KIND), range(1, 2)
+    name = planted.mutant(kind, change, span).name
+    explained = draw_record(draw, planted, name, mg.TAKES.get(status))
+    mutant = planted.mutant(kind, change, span)
     planted.add("\tx++")
     if not status:
         draw_unasked(draw, planted, mutant)
         return
-    planted.judge(mutant, status)
-    if twin:
-        planted.judge(mutant, status)
-    left = [mutant.spelled] * (1 if twin or how != "right" else 0)
-    match status:
-        case "SURVIVED":
-            expected.survived += left
-        case "NOT_COVERED":
-            expected.not_covered += left
-        case _:
-            expected.killed.append(mutant.spelled)
-            if status == mg.TIMED_OUT:
-                expected.timed_out.append(mutant.spelled)
+    planted.judge(mutant, status, explained=explained)
+    # The second is in the body of the first where that is a block emptied.
+    if explained and draw(st.booleans()):
+        whole = (kind, status) == (mg.BODY, "NOT_COVERED")
+        planted.judge(mutant, status, explained=whole)
 
 
+class Guard(NamedTuple):
+    """An `if`, the mutants in its body, and the record of it."""
+
+    init: str
+    condition: str
+    # Each line, and what the tests made of its mutant.
+    body: list[tuple[str, str]]
+    # The mutant its record names: the body emptied, or the condition `false`.
+    form: str
+    # What gomu made of the body emptied: "" where it did not empty it.
+    emptied: str
+    recorded: bool
+
+    @property
+    def head(self) -> str:
+        """Its first line."""
+        return f"\tif {self.init}{self.condition} {{"
+
+    def idle(self, *, weekly: bool) -> str | None:
+        """Say why its record is refused.
+
+        Returns:
+            The words; None for one that explains the guard.
+
+        """
+        if self.form != mg.BODY:
+            if "(" in self.condition or "<-" in self.condition:
+                return mg.HOLDS_A_CALL
+            if not self.emptied:
+                return mg.UNPLACED if weekly else None
+            if self.emptied != "NOT_VIABLE":
+                return mg.REFUSED[mg.Mark.UNREACHABLE]
+        entered = any(status == "KILLED" for _, status in self.body)
+        return mg.TAKEN if entered else None
+
+    def mutant(self, planted: Planted, kind: str) -> mg.Mutant:
+        """Name one of its own two mutants, its first line written next.
+
+        Returns:
+            The mutant.
+
+        """
+        end = len("\n".join([self.head, *(line for line, _ in self.body), "\t}"]))
+        if kind == mg.BODY:
+            return planted.mutant(kind, EMPTIED, range(len(self.head) - 1, end))
+        change = (self.condition, mg.NEVER_TAKEN[1])
+        return planted.mutant(kind, change, range(1, end))
+
+
+EMPTIED = ("{...}", "{}")
 # A guard's init, the last with a block of its own, which is not the body.
-INITS = ["", "err := f(); ", "err := Each(func() { n++ }); "]
-CONDITIONS = ["err != nil", "x  <  0", "held(x)", "<-done"]
+INIT = st.sampled_from(["", "err := f(); ", "err := Each(func() { n++ }); "])
+CONDITION = st.sampled_from(["err != nil", "x  <  0", "x < 0", "held(x)", "<-done"])
+# The lines of a body, one with a block inside it.
+INNER = {"\t\tn++": range(2, 5), "\t\tif y { n++ }": range(7, 14)}
 BODY = st.lists(
     st.tuples(
-        st.sampled_from(["\t\tn++", "\t\tif y { n++ }"]),
+        st.sampled_from(sorted(INNER)),
         st.sampled_from(["NOT_COVERED", "NOT_COVERED", "NOT_COVERED", "KILLED"]),
     ),
     max_size=3,
 )
+OFTEN = st.sampled_from([True, True, True, False])
+GUARD = st.one_of(
+    st.builds(
+        Guard, INIT, CONDITION, BODY, st.just(mg.BODY), st.just("NOT_COVERED"), OFTEN
+    ),
+    st.builds(
+        Guard,
+        *(INIT, CONDITION, BODY, st.just(mg.NEVER_TAKEN[0])),
+        st.sampled_from(["NOT_VIABLE", "NOT_VIABLE", "NOT_COVERED", ""]),
+        OFTEN,
+    ),
+)
 
 
 def draw_guard(draw: st.DrawFn, planted: Planted) -> None:
-    """Write an `if` no test takes, or one a test does, under a guard's record.
-
-    The record names the body emptied, or the condition written `false`,
-    whose emptied body gomu then found not viable, or left open, or did not
-    make.
-    """
-    init, condition = draw(st.sampled_from(INITS)), draw(st.sampled_from(CONDITIONS))
-    body = draw(BODY)
-    form = draw(st.sampled_from([mg.BODY, mg.NEVER_TAKEN[0]]))
-    recorded = draw(st.integers(0, 4)) > 0
-    emptied = "NOT_COVERED"
-    if form != mg.BODY:
-        emptied = draw(st.sampled_from(["NOT_VIABLE", "NOT_VIABLE", "", emptied]))
-    entered = any(status == "KILLED" for _, status in body)
-    why = None
-    if form != mg.BODY and ("(" in condition or "<-" in condition):
-        why = mg.HOLDS_A_CALL
-    elif not emptied:
-        why = mg.UNPLACED if planted.weekly else None
-    elif form != mg.BODY and emptied == "NOT_COVERED":
-        why = mg.REFUSED[mg.Mark.UNREACHABLE]
-    elif entered:
-        why = mg.TAKEN
-    head = f"\tif {init}{condition} {{"
-    inside = "".join(f"{line}\n" for line, _ in body)
-    opens = len(head) - 1
-    closes = len(f"{head}\n{inside}\t}}")
-    spans = {mg.BODY: range(opens, closes), mg.NEVER_TAKEN[0]: range(1, closes)}
-    changes = {
-        mg.BODY: ("{...}", "{}"),
-        mg.NEVER_TAKEN[0]: (condition, mg.NEVER_TAKEN[1]),
-    }
-    if recorded:
-        name = planted.mutant(form, changes[form], spans[form]).name
+    """Write a guard with its record above it, and judge every mutant of it."""
+    guard = draw(GUARD)
+    why = guard.idle(weekly=planted.weekly)
+    if guard.recorded:
+        name = guard.mutant(planted, guard.form).name
         planted.record(mg.Mark.UNREACHABLE, name, why)
-    explained = recorded and why is None
-    expected = planted.expected
-    if emptied:
-        block = planted.mutant(mg.BODY, changes[mg.BODY], spans[mg.BODY])
-        planted.judge(block, emptied, COMPILER if emptied == "NOT_VIABLE" else "")
-        if emptied == "NOT_VIABLE":
-            expected.not_viable.append(block.spelled)
-        elif not explained:
-            expected.not_covered.append(block.spelled)
-    if form != mg.BODY:
-        guard = planted.mutant(form, changes[form], spans[form])
-        planted.judge(guard, "SURVIVED")
-        expected.survived += [] if explained else [guard.spelled]
-    if "func" in init:
-        at = head.index("{")
-        literal = planted.mutant(mg.BODY, changes[mg.BODY], range(at, at + 7))
-        planted.judge(literal, "KILLED")
-        expected.killed.append(literal.spelled)
-    planted.add(head)
-    for line, status in body:
-        at = line.find("{")
-        kind, span = ("increment", range(2, 5)) if at < 0 else (mg.BODY, range(at, at + 7))
-        mutant = planted.mutant(kind, changes.get(kind, ("++", "--")), span)
-        planted.judge(mutant, status)
+    explained = guard.recorded and why is None
+    if guard.emptied:
+        emptied = guard.mutant(planted, mg.BODY)
+        planted.judge(emptied, guard.emptied, explained=explained)
+    if guard.form != mg.BODY:
+        never = guard.mutant(planted, guard.form)
+        planted.judge(never, "SURVIVED", explained=explained)
+    at = guard.init.find("{")
+    if at >= 0:
+        start = at + len("\tif ")
+        literal = planted.mutant(mg.BODY, EMPTIED, range(start, start + 7))
+        planted.judge(literal, "KILLED", explained=False)
+    planted.add(guard.head)
+    for line, status in guard.body:
+        kind, change = (mg.BODY, EMPTIED) if "{" in line else ("step", ("++", "--"))
+        inner = planted.mutant(kind, change, INNER[line])
+        planted.judge(inner, status, explained=explained and bool(guard.emptied))
         planted.add(line)
-        if status == "KILLED":
-            expected.killed.append(mutant.spelled)
-        elif not (explained and emptied):
-            expected.not_covered.append(mutant.spelled)
     planted.add("\t}")
 
 
@@ -602,20 +647,18 @@ def written_out(results: list[mg.Result], prefix: str = "") -> dict[str, object]
 
 NUMBER = st.integers(0, 10**6)
 WORDS = st.text(max_size=6)
-MUTANT = st.builds(
-    mg.Mutant, PATH, NUMBER, NUMBER, WORDS, WORDS, WORDS, NUMBER, NUMBER
-)
+MUTANT = st.builds(mg.Mutant, PATH, NUMBER, NUMBER, WORDS, WORDS, WORDS, NUMBER, NUMBER)
 RESULTS = st.lists(st.builds(mg.Result, MUTANT, WORDS, WORDS, WORDS), max_size=4)
 
 
-@given(RESULTS, st.sampled_from(["", "/r/t/"]), st.booleans())
+@given(RESULTS, st.sampled_from(["", "/r/t/"]), st.sampled_from([None, []]))
 def test_a_report_reads_back(
-    results: list[mg.Result], prefix: str, null: bool
+    results: list[mg.Result], prefix: str, none: list[object] | None
 ) -> None:
     """Every field of every result, its file from the root."""
     report = written_out(results, prefix)
-    if null and not results:
-        report["results"] = None
+    if not results:
+        report["results"] = none
     assert mg.read_report(json.dumps(report).encode(), "/r/t") == results
 
 
@@ -739,18 +782,14 @@ def run(
         }.items():
             patched.setenv(name, value)
         patched.chdir(root)
-        patched.setattr(go_toolchain, "toolchain", lambda name: tools)
+        patched.setattr(go_toolchain, "toolchain", lambda _: tools)
         patched.setattr(mg, "run_tool", machine.go)
         patched.setattr(mg, "started", machine.gomu)
         patched.setattr(mg, "TICK", 0)
-        patched.setattr(mutation_diff, "measured", lambda language: "base")
-        patched.setattr(mutation_diff, "uncommitted", lambda language: [])
-        patched.setattr(mutation_diff, "added", lambda base: added)
-        try:
-            status = mg.main(argv)
-        except findings.RefusedError as refused:
-            refused.write()
-            status = refused.status
+        patched.setattr(mutation_diff, "measured", lambda _: "base")
+        patched.setattr(mutation_diff, "uncommitted", lambda _: [])
+        patched.setattr(mutation_diff, "added", lambda _: added)
+        status = launcher.ended(lambda: mg.main(argv))
     return Ran(status, out.getvalue().splitlines(), err.getvalue().splitlines())
 
 
@@ -823,7 +862,9 @@ def draw_warning(draw: st.DrawFn) -> Warned:
 
     """
     one, other = (
-        draw(st.sampled_from(["KILLED", "TIMED_OUT", "SURVIVED", "NOT_COVERED", "ERROR"]))
+        draw(
+            st.sampled_from(["KILLED", "TIMED_OUT", "SURVIVED", "NOT_COVERED", "ERROR"])
+        )
         for _ in range(2)
     )
     words = "schemata and overlay disagree on a.go:3"
@@ -836,7 +877,42 @@ def draw_warning(draw: st.DrawFn) -> Warned:
 
 
 WARNINGS = st.lists(st.composite(draw_warning)(), max_size=2)
-USES = ["run", "kept", "one report", "whole", "parts"]
+# A shard judged where it runs, one that keeps its report, and the verdict:
+# over one part, over a whole run's report, and over several parts.
+USES = ["run", "kept", "one part", "whole", "parts"]
+
+
+def used(
+    track: support.Track, tree: Tree, use: str, warnings: list[Warned]
+) -> tuple[Ran, Machine]:
+    """Put the leg to one of its uses over a tree.
+
+    Returns:
+        The run, and the machine it ran on.
+
+    """
+    environment = {}
+    argv = [] if tree.added is None else ["gate"]
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch).resolve() / "tree"
+        kept = root.parent / "kept"
+        plant(root, tree.files | {mg.ADOPTION: "# none\n"})
+        track(root)
+        report = written_out(tree.results, "" if use == "parts" else f"{root}/")
+        machine = Machine(packages(root, tree.files), report=report)
+        machine.said = "".join(f"Warning: {warned.said}\n" for warned in warnings)
+        if use == "kept":
+            environment = {mg.RESULTS: str(kept), mg.SHARD: "2/3"}
+        elif use != "run":
+            argv = ["verdict", *(f"--{mode}" for mode in argv), str(kept)]
+            for k in range(2 if use == "parts" else 1):
+                part = {} if use == "whole" else {"part": {"index": k}}
+                plant(kept, {f"{k}/{mg.REPORT}": json.dumps(report | part)})
+        ran = run(root, machine, argv, tree.added, **environment)
+        assert not (root / mg.REPORT).exists()
+        if use == "kept":
+            assert json.loads((kept / mg.REPORT).read_text()) == report
+    return ran, machine
 
 
 # Every use of the leg that judges, over one tree.
@@ -846,46 +922,21 @@ def test_the_leg_says_what_every_mutant_came_to(
     track: support.Track, tree: Tree, use: str, warnings: list[Warned]
 ) -> None:
     """The log, the findings and the status, weekly and in the gate."""
-    gate = tree.added is not None
-    with tempfile.TemporaryDirectory() as scratch:
-        root = Path(scratch).resolve() / "tree"
-        root.mkdir()
-        plant(root, tree.files | {mg.ADOPTION: "# none\n"})
-        track(root)
-        machine = Machine(packages(root, tree.files))
-        report = written_out(tree.results, "" if use == "parts" else f"{root}/")
-        kept = root.parent / "kept"
-        environment = {}
-        if use in {"run", "kept"}:
-            argv = ["gate"] if gate else []
-            machine.report = report
-            machine.said = "".join(f"Warning: {w.said}\n" for w in warnings)
-        else:
-            warnings = []
-            argv = ["verdict", *(["--gate"] if gate else []), str(kept)]
-            parts = {"one report": 1, "whole": 1, "parts": 2}[use]
-            for k in range(parts):
-                own = report if use == "whole" else {**report, "part": {"index": k}}
-                plant(kept, {f"{k}/{mg.REPORT}": json.dumps(own)})
-            machine.report = report
-        if use == "kept":
-            environment = {mg.RESULTS: str(kept), mg.SHARD: "2/3"}
-        ran = run(root, machine, argv, tree.added, **environment)
-        assert not (root / mg.REPORT).exists()
-        if use == "kept":
-            assert json.loads((kept / mg.REPORT).read_text()) == report
+    ran, machine = used(track, tree, use, warnings)
     log, red = Counter[str](), Counter[str]()
     if use != "kept":
         log, red = owed(tree)
-    for warning in warnings:
-        words = f"{LABEL}: gomu's {warning.said}"
-        if warning.red:
+    # gomu says each as it runs mutants, which the verdict has it do for none.
+    for warned in warnings if use in {"run", "kept"} else []:
+        words = f"{LABEL}: gomu's {warned.said}"
+        if warned.red:
             red[words] += 1
         else:
             log[f"{words} — the same verdict by both engines"] += 1
-    copied = Counter(machine.said.splitlines())
-    single = [x for x in ran.out if x.startswith(f"{LABEL}: one mutant at a time on ")]
-    assert Counter(ran.out) - copied - Counter(single) == log
+    if machine.asked:
+        log += Counter(machine.said.splitlines())
+    alone = f"{LABEL}: one mutant at a time on "
+    assert Counter(line for line in ran.out if not line.startswith(alone)) == log
     assert Counter(ran.err) == red
     assert ran.status == int(bool(red))
     assert len(machine.asked) == (0 if use == "whole" else 1)
@@ -896,10 +947,10 @@ def test_the_leg_says_what_every_mutant_came_to(
     st.sampled_from(["gomu", "mute", "go", "line", "shard", "nowhere", "report"]),
     st.integers(1, 99),
     st.lists(st.from_regex(r"[a-z ]{1,9}", fullmatch=True), max_size=60),
-    st.booleans(),
+    st.sampled_from([[], ["gate"]]),
 )
 def test_a_tool_that_fails_is_refused_by_name(
-    track: support.Track, fault: str, status: int, said: list[str], gate: bool
+    track: support.Track, fault: str, status: int, said: list[str], mode: list[str]
 ) -> None:
     """The one refusal under the leg's name, with the end of what gomu said."""
     environment = {}
@@ -925,7 +976,7 @@ def test_a_tool_that_fails_is_refused_by_name(
                 machine.listed = "example.com/p\n"
                 why = "go list named no directory: example.com/p"
             case "shard":
-                named = data_free_shard(status)
+                named = no_shard(status)
                 environment = {mg.SHARD: named}
                 why = f"{mg.SHARD}={named!r} is not a shard (k/n, 1 <= k <= n)"
             case "nowhere":
@@ -940,14 +991,14 @@ def test_a_tool_that_fails_is_refused_by_name(
                     "gomu's report does not read:"
                     f" gomu counted {status} mutants and reported 0"
                 )
-        ran = run(root, machine, ["gate"] if gate else [], {}, **environment)
+        ran = run(root, machine, mode, {}, **environment)
     assert ran.status == 1
     # A shard's name is read before the leg has one of its own.
     label = TASK if fault == "shard" else LABEL
     assert ran.err == [f"{label}: {why}", *(f"  {line}" for line in detail)]
 
 
-def data_free_shard(seed: int) -> str:
+def no_shard(seed: int) -> str:
     """Spell a name that is no shard, one of the ways there are.
 
     Returns:
@@ -961,19 +1012,17 @@ def data_free_shard(seed: int) -> str:
 @given(
     st.one_of(st.none(), st.integers(0, 200)),
     st.integers(1, 9),
-    st.booleans(),
-    st.booleans(),
+    st.sampled_from(["", f"{mg.Mark.EQUIVALENT} conditional_binary 5 < <= why"]),
+    st.sampled_from([[], [range(3, 4)]]),
 )
 def test_the_listing_starts_no_more_than_the_mutants_fill(
-    track: support.Track, count: int | None, most: int, stale: bool, touched: bool
+    track: support.Track, count: int | None, most: int, record: str, added: list[range]
 ) -> None:
     """The count, a shard for every twenty, and an idle record where none is."""
-    record = f"{mg.Mark.EQUIVALENT} conditional_binary 5 < <= zero is either"
-    text = f"package p\n{record if stale else ''}\nx++\n"
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch).resolve() / "tree"
         root.mkdir()
-        plant(root, {"a.go": text, mg.ADOPTION: ""})
+        plant(root, {"a.go": f"package p\n{record}\nx++\n", mg.ADOPTION: ""})
         track(root)
         machine = Machine(packages(root, {"a.go": ""}))
         machine.said = "No mutants selected from changed lines\n"
@@ -981,12 +1030,11 @@ def test_the_listing_starts_no_more_than_the_mutants_fill(
             machine.said = f"Total: {count} mutant(s) across 1 file(s)\n"
         output = root.parent / "output"
         output.touch()
-        added = {"a.go": [range(3, 4)]} if touched else {}
-        ran = run(
-            root, machine, ["listing", str(most)], added, GITHUB_OUTPUT=str(output)
-        )
+        environment = {"GITHUB_OUTPUT": str(output)}
+        argv = ["listing", str(most)]
+        ran = run(root, machine, argv, {"a.go": added}, **environment)
         pairs = dict(line.split("=") for line in output.read_text().splitlines())
-    if stale and touched and not count:
+    if record and added and not count:
         stood = f"a.go:2: {mg.Mark.EQUIVALENT} conditional_binary"
         why = "is stale: nothing survives at line 3 — delete it"
         assert (ran.status, ran.err) == (1, [f"{LABEL}: {stood} {why}"])

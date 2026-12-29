@@ -63,7 +63,7 @@ LINE = st.sampled_from([
     b"-- a/x",
     b"++ b/x",
     b"\\ No newline at end of file",
-    b"caf\xe9",
+    b"\xe9t\xe9",
     b"c\rd",
 ])
 
@@ -419,7 +419,9 @@ def test_each_function_has_the_text_it_was_written_with(
 # Nested deeper than Python's parser goes, which is no SyntaxError.
 DEEP = b"x = " + b"-" * 10_000 + b"1\n"
 # Any bytes: some no Python, some no text at all.
-RAW = st.one_of(st.binary(max_size=40), st.text(max_size=40).map(str.encode), st.just(DEEP))
+RAW = st.one_of(
+    st.binary(max_size=40), st.text(max_size=40).map(str.encode), st.just(DEEP)
+)
 
 
 def draw_modules(draw: st.DrawFn) -> tuple[Written | bytes | None, Written | bytes]:
@@ -468,13 +470,15 @@ def test_a_function_is_touched_where_its_text_is_not_the_bases(
         for name, value in repository.env.items():
             patched.setenv(name, value)
         patched.chdir(repository.root)
+        why = ("", "")
+        touched: list[str] | None
         try:
             touched = mutation_diff.functions("m.py", "HEAD")
         except findings.RefusedError as refused:
-            assert not isinstance(after, Written)
-            assert refused.subject == "m.py"
-            assert str(refused).startswith("does not parse: ")
-            return
-    if isinstance(after, Written) and not isinstance(before, bytes):
+            why, touched = (refused.subject, str(refused)[:16]), None
+    if touched is None:
+        assert not isinstance(after, Written)
+        assert why == ("m.py", "does not parse: ")
+    elif isinstance(after, Written) and not isinstance(before, bytes):
         held = {} if before is None else before.texts
         assert touched == [n for n, text in after.texts.items() if held.get(n) != text]

@@ -30,7 +30,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, findings
+from belt import decoded, launcher
 from belt import mutation_totals as mt
 
 LABEL = "audit:mutants: rust"
@@ -66,11 +66,7 @@ def total(files: list[bytes], *, named: str = "rust.tsv") -> Ran:
             folder = Path(scratch) / f"{number}"
             folder.mkdir()
             (folder / named).write_bytes(content)
-        try:
-            status = mt.main([scratch, "rust"])
-        except findings.RefusedError as refused:
-            refused.write()
-            status = refused.status
+        status = launcher.ended(lambda: mt.main([scratch, "rust"]))
     return Ran(status, out.getvalue().splitlines(), err.getvalue().splitlines())
 
 

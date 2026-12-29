@@ -911,6 +911,15 @@ def test_a_failing_go_list_is_red(planted: Planted) -> None:
     assert got.stderr == f"{LABEL}: go list exited 1\n"
 
 
+def test_a_line_that_is_no_package_is_red(planted: Planted) -> None:
+    """A path and no directory: go's line in the refusal (#3660)."""
+    planted.report(KILLED)
+    planted.listing.write_text(f"{MODULE}\n")
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stderr == f"{LABEL}: go list named no directory: {MODULE}\n"
+
+
 def isolated(planted: Planted, *names: str) -> str:
     """Make a PATH holding only mise and the named stubs from the shims.
 
@@ -2137,6 +2146,15 @@ def test_a_record_nothing_can_match_is_the_listings_to_name(
     assert (got.stderr, got.returncode, bool(said)) == (want, int(red), not red)
 
 
+def test_a_count_no_tree_has_is_no_total(gated: Planted) -> None:
+    """More digits than Python reads: refused, never a traceback (#3660)."""
+    changing(gated, "a/a.go")
+    gated.said.write_text(f"Total: {'9' * 5000} mutant(s) across 1 file(s)\n")
+    got, output = gated.listed()
+    assert (got.returncode, output) == (1, {})
+    assert got.stderr == f"{GATED}: gomu's dry run says no total\n"
+
+
 def test_a_malformed_record_is_red_in_the_listing(gated: Planted) -> None:
     """Anywhere in the tree, whatever the change touches."""
     gated.write("b/b_test.go", f"package b\n{SAME}\n")
@@ -2179,6 +2197,17 @@ def test_an_argument_is_a_usage_error(
     assert ended.value.code == support.USAGE
     said = "invalid choice: 'go' (choose from 'listing', 'gate', 'verdict')"
     assert said in capfd.readouterr().err
+
+
+@pytest.mark.parametrize("runners", ["0", "-1", "x"])
+def test_the_listing_takes_a_count_of_runners(
+    capfd: pytest.CaptureFixture[str], runners: str
+) -> None:
+    """None, or fewer, is a usage error, as in the Rust leg (#3660)."""
+    with pytest.raises(SystemExit) as ended:
+        mutants_go.main(["listing", runners])
+    assert ended.value.code == support.USAGE
+    assert "is not a positive whole number" in capfd.readouterr().err
 
 
 # --- the records' text ---
@@ -2246,6 +2275,8 @@ def test_a_record_is_its_mutant_its_reason_and_its_site(
         (" return 12 0", "return", "12 0"),
         (" return the sign is total", "return", "the sign is total"),
         (" return 2nd value is why", "return", "2nd value is why"),
+        # A column no line has: more digits than Python reads (#3660).
+        (f" return {'1' * 5000} a b", "return", f"{'1' * 5000} a b"),
     ],
 )
 def test_a_record_without_the_three_fields_names_no_mutant(

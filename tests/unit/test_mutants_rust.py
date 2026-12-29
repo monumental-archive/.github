@@ -41,7 +41,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, launcher, pgrx_env, session
+from belt import decoded, findings, launcher, pgrx_env, pinned, session
 from belt import mutants_rust as helper
 from belt.mutation_tools import CARGO_MUTANTS
 from belt.skipped import Skip
@@ -1728,6 +1728,27 @@ def test_a_failing_listing_stops_the_leg(planted: Planted) -> None:
     assert calls(ran.log) == [METADATA, listed]
 
 
+def test_a_listing_that_is_not_utf8_stops_the_leg(planted: Planted) -> None:
+    """The belt's refusal of bytes that are no text, never a traceback (#3660)."""
+    planted.plant(package("alpha", str(planted.tree)), result=outcomes(3, 3, 0))
+    planted.files["all"].write_bytes(b"src/caf\xe9.rs:1:1: delete !\n")
+    ran = planted.run_leg()
+    assert (ran.returncode, ran.stdout) == (1, "")
+    assert ran.stderr == "audit:mutants: not UTF-8: byte 7 cannot be decoded\n"
+
+
+def test_a_host_that_is_not_utf8_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The compiler's answer is read as the listing's is (#3660)."""
+    rustc = tmp_path / "rustc"
+    rustc.write_text("#!/bin/sh\nprintf '\\377\\n'\n")
+    rustc.chmod(0o755)
+    monkeypatch.setattr(pinned, "toolchain", lambda _: str(rustc))
+    with pytest.raises(decoded.UndecodableError, match=r"^not UTF-8: byte 0 "):
+        helper.host()
+
+
 def test_pgrx_crate_runs_under_its_default_major(planted: Planted) -> None:
     """Every member mutated; the extension under pg18 with pg_test."""
     root = str(planted.tree)
@@ -2820,6 +2841,12 @@ def test_a_name_off_the_listing_form_holds_no_record() -> None:
     found = at_line("src/lib.rs", 19, f"    {MARK} {EQUAL}: why")
     want = [f"src/lib.rs:19: {MARK} {EQUAL} is in no mutated file"]
     assert helper.unmatched(found, ["a listing banner"]) == want
+
+
+def test_a_line_no_file_has_is_no_site() -> None:
+    """More digits than Python reads: the survivor stands (#3660)."""
+    named = f"src/lib.rs:{'1' * 5000}:1: delete !"
+    assert [line for _, _, line in helper.sites([named, SURVIVOR])] == [12]
 
 
 def test_a_line_naming_no_mark_holds_no_record() -> None:

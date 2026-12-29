@@ -1390,7 +1390,9 @@ def main(argv: list[str]) -> int:
     lists = modes.add_parser(
         "listing", help="say which of the gate's runners to start, for GITHUB_OUTPUT"
     )
-    lists.add_argument("runners", type=arguments.count, help="the most runners to start")
+    lists.add_argument(
+        "runners", type=arguments.count, help="the most runners to start"
+    )
     modes.add_parser("gate", help="run this shard of the mutants a change touches")
     verdict = modes.add_parser("verdict", help="judge every shard's report")
     verdict.add_argument("directory", type=Path, help="where the shards' reports are")
