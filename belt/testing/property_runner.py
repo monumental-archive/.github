@@ -3,8 +3,8 @@
 The runner of `test:python-properties` (the gate) and
 `audit:python-properties` (the deep tests), started by
 `belt python-properties` on the pytest environment's interpreter (#1332,
-#2177, #2191). The two profiles live here and nowhere else, so no repository
-sets its own bounds:
+#2177, #2191). The profiles are the belt's
+(belt/testing/property_profiles.py), so no repository sets its own bounds:
 
 - `gate`: `derandomize=True`, so each test's examples are derived from
   the test itself and two runs execute the same examples; a bounded
@@ -12,15 +12,28 @@ sets its own bounds:
 - `audit`: a random seed, printed before anything runs and taken from
   ORG_PROPERTY_SEED when set, so a failure reproduces exactly; a larger
   `max_examples`; no example database, no deadline.
+- `fuzz` and `replay`: the two halves of the audit's guided pass, below.
 
-Neither profile has a deadline or the `too_slow` health check: both
+THE AUDIT THEN SEARCHES BY COVERAGE (#3671), whatever the random run found.
+HypoFuzz, which is part of Hypothesis, runs the same files on every core
+and steers by the branches each input reached (`hypothesis fuzz`). It has
+no end of its own, so its session is ended at FUZZ_SECONDS
+(belt/fuzz_search.py's `budget`, the one the Rust and Go searches read),
+and it reports nothing: it saves each failing input in Hypothesis's example
+database, in this run's scratch directory. One more pytest run, under the
+`replay` profile, tries what was saved and nothing else, so its verdict is
+the search's. A fuzzer that ended before its budget searched less than it
+was asked to, and is red where the replay does not say why; so is one that
+spent its budget before it reached a test, which saved nothing at all.
+
+No profile has a deadline or the `too_slow` health check: both
 measure wall time, and wall time on a shared runner is not a property of
 the code. A determinism that depends on the machine's load is not one.
 
 The files run under pytest, which collects Hypothesis tests natively,
 with the profiles' module as a plugin
 (`-p belt.testing.property_profiles`), so every xdist worker registers
-the same two profiles before any file is imported; Hypothesis's own
+the same profiles before any file is imported; Hypothesis's own
 pytest options load the profile and, in the audit, the seed.
 
 Before anything runs, the files are collected once, in this process
@@ -77,12 +90,13 @@ import os
 import random
 import sys
 import tempfile
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, pytest_run, shard
+from belt import findings, fuzz_search, pytest_run, session, shard
 from belt.skipped import skipped
 from belt.tree import ROOT
 
@@ -171,13 +185,99 @@ def arguments(
     return [*args, *(str(f) for f in files)]
 
 
+def fuzzer(files: list[Path]) -> list[str]:
+    """Build the command the guided pass runs.
+
+    Returns:
+        This environment's `hypothesis fuzz` over the files, on every core,
+        serving no dashboard, its pytest given what every run's is.
+
+    """
+    return [
+        str(Path(sys.executable).with_name("hypothesis")),
+        *("fuzz", "--no-dashboard"),
+        *("-n", str(os.cpu_count() or 1)),
+        "--",
+        *arguments("fuzz", files, seed=None, count=None, report=None),
+    ]
+
+
+def searched(argv: list[str], seconds: int) -> int | None:
+    """Run the fuzzer until its budget is spent, and end all it started.
+
+    HypoFuzz sets up a test's fixtures and runs none of pytest's hooks, so
+    a repository's hook that clears the job's environment does not run: the
+    belt's own variables, the findings record among them, are taken out
+    here. The tree goes on the path because pytest imports a `-p` plugin
+    before it reads `pythonpath`.
+
+    Returns:
+        None when the budget ended it, its exit status when it ended
+        before.
+
+    """
+    env = {n: v for n, v in os.environ.items() if not n.startswith("ORG_")}
+    env["PYTHONPATH"] = str(ROOT)
+    sys.stdout.flush()
+    end = time.monotonic() + seconds
+    with session.started(argv, env, None, None, None) as tool:
+        while tool.running() and time.monotonic() < end:
+            time.sleep(session.TICK)
+        return tool.process.returncode
+
+
+def guided(
+    label: str,
+    files: list[Path],
+    count: int,
+    pytest_main: Callable[[list[str]], int],
+) -> int:
+    """Search the files by coverage, then try every failing input it saved.
+
+    Returns:
+        0 when the search reached the tests, ran its budget and saved
+        nothing that fails, 1 otherwise.
+
+    """
+    seconds = fuzz_search.budget()
+    print(f"{label}: guided pass, {seconds}s over {len(files)} file(s)")
+    ended = searched(fuzzer(files), seconds)
+    print(f"{label}: replaying what the guided pass saved")
+    status = pytest_main(
+        arguments("replay", files, seed=None, count=count, report=None)
+    )
+    if status != 0:
+        findings.finding(
+            "",
+            f"the guided pass's replay exited {int(status)} — commit each"
+            " falsifying example above as an @example row with its fix",
+        )
+        return 1
+    if ended is not None:
+        findings.finding(
+            "",
+            f"the guided pass ended before its {seconds}s (exit {ended}),"
+            " and no failing input it saved says why; its output is above",
+        )
+        return 1
+    # HypoFuzz's first write, as each worker starts on its tests.
+    if not (Path(os.environ[STORAGE]) / "examples").is_dir():
+        findings.finding(
+            "",
+            f"the guided pass reached no test in its {seconds}s; its output is above",
+        )
+        return 1
+    print(f"{label}: guided pass ran its {seconds}s, no failing input saved")
+    return 0
+
+
 def run(
     profile: str,
     files: list[Path],
     environ: dict[str, str],
     pytest_main: Callable[[list[str]], int] = pytest.main,
 ) -> int:
-    """Run the files under the profile.
+    """Run the files under the profile, and the audit's guided pass after it.
 
     Returns:
         0 when every property held, 1 otherwise.
@@ -219,19 +319,19 @@ def run(
         raise findings.RefusedError(
             f"pytest could not collect the files (exit {collected})"
         )
+    count = workers(environ)
     status = pytest_main(
         arguments(
             profile,
             files,
             seed=seed,
-            count=workers(environ),
+            count=count,
             report=shard.recording(REPORTED, ".pytest.xml"),
         )
     )
     if status == 0:
         print(f"{label}: {len(files)} file(s) held")
-        return 0
-    if seed is not None:
+    elif seed is not None:
         findings.finding(
             "",
             f"seed {seed} — commit each falsifying example above"
@@ -239,7 +339,10 @@ def run(
         )
     else:
         findings.finding("", f"pytest exited {int(status)}; failures above")
-    return 1
+    failed = int(status != 0)
+    if profile == "audit":
+        return guided(label, files, count, pytest_main) or failed
+    return failed
 
 
 class Args(argparse.Namespace):

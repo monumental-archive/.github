@@ -258,7 +258,7 @@ def test_fix_does_not_judge_suppressions(
 def test_a_tsconfig_tsc_refuses_ends_the_run_by_name(
     mode: str, tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A tracked tsconfig gone from the tree: TS5058, the compiler's own."""
+    """A tracked tsconfig gone from the tree: TS5083, the compiler's own."""
     tree.plant({"a.ts": SOURCE, "apps/a/tsconfig.json": "{}\n"})
     (tree.root / "apps" / "a" / "tsconfig.json").unlink()
     status = tree.run(mode)
@@ -266,7 +266,7 @@ def test_a_tsconfig_tsc_refuses_ends_the_run_by_name(
     lines = err.splitlines()
     assert (status, out) == (1, "")
     assert lines[0] == f"{mode}:biome: apps/a/tsconfig.json does not resolve"
-    assert lines[1].startswith("  error TS5058:"), err
+    assert lines[1].startswith("  error TS5083:"), err
 
 
 def test_tsc_missing_ends_the_run_where_a_project_is_tracked(

@@ -91,6 +91,8 @@ class World(NamedTuple):
     issues: answering.Answer = answering.Answer(0, b"[]")
     created: int = 0
     files: bool = False
+    # PLAN, where the step before wrote a plan; blank where it wrote none.
+    planned: bool = True
     policy: bytes = b'{"blastRadius": {"canary": 1}}'
     # Whether the run has a file for its outputs.
     stated: bool = True
@@ -107,6 +109,7 @@ class World(NamedTuple):
             "gh pr list ": self.pulls,
             "gh issue list ": self.issues,
             "gh issue create ": answering.Answer(self.created),
+            "gh issue close ": answering.Answer(),
             "stele assert blast-radius ": self.report,
             f"{tracks}go.mod": answering.Answer(int(self.modules is None)),
             f"{tracks}Cargo.lock": answering.Answer(int(self.lock is None)),
@@ -118,11 +121,12 @@ class World(NamedTuple):
 
 
 class Run(NamedTuple):
-    """How a run ended, what it stated, and the issues it opened."""
+    """How a run ended, what it stated, and the issues it opened and closed."""
 
     said: Ended
     outputs: dict[str, str]
     opened: list[str]
+    closed: list[str]
 
 
 def ran(world: World) -> Run:
@@ -133,11 +137,14 @@ def ran(world: World) -> Run:
 
     """
     opened: list[str] = []
+    closed: list[str] = []
 
     def answer(call: answering.Call) -> answering.Answer | None:
         words = " ".join(call.argv)
         if words.startswith("gh issue create "):
             opened.append(call.after("--body"))
+        if words.startswith("gh issue close "):
+            closed.append(call.after("close"))
         answers = world.answers().items()
         return next((said for how, said in answers if words.startswith(how)), None)
 
@@ -154,14 +161,16 @@ def ran(world: World) -> Run:
             (root / "Cargo.lock").write_bytes(world.lock)
         patched.chdir(root)
         patched.setattr(security_release, "ROOT", root)
-        patched.setenv("PLAN", str(root / "plan.json"))
+        patched.setenv("PLAN", str(root / "plan.json") if world.planned else "")
+        patched.setenv("GITHUB_SERVER_URL", "https://github.com")
+        patched.setenv("GITHUB_RUN_ID", "300")
         patched.setenv("GITHUB_REPOSITORY", REPO)
         patched.setenv("GITHUB_OUTPUT", str(root / "outputs") if world.stated else "")
         patched.setenv("FILE_ISSUE", "true" if world.files else "")
         said = ended(TASK, lambda: security_release.main([]))
         outputs = root / "outputs"
         stated = outputs.read_text().split("\n")[:-1] if outputs.exists() else []
-    return Run(said, dict(line.split("=", 1) for line in stated), opened)
+    return Run(said, dict(line.split("=", 1) for line in stated), opened, closed)
 
 
 def printed(value: object, status: int = 0) -> answering.Answer:
@@ -172,6 +181,19 @@ def printed(value: object, status: int = 0) -> answering.Answer:
 
     """
     return answering.Answer(status, json.dumps(value).encode())
+
+
+def issues(*titles: str) -> answering.Answer:
+    """List open issues, numbered from 1, as `gh issue list` does.
+
+    Returns:
+        The answer.
+
+    """
+    return printed([
+        {"number": number, "title": title, "body": "", "labels": []}
+        for number, title in enumerate(titles, 1)
+    ])
 
 
 def planned(**changed: object) -> bytes:
@@ -376,7 +398,7 @@ def test_the_release_is_merged_exactly_when_it_remedies(
             deny=answering.Answer(asks.deny, said_by_task),
             vulns=answering.Answer(asks.vulns, b"", said_by_task),
             files=asks.files,
-            issues=printed([{"number": 1}] if asks.already else []),
+            issues=issues(*([security_release.ISSUE_TITLE] if asks.already else [])),
             created=asks.created,
         )
     )
@@ -388,7 +410,10 @@ def test_the_release_is_merged_exactly_when_it_remedies(
             "reason": f"{SUPPORTED} is affected and main remedies it",
         }
         assert run.opened == []
+        # What the issue says no longer holds, so the run closes it.
+        assert run.closed == (["1"] if asks.files and asks.already else [])
         return
+    assert run.closed == []
     assert len(run.opened) == int(asks.files and not asks.already)
     if run.opened and asks.created:
         assert (run.said.status, run.outputs) == (1, {})
@@ -488,10 +513,11 @@ def test_the_supported_release_is_of_this_repository(
     }
     own = [release for release in releases if release.split("@")[0] == name]
     if own:
-        assert security_release.affected(report, name) == own[0]
+        assert security_release.supported_release(report, name) == own[0]
+        assert security_release.is_affected(report, name)
         return
     with pytest.raises(security_release.DeclinedError) as no:
-        security_release.affected(report, name)
+        security_release.supported_release(report, name)
     why = withheld or "the policy declares no support window"
     assert str(no.value).endswith(f"could be named for {name}: {why}")
 
@@ -560,6 +586,19 @@ def asked(body: st.SearchStrategy[object]) -> st.SearchStrategy[answering.Answer
     return prop_gh.answers(prop_gh.single(body)).map(given_as)
 
 
+def quiet(answer: answering.Answer) -> answering.Answer:
+    """Take a tool's words out of its answer.
+
+    What `gh` says of a listing that failed is read by standing_issue, and
+    held by that module's own property.
+
+    Returns:
+        The rest of the answer.
+
+    """
+    return answering.Answer(answer.status, answer.out)
+
+
 YES = scanned(Tree([("a", "2.0.0")], None), [("crates.io", "a@1.0.0")])
 
 
@@ -579,12 +618,40 @@ WORLD = st.one_of(
             deny=answering.Answer(1, log), files=True, issues=issues
         ),
         LOG,
-        asked(JSON),
+        asked(JSON).map(quiet),
     ),
 )
 
 
 POLICY: st.SearchStrategy[object] = JSON | st.fixed_dictionaries({"blastRadius": JSON})
+
+
+# V: an open issue is closed exactly where the release is found unaffected.
+@given(answers=QUESTIONS, others=st.lists(LINE, max_size=2), at=st.integers(0, 2))
+def test_the_issue_is_closed_when_nobody_is_needed(
+    *, answers: Questions, others: list[str], at: int
+) -> None:
+    """Or would be remedied; a no that says nothing of it leaves it open."""
+    titles = [*others[:at], security_release.ISSUE_TITLE, *others[at:]]
+    world = answers.world()._replace(files=True, issues=issues(*titles))
+    run = ran(world)
+    assert run.said.status == 0
+    assert run.opened == []
+    merges = run.outputs["merge"] == "true"
+    unaffected = answers.stele != security_release.CANNOT_JUDGE and not answers.hit
+    own = [str(titles.index(security_release.ISSUE_TITLE) + 1)]
+    assert run.closed == (own if merges or unaffected else [])
+
+
+# V: a step that wrote no plan has nothing to release.
+@given(st.binary())
+def test_no_plan_is_nothing_to_release(plan: bytes) -> None:
+    """Whatever an older file holds."""
+    run = ran(YES._replace(plan=plan, planned=False))
+    assert run.outputs == {
+        "merge": "false",
+        "reason": security_release.NOTHING_TO_RELEASE,
+    }
 
 
 # V: a run with no file for its outputs decides the same, and says it.
@@ -625,7 +692,8 @@ def test_the_readers_refuse_by_name(plan: object, report: object) -> None:
     """Whatever field has whatever value."""
     for value, read in (
         (plan, security_release.releasable),
-        (report, lambda r: security_release.affected(r, "tool")),
+        (report, lambda r: security_release.supported_release(r, "tool")),
+        (report, lambda r: security_release.is_affected(r, "tool")),
         (report, lambda r: security_release.supported_findings(r, SUPPORTED)),
     ):
         if not decoded.is_object(value):
