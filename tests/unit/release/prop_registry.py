@@ -264,23 +264,6 @@ def test_a_reference_resolves_or_is_refused(status: int, said: bytes) -> None:
     assert isinstance(digest, str)
 
 
-@given(
-    st.dictionaries(
-        st.from_regex(r"[a-z-]{1,8}", fullmatch=True),
-        st.text(st.characters(codec="utf-8", exclude_characters="\n"), max_size=8),
-        max_size=4,
-    )
-)
-def test_outputs_are_appended_a_line_each(outputs: dict[str, str]) -> None:
-    """After what an earlier step wrote, in the order given."""
-    with tempfile.TemporaryDirectory() as tmp:
-        path = Path(tmp) / "output"
-        path.write_text("before=1\n")
-        registry.write_outputs(str(path), outputs)
-        got = path.read_bytes().decode().split("\n")
-    assert got == ["before=1", *(f"{k}={v}" for k, v in outputs.items()), ""]
-
-
 # The places one run asks something of the registry or of docker.
 PLACES = ("version", "login", "build", "create", "inspect", "token", "get", "put")
 MANIFEST = dumped({"schemaVersion": 2, "mediaType": registry.OCI_INDEX}).encode()

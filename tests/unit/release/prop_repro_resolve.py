@@ -35,6 +35,7 @@ from tests.support import shared as support
 from tests.support.answering import Answer, Call, answering
 from tests.support.outcome import outcome
 from tests.support.prop_json import JSON, SCALAR
+from tests.support.workflow_command import read_back
 
 if TYPE_CHECKING:
     import random
@@ -143,30 +144,6 @@ ASSET = LIST.map(str.encode) | st.binary(max_size=12)
 PUBLISHED = st.none() | (TYPED | ENTRIES | JSON).map(dumped).map(str.encode) | ASSET
 
 
-def runner_reads(output: str) -> dict[str, str]:
-    """Read `GITHUB_OUTPUT` back as the runner does.
-
-    Returns:
-        Each output's value.
-
-    """
-    values: dict[str, str] = {}
-    lines = iter(output.removesuffix("\n").split("\n"))
-    for line in lines:
-        block = re.fullmatch(r"([a-z]+)<<(.+)", line)
-        if block is None:
-            name, equals, value = line.partition("=")
-            assert equals, line
-        else:
-            name, held = block[1], []
-            while (inside := next(lines)) != block[2]:
-                held.append(inside)
-            value = "\n".join(held)
-        assert name not in values
-        values[name] = value
-    return values
-
-
 def types(manifest: bytes) -> bool:
     """Say whether a published manifest types its entries.
 
@@ -229,14 +206,14 @@ def test_the_outputs_read_back(
             assert status == (viewed or 1)
             assert not output.exists()
             return
-        values = runner_reads(output.read_bytes().decode())
+        values = read_back(output.read_bytes().decode())
     assert re.match(r"v[0-9]", tag)
     assert checksums
     typed = manifest is not None and types(manifest)
-    assert values == {
-        "checksums": text_of(checksums).removesuffix("\n"),
-        "manifest": text_of(manifest or b"").rstrip("\n") if typed else "",
-        "tag": tag.strip(),
-        "version": tag.strip().removeprefix("v"),
-    }
+    assert values == [
+        ("checksums", text_of(checksums).removesuffix("\n")),
+        ("manifest", text_of(manifest or b"").rstrip("\n") if typed else ""),
+        ("tag", tag.strip()),
+        ("version", tag.strip().removeprefix("v")),
+    ]
     assert ("types its entries" in tools.out) == typed
