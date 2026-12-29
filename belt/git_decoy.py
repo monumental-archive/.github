@@ -19,7 +19,9 @@ So the hazard is planted on every run instead of waited for:
   refs, the index, the config and the working tree. Any difference is
   red, with what changed, and exits 1; otherwise CMD's own status is
   the answer, as belt/tool_run.py's `run` reads it: a signal is 128 and
-  its number, and a CMD that cannot be started is refused by name.
+  its number, and a CMD that cannot be started is refused by name. A
+  decoy git can no longer read is refused in git's own words, and exits
+  1.
 
 Every git call this helper makes passes its own scrubbed environment:
 it runs under the very hook it protects against.
@@ -31,7 +33,7 @@ import pathlib
 import subprocess
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, tool_run
+from belt import decoded, findings, tool_run, tracked
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -63,17 +65,42 @@ def scrubbed() -> dict[str, str]:
 def git(decoy: pathlib.Path, *args: str) -> str:
     """Run git on the decoy itself, never on what the caller points at.
 
+    The directory and the work tree are named, so a leaked `core.bare`
+    or `core.worktree` does not decide what git reads. A git that cannot
+    be started is `tool_run.unstarted`'s refusal.
+
     Returns:
-        git's standard output.
+        git's standard output, a byte that is no text kept as
+        `os.fsdecode` keeps it.
+
+    Raises:
+        tracked.GitUnanswerableError: git exited with any status but 0,
+            carrying its words.
 
     """
-    return subprocess.run(
-        ["git", "-C", str(decoy), *args],
-        env={**scrubbed(), **_IDENTITY},
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(decoy), "--git-dir=.git", "--work-tree=.", *args],
+            env={**scrubbed(), **_IDENTITY},
+            capture_output=True,
+        )
+    except OSError as err:
+        tool_run.unstarted(err, "git")
+    if done.returncode != 0:
+        words = decoded.shown_text(done.stderr).strip()
+        msg = f"git {args[0]} failed on the decoy (exit {done.returncode}): {words}"
+        raise tracked.GitUnanswerableError(msg)
+    return os.fsdecode(done.stdout)
+
+
+def lines(decoy: pathlib.Path, *args: str) -> list[str]:
+    """Run a git command that answers in lines, each ended by a newline.
+
+    Returns:
+        The lines, without their ends.
+
+    """
+    return git(decoy, *args).split("\n")[:-1]
 
 
 def plant(decoy: pathlib.Path) -> None:
@@ -105,32 +132,34 @@ class State(NamedTuple):
     """What a leak could change in the decoy."""
 
     head: str  # what HEAD names, symbolic or not
-    commit: str  # the commit HEAD resolves to
+    commit: str  # the commit HEAD resolves to; "" on a branch with none
     refs: frozenset[str]  # every ref, as `<oid> <name>`
     index_file: bytes | None  # the index file (`index` is tuple's method)
     config: bytes | None  # the config file
-    status: str  # `git status --porcelain`, which is empty when clean
+    status: tuple[str, ...]  # `git status --porcelain`, no line when clean
 
 
 def state(decoy: pathlib.Path) -> State:
     """Read the decoy's state.
 
+    git is asked before a file is read, so a decoy that is no repository
+    any more is git's refusal.
+
     Returns:
         The state, read through a scrubbed git.
 
     """
+    commit = git(decoy, "rev-list", "--ignore-missing", "--max-count=1", "HEAD")
     gitdir = decoy / ".git"
     return State(
-        head=decoded.text_file(gitdir / "HEAD").strip(),
-        commit=git(decoy, "rev-parse", "HEAD").strip(),
+        head=os.fsdecode((gitdir / "HEAD").read_bytes()).removesuffix("\n"),
+        commit=commit.strip(),
         refs=frozenset(
-            decoded.lines(
-                git(decoy, "for-each-ref", "--format=%(objectname) %(refname)")
-            )
+            lines(decoy, "for-each-ref", "--format=%(objectname) %(refname)")
         ),
         index_file=contents(gitdir / "index"),
         config=contents(gitdir / "config"),
-        status=git(decoy, "status", "--porcelain", "--untracked-files=all"),
+        status=tuple(lines(decoy, "status", "--porcelain", "--untracked-files=all")),
     )
 
 
@@ -143,21 +172,21 @@ def changes(decoy: pathlib.Path, before: State, after: State) -> Iterator[str]:
     """
     if after.head != before.head:
         yield f"HEAD moved: {before.head} -> {after.head}"
-    if after.commit != before.commit:
-        subjects = git(decoy, "log", "--format=%s", f"{before.commit}..{after.commit}")
-        yield from (f"new commit: {s}" for s in decoded.lines(subjects))
-    for ref in sorted(after.refs - before.refs):
-        _, name = ref.split()
-        yield f"new or moved ref: {name}"
-    for ref in sorted(before.refs - after.refs):
-        _, name = ref.split()
-        yield f"lost ref: {name}"
+    if after.commit not in {"", before.commit}:
+        since = f"{before.commit}..{after.commit}"
+        subjects = lines(decoy, "log", "--format=%s", since)
+        yield from (f"new commit: {s}" for s in subjects)
+    new, lost = after.refs - before.refs, before.refs - after.refs
+    for what, refs in (("new or moved", new), ("lost", lost)):
+        for ref in sorted(refs):
+            _, name = ref.split(" ")
+            yield f"{what} ref: {name}"
     if after.config != before.config:
         yield "config rewritten"
     if after.index_file != before.index_file or after.status:
-        staged = git(decoy, "diff", "--cached", "--name-status")
-        yield from (f"staged: {line}" for line in decoded.lines(staged))
-        yield from (f"status: {line}" for line in decoded.lines(after.status))
+        staged = lines(decoy, "diff", "--cached", "--name-status")
+        yield from (f"staged: {line}" for line in staged)
+        yield from (f"status: {line}" for line in after.status)
         if not staged and not after.status:
             yield "index rewritten"
 

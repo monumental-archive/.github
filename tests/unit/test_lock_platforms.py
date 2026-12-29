@@ -1062,12 +1062,15 @@ def test_a_config_it_cannot_read_ends_2_in_process(
 
 
 @pytest.mark.parametrize(
-    "read", [lock_platforms.configured, lock_platforms.lock_entries]
+    "read", [lock_platforms.configured, lock_platforms.lock_entries, Path.read_bytes]
 )
 def test_a_file_the_system_cannot_read_is_refused_by_name(
     read: Callable[[Path], object], tmp_path: Path
 ) -> None:
-    """A config or lock missing from the disk: the system's reason, status 2."""
+    """A config or lock missing from the disk: the system's reason, status 2.
+
+    A reader that is not decoded's too, which raises the system's own error.
+    """
     gone = tmp_path / "gone"
     with pytest.raises(findings.RefusedError) as refused:
         lock_platforms.readable(gone, read)
@@ -1141,6 +1144,19 @@ def test_the_lookup_asks_the_tree_not_the_environments_git(
     status = lock_platforms.main([])
     out, err = capfd.readouterr()
     assert (status, out, err) == (1, "", RED)
+
+
+def test_an_included_file_it_cannot_read_is_the_one_named(tmp_path: Path) -> None:
+    """The refusal's subject is the file at fault, not the config over it."""
+    (tmp_path / "own.toml").write_text("tools = 1\n")
+    config = tmp_path / "mise.toml"
+    config.write_text('include = ["own.toml"]\n')
+    with pytest.raises(findings.RefusedError) as refused:
+        lock_platforms.readable(config, lock_platforms.configured)
+    assert (refused.value.subject, str(refused.value)) == (
+        str(tmp_path / "own.toml"),
+        "cannot be read — tools is not an object",
+    )
 
 
 def test_the_included_tools_are_held(
