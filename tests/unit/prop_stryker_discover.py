@@ -26,7 +26,9 @@ from hypothesis import strategies as st
 
 from belt import decoded, findings, stryker_discover
 from tests.support import prop_stryker as stryker
-from tests.support import refusals, standins
+from tests.support import standins
+from tests.support.outcome import outcome
+from tests.support.prop_damaged import broken
 from tests.support.prop_json import JSON
 
 if TYPE_CHECKING:
@@ -85,10 +87,10 @@ def test_every_mutant_is_read_from_where_it_is(listing: Listing) -> None:
         assert decoded.as_array(entry["mutants"], where)[int(index[1:-1])] == value
 
 
-@given(stryker.LISTING.map(stryker.listed).flatmap(stryker.broken) | JSON)
+@given(stryker.LISTING.map(stryker.listed).flatmap(broken) | JSON)
 def test_any_listing_reads_or_is_refused(files: object) -> None:
     """Mutants, or the one refusal, whatever the document holds."""
-    listing = refusals.outcome(lambda: stryker_discover.read_listing(files))
+    listing = outcome(lambda: stryker_discover.read_listing(files))
     if isinstance(listing, findings.RefusedError):
         assert str(listing).startswith("files")
     else:
@@ -151,7 +153,7 @@ HEADER = st.tuples(
 MESSAGE = (
     st
     .fixed_dictionaries({"id": st.just(1), "result": OBJECT})
-    .flatmap(stryker.broken)
+    .flatmap(broken)
     .map(framed)
 )
 
@@ -162,7 +164,7 @@ MESSAGE = (
 def test_any_bytes_are_an_answer_or_a_refusal(received: bytes) -> None:
     """Nothing a server writes ends the leg in another way."""
     server = io.BytesIO(received)
-    found = refusals.outcome(lambda: stryker_discover.answer(server, 1))
+    found = outcome(lambda: stryker_discover.answer(server, 1))
     if not isinstance(found, findings.RefusedError):
         _, _, message = received[: server.tell()].partition(b"\r\n\r\n")
         assert found == decoded.as_object(decoded.load_json(message), "it")["result"]

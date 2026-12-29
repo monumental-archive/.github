@@ -564,10 +564,8 @@ def tests_ran(venv: str, name: str) -> None:
 
     """
     argv = mutmut(venv, "tests-for-mutant", name)
-    done = subprocess.run(
-        argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, errors="replace"
-    )
-    said = done.stdout.splitlines()
+    done = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    said = decoded.shown_text(done.stdout).splitlines()
     if done.returncode != 0:
         raise findings.RefusedError(
             f"mutmut tests-for-mutant {name} exited {done.returncode}:",
@@ -832,7 +830,8 @@ def adoption() -> list[str] | Skip:
         raise findings.RefusedError(
             f"{SETUP} [mutmut] names no source_paths", subject=LANGUAGE
         )
-    return tracked(*(str(Path(s) / "*.py") for s in sources))
+    where = f"a line of {SETUP} [mutmut] source_paths"
+    return tracked(*(str(decoded.as_path(s, where) / "*.py") for s in sources))
 
 
 def prepare() -> list[str] | Skip:

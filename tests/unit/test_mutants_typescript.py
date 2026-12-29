@@ -55,6 +55,7 @@ from belt.skipped import Skip
 from belt.stryker_discover import Mutant
 from tests.support import sessions, standins
 from tests.support import shared as support
+from tests.support.outcome import words
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
@@ -1899,6 +1900,16 @@ def test_a_missing_runner_is_red_and_nothing_is_judged(
     assert done == Done(1, "", want)
 
 
+def test_a_count_of_three_digits_is_a_runners(tmp_path: Path) -> None:
+    """The most a name can hold: each of the others is missed by name (#3661)."""
+    (tmp_path / "typescript-1-of-999.json").write_text(
+        mutants_typescript.result({}, None, 0, [])
+    )
+    assert words(lambda: mutants_typescript.gathered(str(tmp_path))) == [
+        f"runner {k}/999 wrote no result" for k in range(2, 1000)
+    ]
+
+
 def test_no_result_at_all_is_red(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -1909,11 +1920,11 @@ def test_no_result_at_all_is_red(
         assert judged(found, capfd) == Done(1, "", want)
 
 
-@pytest.mark.parametrize("name", ["5-of-3", "1-of-0", "0-of-2"])
+@pytest.mark.parametrize("name", ["5-of-3", "1-of-0", "0-of-2", "1-of-1000"])
 def test_a_name_that_is_no_runners_is_no_result(
     name: str, tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Runner k of n is one of n, so alone it is a run nobody wrote (#3661)."""
+    """Runner k of n is one of n, and a matrix has 256 at most (#3661)."""
     (tmp_path / f"typescript-{name}.json").write_text("{}")
     want = f"{LABEL}: no runner wrote a result in {tmp_path}\n"
     assert judged(tmp_path, capfd) == Done(1, "", want)
@@ -2518,14 +2529,48 @@ def test_a_name_the_command_line_cannot_carry_is_red(name: str) -> None:
     )
 
 
-def test_a_class_negated_with_a_caret_is_read_as_minimatch_reads_it(
-    expansion: Expansion, capfd: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    "glob",
+    [
+        "{01..03}",
+        "{1..9..3}",
+        "${a,b}",
+        "{a},b}",
+        "[a\\*",
+        f"{{{'1' * 4301}..2}}",
+        "{1..3}",
+        "{a,b{1,2}}",
+        "{x}",
+        "{a,b",
+        "a,b}",
+        "[^a]",
+    ],
+    ids=[
+        "padded",
+        "stepped",
+        "after-a-dollar",
+        "no-pair",
+        "an-open-class",
+        "past-the-digits",
+        "a-range",
+        "a-list-in-a-list",
+        "no-comma",
+        "not-closed",
+        "not-opened",
+        "a-class",
+    ],
+)
+def test_any_other_brace_or_bracket_is_red_by_name(
+    glob: str, expansion: Expansion, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """`[^a]` is every one character but `a`, as `[!a]` is."""
-    want = ["src/b.ts"]
-    status = expansion.expanding(["src/[^a].ts"])
-    assert status == 0, capfd.readouterr().err
-    assert expansion.files == want
+    """Minimatch reads each in a way of its own, so none is guessed at (#3661)."""
+    status = expansion.expanding([f"src/{glob}.ts"])
+    want = (
+        f"{LABEL}: `mutate` entry 'src/{glob}.ts' holds a brace or a bracket that"
+        " is no plain comma list ({a,b}), which the leg cannot expand; a literal"
+        " one takes a backslash\n"
+    )
+    assert (status, *capfd.readouterr()) == (1, "", want)
 
 
 def test_entries_resolve_against_the_tree(
@@ -2634,42 +2679,30 @@ def test_a_list_that_does_not_decode_carries_its_file(tmp_path: Path) -> None:
     )
 
 
-# minimatch's braces, expanded before `full_match` reads a pattern.
+# A plain comma list, expanded before `full_match` reads a pattern.
 ROWS: tuple[tuple[str, list[str]], ...] = (
     ("a.{ts,tsx}", ["a.ts", "a.tsx"]),
-    ("{a,b{1,2}}.ts", ["a.ts", "b1.ts", "b2.ts"]),
-    ("{a{1,2},b}.ts", ["a1.ts", "a2.ts", "b.ts"]),
-    ("f{1..3}.ts", ["f1.ts", "f2.ts", "f3.ts"]),
-    ("f{3..1}.ts", ["f3.ts", "f2.ts", "f1.ts"]),
-    ("f{2..2}.ts", ["f2.ts"]),
-    ("{c..a}.ts", ["c.ts", "b.ts", "a.ts"]),
-    ("{A..C}.ts", ["A.ts", "B.ts", "C.ts"]),
     ("a{,.min}.js", ["a.js", "a.min.js"]),
-    ("{a{b{1,2}},c}", ["a{b1}", "a{b2}", "c"]),
-    ("{x}.ts", ["{x}.ts"]),
-    ("{x}{a,b}", ["{x}a", "{x}b"]),
-    ("{x{a,b}}", ["{xa}", "{xb}"]),
-    ("\\{a,b}.ts", ["\\{a,b}.ts"]),
+    ("{a,b}{1,2}", ["a1", "a2", "b1", "b2"]),
+    ("\\{a,b\\}.ts", ["\\{a,b\\}.ts"]),
     ("\\{{a,b}.ts", ["\\{a.ts", "\\{b.ts"]),
     ("{a\\,,c}.ts", ["a\\,.ts", "c.ts"]),
-    ("{a,b.ts", ["{a,b.ts"]),
-    ("a,b}.ts", ["a,b}.ts"]),
+    ("a,b.ts", ["a,b.ts"]),
+    ("$a.ts", ["$a.ts"]),
 )
 
 
 @pytest.mark.parametrize(("pattern", "want"), ROWS)
-def test_each_form(pattern: str, want: list[str]) -> None:
-    """Lists, nested lists, ranges, literal braces and escaped ones."""
+def test_each_list(pattern: str, want: list[str]) -> None:
+    """One, two, an empty item, and a comma or a brace that is escaped."""
     assert mutants_typescript.braces(pattern) == want
 
 
-# minimatch's glob, spelled for `PurePosixPath.full_match`.
+# The pattern, spelled for `PurePosixPath.full_match`.
 SPELLING_ROWS: tuple[tuple[str, str], ...] = (
     ("src/\\[id\\]/*.ts", "src/[[]id]/*.ts"),
     ("a\\*b\\?c", "a[*]b[?]c"),
     ("a\\!b", "a!b"),
-    ("[^a].ts", "[!a].ts"),
-    ("[a^].ts", "[a^].ts"),
     ("a\\", "a\\"),
     ("a\\*", "a[*]"),
     ("a\\Xb", "aXb"),
@@ -2679,7 +2712,7 @@ SPELLING_ROWS: tuple[tuple[str, str], ...] = (
 
 @pytest.mark.parametrize(("pattern", "want"), SPELLING_ROWS)
 def test_spelling_each_form(pattern: str, want: str) -> None:
-    """An escape names its character; a `[^` class negates."""
+    """An escape names its character."""
     assert mutants_typescript.full_match_spelling(pattern) == want
 
 

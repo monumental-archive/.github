@@ -456,6 +456,23 @@ def test_a_value_configparser_cannot_interpolate_is_red_by_name(
     )
 
 
+def test_a_source_path_no_path_can_hold_is_refused(
+    tmp_path: Path, mutants_leg: support.Enter, track: support.Track
+) -> None:
+    """A NUL, which git could not be started with (#3685)."""
+    setup = "[mutmut]\nsource_paths = a\0b\n"
+    mutants_leg(
+        support.package_tree(
+            tmp_path, "calc", support.CALC, support.CALC_TESTS, setup=setup, track=track
+        )
+    )
+    with pytest.raises(findings.RefusedError) as raised:
+        mutants_python.adoption()
+    assert str(raised.value) == (
+        "a line of setup.cfg [mutmut] source_paths is not a path"
+    )
+
+
 def test_a_section_naming_no_source_paths_is_red(
     tmp_path: Path,
     mutants_leg: support.Enter,
@@ -1350,13 +1367,13 @@ def test_the_tests_that_ran_are_named_one_a_line(
     assert capfd.readouterr() == ("", lines)
 
 
-def test_a_test_whose_name_is_not_text_is_named_with_the_byte_replaced(
+def test_a_test_whose_name_is_not_text_is_named_with_the_byte_escaped(
     tmp_path: Path, store: standins.Store, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The finding it stands under is still written whole (#3661)."""
     python = store.plant(tmp_path / "python", "#!/bin/sh\nprintf 't\\377\\n'\n")
     mutants_python.tests_ran(str(python), "m")
-    assert capfd.readouterr() == ("", "    tests ran: t\ufffd\n")
+    assert capfd.readouterr() == ("", "    tests ran: t\\xff\n")
 
 
 def test_tests_mutmut_cannot_name_are_refused_whole(

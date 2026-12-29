@@ -3,18 +3,15 @@
 A listing (`stryker serve stdio`) and a run's report share one `files`
 object: each file's mutants, by the schema mutation-testing-report-schema
 1.0. `LISTING` draws the mutants of one, each with why its site excludes it,
-and `files_of` spells them as StrykerJS does. `broken` draws a document with
-one value of it, at any depth, replaced by any other or left out: what a
-StrykerJS of another version might write.
+and `files_of` spells them as StrykerJS does.
 
-What the two promise, held here: the belt reads back the mutants that were
-spelled, and a broken document is another document.
+What it promises, held here: the belt reads back the mutants that were
+spelled.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import json
 from typing import TYPE_CHECKING
 
 from hypothesis import given
@@ -22,7 +19,6 @@ from hypothesis import strategies as st
 
 from belt import stryker_discover
 from belt.stryker_discover import Listing, Mutant
-from tests.support.prop_json import JSON
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -96,35 +92,7 @@ def listed(listing: Listing) -> dict[str, object]:
     return files_of(told)
 
 
-@st.composite
-def broken(draw: st.DrawFn, document: object) -> object:
-    """Replace one value of a document by any other, or leave it out.
-
-    Returns:
-        The document, the rest of it as it was.
-
-    """
-    if isinstance(document, dict) and document and draw(st.booleans()):
-        key = draw(st.sampled_from([*document]))
-        rest = {name: value for name, value in document.items() if name != key}
-        if draw(st.booleans()):
-            return rest
-        return {**document, key: draw(broken(document[key]))}
-    if isinstance(document, list) and document and draw(st.booleans()):
-        index = draw(st.integers(0, len(document) - 1))
-        changed = draw(broken(document[index]))
-        return [*document[:index], changed, *document[index + 1 :]]
-    return draw(JSON.filter(lambda value: json.dumps(value) != json.dumps(document)))
-
-
 @given(LISTING)
 def test_a_listing_reads_back(listing: Listing) -> None:
     """Every mutant spelled, with its reason, and no other."""
     assert stryker_discover.read_listing(listed(listing)) == listing
-
-
-@given(LISTING.map(listed), st.data())
-def test_a_broken_document_is_another(document: object, data: st.DataObject) -> None:
-    """One value differs, as the document would be written."""
-    other = data.draw(broken(document))
-    assert json.dumps(other) != json.dumps(document)

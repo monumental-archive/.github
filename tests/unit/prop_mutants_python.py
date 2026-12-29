@@ -10,8 +10,8 @@ output, lists, codes, names, settings and exits:
 - Refusal (E): a document of another shape, a value that does not parse
   and bytes that are not text are the belt's refusal, never a traceback.
 
-A command the leg runs to its end is a program that prints a file and exits
-as another says; a session is `prop_session`'s.
+A command the leg runs to its end is answered in process; a session is
+`prop_session`'s.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -29,7 +29,6 @@ import signal
 import tempfile
 from collections import Counter
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pytest
 from hypothesis import example, given
@@ -43,12 +42,11 @@ from belt import (
     session,
 )
 from belt.skipped import Skip
-from tests.support import refusals, trees
+from tests.support import trees
+from tests.support.answering import Answer, answering
+from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
 from tests.support.prop_session import PLAYED, Played, playing
-
-if TYPE_CHECKING:
-    from tests.support import standins
 
 # A name of Python's, some of mutmut's own mangling's characters in it.
 NAME = st.from_regex(r"[a-zé_][a-z0-9_]{0,5}", fullmatch=True)
@@ -195,6 +193,20 @@ def configured(setup: bytes) -> dict[str, str] | Skip:
         return mutants_python.configuration()
 
 
+@given(st.lists(st.sampled_from(["pkg", "a b", "c\0d", "é"]), min_size=1, unique=True))
+def test_the_files_are_those_of_paths_a_path_can_hold(paths: list[str]) -> None:
+    """Each source path's Python, or the refusal of one git could not be given."""
+    files = {f"{path}/m.py": "" for path in paths if "\0" not in path}
+    setup = "[mutmut]\nsource_paths =\n" + "".join(f"    {path}\n" for path in paths)
+    with trees.standing(files | {"setup.cfg": setup, "other/m.py": ""}):
+        found = outcome(mutants_python.adoption)
+    if len(files) < len(paths):
+        assert isinstance(found, findings.RefusedError)
+        assert str(found).endswith("source_paths is not a path")
+    else:
+        assert found == sorted(files)
+
+
 CFG = st.lists(
     st.sampled_from([
         "[mutmut]",
@@ -216,7 +228,7 @@ CFG = st.lists(
 @example(b"[mutmut]\nsource_paths = 50%/\n")
 def test_any_setup_cfg_is_read_skipped_or_refused_by_name(setup: bytes) -> None:
     """The section's keys, its skip, or the refusal that names the file."""
-    keys = refusals.outcome(lambda: configured(setup))
+    keys = outcome(lambda: configured(setup))
     if isinstance(keys, findings.RefusedError):
         assert keys.subject == "setup.cfg"
     else:
@@ -312,92 +324,54 @@ def test_the_callers_pytest_words_come_first_or_are_refused(given_: str | None) 
     assert got == others
 
 
-# A command of mutmut's: it prints one file beside it, and exits as another says.
-ANSWERS = """#!/bin/sh
-cat "${0%/*}/said"
-exit "$(cat "${0%/*}/status")"
-"""
 SAID = st.binary(max_size=20) | st.lists(
     st.sampled_from(["tests/a.py::test_a", "    pkg.x_a__mutmut_1: killed"]), max_size=3
 ).map(lambda lines: "".join(f"{line}\n" for line in lines).encode())
 EXIT = st.just(0) | st.integers(0, 255)
 
 
-@pytest.fixture(scope="module")
-def answers(tmp_path_factory: pytest.TempPathFactory, store: standins.Store) -> Path:
-    """Plant the interpreter whose mutmut answers so.
-
-    Returns:
-        Its path.
-
-    """
-    return store.plant(tmp_path_factory.mktemp("mutmut") / "python", ANSWERS)
-
-
-def saying(python: Path, said: bytes, status: int) -> str:
-    """Set what the next command prints and exits with.
-
-    Returns:
-        The interpreter, as the leg is given it.
-
-    """
-    python.with_name("said").write_bytes(said)
-    python.with_name("status").write_text(str(status))
-    return str(python)
-
-
 @given(said=SAID, status=EXIT)
 @example(said=b"\xff", status=0)
-def test_the_list_is_what_was_printed_or_is_refused(
-    answers: Path, said: bytes, status: int
-) -> None:
+def test_the_list_is_what_was_printed_or_is_refused(said: bytes, status: int) -> None:
     """Whatever the exit; bytes that are not text are refused by name."""
-    python = saying(answers, said, status)
-    try:
-        want = decoded.load_text(said)
-    except decoded.UndecodableError:
-        with pytest.raises(findings.RefusedError, match=r"^mutmut's list "):
-            mutants_python.listing(python, Path.cwd())
+    with answering(lambda _: Answer(status, said)) as tools:
+        found = outcome(lambda: mutants_python.listing("python", Path.cwd()))
+    assert [call.argv[3:] for call in tools.calls] == [["results", "--all", "true"]]
+    want = outcome(lambda: decoded.load_text(said))
+    if isinstance(want, findings.RefusedError):
+        assert isinstance(found, findings.RefusedError)
+        assert str(found) == f"mutmut's list does not read: {want}"
     else:
-        assert mutants_python.listing(python, Path.cwd()) == want
+        assert found == want
 
 
 @given(said=SAID, status=EXIT)
-def test_a_diff_is_shown_whole_and_a_failure_refused(
-    answers: Path, said: bytes, status: int
-) -> None:
+def test_a_diff_is_shown_whole_and_a_failure_refused(said: bytes, status: int) -> None:
     """Its bytes as they are, where findings go, then the exit that is not 0."""
-    python = saying(answers, said, status)
-    refused = (
-        pytest.raises(findings.RefusedError, match=rf"^mutmut show m exited {status};")
-        if status
-        else contextlib.nullcontext()
-    )
-    with tempfile.TemporaryFile("w+") as err:
-        with contextlib.redirect_stderr(err), refused:
-            mutants_python.show(python, "m")
-        err.seek(0)
-        assert err.buffer.read() == said
+    with answering(lambda _: Answer(status, said)) as tools:
+        found = outcome(lambda: mutants_python.show("python", "m"))
+    assert (tools.out, tools.err) == ("", said.decode(errors="backslashreplace"))
+    if status:
+        assert str(found) == f"mutmut show m exited {status}; see above"
+    else:
+        assert found is None
 
 
 @given(said=SAID, status=EXIT)
 @example(said=b"tests/\xff.py::test_a\n", status=0)
 def test_the_tests_that_ran_are_named_or_a_failure_refused(
-    answers: Path, said: bytes, status: int
+    said: bytes, status: int
 ) -> None:
     """A line each, `none recorded` for none, or mutmut's words in the refusal."""
-    python = saying(answers, said, status)
-    text = io.StringIO(said.decode(errors="replace"), newline=None).read()
-    err = io.StringIO()
-    with contextlib.redirect_stderr(err):
-        if status:
-            with pytest.raises(findings.RefusedError) as raised:
-                mutants_python.tests_ran(python, "m")
-            assert raised.value.detail == tuple(text.splitlines())
-        else:
-            mutants_python.tests_ran(python, "m")
-    named = [] if status else text.splitlines() or ["none recorded"]
-    assert err.getvalue() == "".join(f"    tests ran: {test}\n" for test in named)
+    with answering(lambda _: Answer(status, said)) as tools:
+        found = outcome(lambda: mutants_python.tests_ran("python", "m"))
+    lines = decoded.shown_text(said).splitlines()
+    if status:
+        assert isinstance(found, findings.RefusedError)
+        assert (found.detail, tools.err) == (tuple(lines), "")
+    else:
+        named = lines or ["none recorded"]
+        assert tools.err == "".join(f"    tests ran: {test}\n" for test in named)
 
 
 CODE = st.none() | st.integers(-70, 255) | JSON
@@ -542,7 +516,7 @@ def test_the_command_runs_the_shard_and_the_mode_it_is_given(
                 mutants_python.main(argv)
             assert (ended.value.code, ran) == (2, [])
             return
-        done = refusals.outcome(lambda: mutants_python.main(argv))
+        done = outcome(lambda: mutants_python.main(argv))
     if isinstance(done, findings.RefusedError):
         assert (done.status, done.subject, ran) == (2, "python", [])
         assert str(done).startswith(f"MUTANTS_SHARD={named!r} is not a shard")

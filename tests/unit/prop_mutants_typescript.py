@@ -32,13 +32,14 @@ import itertools
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from hypothesis import assume, example, given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import (
@@ -52,8 +53,11 @@ from belt import mutants_typescript as mt
 from belt.skipped import Skip
 from belt.stryker_discover import Discovered, Listing, Mutant, Selection
 from tests.support import prop_stryker as stryker
-from tests.support import refusals, standins, trees
 from tests.support import shared as support
+from tests.support import trees
+from tests.support.answering import Answer, Call, answering
+from tests.support.outcome import outcome, words
+from tests.support.prop_damaged import broken
 from tests.support.prop_json import JSON
 from tests.support.prop_session import PLAYED, Played, playing
 
@@ -197,14 +201,14 @@ def test_a_config_is_an_object_or_refused_by_its_path(source: bytes) -> None:
     """Whatever the file's bytes."""
     with folder():
         Path("it.json").write_bytes(source)
-        found = refusals.outcome(lambda: mt.settings("it.json"))
+        found = outcome(lambda: mt.settings("it.json"))
     if isinstance(found, findings.RefusedError):
         assert "it.json" in {found.subject, str(found).split()[0]}
     else:
-        assert found == json.loads(source)
+        assert found == decoded.load_json(source)
 
 
-# A glob, and what its braces spell: text, a list, a range or a literal brace.
+# A glob, and what its lists spell.
 type Glob = tuple[str, list[str]]
 
 
@@ -220,30 +224,6 @@ def joined(parts: list[Glob]) -> Glob:
     return spelled, ["".join(way) for way in ways]
 
 
-def numbers(ends: tuple[int, int]) -> Glob:
-    """Spell a range of numbers, counted either way.
-
-    Returns:
-        The glob, and each number.
-
-    """
-    a, b = ends
-    step = 1 if a <= b else -1
-    return f"{{{a}..{b}}}", [str(n) for n in range(a, b + step, step)]
-
-
-def letters(ends: tuple[int, int]) -> Glob:
-    """Spell a range of letters, counted either way.
-
-    Returns:
-        The glob, and each letter.
-
-    """
-    _, found = numbers(ends)
-    first, last = (chr(ord("a") + end) for end in ends)
-    return f"{{{first}..{last}}}", [chr(ord("a") + int(n)) for n in found]
-
-
 def a_list(items: list[Glob]) -> Glob:
     """Spell a list of globs.
 
@@ -255,17 +235,6 @@ def a_list(items: list[Glob]) -> Glob:
     return f"{{{','.join(text for text, _ in items)}}}", ways
 
 
-def no_list(inside: Glob) -> Glob:
-    """Put braces round one glob, which are then read literally.
-
-    Returns:
-        The glob, and what is inside, still in them.
-
-    """
-    text, ways = inside
-    return f"{{{text}}}", [f"{{{way}}}" for way in ways]
-
-
 TEXT: st.SearchStrategy[Glob] = st.sampled_from([
     "a",
     "b/",
@@ -275,65 +244,55 @@ TEXT: st.SearchStrategy[Glob] = st.sampled_from([
     "\\,",
     "\\\\",
 ]).map(lambda text: (text, [text]))
-ENDS = st.tuples(st.integers(0, 5), st.integers(0, 5))
-SIGNED = st.tuples(st.integers(-4, 4), st.integers(-4, 4))
-
-
-def inside(globs: st.SearchStrategy[Glob]) -> st.SearchStrategy[Glob]:
-    """Build a glob of others.
-
-    Returns:
-        The strategy one level deeper.
-
-    """
-    row = st.lists(globs, min_size=1, max_size=3).map(joined)
-    return row | st.lists(row, min_size=2, max_size=3).map(a_list) | row.map(no_list)
-
-
-GLOB = st.recursive(
-    TEXT | SIGNED.map(numbers) | ENDS.map(letters), inside, max_leaves=6
-)
+ROW = st.lists(TEXT, max_size=3).map(joined)
+# Few lists in one entry: their ways multiply.
+GLOB = st.lists(
+    TEXT | st.lists(ROW, min_size=2, max_size=3).map(a_list), max_size=4
+).map(joined)
 
 
 @given(GLOB)
-def test_braces_spell_every_way_through_them(glob: Glob) -> None:
-    """Lists, ranges and literal braces, nested, in order."""
+def test_lists_spell_every_way_through_them(glob: Glob) -> None:
+    """One after another, in order, an escaped character never one of theirs."""
     pattern, ways = glob
-    # A literal brace round two dots is the range they spell.
-    assume(not re.search(r"\{\{[^{}]*\}\}", pattern))
     assert mt.braces(pattern) == ways
 
 
-# Any glob, its numbers too short to spell a range nobody could list.
-ANY_GLOB = st.text(st.sampled_from("{},.\\[]^!*?/ab13-"), max_size=14).filter(
-    lambda pattern: not re.search(r"\d{4}", pattern)
+# A list as the leg reads one, and a pattern that holds no other brace and no
+# bracket. A backslash keeps what follows it, whatever that is.
+KEPT_WHOLE = r"\\.?+"
+ITEM = rf"(?:{KEPT_WHOLE}|[^\\{{}}\[\],])*"
+PLAIN = re.compile(
+    rf"(?:{KEPT_WHOLE}|[^\\{{}}\[\]]|(?<!\$)\{{{ITEM}(?:,{ITEM})+\}})*", re.DOTALL
 )
+# Any glob: every form minimatch has, whole or broken.
+ANY_GLOB = st.lists(
+    st.sampled_from([*"{}[],.\\^!*?/$ab19-", "{a,b}", "{1..3}", "{a..c}", "[^a]"])
+    | st.just("1" * 4301),
+    max_size=12,
+).map("".join)
 
 
-@given(ANY_GLOB)
-def test_every_pair_is_of_two_braces_no_backslash_escapes(pattern: str) -> None:
-    """In order, one inside another or beside it, never across it."""
-    pairs = mt.groups(pattern)
-    bare = re.sub(r"\\.", "__", pattern)
-    assert pairs == sorted(pairs)
-    assert all(bare[a] + bare[b] == "{}" for a, b in pairs)
-    for (_, end), (start, last) in itertools.combinations(pairs, 2):
-        assert end < start or last < end
-    # What is left, the pairs taken out, closes before it opens.
-    ends = {index for pair in pairs for index in pair}
-    left = [c for i, c in enumerate(bare) if c in "{}" and i not in ends]
-    assert left == sorted(left, reverse=True)
-
-
-@given(ANY_GLOB)
-def test_a_body_with_no_comma_and_no_range_is_literal(body: str) -> None:
-    """And any other's items are the body, its own commas taken out."""
-    items = mt.alternatives(body)
-    if items is None:
-        assert ".." not in body or not re.fullmatch(r"-?\d+\.\.-?\d+", body)
-        return
-    ranged = re.fullmatch(r"(-?\d+|[a-z])\.\.(-?\d+|[a-z])", body)
-    assert ranged or (len(items) > 1 and ",".join(items) == body)
+@given(path=stryker.PATH, pattern=ANY_GLOB)
+@example(path="a", pattern="{01..03}")
+@example(path="a", pattern="{1..9..3}")
+@example(path="a", pattern="${a,b}")
+@example(path="a", pattern="\\${a,b}")
+@example(path="a", pattern="{a},b}")
+@example(path="a", pattern="[a\\*")
+@example(path="a", pattern=f"{{{'1' * 4301}..2}}")
+def test_any_glob_is_matched_or_refused(path: str, pattern: str) -> None:
+    """Refused where a brace or a bracket is no plain list's, else an answer."""
+    ways = mt.braces(pattern)
+    assert (ways is None) == (PLAIN.fullmatch(pattern) is None)
+    for glob in ways or []:
+        assert mt.matches(path, mt.relative(glob, "/tree")) in {True, False}
+    found = outcome(lambda: mt.expand([pattern], [path], "/tree"))
+    if ways is None:
+        assert isinstance(found, findings.RefusedError)
+        assert " is an extglob" in str(found) or "no plain comma list" in str(found)
+    elif not isinstance(found, findings.RefusedError):
+        assert found == [path]
 
 
 @given(stryker.PATH, stryker.PATH)
@@ -344,21 +303,11 @@ def test_a_name_spelled_literally_matches_itself_alone(path: str, other: str) ->
     assert mt.matches(other, pattern) == (other == path)
 
 
-@given(stryker.PATH, st.sampled_from("abc"), st.sampled_from("abc.é"))
-def test_a_wildcard_passes_over_a_dotted_name(path: str, no: str, name: str) -> None:
-    """At any depth; and a class negated either way takes any other character."""
+@given(stryker.PATH)
+def test_a_wildcard_passes_over_a_dotted_name(path: str) -> None:
+    """At any depth."""
     dotted = any(part.startswith(".") for part in path.split("/"))
     assert mt.matches(path, "**/*") == (not dotted)
-    for negated in (f"[^{no}]", f"[!{no}]"):
-        assert mt.full_match_spelling(negated) == f"[!{no}]"
-        assert mt.matches(name, negated) == (name not in {no, "."})
-
-
-@given(stryker.PATH, ANY_GLOB)
-def test_any_glob_matches_or_does_not(path: str, pattern: str) -> None:
-    """Of any syntax, whole or broken: an answer for every file."""
-    for glob in mt.braces(pattern):
-        assert mt.matches(path, mt.relative(glob, "/tree")) in {True, False}
 
 
 # Names a list of braces can carry: no comma, and no `:`, which a range has.
@@ -369,7 +318,11 @@ FILES = st.lists(
     unique=True,
 )
 BEFORE = st.sampled_from(["", "./", "/tree/", "/tree/x/../"])
-UNREADABLE = {"src/a.ts:1-5": "mutation range", "src/+(a|b).ts": "extglob"}
+UNREADABLE = {
+    "src/a.ts:1-5": "mutation range",
+    "src/+(a|b).ts": "extglob",
+    "src/{1..3}.ts": "no plain comma list",
+}
 
 
 @given(files=FILES, data=st.data())
@@ -435,7 +388,7 @@ def test_the_population_is_the_configs_list_of_the_tracked_files(
     found: list[str] = []
     planted = dict.fromkeys(files, "") | {"it.json": json.dumps(config)}
     with trees.standing(planted):
-        refused = refusals.words(lambda: found.extend(mt.population("it.json", among)))
+        refused = words(lambda: found.extend(mt.population("it.json", among)))
     matched = files & {"src/a.ts", "src/c.ts"}
     if config.get("mutate") != ["src/*.ts", "!src/b.ts"]:
         # Any other list may name some of them.
@@ -491,12 +444,12 @@ def reported(
 
     """
     told: dict[Mutant, dict[str, object]] = {}
-    for mutant, outcome in outcomes.items():
-        told[mutant] = {"status": outcome.status}
-        if outcome.tests:
-            told[mutant]["coveredBy"] = [*outcome.tests]
-        if outcome.reason is not None:
-            told[mutant]["statusReason"] = outcome.reason
+    for mutant, ran in outcomes.items():
+        told[mutant] = {"status": ran.status}
+        if ran.tests:
+            told[mutant]["coveredBy"] = [*ran.tests]
+        if ran.reason is not None:
+            told[mutant]["statusReason"] = ran.reason
     return {
         "files": stryker.files_of(told),
         "testFiles": {
@@ -531,12 +484,12 @@ def test_a_report_reads_as_what_was_run(
 REPORT = st.builds(reported, OUTCOMES, TESTS)
 
 
-@given(REPORT.flatmap(stryker.broken) | JSON, st.integers(0, 1))
+@given(REPORT.flatmap(broken) | JSON, st.integers(0, 1))
 def test_any_report_reads_or_is_refused_by_its_file(
     report: object, capped: int
 ) -> None:
     """No report at all is a run no test reached."""
-    read = refusals.outcome(lambda: mt.read_report(report, "it.json", capped))
+    read = outcome(lambda: mt.read_report(report, "it.json", capped))
     if isinstance(read, findings.RefusedError):
         assert read.subject == "it.json"
         assert str(read).startswith("StrykerJS's report could not be read: ")
@@ -596,38 +549,22 @@ def test_a_reading_that_fails_is_said_and_its_group_closed(
     assert out.getvalue() == f"::group::{heading}\n{said}::endgroup::\n"
 
 
-# A docker that exits as its command's own file says.
-DOCKER = """#!/bin/sh
-exit "$(cat "${0%/*}/$1")"
-"""
-
-
-@pytest.fixture(scope="module")
-def docker(tmp_path_factory: pytest.TempPathFactory, store: standins.Store) -> Path:
-    """Plant that docker.
-
-    Returns:
-        Its path.
-
-    """
-    return store.plant(tmp_path_factory.mktemp("docker") / "docker", DOCKER)
-
-
-@given(statuses=st.none() | st.tuples(st.integers(0, 3), st.integers(0, 3)))
+@given(st.none() | st.tuples(st.integers(0, 3), st.integers(0, 3)))
 def test_the_disk_is_said_whatever_docker_answers(
-    docker: Path, statuses: tuple[int, int] | None
+    statuses: tuple[int, int] | None,
 ) -> None:
     """Its two readings where there is one, each that fails with its status."""
-    out = io.StringIO()
-    with pytest.MonkeyPatch.context() as patched, contextlib.redirect_stdout(out):
-        found = "" if statuses is None else f"{docker.parent}{os.pathsep}/bin"
-        patched.setenv("PATH", found)
-        for name, status in zip(("system", "ps"), statuses or (), strict=False):
-            docker.with_name(name).write_text(str(status))
+    ends = dict(zip(("system", "ps"), statuses or (), strict=False))
+
+    def answer(call: Call) -> Answer:
+        return Answer(ends[call.argv[1]])
+
+    with answering(answer) as tools, pytest.MonkeyPatch.context() as patched:
+        patched.setattr(shutil, "which", lambda name: name if ends else None)
         mt.disk()
-    said = out.getvalue()
+    said = tools.out
     assert re.match(r"::group::disk\ndisk free: \d+ MiB\n::endgroup::\n", said)
-    assert said.count("::group::") == (1 if statuses is None else 3)
+    assert said.count("::group::") == 1 + len(ends)
     assert re.findall(r"exit status (\d)", said) == [
         str(s) for s in statuses or () if s
     ]
@@ -714,7 +651,7 @@ def test_every_fact_the_tree_lacks_is_refused_at_once(
         Path(mt.STRYKER).chmod(0o644 if "stryker" in lacking else 0o755)
         patched.setattr(pinned, "missing", missing)
         patched.setattr(mutation_diff, "uncommitted", uncommitted)
-        refused = refusals.words(mt.held)
+        refused = words(mt.held)
     found = {fact for fact, said in HELD.items() if any(said in x for x in refused)}
     assert found == lacking
     # The config's own refusal is followed by its remedy.
@@ -745,7 +682,7 @@ def test_a_config_adopts_is_a_stray_or_is_none_of_the_legs(files: list[str]) -> 
     with trees.standing(dict.fromkeys(files, "{}")):
         strays = [str(one) for one in mt.strays()]
         found: list[str | Skip] = []
-        refused = refusals.words(lambda: found.append(mt.adoption()))
+        refused = words(lambda: found.append(mt.adoption()))
     want = [f"a StrykerJS config the leg cannot read: {item}" for item in others]
     assert strays == want
     if mt.ADOPTION in files:
@@ -820,7 +757,7 @@ def test_the_comments_are_what_the_plugin_noted_of_each_file(
 NOTE = st.fixed_dictionaries({"path": st.just("/a.ts"), "lines": LINES})
 
 
-@given(NOTE.flatmap(stryker.broken))
+@given(NOTE.flatmap(broken))
 @example({"path": [], "lines": []})
 @example({"path": {}, "lines": []})
 def test_a_note_of_another_shape_is_refused(note: object) -> None:
@@ -830,7 +767,7 @@ def test_a_note_of_another_shape_is_refused(note: object) -> None:
         patched.setattr(stryker_discover, "discover", lambda *_: Discovered({}, log))
         patched.setattr(Path, "cwd", lambda: Path("/"))
         found: list[mt.Commented] = []
-        refused = refusals.words(lambda: found.append(mt.commented({}, ["a.ts"], {})))
+        refused = words(lambda: found.append(mt.commented({}, ["a.ts"], {})))
     assert len(refused) + len(found) == 1
     for one in found:
         assert isinstance(note, dict)
@@ -865,7 +802,7 @@ def test_a_runners_result_reads_back(kept: Kept) -> None:
 @given(
     KEPT
     .map(lambda kept: decoded.load_json(mt.result(*kept).encode()))
-    .flatmap(stryker.broken)
+    .flatmap(broken)
     .map(json.dumps)
     .map(str.encode)
     | st.binary()
@@ -875,7 +812,7 @@ def test_any_result_reads_or_is_refused_by_its_file(source: bytes) -> None:
     with folder():
         path = Path("typescript-1-of-1.json")
         path.write_bytes(source)
-        found = refusals.outcome(lambda: mt.read_result(path))
+        found = outcome(lambda: mt.read_result(path))
     if isinstance(found, findings.RefusedError):
         assert found.subject == str(path)
     else:
@@ -890,6 +827,8 @@ RUNNERS = st.sets(st.tuples(st.integers(0, 4), st.integers(0, 4)), max_size=5)
 @given(RUNNERS, st.data())
 @example({(5, 3)}, None)
 @example({(1, 0)}, None)
+@example({(1, 999)}, None)
+@example({(1, 1000)}, None)
 def test_the_runners_are_one_whole_run_or_are_refused(
     wrote: set[tuple[int, int]], data: st.DataObject | None
 ) -> None:
@@ -905,8 +844,8 @@ def test_the_runners_are_one_whole_run_or_are_refused(
             text = mt.result({}, None, 0, left)
             Path(f"typescript-{k}-of-{n}.json").write_text(text)
         found: list[mt.Result] = []
-        refused = refusals.words(lambda: found.extend(mt.gathered(".")))
-    real = sorted((n, k) for k, n in wrote if 1 <= k <= n)
+        refused = words(lambda: found.extend(mt.gathered(".")))
+    real = sorted((n, k) for k, n in wrote if 1 <= k <= n < 1000)
     if not real:
         assert refused == ["no runner wrote a result in ."]
         return
@@ -950,7 +889,7 @@ def test_the_count_is_written_and_a_stale_comment_red_after_it(
         patched.setattr(mutation_diff, "measured", lambda _language: "base")
         patched.setattr(mt, "listed", lambda _base: mt.Listed({}, left, {}, listing))
         patched.setattr(mt, "stranded", lambda _base: mt.refusals(stale))
-        refused = refusals.words(mt.count_mutants)
+        refused = words(mt.count_mutants)
         wrote = Path("out").read_text() if Path("out").exists() else ""
     said = out.getvalue()
     if skips:
@@ -993,7 +932,7 @@ def test_a_run_is_of_its_shard_and_its_use(
         patched.setattr(mt, "ready", lambda: skip)
         patched.setattr(mt, "weekly", lambda *shard: ran.append(("weekly", *shard)))
         patched.setattr(mt, "gate", lambda *shard: ran.append(("gate", *shard)))
-        refused = refusals.words(lambda: mt.run(gating=gating))
+        refused = words(lambda: mt.run(gating=gating))
         counts = [path.read_text() for path in Path().rglob("typescript.tsv")]
     text = (named or "").strip()
     shard = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", text or "1/1", re.ASCII)
