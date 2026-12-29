@@ -31,6 +31,7 @@ from hypothesis import strategies as st
 
 from belt import findings, fuzz_search, tracked
 from tests.support.answering import Answer, Call, answering
+from tests.support.outcome import outcome
 from tests.support.prop_fuzz_finds import (
     FINDS,
     GO,
@@ -229,13 +230,11 @@ def test_a_go_duration_is_its_whole_seconds(seconds: int, fraction: str) -> None
 @example("9" * 400 + "s")
 def test_any_duration_is_read_or_refused_by_name(duration: str) -> None:
     """No text ends in another exception."""
-    said = None
-    try:
-        read = fuzz_search.seconds(duration)
-    except findings.RefusedError as refused:
-        read, said = 0, str(refused)
-    assert read >= 0
-    assert said in {None, f"could not read the Go duration '{duration}'"}
+    found = outcome(lambda: fuzz_search.seconds(duration))
+    if isinstance(found, findings.RefusedError):
+        assert str(found) == f"could not read the Go duration '{duration}'"
+    else:
+        assert found >= 0
 
 
 # A line of a Go search: how long it has run and what it has found, or what
