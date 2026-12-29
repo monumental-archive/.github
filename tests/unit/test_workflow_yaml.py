@@ -508,9 +508,31 @@ def test_an_alias_of_a_non_string_is_its_anchors_text(runs_state: Runs) -> None:
             id="a step that is an alias",
         ),
         pytest.param(
-            "  j:\n    env: {A: &x x}\n    steps:\n      - run: *x\n      - run: *x\n",
-            [(3, "x", "jobs/j/steps/0", False), (6, "x", "jobs/j/steps/1", True)],
+            "  j:\n    env: {A: &x x}\n    steps:\n      - run: y\n"
+            "      - run: *x\n      - run: *x\n",
+            [
+                (3, "x", "jobs/j/steps/1", False),
+                (5, "y", "jobs/j/steps/0", False),
+                (7, "x", "jobs/j/steps/2", True),
+            ],
             id="a value anchored on no run",
+        ),
+        pytest.param(
+            "  j:\n    strategy:\n      matrix:\n        s: &s\n"
+            "          - run: &x x\n    steps:\n      - run: *x\n"
+            "  k:\n    steps: *s\n",
+            [(6, "x", "jobs/j/steps/0", False)],
+            id="a value given by an alias before its own step",
+        ),
+        pytest.param(
+            "  j:\n    steps:\n      - run: &x\n          x\n",
+            [(5, "x", "jobs/j/steps/0", False)],
+            id="a plain value below its anchor",
+        ),
+        pytest.param(
+            "  j:\n    steps:\n      - run: &x\n        name: x\n",
+            [(4, "", "jobs/j/steps/0", False)],
+            id="nothing behind an anchor",
         ),
         pytest.param(
             "  j:\n    steps:\n      - run: &x x\n      - env: {A: &x y}\n"
@@ -530,6 +552,24 @@ def test_a_script_is_given_once_where_it_is_written(
     """Whatever names it: a step's value, a step or a whole list (#3654)."""
     found = workflow_yaml.runs(planted(tmp_path, f"jobs:\n{jobs}"))
     assert [(run.line, run.text, run.path, run.alias) for run in found] == want
+
+
+def test_an_alias_yq_names_no_anchor_for_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Never a script left out: one below the alias is not the one it names."""
+    stub = tmp_path / "yq"
+    answer = RAN | {"anchors": [ANCHOR | {"line": 2}], "runs": [RECORD]}
+    stub.write_text(f"#!/bin/sh\nprintf '%s\\n' '{json.dumps(answer)}'\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    path = planted(tmp_path, "*a\n&a x\n")
+    with pytest.raises(decoded.UndecodableError) as refused:
+        workflow_yaml.runs(path)
+    assert (refused.value.subject, str(refused.value)) == (
+        str(path),
+        "no anchor stands above *a",
+    )
 
 
 def test_a_null_run_is_no_command(runs_state: Runs) -> None:
@@ -1104,6 +1144,12 @@ def test_a_key_and_its_value_are_two_nodes(tmp_path: Path) -> None:
     ]
 
 
+def test_an_item_of_nothing_is_at_its_dash(tmp_path: Path) -> None:
+    """It is placed at the character after the `-`, which is no blank."""
+    found = workflow_yaml.nodes(planted(tmp_path, "a:\n    -\n    - x\n"))
+    assert [(one.line, one.column) for one in found] == [(1, 1), (2, 5), (2, 5), (3, 5)]
+
+
 def test_every_uses_is_one_record(tmp_path: Path) -> None:
     """A job's, a step's, a quoted key, flow style and an alias, each placed."""
     path = planted(
@@ -1188,6 +1234,13 @@ def test_a_uses_stands_where_its_reference_opens(
         comment,
         text.splitlines()[line - 1],
     )
+
+
+def test_a_uses_that_names_nothing_is_its_own_line(tmp_path: Path) -> None:
+    """The key below it is no part of it."""
+    text = f"{STEPS}      - uses: !!str\n        'name': x\n"
+    [one] = workflow_yaml.uses(planted(tmp_path, text))
+    assert (one.reference, one.line) == ("", 4)
 
 
 def test_a_step_that_is_an_alias_has_its_anchors_uses(tmp_path: Path) -> None:
@@ -1313,6 +1366,7 @@ def test_every_scalar_is_its_text_and_line(tmp_path: Path) -> None:
         pytest.param("!!str 'v'", 1, "single", "v", id="single, behind a tag"),
         pytest.param('!!str "v"', 1, "double", "v", id="double, behind a tag"),
         pytest.param("!!str v", 1, "", "v", id="plain, behind a tag"),
+        pytest.param("&x\n  v", 2, "", "v", id="plain, under its anchor"),
         pytest.param("&x # c\n'b': 1", 1, "", "", id="nothing behind an anchor"),
         pytest.param("!!str\n'b': 1", 1, "", "", id="nothing behind a tag"),
         pytest.param("&x\n  ''", 2, "single", "", id="an empty string"),

@@ -168,8 +168,8 @@ class Run:
     `line` is the value's own line (a block's header), below its anchor's
     or its tag's where it is written there, `style` how it was written
     (`literal`, `folded`, `single`, `double`, or empty for plain),
-    `text` what bash receives, `path` the `/`-joined path to the mapping
-    holding it, and `alias` whether the value is a `*name` whose script
+    `text` what bash receives, `path` the `/`-joined path to the first step
+    that runs it, and `alias` whether the value is a `*name` whose script
     another record gives, where it is written.
     """
 
@@ -287,7 +287,7 @@ SCALAR = re.compile(
     re.VERBOSE,
 )
 # An alias, the characters of a name being YAML's.
-ALIAS = re.compile(r"\*[^\s,\[\]{}]+")
+ALIAS = re.compile(r"\*(?P<name>[^\s,\[\]{}]+)")
 STYLES = {'"': "double", "'": "single", "|": "literal", ">": "folded"}
 # yq's styles for a scalar that no quote and no `|` or `>` opens.
 UNQUOTED = {"", "tagged"}
@@ -345,15 +345,21 @@ class _Source:
             )
         return line, column
 
-    def form(self, line: int, column: int) -> _Form:
+    def form(self, place: Place, *, empty: bool = False) -> _Form:
         """Read how the scalar standing at a place is written.
+
+        An `empty` one is written with nothing at all, and stands where its
+        anchor, its tag or its key's colon does: what follows is another
+        node's.
 
         Returns:
             Its form.
 
         """
+        line, column = place
+        at = self.starts[line - 1] + column - 1
         # Its every part can be empty, so the first match is at the place.
-        opened = next(SCALAR.finditer(self.text, self.starts[line - 1] + column - 1))
+        opened = next(SCALAR.finditer(self.text, at, at if empty else len(self.text)))
         start, end = opened.span("held")
         return _Form(
             style=STYLES.get(self.text[start:end][:1], ""),
@@ -371,37 +377,37 @@ class _Source:
         """
         return self.lines[form.last - 1][form.span.stop - self.starts[form.last - 1] :]
 
-    def anchored(self, at: Place, anchors: list[tuple[str, Place]]) -> Place:
+    def anchored(self, at: Place, anchors: Mapping[str, list[Place]]) -> Place:
         """Find where the value at a place is written.
 
         Returns:
             For an alias, the place of the last anchor of its name above
             it; any other value's own.
 
+        Raises:
+            UndecodableError: yq names no such anchor.
+
         """
-        opened = ALIAS.match(self.text, self.starts[at[0] - 1] + at[1] - 1)
+        line, column = at
+        opened = ALIAS.match(self.text, self.starts[line - 1] + column - 1)
         if opened is None:
             return at
-        above = [
-            place for name, place in anchors if place < at and opened[0] == f"*{name}"
-        ]
-        return max(above, default=at)
+        named = anchors.get(opened["name"], [])
+        above = named[: bisect.bisect(named, at)]
+        if not above:
+            raise decoded.UndecodableError(f"no anchor stands above {opened[0]}")
+        return above[-1]
 
-    def written(self, place: Place, style: str, text: str) -> _Form:
-        """Read how the scalar yq gives at a place, in a style, is written.
 
-        One written with nothing at all stands where its anchor, its tag
-        or its key's colon does: what follows is another node's.
+def _empty(record: Mapping[str, object], text: str) -> bool:
+    """Say whether the scalar of one record is written with nothing at all.
 
-        Returns:
-            Its form.
+    Returns:
+        True for one with no text and no quote, `|` or `>` to hold it.
 
-        """
-        line, column = place
-        if not text and style in UNQUOTED:
-            at = self.starts[line - 1] + column - 1
-            return _Form("", line, line, range(at, at))
-        return self.form(line, column)
+    """
+    style = decoded.as_str(record.get("style"), "style")
+    return not text and style in UNQUOTED
 
 
 def _text(path: Path | str) -> str:
@@ -704,9 +710,8 @@ def _runs(answer: object, lines: list[str]) -> list[Run]:
     """Read yq's answer to RUNS, one record per value written.
 
     A step an alias names is its anchor's, given once. A value that is an
-    alias is a record of its own, and an `alias` one, where another gives
-    its script; one no other gives, its anchor being on no `run`, is given
-    where it is written.
+    alias gives its script where that is written, and where a step before
+    it has given that, is an `alias` record of its own.
 
     Returns:
         One Run per record, in file order. An answer not of RUNS's shape
@@ -715,35 +720,34 @@ def _runs(answer: object, lines: list[str]) -> list[Run]:
     """
     source = _Source(lines)
     read = decoded.as_object(answer, "the answer")
-    anchors = []
+    anchors: dict[str, list[Place]] = {}
     for i, raw in enumerate(decoded.as_array(read.get("anchors"), "anchors")):
         anchor = decoded.as_object(raw, f"anchors[{i}]")
         name = decoded.as_str(anchor.get("name"), f"anchors[{i}].name")
-        anchors.append((name, source.place(anchor, f"anchors[{i}].")))
+        anchors.setdefault(name, []).append(source.place(anchor, f"anchors[{i}]."))
     found: dict[Place, dict[str, object]] = {}
     for i, raw in enumerate(decoded.as_array(read.get("runs"), "runs")):
         record = decoded.as_object(raw, f"runs[{i}]")
         found.setdefault(source.place(record), record)
-    written = {at: source.anchored(at, anchors) for at in found}
-    given = {at for at, held in written.items() if at == held}
     out: dict[Place, Run] = {}
     for at, record in found.items():
-        held = written[at]
-        alias = at != held and held in given
-        given.add(held)
+        written = source.anchored(at, anchors)
+        alias = written in out
+        place = at if alias else written
         text = decoded.as_str(record.get("run"), "run")
-        style = decoded.as_str(record.get("style"), "style")
-        form = source.written(held, style, text)
-        out[at if alias else held] = Run(
-            line=at[0] if alias else form.line,
-            style="" if alias else form.style,
+        form = source.form(place, empty=_empty(record, text))
+        run = Run(
+            line=form.line,
+            style=form.style,
             text="" if decoded.as_bool(record.get("null"), "null") else text,
             name=_optional(record.get("name"), "name"),
             shell=_optional(record.get("shell"), "shell"),
             path=decoded.as_str(record.get("path"), "path"),
             alias=alias,
         )
-    return [out[at] for at in sorted(out)]
+        # A value a step has given by an alias is not given again by its own.
+        out.setdefault(place, run)
+    return [out[place] for place in sorted(out)]
 
 
 def remarks(path: Path | str) -> list[Remark]:
@@ -788,7 +792,7 @@ def _block(lines: list[str], header: int, value: str) -> range:
     kept = [line for line in value.split("\n") if line.strip()]
     held = [n for n in range(header, len(lines)) if lines[n].strip()]
     if not kept or not held:
-        return range(0)
+        return range(header, header)
     margin = _indent(lines[held[0]]) - _indent(kept[0])
     ends = (n for n in held if _indent(lines[n]) < margin)
     return range(header + 1, next(ends, len(lines)) + 1)
@@ -820,7 +824,7 @@ def _found(source: _Source, scalars: list[object]) -> list[Remark]:
     inside: set[int] = set()
     for i, raw in enumerate(scalars):
         record = decoded.as_object(raw, f"scalars[{i}]")
-        form = source.form(*source.place(record, f"scalars[{i}]."))
+        form = source.form(source.place(record, f"scalars[{i}]."))
         value = decoded.as_str(record.get("text"), f"scalars[{i}].text")
         if form.style in {"literal", "folded"}:
             inside.update(_block(lines, form.line, value))
@@ -992,8 +996,7 @@ def _uses(answers: list[object], lines: list[str]) -> list[Uses]:
         record = decoded.as_object(raw, f"uses[{i}]")
         path = decoded.as_str(record.get("path"), "path")
         reference = decoded.as_str(record.get("uses"), f"{path}/uses")
-        style = decoded.as_str(record.get("style"), "style")
-        form = source.written(source.place(record), style, reference)
+        form = source.form(source.place(record), empty=_empty(record, reference))
         comment = decoded.as_str(record.get("comment"), "comment")
         out.append(
             Uses(
@@ -1033,8 +1036,7 @@ def _scalars(answer: object, lines: list[str]) -> list[Scalar]:
     for i, raw in enumerate(decoded.as_array(answer, "scalars")):
         record = decoded.as_object(raw, f"scalars[{i}]")
         text = decoded.as_str(record.get("text"), "text")
-        style = decoded.as_str(record.get("style"), "style")
-        form = source.written(source.place(record), style, text)
+        form = source.form(source.place(record), empty=_empty(record, text))
         out.append(
             Scalar(
                 line=form.line,

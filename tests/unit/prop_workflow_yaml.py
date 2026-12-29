@@ -8,8 +8,8 @@ belt's own yq.
   record: every comment, key, value and scalar where it stands, and each
   `uses` of a job or a step, through an alias too. `runs` is
   prop_run_values.py's.
-- Refusal (R): a file whose comments yq loses one of is refused by name,
-  the comment in the words, never read without it.
+- Refusal (R): a file yq loses a comment of is refused by name, with that
+  comment and no other in the words, never read without it.
 - Round trip (T): `steps`, `events`, `held` and `runs_on` give what a
   document's own keys name, in each form they take.
 - Refusal (R): on a document of any shape they give a value or refuse it,
@@ -79,24 +79,18 @@ def test_every_uses_is_read(workflow: drawn.Workflow) -> None:
 
 @given(drawn.workflows())
 def test_every_comment_is_where_it_stands(workflow: drawn.Workflow) -> None:
-    """A remark each, in file order."""
-    with workflow.planted() as path:
-        assert workflow_yaml.remarks(path) == workflow.remarks
-
-
-@given(drawn.workflows(anywhere=True))
-def test_a_lost_comment_refuses_its_file(workflow: drawn.Workflow) -> None:
-    """Every comment, or a refusal of the file that names one of its own."""
+    """A remark each, in file order; the file refused by any yq loses."""
+    lost = workflow.lost()
     with workflow.planted() as path:
         found, refused = ended(lambda: workflow_yaml.remarks(path))
-    if refused is None:
-        assert found == workflow.remarks
+    if not lost:
+        assert (found, refused) == (workflow.remarks, None)
         return
-    words = str(refused)
-    assert refused.subject == str(path)
-    assert words.endswith("] only in the text, [] only in yq's")
-    texts = (remark.text.lstrip("# \t") for remark in workflow.remarks)
-    assert any(repr(text) in words for text in texts if text)
+    assert refused is not None
+    assert (refused.subject, str(refused)) == (
+        str(path),
+        f"its comments and yq's differ: {lost} only in the text, [] only in yq's",
+    )
 
 
 @given(
@@ -333,20 +327,32 @@ READERS: dict[str, Callable[[Path], object]] = {
     "document": workflow_yaml.document,
 }
 # A file's text beside the answer: what a place in it is read of.
-TEXT = st.text("a- &*!'\"|>#:[,\n\ufeff", max_size=24)
+TEXT = st.one_of(
+    st.text("a- &*!'\"|>#:[,\n\ufeff", max_size=24),
+    st.lists(
+        st.sampled_from(["|", ">-", "  # a", "'a # b' # c", "*a", "&a", "- - a", ""]),
+        max_size=4,
+    ).map("\n".join),
+)
 
 
-@given(st.data(), st.sampled_from(sorted(READERS)), TEXT)
+@pytest.mark.parametrize("name", sorted(READERS))
+@given(data=st.data(), text=TEXT)
 def test_any_answer_is_read_or_refused_by_the_file(
-    data: st.DataObject, name: str, text: str
+    name: str, data: st.DataObject, text: str
 ) -> None:
     """Whatever yq says, and however it ends: its words where it fails."""
-    one = st.one_of(ANSWERS[name], ANSWERS[name], JSON).map(json.dumps)
+    one = ANSWERS[name].map(json.dumps)
     printed = data.draw(
-        st.lists(one, min_size=0, max_size=2).map("\n".join).map(str.encode)
+        st.one_of(
+            one,
+            one,
+            JSON.map(json.dumps),
+            st.lists(one, max_size=2).map("\n".join),
+        ).map(str.encode)
         | st.binary(max_size=12)
     )
-    status = data.draw(st.sampled_from([0, 0, 0, 1, -9]))
+    status = data.draw(st.sampled_from([0, 0, 0, 0, 1, -9]))
     said = data.draw(st.sampled_from([b"", b"Error: bad\n", b"\xff"]))
     answer = subprocess.CompletedProcess[bytes](["yq"], status, printed, said)
     with tempfile.TemporaryDirectory() as scratch:
