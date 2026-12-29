@@ -237,12 +237,10 @@ def blockable(text: str) -> bool:
     """Say whether a block scalar can hold a string.
 
     Returns:
-        True for one with some text, every character of it printable.
+        True for one with some text, each of its lines as it is.
 
     """
-    return bool(text.strip(" \t\n")) and all(
-        char == "\n" or printable(char) for char in text
-    )
+    return bool(text.strip(" \t\n")) and all(map(raw, text.split("\n")))
 
 
 @dataclass
@@ -591,7 +589,9 @@ class Writer(Page):
         """Write a string as a literal or a folded block, and its last line's end."""
         body = text.rstrip("\n")
         breaks = len(text) - len(body)
-        foldable = not re.search(r"(?m)^[ \t]", text) and text[0] != "\n"
+        foldable = text[0] != "\n" and not re.search(
+            rf"(?m)^[ \t]|[{SEPARATORS}]", text
+        )
         style = self.pick("literal", "folded") if foldable else "literal"
         margin = self.pick(2, 4, 1)
         # YAML finds the indent from the first line with text; a digit says
@@ -607,7 +607,9 @@ class Writer(Page):
         lines = body.split("\n") if style == "literal" else self.folded(body)
         pad = " " * (indent + margin)
         for held in lines:
-            self.put((pad + held if held else self.pick("", pad)) + "\n")
+            # What follows a separator is a line too, indented as one.
+            shown = re.sub(f"[{SEPARATORS}]", lambda broken: broken[0] + pad, held)
+            self.put((pad + shown if held else self.pick("", pad)) + "\n")
         more = breaks - 1 if chomp == "+" else self.pick(0, 0, 1, 2)
         self.put("\n" * more)
         self.block, self.kept = indent + margin, chomp == "+"

@@ -162,8 +162,9 @@ class Run:
 
     `line` is the value's own line (a block's header), below its anchor's
     or its tag's where it is written there, `style` how it was written
-    (`literal`, `folded`, `single`, `double`, or empty for plain), `text` what bash receives, `path` the `/`-joined path to the
-    mapping holding it, and `alias` whether the value is `*name`.
+    (`literal`, `folded`, `single`, `double`, or empty for plain),
+    `text` what bash receives, `path` the `/`-joined path to the mapping
+    holding it, and `alias` whether the value is `*name`.
     """
 
     line: int
@@ -285,6 +286,16 @@ STYLES = {'"': "double", "'": "single", "|": "literal", ">": "folded"}
 UNQUOTED = {"", "tagged"}
 
 
+def _broken(text: str) -> list[str]:
+    """Split a text where a line of it ends for yq.
+
+    Returns:
+        Its lines, the break of each left out.
+
+    """
+    return BREAK.split(text)
+
+
 @dataclass(frozen=True)
 class _Form:
     """How a scalar is written, past its anchor and its tag.
@@ -308,7 +319,7 @@ class _Source:
     @functools.cached_property
     def lines(self) -> list[str]:
         """The lines as yq counts them."""
-        return BREAK.split(self.text)
+        return _broken(self.text)
 
     @functools.cached_property
     def starts(self) -> list[int]:
@@ -323,14 +334,17 @@ class _Source:
 
         Raises:
             UndecodableError: either is no integer, or the file has no
-                such line.
+                such place.
 
         """
         line = decoded.as_int(record.get("line"), f"{where}line")
         column = decoded.as_int(record.get("column"), f"{where}column")
-        if line not in range(1, len(self.lines) + 1):
+        # A value of nothing at all stands past its line's last character.
+        if not (
+            0 < line <= len(self.lines) and 0 < column <= len(self.lines[line - 1]) + 1
+        ):
             raise decoded.UndecodableError(
-                f"{where}line is {line}, and the file has {len(self.lines)}"
+                f"{where}line {line}, column {column} is no place in the file"
             )
         return line, column
 
@@ -341,16 +355,24 @@ class _Source:
             Its form.
 
         """
-        opened = SCALAR.match(self.text, self.starts[line - 1] + column - 1)
-        # Its every part can be empty, so it matches at any place.
-        assert opened is not None
+        # Its every part can be empty, so the first match is at the place.
+        opened = next(SCALAR.finditer(self.text, self.starts[line - 1] + column - 1))
         start, end = opened.span("held")
         return _Form(
-            style=STYLES.get(opened["held"][:1], ""),
+            style=STYLES.get(self.text[start:end][:1], ""),
             line=bisect.bisect(self.starts, start),
             last=bisect.bisect(self.starts, end),
             span=range(start, end),
         )
+
+    def rest(self, form: _Form) -> str:
+        """Read what is left of the line a scalar ends, past its quotes.
+
+        Returns:
+            The rest of the line, a plain scalar's own text in it.
+
+        """
+        return self.lines[form.last - 1][form.span.stop - self.starts[form.last - 1] :]
 
     def written(self, record: Mapping[str, object], text: str) -> _Form:
         """Read how the scalar of one record of an answer is written.
@@ -365,7 +387,8 @@ class _Source:
         line, column = self.place(record)
         style = decoded.as_str(record.get("style"), "style")
         if not text and style in UNQUOTED:
-            return _Form("", line, line, range(0))
+            at = self.starts[line - 1] + column - 1
+            return _Form("", line, line, range(at, at))
         return self.form(line, column)
 
 
@@ -415,10 +438,10 @@ def _only[T](answers: list[T]) -> T:
         The one document's answer.
 
     Raises:
-        UndecodableError: the file holds several.
+        UndecodableError: the file holds several, or yq answered nothing.
 
     """
-    if len(answers) > 1:
+    if len(answers) != 1:
         raise decoded.UndecodableError(
             f"holds {len(answers)} YAML documents, and a workflow or an action is one"
         )
@@ -438,7 +461,10 @@ def _answer(argv: list[str], source: bytes, subject: str) -> bytes:
     """
     done = subprocess.run([pinned.tool("yq"), *argv], input=source, capture_output=True)
     if done.returncode != 0:
-        message = done.stderr.decode().strip() or f"yq exited {done.returncode}"
+        message = (
+            done.stderr.decode(errors="replace").strip()
+            or f"yq exited {done.returncode}"
+        )
         raise decoded.UndecodableError(message, subject=subject)
     return done.stdout
 
@@ -749,7 +775,7 @@ def _block(lines: list[str], header: int, value: str) -> range:
         which hides no comment.
 
     """
-    kept = [line for line in BREAK.split(value) if line.strip()]
+    kept = [line for line in _broken(value) if line.strip()]
     held = [n for n in range(header, len(lines)) if lines[n].strip()]
     if not kept or not held:
         return range(0)
@@ -835,7 +861,7 @@ def _remarks(answer: object, source: _Source) -> list[Remark]:
     theirs = _said(
         line
         for i, comment in enumerate(decoded.as_array(read.get("comments"), "comments"))
-        for line in BREAK.split(decoded.as_str(comment, f"comments[{i}]"))
+        for line in _broken(decoded.as_str(comment, f"comments[{i}]"))
     )
     if ours != theirs:
         raise decoded.UndecodableError(
@@ -870,7 +896,8 @@ def _dashed(lines: list[str], line: int, column: int) -> tuple[int, int] | None:
     """
     before = lines[line - 1][: column - 1]
     for number in range(line, 0, -1):
-        ahead = OPENS.split(before, maxsplit=1)[0].rstrip()
+        opened = OPENS.search(before)
+        ahead = before[: opened.start() if opened else None].rstrip()
         if ahead:
             return (number, len(ahead)) if DASH.fullmatch(ahead) else None
         before = lines[number - 2]
@@ -914,19 +941,23 @@ def uses(path: Path | str) -> list[Uses]:
     return _every(USES, _text(path), str(path), _uses)
 
 
-def _comment(line: str, said: str) -> str:
-    """Put the comment yq reads beside a node in a Remark's one form.
+def _comment(rest: str, said: str) -> str:
+    """Put the comment yq reads beside a scalar in a Remark's one form.
 
-    yq takes `# ` off it, and leaves a `#` that has no space after it:
-    the line tells which it did.
+    `rest` is the line it ends, past what the scalar holds. yq does not
+    say whether it took a `# ` off, and gives one beside the scalar's
+    anchor as well, on a line above.
 
     Returns:
-        What follows the comment's `#` and the blanks after it.
+        What follows the comment's `#` and the blanks after it; empty
+        where the line has none that yq reads.
 
     """
-    if said.startswith("#") and not re.search(rf"\s# {re.escape(said)}\s*$", line):
-        return said[1:].strip()
-    return said.strip()
+    beside = _said([said.rpartition("\n")[2]])
+    if not beside:
+        return ""
+    texts = (rest[one.end() :].strip() for one in OPENS.finditer(rest))
+    return next((text for text in texts if _said([text]) == beside), "")
 
 
 def _uses(answers: list[object], source: _Source) -> list[Uses]:
@@ -957,7 +988,7 @@ def _uses(answers: list[object], source: _Source) -> list[Uses]:
                 start=decoded.as_int(record.get("start"), "start"),
                 path=path,
                 reference=reference,
-                comment=_comment(source.lines[form.last - 1], comment),
+                comment=_comment(source.rest(form), comment),
                 written=source.lines[form.line - 1],
                 holder=decoded.as_object(record.get("holder"), "holder"),
             )
