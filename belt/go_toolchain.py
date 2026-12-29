@@ -80,13 +80,21 @@ class Toolchain:
     env: dict[str, str]
 
 
+@dataclass(frozen=True)
+class Ran:
+    """How a tool ended, and what it printed."""
+
+    returncode: int
+    stdout: str
+
+
 def run_tool(
     argv: list[str], env: dict[str, str] | None = None, cwd: Path | None = None
-) -> subprocess.CompletedProcess[str]:
+) -> Ran:
     """Run a tool, its output read whole and its errors passed through.
 
     Returns:
-        The finished process.
+        Its status and its output.
 
     Raises:
         GoRefusedError: it printed what is not text.
@@ -99,7 +107,7 @@ def run_tool(
         raise GoRefusedError(
             f"{pinned.spelled(argv)} did not print text", [str(bad)]
         ) from bad
-    return subprocess.CompletedProcess(argv, done.returncode, printed)
+    return Ran(done.returncode, printed)
 
 
 def decode(report: bytes) -> BuildInfo | None:

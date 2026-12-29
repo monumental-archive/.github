@@ -194,6 +194,11 @@ def test_an_install_with_no_pg_config_is_not_served() -> None:
     assert pgrx_postgres.pg_config(one(entry("18.6.0", empty=True))) is None
 
 
+def test_an_entry_with_no_install_path_is_not_served() -> None:
+    """Mise names none: nothing is looked for, in the working directory neither."""
+    assert pgrx_postgres.pg_config(one({"version": "18.6.0"})) is None
+
+
 def test_an_install_path_that_does_not_exist_is_not_served() -> None:
     """Mise can report a path a `rm -rf` has since removed."""
     assert pgrx_postgres.pg_config(one({"install_path": "/nope/18.6.0"})) is None
@@ -287,6 +292,13 @@ def test_majors_that_name_no_major_are_red(
         pgrx_postgres.resolved(majors, listed([entry("18.6.0")]))
     assert str(refused.value) == f"{majors!r} names no Postgres major"
     assert capfd.readouterr() == ("", "")
+
+
+def test_a_number_asked_for_that_no_major_can_be_is_refused() -> None:
+    """In the words of what was asked (#3666)."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        pgrx_postgres.resolved("18,214749", listed([entry("18.6.0")]))
+    assert str(refused.value) == "'18,214749' names no Postgres major"
 
 
 def test_a_missing_pin_is_red_with_no_paths() -> None:

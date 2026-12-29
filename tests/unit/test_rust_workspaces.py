@@ -54,6 +54,7 @@ case "${STUB_MODE:-}:$4" in
     exit 101
     ;;
   noise:fuzz/Cargo.toml) printf '/a\\377\\n' ;;
+  nul:fuzz/Cargo.toml) printf '/a\\0b\\n' ;;
   outside:fuzz/Cargo.toml) echo "${STUB_OUTSIDE}/Cargo.toml" ;;
   *:fuzz/Cargo.toml) echo "${STUB_TOP}/fuzz/Cargo.toml" ;;
   *) echo "${STUB_TOP}/Cargo.toml" ;;
@@ -241,6 +242,11 @@ def test_a_manifest_linked_from_outside_the_tree_is_outside_it(
             "noise",
             "cargo locate-project names no root for fuzz/Cargo.toml",
             "not UTF-8: byte 2 cannot be decoded",
+        ),
+        (
+            "nul",
+            "cargo locate-project names no root for fuzz/Cargo.toml",
+            "its answer is not a path",
         ),
     ],
 )

@@ -47,6 +47,7 @@ from belt.decoded import (
     is_array,
     load_json,
 )
+from belt.pg_major import digits, major
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -55,10 +56,6 @@ if TYPE_CHECKING:
 # task, so a repository's remedy line and the check that produced it can
 # never name different packages.
 PACKAGE = "aqua:theseus-rs/postgresql-binaries"
-# The largest major there can be. Postgres gives its version as one number,
-# `server_version_num`, the major times 10000 and the minor, in an int of 32
-# bits.
-LARGEST = (2**31 - 1) // 10_000
 
 
 @dataclass(frozen=True)
@@ -99,38 +96,6 @@ def entries(listing: object) -> list[Entry]:
             )
         )
     return out
-
-
-def digits(text: str) -> bool:
-    """Say whether text is a run of ASCII digits.
-
-    `str.isdecimal` alone also accepts `٣` and the other non-ASCII
-    decimal digits, and no major spells one (#1555: a version `²`
-    passed `isdigit` and `int()` raised ValueError).
-
-    Returns:
-        True for one or more of 0-9 and nothing else.
-
-    """
-    return text.isascii() and text.isdecimal()
-
-
-def major(text: str, within: str) -> int:
-    """Read a major's digits, the one way the belt does (#3666).
-
-    `within` is what holds them, a version or a feature, for the refusal.
-    The length is held first: `int()` takes no more than 4300 digits.
-
-    Returns:
-        The major.
-
-    Raises:
-        UndecodableError: they are no number a Postgres major can be.
-
-    """
-    if len(text) <= len(str(LARGEST)) and digits(text) and int(text) <= LARGEST:
-        return int(text)
-    raise UndecodableError(f"{within!r} names no Postgres major")
 
 
 def major_of(version: str) -> int:
@@ -212,7 +177,7 @@ def pg_config(entry: Entry) -> Path | None:
 
     """
     root = entry.install_path
-    if root is None or not root.is_dir():
+    if root is None:
         return None
     direct = root / "bin" / "pg_config"
     if direct.is_file():

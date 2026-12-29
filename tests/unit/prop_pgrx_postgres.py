@@ -26,7 +26,6 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import json
 import tempfile
-from decimal import Decimal
 from pathlib import Path
 
 from hypothesis import example, given
@@ -152,23 +151,6 @@ def test_resolved_answers_or_refuses(majors: str, listed: bytes) -> None:
     configs = outcome(lambda: pp.resolved(majors, listed))
     assert configs
     assert isinstance(configs, list) or str(configs)
-
-
-# A major's digits: every number a major can be, and no other.
-@given(st.integers(0, 3 * pp.LARGEST), st.integers(0, 1))
-@example(pp.LARGEST, 0)
-@example(pp.LARGEST + 1, 0)
-@example(10**4300, 0)
-def test_a_major_is_a_number_postgres_can_give(number: int, zeros: int) -> None:
-    """Up to the largest its version number holds; past it, refused by name."""
-    text = "0" * zeros + Decimal(number).to_eng_string()
-    read = outcome(lambda: pp.major(text, "it"))
-    if isinstance(read, findings.RefusedError):
-        assert str(read) == "'it' names no Postgres major"
-        assert number > pp.LARGEST or len(text) > len(str(pp.LARGEST))
-    else:
-        assert read == number
-        assert number <= pp.LARGEST
 
 
 def cells(versions: list[str]) -> dict[str, object]:

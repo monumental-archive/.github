@@ -1604,9 +1604,9 @@ def test_a_command_that_prints_no_text_is_refused_naming_it(
     script = store.plant(tmp_path / "said", text)
     env = {"PATH": os.environ["PATH"], "PLANT_SAID": r"-I/a\xff"}
     with pytest.raises(findings.RefusedError) as refused:
-        pgrx_env.told([str(script)], env)
+        pgrx_env.told([str(script), "--cppflags"], env)
     assert (str(refused.value), refused.value.detail) == (
-        f"{script} did not print text",
+        f"{script} --cppflags did not print text",
         ("not UTF-8: byte 4 cannot be decoded",),
     )
     assert pgrx_env.told([str(script)], env | {"PLANT_SAID": "-I/a"}) == "-I/a"
