@@ -14,12 +14,18 @@ generated pull request titles, bodies and numbers:
   refused alike; a title
   is refused exactly when it already ends in this pull request's own
   reference, and any other reference (the issue's) is accepted.
+- V (#3653): the command hands the commit canon, and then stele, the message
+  byte for byte, whatever bytes the title and body are; it is green exactly
+  when the canon holds and stele names no cut, and each cut is refused once,
+  in stele's order. A number or a title the step does not state is refused.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
 import string
+import tempfile
+from pathlib import Path
 
 import pytest
 from hypothesis import example, given
@@ -27,6 +33,9 @@ from hypothesis import strategies as st
 
 from belt import findings
 from belt import squash_message as sm
+from tests.support import histories
+from tests.support.answering import Answer, Call, answering
+from tests.support.ended import ended
 
 TITLE = st.text(st.characters(blacklist_categories=("Cc", "Cs")), max_size=60)
 BODY = st.text(max_size=200)
@@ -91,3 +100,73 @@ def test_refuses_only_its_own_reference(title: str, own: str, other: str) -> Non
         sm.compose(f"{title} (#{own})", "", own)
     if other != own:
         sm.compose(f"{title} (#{other})", "", own)
+
+
+TASK = "squash-message"
+# A value as the environment holds one: any bytes but a NUL.
+BYTES = st.text(st.characters(codec="utf-8", exclude_characters="\0"), max_size=20)
+STATED = st.one_of(BYTES, st.just("\udce9t\udce9"), st.just("a\r\nb: c"))
+# What stele prints of a message, one `key=value` a line.
+SAID = st.sampled_from(["breaking=true", "type=fix", "cut=note: ", "cut=see #", "cut="])
+
+
+@given(
+    st.one_of(st.none(), STATED),
+    st.one_of(st.none(), STATED),
+    st.one_of(st.none(), st.just(""), NUMBER),
+    st.sampled_from([0, 0, 0, 1, -9]),
+    st.tuples(st.sampled_from([0, 0, 0, 2]), st.lists(SAID, max_size=4)),
+)
+@example("fix: x", "\udce9t\udce9", "12", 0, (0, []))
+@example("fix: x", "a", "12", 0, (0, ["cut=note: ", "type=fix", "cut=see #"]))
+def test_the_canon_and_stele_judge_the_message(
+    title: str | None,
+    body: str | None,
+    number: str | None,
+    canon: int,
+    stele: tuple[int, list[str]],
+) -> None:
+    """Both are handed its bytes, and their answers are the verdict."""
+    status, said = stele
+    handed: list[bytes] = []
+
+    def answer(call: Call) -> Answer:
+        if call.program == "mise":
+            handed.append(Path(call.env["ORG_COMMIT_MSG_FILE"]).read_bytes())
+            return Answer(canon)
+        handed.append(Path(call.after("--message-file")).read_bytes())
+        return Answer(status, "".join(f"{line}\n" for line in said).encode())
+
+    stated = {"PR_TITLE": title, "PR_BODY": body, "PR_NUMBER": number}
+    environ = {name: value for name, value in stated.items() if value is not None}
+    with (
+        tempfile.TemporaryDirectory() as scratch,
+        histories.standing(Path(scratch), environ),
+        answering(answer),
+    ):
+        got = ended(TASK, lambda: sm.main([]))
+    red = f"::error::{TASK}: "
+    if not number or title is None:
+        name = "PR_TITLE" if number else "PR_NUMBER"
+        assert (got, handed) == ((1, "", f"{TASK}: {name} must be set\n"), [])
+        return
+    if title.endswith(f"(#{number})") or guarded((body or "").replace("\r", "")):
+        assert (got.status, got.out, handed) == (1, "", [])
+        assert got.err.startswith(red)
+        return
+    message = sm.compose(title, body or "", number).encode(errors="surrogateescape")
+    assert handed == [message] * (1 if canon else 2)
+    if canon:
+        assert (got.status, got.out) == (1, "")
+        assert got.err.startswith(f"{red}the PR title and body become")
+    elif status:
+        said_so = f"{TASK}: stele derive commit exited {status}\n"
+        assert got == (status, "", said_so)
+    elif cuts := [line.removeprefix("cut=") for line in said if line[:4] == "cut="]:
+        lines = got.err.splitlines()
+        assert (got.status, got.out, len(lines)) == (1, "", len(cuts))
+        for cut, line in zip(cuts, lines, strict=True):
+            assert line.startswith(f"{red}a body line that starts with '{cut}' is")
+    else:
+        done = f"{TASK}: title and body mint a conforming commit\n"
+        assert got == (0, done, "")
