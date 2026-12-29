@@ -369,7 +369,7 @@ def test_a_queued_pull_request_is_taken_out(
         dequeue=dequeue,
     )
     said, calls = opened(json.dumps(PLAN).encode(), forge)
-    planned = f"Planned-At: {MOVED}" in body.splitlines()
+    planned = f"Planned-At: {MOVED}" in decoded.lines(body)
     assert ("compare" in forge.asked) == planned
     assert forge.asked[-1] == "clean-up"
     if ending == "failed":

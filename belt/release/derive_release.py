@@ -72,7 +72,7 @@ def facts(env: Mapping[str, str]) -> int:
     if done.returncode != 0:
         return done.returncode
     with Path(inputs.required("GITHUB_OUTPUT", env=env)).open("a") as out:
-        for line in decoded.load_text(done.stdout).splitlines():
+        for line in decoded.lines(decoded.load_text(done.stdout)):
             if line.startswith(OUTPUTS):
                 out.write(f"{line}\n")
             else:

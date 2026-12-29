@@ -32,12 +32,14 @@ from tests.support.outcome import outcome
 VALUE = st.text(st.characters(codec="utf-8", exclude_characters="\0"), max_size=8)
 SLUG = st.from_regex(r"[A-Za-z0-9-]{1,6}/[A-Za-z0-9._-]{1,8}", fullmatch=True)
 STATUS = st.just(0) | st.integers(1, 255)
-# A line of stele's: every character that ends no line.
+# A line of stele's: every character but the one that ends it, and the CR
+# that is part of an end before one, which JSON escapes.
 LINE = st.builds(
     "{}{}".format,
     st.sampled_from(["facts=", "epoch=", "licence: ", " facts=", ""]),
     st.text(
-        st.characters(codec="utf-8", exclude_categories=["Cc", "Zl", "Zp"]),
+        st.sampled_from("\x85\u2028\x0c")
+        | st.characters(codec="utf-8", exclude_characters="\n\r"),
         max_size=12,
     ),
 )
@@ -74,7 +76,7 @@ def lacking(env: dict[str, str], *names: str) -> bool:
         "GITHUB_REPOSITORY": "o/r",
         "GITHUB_SERVER_URL": "https://h",
     },
-    ['facts={"d":"a"}'],
+    ['facts={"d":"a\x85b"}'],
     0,
 )
 def test_each_line_is_an_output_or_is_printed(

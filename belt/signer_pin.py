@@ -46,19 +46,6 @@ LITERAL = re.compile(rf"--signer-digest{SPACE}+[0-9a-f]{{40}}")
 READER = re.compile(r"^[^#]*security/signer\.pin")
 
 
-def lines_of(text: str) -> list[str]:
-    """Split a file into grep's lines: on newline, no empty last line.
-
-    Returns:
-        The lines, in order.
-
-    """
-    lines = text.split("\n")
-    if not lines[-1]:
-        lines.pop()
-    return lines
-
-
 def literals(texts: dict[str, list[str]]) -> list[str]:
     """Find every hand-written --signer-digest literal, as grep -n names it.
 
@@ -209,7 +196,7 @@ def main(argv: list[str]) -> int:
     unread: list[findings.RefusedError] = []
     for name in workflows:
         try:
-            texts[name] = lines_of(decoded.text_file(Path(name)))
+            texts[name] = decoded.lines(decoded.text_file(Path(name)))
         except (OSError, decoded.UndecodableError) as err:
             unread.append(
                 findings.RefusedError(str(err), subject=name, status=EXIT_ERROR)

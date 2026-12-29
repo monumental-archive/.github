@@ -386,7 +386,7 @@ def resolved_go() -> Resolved:
         Each module, and the stdlib at the toolchain's version.
 
     """
-    modules = go("list", "-m", "-f", GO_MODULE, "all").splitlines()
+    modules = decoded.lines(go("list", "-m", "-f", GO_MODULE, "all"))
     toolchain = go("env", "GOVERSION").strip().removeprefix("go")
     stdlib = Package("Go", f"stdlib@v{toolchain}")
     return {Package("Go", m.lower()) for m in modules} | {stdlib}
@@ -661,7 +661,7 @@ def decide(plan_path: str, repo: str) -> tuple[int, str]:
                 " being released"
             )
             log = decoded.shown_text(done.stdout)
-            last = "\n".join(log.splitlines()[-TAIL:])
+            last = "\n".join(decoded.lines(log)[-TAIL:])
             needs_human(repo, supported, why, last)
     reason = f"{supported} is affected and main remedies it"
     close(repo, open_issues(repo), reason)

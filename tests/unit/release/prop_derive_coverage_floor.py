@@ -26,7 +26,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import coverage_floor, coverage_measure, findings
+from belt import coverage_floor, coverage_measure, decoded, findings
 from belt.release import coverage_figures as figures
 from belt.release import derive_coverage_floor as floor
 from tests.support import prop_gh
@@ -220,7 +220,7 @@ def step(world: World, env: dict[str, str]) -> Step:
     def lines(_label: str, selector: str) -> list[str]:
         if selector == "pgrx-majors":
             return world.majors
-        return world.extension.splitlines()
+        return decoded.lines(world.extension)
 
     with (
         tempfile.TemporaryDirectory() as tmp,

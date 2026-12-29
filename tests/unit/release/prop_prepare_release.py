@@ -24,6 +24,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from belt import decoded
 from belt.release import prepare_release
 from tests.support import answering
 from tests.support.ended import Ended, ended
@@ -103,8 +104,8 @@ def ran(plan: bytes, tree: Tree) -> Run:
         else:
             patched.setenv("BURNED_TAGS", tree.burned)
         said = ended(TASK, lambda: prepare_release.main([]))
-        stated = outputs.read_text().splitlines() if outputs.is_file() else []
-        record = burned.read_text().splitlines() if burned.is_file() else None
+        stated = decoded.lines(outputs.read_text()) if outputs.is_file() else []
+        record = decoded.lines(burned.read_text()) if burned.is_file() else None
     where = str(root / "release-plan.json")
     return Run(
         said,

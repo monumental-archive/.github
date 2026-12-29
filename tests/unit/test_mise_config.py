@@ -387,6 +387,14 @@ def test_a_header_is_read_as_mise_reads_it(tmp_path: Path) -> None:
     }
 
 
+@pytest.mark.parametrize("inside", ["\x85", "\u2028"])
+def test_a_header_line_ends_at_a_newline_alone(inside: str, tmp_path: Path) -> None:
+    """As mise reads it: the character is the description's (#3566)."""
+    path = tmp_path / "a"
+    task(path, f'description="a{inside}b"', "hide=true")
+    assert mise_config.header(path) == {"description": f"a{inside}b", "hide": True}
+
+
 # What a config pins, with what it includes (#3459).
 CANON = "octo/canon"
 AT = f"git::https://github.com/{CANON}.git//mise"
