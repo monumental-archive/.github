@@ -17,6 +17,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import contextlib
 import json
 import re
 import subprocess
@@ -382,10 +383,15 @@ def test_a_go_figure_is_the_profile_s_total_or_a_refusal(
         "could not read a total from the Go profile": bool(cover[0]) or total is None,
     }
     why = next((words for words in wrong if wrong[words]), None)
-    with tempfile.TemporaryDirectory() as root, answering(answer):
+    with (
+        tempfile.TemporaryDirectory() as root,
+        contextlib.chdir(root),
+        answering(answer),
+    ):
+        Path(module).mkdir(exist_ok=True)
 
         def figure() -> str:
-            return fuzz_measure.go("leg", module, package, "FuzzA", Path(root, "log"))
+            return fuzz_measure.go("leg", module, package, "FuzzA", Path("log"))
 
         if deps[0]:
             with pytest.raises(subprocess.CalledProcessError):

@@ -18,6 +18,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import contextlib
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -180,7 +181,13 @@ def test_the_targets_are_those_go_lists_and_places(
     garbled = any(package.undecodable() for package in listings) or any(
         "\0" in package.directory and not package.placing for _, package, _ in asked
     )
-    with answering(answer, **given_):
+    with (
+        tempfile.TemporaryDirectory() as root,
+        contextlib.chdir(root),
+        answering(answer, **given_),
+    ):
+        for at in modules:
+            Path(at).mkdir(exist_ok=True)
         if garbled:
             with pytest.raises(decoded.UndecodableError):
                 fuzz_search_go.targets(files, Path(ROOT))
