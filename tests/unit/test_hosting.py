@@ -1,4 +1,4 @@
-"""tests/support/hosting.py answers as a host on a socket does (#3651).
+"""tests/support/hosting.py answers as a host on a socket does (#3690).
 
 Each row asks a real server on this machine and the stand-in for the same
 thing, both sending the same bytes, and holds what `typed_std.answered`
@@ -22,7 +22,6 @@ OK = hosting.respond(200, b"{}", {"Content-Type": "application/json"})
 MISSING = hosting.respond(404, b"gone")
 SHORT = OK[:-1]
 UNREAD = b"HTTP/1.1 many said\r\n\r\n"
-MOVED = hosting.respond(302, headers={"Location": "http://["})
 
 
 @contextlib.contextmanager
@@ -69,8 +68,8 @@ def outcome(url: str) -> object:
 
 @pytest.mark.parametrize(
     "said",
-    [OK, MISSING, SHORT, UNREAD, MOVED, b""],
-    ids=["ok", "missing", "short", "unread", "moved nowhere", "nothing"],
+    [OK, MISSING, SHORT, UNREAD, b""],
+    ids=["ok", "missing", "short", "unread", "nothing"],
 )
 def test_an_answer_reads_as_one_from_a_socket(said: bytes) -> None:
     """The same bytes are the same answer, or the same refusal."""

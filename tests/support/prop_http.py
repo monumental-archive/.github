@@ -1,29 +1,36 @@
-"""What a host answers over HTTP, drawn as the bytes it sends (#3651).
+"""What a host answers over HTTP, drawn as the bytes it sends (#3690).
 
 A belt module that asks a host reads three things, all of them the
-host's: the status, the body and the headers. `tests/support/hosting.py`
+host's: the status, the headers and the body. `tests/support/hosting.py`
 gives the bytes to the real `http.client`, and this draws them.
 
 - `served(bodies)` is a 200 with one of the caller's bodies.
-- `answers(bodies)` is any answer: that one, any other status over the
-  same bodies, a redirect to anywhere, any of those cut short, a host
-  that hangs up, or bytes that are no HTTP at all.
+- `short(bodies)` is any status whose body ends before the length it
+  announced.
+- `answers(bodies)` is any answer: either of those, any other status over
+  the same bodies, a redirect to anywhere, one that ends anywhere at all,
+  a host that hangs up, or bytes that are no HTTP.
 
-What it promises is held below: a served answer reads back whole, as it
-was drawn. That any other is read or refused is the reader's property,
-in `tests/unit/prop_typed_std.py`.
+What it promises is held below, against `http.client` itself: an answer
+drawn whole reads back as its status, its headers and its body, and one
+cut short is the `IncompleteRead` it is on a socket.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import http.client
+from typing import NamedTuple
+
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import typed_std
 from tests.support import hosting
 
-URL = "https://host.invalid/x"
+HOST = "host.invalid"
+# A status whose answer has no body, whatever it announces (RFC 9110, 6.4.1).
+BARE = frozenset({204, 304})
 # A media type, and any other value a host's header line can hold.
 TYPE: st.SearchStrategy[str] = st.sampled_from([
     "application/json",
@@ -47,13 +54,14 @@ PLACE: st.SearchStrategy[str] = st.sampled_from([
 
 
 def _whole(status: int, body: bytes, kind: str) -> bytes:
-    """Write an answer with its media type.
+    """Write an answer with its media type, and no body where it has none.
 
     Returns:
         Its bytes.
 
     """
-    return hosting.respond(status, body, {"Content-Type": kind})
+    sent = b"" if status in BARE else body
+    return hosting.respond(status, sent, {"Content-Type": kind})
 
 
 def _moved(status: int, place: str) -> bytes:
@@ -64,6 +72,17 @@ def _moved(status: int, place: str) -> bytes:
 
     """
     return hosting.respond(status, headers={"Location": place})
+
+
+def _short(status: int, body: bytes, lost: int) -> bytes:
+    """Write an answer that announces more than it sends.
+
+    Returns:
+        Its bytes.
+
+    """
+    length = {"Content-Length": str(len(body) + lost)}
+    return hosting.respond(status, body, length)
 
 
 def _cut(whole: bytes, lost: int) -> bytes:
@@ -86,6 +105,17 @@ def served(bodies: st.SearchStrategy[bytes]) -> st.SearchStrategy[bytes]:
     return st.builds(_whole, st.just(200), bodies, TYPE)
 
 
+def short(bodies: st.SearchStrategy[bytes]) -> st.SearchStrategy[bytes]:
+    """Draw an answer whose connection drops inside its body.
+
+    Returns:
+        The bytes a host sends.
+
+    """
+    statuses = STATUS.filter(lambda status: status not in BARE)
+    return st.builds(_short, statuses, bodies, st.integers(1, 60))
+
+
 def answers(bodies: st.SearchStrategy[bytes]) -> st.SearchStrategy[bytes]:
     """Draw any answer to a request one of these bodies should answer.
 
@@ -98,16 +128,55 @@ def answers(bodies: st.SearchStrategy[bytes]) -> st.SearchStrategy[bytes]:
         served(bodies),
         whole,
         st.builds(_moved, st.sampled_from([301, 302, 303, 307, 308]), PLACE),
-        st.builds(_cut, whole, st.integers(1, 60)),
+        short(bodies),
+        st.builds(_cut, whole, st.integers(1, 200)),
         st.binary(max_size=40),
     )
 
 
-# A served answer is the caller's body, whatever its headers say of it.
-@given(st.binary(max_size=40), st.data())
-def test_a_served_answer_reads_back(body: bytes, data: st.DataObject) -> None:
-    """The status, the body and the type, through the belt's one reader."""
-    said = data.draw(served(st.just(body)))
+class Read(NamedTuple):
+    """What `http.client` read of an answer."""
+
+    status: int
+    headers: dict[str, str]
+    body: bytes
+
+
+def read(said: bytes) -> Read:
+    """Read one answer with `http.client` alone.
+
+    Returns:
+        Its status, headers and body.
+
+    """
     with hosting.hosting(lambda _asked: said):
-        got = typed_std.answered(typed_std.request(URL), timeout=1)
+        connection = http.client.HTTPConnection(HOST)
+        connection.request("GET", "/x")
+        with connection.getresponse() as answer:
+            return Read(answer.status, dict(answer.getheaders()), answer.read())
+
+
+# An answer drawn whole is the answer read.
+@given(STATUS, st.binary(max_size=40), TYPE)
+def test_a_whole_answer_reads_back(status: int, body: bytes, kind: str) -> None:
+    """Its status, each header and its body, as they were drawn."""
+    sent = b"" if status in BARE else body
+    headers = {"Content-Length": str(len(sent)), "Content-Type": kind}
+    assert read(_whole(status, body, kind)) == Read(status, headers, sent)
+
+
+@given(st.binary(max_size=40), st.data())
+def test_a_served_answer_is_a_200(body: bytes, data: st.DataObject) -> None:
+    """With the caller's body, and never another."""
+    got = read(data.draw(served(st.just(body))))
     assert (got.status, got.body) == (200, body)
+
+
+# One cut short is never read as whole.
+@given(st.binary(max_size=40), st.data())
+def test_a_short_answer_is_incomplete(body: bytes, data: st.DataObject) -> None:
+    """What `http.client` raises on a socket, holding what did come."""
+    said = data.draw(short(st.just(body)))
+    with pytest.raises(http.client.IncompleteRead) as raised:
+        read(said)
+    assert raised.value.partial == body
