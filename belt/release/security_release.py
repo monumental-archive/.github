@@ -83,6 +83,7 @@ from belt import (
     stele_findings,
     tracked,
     typed_std,
+    workflow_command,
 )
 from belt.release import forge
 from belt.tree import ROOT
@@ -150,12 +151,11 @@ class DeclinedError(Exception):
     """The decision is "do not release", in the sentence that says why."""
 
 
-def emit(*lines: str) -> None:
-    """Append step outputs, where the run has a file for them."""
-    outputs = os.environ.get("GITHUB_OUTPUT")
-    if outputs:
-        with Path(outputs).open("a") as out:
-            out.writelines(f"{line}\n" for line in lines)
+def emit(outputs: dict[str, str]) -> None:
+    """State the decision, where the run has a file for a step's outputs."""
+    file = os.environ.get("GITHUB_OUTPUT")
+    if file:
+        workflow_command.assign(Path(file), outputs)
 
 
 def read_json(source: bytes, where: str) -> object:
@@ -692,11 +692,11 @@ def main(argv: list[str]) -> int:
         number, reason = decide(plan, repo)
     except DeclinedError as no:
         print(f"security-release: no — {no}")
-        emit("merge=false", f"reason={no}")
+        emit({"merge": "false", "reason": f"{no}"})
         return 0
     except decoded.UndecodableError as shape:
         raise findings.RefusedError(
             f"cannot decide: {shape}", subject=shape.subject
         ) from shape
-    emit("merge=true", f"pr={number}", f"reason={reason}")
+    emit({"merge": "true", "pr": f"{number}", "reason": reason})
     return 0

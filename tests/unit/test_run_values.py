@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, run_values, shell_ceiling, workflow_yaml
+from belt import decoded, run_values, shell_ceiling, workflow_shell, workflow_yaml
 from tests.support.shell_lints import action, folded, read_runs, workflow
 
 if TYPE_CHECKING:
@@ -208,6 +208,36 @@ def test_an_alias_and_another_language_are_not_linted(tmp_path: Path) -> None:
     ]
     [linted] = run_values.linted(path)
     assert (linted.text, linted.alias) == ("echo a", False)
+
+
+@pytest.mark.parametrize(
+    ("anchor", "alias", "read"),
+    [
+        pytest.param("python", "bash", [(9, "bash")], id="another language"),
+        pytest.param("sh", "bash", [(6, "sh"), (9, "bash")], id="another shell"),
+        pytest.param("bash", "bash", [(6, "bash")], id="the same shell"),
+        pytest.param(None, "bash", [(6, "bash")], id="none, which is bash"),
+        pytest.param("bash", None, [(6, "bash")], id="bash, which is none"),
+    ],
+)
+def test_a_script_is_linted_once_under_each_shell_that_runs_it(
+    tmp_path: Path, anchor: str | None, alias: str | None, read: list[tuple[int, str]]
+) -> None:
+    """At its alias where no such shell runs it above; weighed once (#3654)."""
+
+    def step(shell: str | None, run: str) -> str:
+        named = f"  shell: {shell}\n" if shell else "  id: x\n"
+        return f"- run: {run}\n{named}"
+
+    path = tmp_path / "w.yml"
+    text = workflow(step(anchor, "&x |\n    echo a"), step(alias, "*x"))
+    path.write_text(text)
+    found = list(run_values.linted(path))
+    assert [(run.line, run.shell, run.text) for run in found] == [
+        (line, shell, "echo a\n") for line, shell in read
+    ]
+    weighed, _ = workflow_shell.measure([str(path)])
+    assert [(run.line, lines) for _, run, lines in weighed] == [(6, 1)]
 
 
 # Rows #2638's survivors asked for: each pins a branch a caller sees.

@@ -899,7 +899,8 @@ CHARACTERS = (
 )
 TEXT = st.one_of(
     NAME,
-    st.sampled_from(["", " ", "true", "No", "null", "~", "1.10", "# x", "a: b", "- a"]),
+    st.sampled_from(["", " "]),
+    st.sampled_from(["true", "No", "null", "~", "1.10", "# x", "a: b", "- a"]),
     st.sampled_from(["a # b", "a #b", "x\u2028y", "x\u2029# y", "it's", "${{ a }}"]),
     st.text(CHARACTERS, max_size=10),
 )
@@ -955,8 +956,8 @@ def steps(
 ) -> st.SearchStrategy[list[dict[str, object]]]:
     """Draw a job's or an action's steps, each with a `uses` or a `run`.
 
-    A step's `env` may hold its own script, which one can then be an alias
-    of the other.
+    A step's `env` may hold its own script, and two steps may run one
+    script, each under a shell of its own: either can then be an alias.
 
     Returns:
         The strategy.
@@ -967,7 +968,17 @@ def steps(
     run = st.fixed_dictionaries(
         {"run": commands}, optional=named | {"shell": SHELL, "env": inputs}
     ) | commands.map(lambda script: {"env": {"SCRIPT": script}, "run": script})
-    return st.lists(shuffled(st.one_of(run, use)), max_size=4)
+    listed = st.lists(shuffled(st.one_of(run, use)), max_size=4)
+    shared = st.builds(
+        lambda held, script, shells: [
+            *held,
+            *({"run": script, "shell": shell} for shell in shells),
+        ],
+        listed,
+        commands,
+        st.lists(SHELL, min_size=2, max_size=3),
+    )
+    return st.one_of(listed, listed, shared)
 
 
 SCOPE = st.sampled_from(["contents", "id-token", "packages", "models"])

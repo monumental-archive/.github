@@ -22,6 +22,7 @@
 # however the YAML spells it — a block, a single line, anchored, in a
 # flow mapping, under a quoted key. A literal block and a single-line
 # value get shfmt; a folded block does not, its lines being joined before
-# bash sees them; an alias is judged where its anchor is.
+# bash sees them; an alias is judged where its anchor is, unless only
+# another shell runs the script there (#3654).
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." embedded-shell
