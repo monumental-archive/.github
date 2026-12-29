@@ -490,12 +490,20 @@ def master_of(path: str, known: dict[str, str]) -> str | None:
         one of its jobs calls; None for a workflow that is the
         repository's own.
 
+    Raises:
+        decoded.UndecodableError: it cannot be read as a workflow; the
+            subject is the file.
+
     """
     name = PurePath(path).name
     if name in known:
         return name
     calls = {found[2]: name for name in known if (found := CALL.search(known[name]))}
-    for job in workflow_yaml.jobs(workflow_yaml.document(path)).values():
+    try:
+        jobs = workflow_yaml.jobs(workflow_yaml.document(path))
+    except decoded.UndecodableError as err:
+        raise decoded.UndecodableError(str(err), subject=path) from None
+    for job in jobs.values():
         called, _, _ = str(job.get("uses")).partition("@")
         if called in calls:
             return calls[called]

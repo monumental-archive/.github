@@ -748,6 +748,14 @@ def test_a_workflow_with_no_table_is_red(
     )
 
 
+def test_a_workflow_of_another_shape_is_refused_by_its_file(tree: Tree) -> None:
+    """The refusal says which file it cannot read as a workflow (#3655)."""
+    tree.adopt(EMPTY)
+    tree.plant(".github/workflows/own.yml", "jobs:\n  a: 1\n")
+    said = f"{LINT}: .github/workflows/own.yml: jobs.a is not an object\n"
+    assert tree.run("lint") == (1, "", said)
+
+
 def test_a_second_copy_is_red(tree: Tree) -> None:
     """The gate stub under its old name, listed after one of the repository's."""
     tree.plant(".github/workflows/a.yml", of("$/.github/workflows/build.yml"))

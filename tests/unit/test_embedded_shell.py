@@ -297,17 +297,17 @@ def test_an_answer_of_shfmts_that_is_not_utf8_is_refused(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Refused in words by both halves, and nothing is written (#3655)."""
-    planted.write(W, workflow("- run: echo a\n"))
+    planted.write(W, workflow("- run: |\n    echo a\n"))
     bins = tmp_path_factory.mktemp("bins")
     store.plant(bins / "shfmt", "#!/bin/sh\nprintf '\\377'\n")
     monkeypatch.setenv("PATH", str(bins), prepend=os.pathsep)
-    why = "what shfmt wrote is not UTF-8: byte 0 cannot be decoded"
+    said = "not UTF-8: byte 0 cannot be decoded"
     assert planted.task("lint:shell-embedded") == 1
-    said = capfd.readouterr().err.splitlines()[0]
-    assert said == f"lint:shell-embedded: {W}: {why}"
-    planted.write(W, workflow("- run: |\n    echo a\n"))
+    first = capfd.readouterr().err.splitlines()[0]
+    assert first == f"lint:shell-embedded: {W}: {said}"
     assert planted.task("fix:shell-embedded") == 1
-    assert capfd.readouterr() == ("", f"fix:shell-embedded: {why}\n")
+    refusal = f"fix:shell-embedded: what shfmt wrote is {said}\n"
+    assert capfd.readouterr() == ("", refusal)
 
 
 def test_fix_mode_rewrites_a_literal_block_byte_for_byte() -> None:
