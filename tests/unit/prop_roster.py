@@ -18,6 +18,7 @@ the ordinary suite (`mise run test`) never imports this file.
 import tempfile
 from pathlib import Path
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -26,6 +27,7 @@ from belt.stele_findings import POLICY
 from tests.support import prop_gh
 from tests.support.answering import Answer, answering
 from tests.support.ended import ended
+from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
 
 NAME = st.text(min_size=1, max_size=5)
@@ -60,11 +62,9 @@ def listed(content: bytes | None) -> set[str] | None:
         The names; None where there is no policy there, or it names none.
 
     """
-    try:
-        document = None if content is None else decoded.load_json(content)
-    except decoded.UndecodableError:
+    if content is None:
         return None
-    match document:
+    match outcome(lambda: decoded.load_json(content)):
         case {"population": {"repositories": [*members]}}:
             names = [
                 member.get("repo") if decoded.is_object(member) else None
@@ -81,7 +81,6 @@ def listed(content: bytes | None) -> set[str] | None:
 )
 def test_the_members_are_the_names_listed(status: int, content: bytes | None) -> None:
     """Every name, or a refusal that ends with the roster's own status."""
-    named: set[str] | int
     with (
         tempfile.TemporaryDirectory() as scratch,
         answering(lambda _call: Answer(status, b"", b"fatal: no")),
@@ -90,15 +89,14 @@ def test_the_members_are_the_names_listed(status: int, content: bytes | None) ->
         path.parent.mkdir()
         if content is not None:
             path.write_bytes(content)
-        try:
-            named = roster.members(Path(scratch))
-        except findings.RefusedError as refused:
-            named = refused.status
-        except tracked.GitUnanswerableError:
-            named = 128
+        if status == 128:
+            with pytest.raises(tracked.GitUnanswerableError):
+                roster.members(Path(scratch))
+            return
+        named = outcome(lambda: roster.members(Path(scratch)))
     expected = None if status else listed(content)
-    refusal = 128 if status == 128 else roster.REFUSED
-    assert named == (refusal if expected is None else expected)
+    found = named.status if isinstance(named, findings.RefusedError) else named
+    assert found == (roster.REFUSED if expected is None else expected)
 
 
 @given(st.sets(NAME, min_size=1, max_size=4), st.data())

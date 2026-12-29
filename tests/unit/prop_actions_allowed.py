@@ -23,6 +23,7 @@ from belt import decoded, findings, identity
 from tests.support import prop_gh
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
+from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
 
 OWNER = "monumental-archive"
@@ -57,10 +58,9 @@ def expected(out: bytes) -> aa.Live | str:
         The setting, or the words of its refusal.
 
     """
-    try:
-        document = decoded.load_json(out)
-    except decoded.UndecodableError as err:
-        return f"the answer from {ENDPOINT} could not be read: {err}"
+    document = outcome(lambda: decoded.load_json(out))
+    if isinstance(document, decoded.UndecodableError):
+        return f"the answer from {ENDPOINT} could not be read: {document}"
     held = document if decoded.is_object(document) else {}
     allowed = held.get("patterns_allowed")
     if not decoded.is_strings(allowed):
@@ -76,15 +76,12 @@ def expected(out: bytes) -> aa.Live | str:
 @given(prop_gh.answers(prop_gh.single(DOCUMENT)))
 def test_the_setting_is_read_as_answered(answer: Answer) -> None:
     """The three keys as they stand, or the refusal that says why not."""
-    read: aa.Live | str
     with answering(lambda _call: answer) as tools:
-        try:
-            read = aa.live_setting(OWNER)
-        except findings.RefusedError as refused:
-            read = str(refused)
+        read = outcome(lambda: aa.live_setting(OWNER))
     assert [call.argv[1:] for call in tools.calls] == [["api", ENDPOINT]]
     failed = f"could not read {ENDPOINT}"
-    assert read == (failed if answer.status else expected(answer.out))
+    found = str(read) if isinstance(read, findings.RefusedError) else read
+    assert found == (failed if answer.status else expected(answer.out))
 
 
 @pytest.fixture(scope="module")

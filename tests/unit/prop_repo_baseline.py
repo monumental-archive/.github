@@ -41,6 +41,7 @@ from belt.stele_findings import POLICY
 from tests.support import prop_gh
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
+from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
 from tests.support.shared import FAKE_CREDENTIAL
 
@@ -96,9 +97,8 @@ def test_a_read_is_found_absent_or_said(answer: Answer, absent: str | None) -> N
         gone = absent is not None and any(absent in line for line in first)
         assert (read, said) == ((rb.Read.ABSENT, 0) if gone else (rb.Read.UNREAD, 1))
         return
-    try:
-        whole = decoded.load_json(answer.out)
-    except decoded.UndecodableError:
+    whole = outcome(lambda: decoded.load_json(answer.out))
+    if isinstance(whole, decoded.UndecodableError):
         assert (read, body, said) == (rb.Read.UNREAD, None, 1)
     else:
         assert (read, body, said) == (rb.Read.FOUND, whole, 0)
@@ -279,12 +279,8 @@ def test_a_reader_gives_what_the_answer_holds(
         before = findings.written()
         read = reader.read()
         said = findings.written() - before
-    try:
-        whole = decoded.load_json(answer.out)
-    except decoded.UndecodableError:
-        held = None
-    else:
-        held = None if answer.status else reader.holds(whole)
+    whole = outcome(lambda: decoded.load_json(answer.out))
+    held = None if answer.status else reader.holds(whole)
     assert read == held
     assert said == (held is None)
 
@@ -294,14 +290,13 @@ def test_a_reader_gives_what_the_answer_holds(
 )
 def test_a_plan_is_its_name_or_refused(org: object) -> None:
     """A name of some length, wherever the body has one."""
-    read: str | None
     plan = org.get("plan") if decoded.is_object(org) else None
     name = plan.get("name") if decoded.is_object(plan) else None
-    try:
-        read = rb.plan_name(org)
-    except decoded.UndecodableError:
-        read = None
-    assert read == (name if isinstance(name, str) and name else None)
+    read = outcome(lambda: rb.plan_name(org))
+    if isinstance(name, str) and name:
+        assert read == name
+    else:
+        assert isinstance(read, decoded.UndecodableError)
 
 
 # --- A file of a repository.
@@ -399,12 +394,12 @@ def test_a_ruleset_is_compared_by_what_the_baseline_states(data: st.DataObject) 
 @given(st.dictionaries(st.sampled_from(["name", "rules"]), rows(RULE) | JSON))
 def test_a_ruleset_with_no_rules_is_refused(ruleset: dict[str, object]) -> None:
     """Its rules are objects in a list, or the refusal names what is not."""
-    said = ""
-    try:
-        rb.queue_shape(ruleset, "live")
-    except decoded.UndecodableError as err:
-        said = str(err)
-    assert said.startswith("live: ") == (objects(ruleset.get("rules")) is None)
+    shape = outcome(lambda: rb.queue_shape(ruleset, "live"))
+    if isinstance(shape, decoded.UndecodableError):
+        assert str(shape).startswith("live: ")
+        assert objects(ruleset.get("rules")) is None
+    else:
+        assert objects(ruleset.get("rules")) is not None
 
 
 @contextlib.contextmanager
@@ -451,12 +446,8 @@ def test_the_settings_files_are_read_or_refused(
     baseline: object, environments: object, queue: object
 ) -> None:
     """Each in its shape; the first that is not is the refusal."""
-    read: rb.Baseline | None
     with settings(baseline, environments, queue):
-        try:
-            read = rb.Baseline()
-        except decoded.UndecodableError:
-            read = None
+        read = outcome(rb.Baseline)
     shaped = (
         decoded.is_object(baseline)
         and objects(baseline.get("labels")) is not None
@@ -466,8 +457,8 @@ def test_the_settings_files_are_read_or_refused(
         and decoded.is_object(queue)
         and isinstance(queue.get("name"), str)
     )
-    assert (read is not None) == shaped
-    if read is not None and decoded.is_object(baseline):
+    assert isinstance(read, rb.Baseline) == shaped
+    if isinstance(read, rb.Baseline) and decoded.is_object(baseline):
         assert {**read.settings, "labels": read.labels} == {
             key: value for key, value in baseline.items() if key != "retired_labels"
         }

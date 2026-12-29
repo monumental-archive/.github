@@ -29,6 +29,7 @@ from belt import signer_surface as ss
 from tests.support import prop_gh
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
+from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
 
 WORKFLOW = "acme/signer/.github/workflows/sign.yml"
@@ -89,16 +90,12 @@ def rows_of(table: dict[str, object]) -> list[tuple[str, str]] | None:
 @given(TABLE)
 def test_a_declaration_is_its_rows(table: dict[str, object]) -> None:
     """In file order, or the refusal that names what is none."""
-    rows: list[tuple[str, str]] | None
-    try:
-        rows = ss.declared(table)
-    except decoded.UndecodableError as err:
-        rows = None
-        said = str(err)
+    rows = outcome(lambda: ss.declared(table))
+    if isinstance(rows, findings.RefusedError):
+        assert str(rows).startswith("surface")
+        assert rows_of(table) is None
     else:
-        said = "surface"
-    assert rows == rows_of(table)
-    assert said.startswith("surface")
+        assert rows == rows_of(table)
 
 
 @dataclass(frozen=True)

@@ -35,6 +35,7 @@ from belt import decoded
 from tests.support import prop_gh
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
+from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
 
 if TYPE_CHECKING:
@@ -151,16 +152,12 @@ def test_a_path_leads_to_its_value(
 @given(prop_gh.answers(prop_gh.single(JSON)))
 def test_a_body_is_an_object_or_refused(answer: Answer) -> None:
     """The object it holds, or the loader's refusal."""
-    try:
-        whole = decoded.load_json(answer.out)
-    except decoded.UndecodableError:
-        whole = None
+    whole = outcome(lambda: decoded.load_json(answer.out))
     held = ab.Answer(code="200", body=answer.out)
     if decoded.is_object(whole):
         assert held.json() == whole
     else:
-        with pytest.raises(decoded.UndecodableError):
-            held.json()
+        assert isinstance(outcome(held.json), decoded.UndecodableError)
 
 
 # --- What a README shows.

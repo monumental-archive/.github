@@ -35,6 +35,7 @@ from belt import security_config as sc
 from tests.support import prop_gh
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
+from tests.support.outcome import outcome, words
 from tests.support.prop_json import JSON
 from tests.support.security_config import CFG, DEFAULTS, LISTING
 
@@ -116,17 +117,13 @@ BLANK = st.sampled_from([b"", b" \n"])
 )
 def test_a_read_is_its_document_or_its_status(answer: Answer, how: str) -> None:
     """The body, its pages as one list; else 204, or the status gh said."""
-    read: tuple[int, object] | None
     with answering(lambda _call: answer):
-        try:
-            read = sc.gh_fetch("x/y", paginate=how == "pages")
-        except decoded.UndecodableError as err:
-            read = None
-            said = str(err)
-        else:
-            said = ""
-    assert read == expected(answer, how)
-    assert said.startswith("x/y: ") == (read is None)
+        read = outcome(lambda: sc.gh_fetch("x/y", paginate=how == "pages"))
+    if isinstance(read, findings.RefusedError):
+        assert str(read).startswith("x/y: ")
+        assert expected(answer, how) is None
+    else:
+        assert read == expected(answer, how)
 
 
 def expected(answer: Answer, how: str) -> tuple[int, object] | None:
@@ -137,13 +134,12 @@ def expected(answer: Answer, how: str) -> tuple[int, object] | None:
 
     """
     if answer.status:
-        words = re.search(rb"\(HTTP ([0-9]{3})\)", answer.err)
-        return (int(words.group(1)) if words else 0), None
+        code = re.search(rb"\(HTTP ([0-9]{3})\)", answer.err)
+        return (int(code.group(1)) if code else 0), None
     if not answer.out.strip():
         return 204, None
-    try:
-        body = decoded.load_json(answer.out)
-    except decoded.UndecodableError:
+    body = outcome(lambda: decoded.load_json(answer.out))
+    if isinstance(body, decoded.UndecodableError):
         return None
     if how == "one":
         return 200, body
@@ -202,15 +198,12 @@ def test_each_input_of_another_shape_is_refused(
         decoded.is_object(private),
         listed is not None,
     ]
-    read: tuple[object, object, tuple[str, ...]] | int
-    try:
+    refused = words(lambda: sc.read_records(public, private, roster))
+    assert len(refused) == shaped.count(False)
+    if listed is not None and not refused:
         records = sc.read_records(public, private, roster)
-    except* findings.RefusedError as group:
-        read = len(group.exceptions)
-    else:
-        read = (records.public, records.private, records.roster)
-    whole = (public, private, tuple(listed or []))
-    assert read == (whole if all(shaped) else shaped.count(False))
+        held = (records.public, records.private, records.roster)
+        assert held == (public, private, tuple(listed))
 
 
 # --- An organisation.

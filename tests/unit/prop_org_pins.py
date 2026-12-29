@@ -35,6 +35,7 @@ from belt.stele_findings import POLICY
 from tests.support import prop_gh
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
+from tests.support.outcome import outcome, words
 from tests.support.prop_json import JSON
 
 OWNER = "acme-org"
@@ -85,10 +86,7 @@ def listed(out: bytes) -> list[str] | None:
         The names; None where it is no array of pages of named rows.
 
     """
-    try:
-        pages = decoded.load_json(out)
-    except decoded.UndecodableError:
-        return None
+    pages = outcome(lambda: decoded.load_json(out))
     if not decoded.is_array(pages) or not all(map(decoded.is_array, pages)):
         return None
     names = [
@@ -102,18 +100,15 @@ def listed(out: bytes) -> list[str] | None:
 @given(prop_gh.answers(LISTED))
 def test_a_listing_is_its_names(answer: Answer) -> None:
     """Every page's, in order, or the refusal that names the endpoint."""
-    names: list[str] | None
     with answering(lambda _call: answer) as tools:
-        try:
-            names = org_pins.listing(OWNER, {"GH_TOKEN": "x"})
-        except findings.RefusedError as refused:
-            names = None
-            said = str(refused)
-        else:
-            said = f"orgs/{OWNER}/repos "
+        names = outcome(lambda: org_pins.listing(OWNER, {"GH_TOKEN": "x"}))
     assert [call.env for call in tools.calls] == [{"GH_TOKEN": "x"}]
-    assert names == (None if answer.status else listed(answer.out))
-    assert said.startswith(f"orgs/{OWNER}/repos ")
+    expected = None if answer.status else listed(answer.out)
+    if isinstance(names, findings.RefusedError):
+        assert str(names).startswith(f"orgs/{OWNER}/repos ")
+        assert expected is None
+    else:
+        assert names == expected
 
 
 @given(
@@ -137,7 +132,6 @@ def test_every_part_missing_is_said(
         for name, value in (("GH_TOKEN", token), ("GITHUB_REPOSITORY_OWNER", owner))
         if value is not None
     }
-    read: org_pins.Setting | int
     with tempfile.TemporaryDirectory() as scratch:
         root = Path(scratch)
         (root / "security").mkdir()
@@ -149,16 +143,14 @@ def test_every_part_missing_is_said(
             patched.setenv("PATH", f"{path}:{root}" if path else "")
             for name, value in environ.items():
                 patched.setenv(name, value)
-            try:
-                read = org_pins.setting()
-            except* findings.RefusedError as group:
-                read = len(group.exceptions)
+            refused = words(org_pins.setting)
+            read = None if refused else org_pins.setting()
     whole = declared.count("acme") and declared.count(".github")
-    missing = [not path, not token, not owner, not whole]
-    if any(missing):
-        assert read == sum(missing)
-    else:
-        assert read == org_pins.Setting(token or "", owner or "", CANON)
+    assert len(refused) == [bool(path), bool(token), bool(owner), bool(whole)].count(
+        False
+    )
+    if read is not None:
+        assert (read.token, read.owner, read.canon) == (token, owner, CANON)
 
 
 # --- The walk.
@@ -370,8 +362,8 @@ def test_each_kind_of_finding_names_its_repositories(org: Org, canon: int) -> No
         *(["staleness not measured for"] if "unmeasured" in judged else []),
     ]
     assert len(said) == len(expected), err
-    for line, words in zip(said, expected, strict=True):
-        assert line.startswith(f"t: {words}")
+    for line, start in zip(said, expected, strict=True):
+        assert line.startswith(f"t: {start}")
     assert status == (1 if expected else 0)
     assert ("post-release window" in out) == (
         "graced" in judged and not judged & {"past", "unmeasured"}
