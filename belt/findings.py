@@ -190,9 +190,8 @@ def leg(label: str) -> str:
         The rest of the label after the task's name, or "".
 
     """
-    task = task_name()
-    head, colon, rest = label.partition(": ")
-    return rest if colon and head == task else ""
+    task = f"{task_name()}: "
+    return label.removeprefix(task) if label.startswith(task) else ""
 
 
 class RefusedError(Exception):

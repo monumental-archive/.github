@@ -58,10 +58,9 @@ def npm(cwd: Path, *args: str) -> str:
         [pinned.toolchain("npm"), *args],
         cwd=cwd,
         stdout=subprocess.PIPE,
-        text=True,
         check=True,
     )
-    return done.stdout.removesuffix("\n")
+    return decoded.load_text(done.stdout).removesuffix("\n")
 
 
 def raw(value: object) -> str:
