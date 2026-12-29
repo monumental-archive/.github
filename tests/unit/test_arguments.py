@@ -1,8 +1,6 @@
-"""Table tests for belt/arguments.py, the argparse types the belt shares.
+"""Table tests for belt/arguments.py, the argparse type the belt shares.
 
-`repository` reads OWNER/REPO split at its first slash: a name with
-both halves is returned as given, and one with either half empty (a
-leading slash leaves the owner empty), or no slash, is argparse's
+`count` reads a positive whole number, and any other text is argparse's
 usage error naming it.
 """
 
@@ -13,14 +11,15 @@ import pytest
 from belt import arguments
 
 
-def test_a_repository_with_both_halves_is_read_as_given() -> None:
-    """OWNER/REPO comes back unchanged."""
-    assert arguments.repository("org/repo") == "org/repo"
+@pytest.mark.parametrize(("text", "number"), [("1", 1), ("12", 12), ("007", 7)])
+def test_a_positive_whole_number_is_read(text: str, number: int) -> None:
+    """The digits, as their number."""
+    assert arguments.count(text) == number
 
 
-@pytest.mark.parametrize("text", ["org", "org/", "/repo", "/org/repo", ""])
-def test_a_repository_missing_a_half_is_refused(text: str) -> None:
-    """An empty owner or repository, or no slash, is named."""
+@pytest.mark.parametrize("text", ["", "0", "-1", "+1", " 1", "1.0", "1_0", "x"])
+def test_any_other_text_is_refused(text: str) -> None:
+    """No digits, a zero or anything beside digits is named."""
     with pytest.raises(argparse.ArgumentTypeError) as refused:
-        arguments.repository(text)
-    assert str(refused.value) == f"{text!r} is not OWNER/REPO"
+        arguments.count(text)
+    assert str(refused.value) == f"{text!r} is not a positive whole number"

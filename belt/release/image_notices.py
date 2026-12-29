@@ -34,9 +34,13 @@ caller's declaration, blank where it makes none.
 import argparse
 import tempfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import fetch_images, findings, inputs
 from belt.release import notices
+
+if TYPE_CHECKING:
+    import subprocess
 
 
 def owed(repository: str, binary_crate: str) -> list[str]:
@@ -54,6 +58,16 @@ def owed(repository: str, binary_crate: str) -> list[str]:
     return [f"/usr/share/licenses/{name}/{directory}" for directory in texts]
 
 
+def words(done: subprocess.CompletedProcess[str]) -> str:
+    """Say why a docker that failed did.
+
+    Returns:
+        Its own words, or its status where it had none.
+
+    """
+    return done.stderr.strip() or f"docker exited {done.returncode}"
+
+
 def docker(*args: str) -> str:
     """Run docker for what it prints.
 
@@ -61,12 +75,12 @@ def docker(*args: str) -> str:
         Its stdout, without the final newline.
 
     Raises:
-        findings.RefusedError: docker exited non-zero, with its words.
+        findings.RefusedError: docker exited non-zero, as `words` says.
 
     """
     done = fetch_images.docker(*args, env=None)
     if done.returncode != 0:
-        raise findings.RefusedError(done.stderr.strip(), annotate=True)
+        raise findings.RefusedError(words(done), annotate=True)
     return done.stdout.strip()
 
 
@@ -100,7 +114,7 @@ def lacks(container: str, directory: str) -> str | None:
             "container", "cp", f"{container}:{directory}", scratch, env=None
         )
         if copy.returncode != 0:
-            return copy.stderr.strip()
+            return words(copy)
         return None if holds_a_file(Path(scratch)) else "it holds no file"
 
 
