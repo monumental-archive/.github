@@ -73,8 +73,8 @@ BEARER = "stub-bearer"
 # A workflow step runs the command outside mise, so its findings carry
 # the command's own name (findings.task_name).
 TASK = "standing-issue"
-FILING_ONE = 3  # gh calls: the job list, the issue listing, one filing
-FILING_TWO = 4  # gh calls: the job list, the issue listing, two filings
+UPDATING_ONE = 3  # gh calls: the job list, the issue listing, one update
+UPDATING_TWO = 4  # gh calls: the job list, the issue listing, two updates
 LEGS = 14  # the legs of one job, red with one output
 EXCERPTS = 2  # two red legs with different output
 NEW = 2  # findings new in the run, beside the one still red
@@ -403,9 +403,8 @@ def test_red_creates_with_title_and_label(
     out, err = capfd.readouterr()
     assert status == 0, err
     calls = stubbed.gh_calls()
-    assert calls[:2] == [JOBS, LIST]
-    assert len(calls) == FILING_ONE
-    create = calls[2]
+    assert calls[:-1] == [JOBS, LIST, LIST]
+    create = calls[-1]
     assert create[:6] == ["issue", "create", "--repo", REPO, "--title", TITLE]
     assert create[-2:] == ["--label", "red-check"]
     text = body_of(create)
@@ -433,7 +432,7 @@ def test_red_with_one_open_replaces_and_keeps_since(
     assert status == 0, err
     calls = stubbed.gh_calls()
     assert calls[:2] == [JOBS, LIST]
-    assert len(calls) == FILING_ONE
+    assert len(calls) == UPDATING_ONE
     assert calls[2][:5] == ["issue", "edit", "42", "--repo", REPO]
     text = body_of(calls[2])
     assert f"- Red since: {FIRST}\n" in text
@@ -601,7 +600,7 @@ def test_unfinished_sibling_keeps_red_and_closes_nothing(
     err = capfd.readouterr().err
     assert status == 0, err
     calls = stubbed.gh_calls()
-    assert [c[:2] for c in calls[2:]] == [["issue", "create"]]
+    assert [c[:2] for c in calls[2:]] == [["issue", "list"], ["issue", "create"]]
 
 
 def test_timed_out_is_red(
@@ -682,7 +681,7 @@ def test_two_red_jobs_open_two_issues(
     assert status == 0, err
     calls = per_job.gh_calls()
     assert calls[:2] == [JOBS, LIST]
-    assert [c[5] for c in calls[2:]] == [
+    assert [c[5] for c in calls if c[:2] == ["issue", "create"]] == [
         "red: rust branch coverage holds its floor (slsa)",
         "red: every source chain link verifies (slsa)",
     ]
@@ -1136,7 +1135,7 @@ def test_green_job_closed_and_red_job_replaced(
     err = capfd.readouterr().err
     assert status == 0, err
     calls = per_job.gh_calls()
-    assert len(calls) == FILING_TWO
+    assert len(calls) == UPDATING_TWO
     assert calls[2][:5] == ["issue", "edit", "42", "--repo", REPO]
     assert "b broke" in body_of(calls[2])
     comment = f"Green: {RUN} ran every leg of this job green or skipped."
@@ -1262,7 +1261,7 @@ def test_a_job_a_red_run_could_not_be_hiding_is_closed(
     err = capfd.readouterr().err
     assert status == 0, err
     calls = per_job.gh_calls()
-    assert len(calls) == FILING_TWO
+    assert len(calls) == UPDATING_TWO
     assert calls[2][:5] == ["issue", "edit", "43", "--repo", REPO]
     assert "- Red runs: 2\n" in body_of(calls[2])
     comment = (
@@ -1937,7 +1936,7 @@ def test_records_reach_the_issue(
     status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
-    text = body_of(stubbed.gh_calls()[2])
+    text = body_of(stubbed.gh_calls()[-1])
     assert "### lint:caller (1)\n" in text
     assert "- edtf: caller-grant\n" in text
     assert "Its findings are above, under <code>lint:caller</code>." in text
@@ -2045,7 +2044,7 @@ def test_without_the_flag_no_findings_are_read(
     status = reported(argv)
     err = capfd.readouterr().err
     assert status == 0, err
-    assert "## Findings" not in body_of(stubbed.gh_calls()[2])
+    assert "## Findings" not in body_of(stubbed.gh_calls()[-1])
 
 
 def test_each_argument_is_required(
@@ -2087,12 +2086,13 @@ def test_the_default_branch_is_asked_when_the_event_names_none(
     err = capfd.readouterr().err
     assert status == 0, err
     calls = stubbed.gh_calls()
-    assert calls[:3] == [
+    assert calls[:-1] == [
         ["api", f"repos/{REPO}", "--jq", ".default_branch"],
         JOBS,
         LIST,
+        LIST,
     ]
-    assert calls[3][:2] == ["issue", "create"]
+    assert calls[-1][:2] == ["issue", "create"]
 
 
 @pytest.mark.parametrize(
@@ -2774,7 +2774,8 @@ def test_five_thousand_bad_lines_stay_under_the_limit(
 
 def test_two_open_is_the_one_refusal() -> None:
     """Two open issues with the title: a kind of the refusal, its exact words."""
-    found = [standing.Issue(n, "", TITLE, frozenset()) for n in (41, 42)]
+    titles = {40: f"{TITLE} again", 41: TITLE, 42: TITLE}
+    found = [standing.Issue(n, "", title) for n, title in titles.items()]
     with pytest.raises(findings.RefusedError) as refused:
         standing.one(found, TITLE)
     assert type(refused.value) is standing.StandingIssueError
@@ -2799,3 +2800,59 @@ def test_no_repository_is_refused_before_any_call(
         standing.EXIT_ERROR,
     )
     assert capfd.readouterr() == ("", "")
+
+
+def test_an_issue_is_filed_with_its_labels(
+    stubbed: Stubbed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """None open with the title: one is opened, each label its own flag."""
+    stubbed.env["STUB_LIST"] = issues((7, f"{TITLE} again", ""))
+    stubbed.enter(monkeypatch)
+    assert standing.file_issue(REPO, TITLE, "the body", ("red-check", "hold")) is None
+    create = ["issue", "create", "--repo", REPO, "--title", TITLE, "--body", "the body"]
+    assert stubbed.gh_calls() == [
+        LIST,
+        [*create, "--label", "red-check", "--label", "hold"],
+    ]
+
+
+@pytest.mark.parametrize("label", [True, False])
+def test_an_open_issue_with_the_title_is_returned(
+    stubbed: Stubbed, monkeypatch: pytest.MonkeyPatch, *, label: bool
+) -> None:
+    """One open with exactly the title, whatever its label: nothing is filed."""
+    stubbed.env["STUB_LIST"] = issues(
+        (7, f"{TITLE} again", ""), (8, TITLE, "as found"), label=label
+    )
+    stubbed.enter(monkeypatch)
+    found = standing.file_issue(REPO, TITLE, "the body", ("red-check",))
+    labels = frozenset({"red-check" if label else "bug"})
+    assert found == standing.Issue(8, "as found", TITLE, labels)
+    assert stubbed.gh_calls() == [LIST]
+
+
+def test_an_issue_with_no_label_is_refused(
+    stubbed: Stubbed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No label: refused by name, and gh is never called (#3563)."""
+    stubbed.enter(monkeypatch)
+    with pytest.raises(standing.StandingIssueError) as refused:
+        standing.file_issue(REPO, TITLE, "the body", ())
+    assert str(refused.value) == f"no label was given for the issue '{TITLE}'"
+    assert stubbed.gh_calls() == []
+
+
+def test_an_issue_opened_since_the_listing_is_replaced(
+    stubbed: Stubbed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another report opened the job's issue first: its body is replaced."""
+    stubbed.env["STUB_LIST"] = issues((41, TITLE, "the other report's"))
+    stubbed.enter(monkeypatch)
+    run = standing.Run(REPO, WORKFLOW, "main", RUN, went_wrong=True)
+    leg = standing.Job(2, "caller permissions", "completed", "failure", RUN, ())
+    done = standing.keep_red(run, {leg.name: [leg]}, [])
+    assert done == ["updated #41 (1 red runs)"]
+    listing, edit = stubbed.gh_calls()
+    assert listing == LIST
+    assert edit[:5] == ["issue", "edit", "41", "--repo", REPO]
+    assert f"- Red since: {RUN}\n" in body_of(edit)

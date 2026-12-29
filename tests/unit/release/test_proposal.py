@@ -264,6 +264,67 @@ def test_check_refuses_an_artifact_it_cannot_list(tmp_path: Path) -> None:
     assert str(refused.value) == f"could not list {tmp_path}"
 
 
+def test_check_names_a_file_it_cannot_read(tmp_path: Path) -> None:
+    """Beside one the rule refuses: both named, and no `PermissionError` (#3650)."""
+    (tmp_path / "a.md").write_text("x")
+    sealed = tmp_path / "b.txt"
+    sealed.write_text("x")
+    sealed.chmod(0)
+    with pytest.raises(findings.RefusedError) as refused:
+        proposal.check(tmp_path, only_txt)
+    assert str(refused.value) == REFUSED_WHOLE
+    assert list(refused.value.detail) == [
+        "refused a.md: not a .txt",
+        "refused b.txt: a file that cannot be read",
+    ]
+
+
+def test_a_handed_over_text_is_read_or_refused_by_name(tmp_path: Path) -> None:
+    """A file's text; a link, a directory and an unreadable file named (#3650)."""
+    good = tmp_path / "good"
+    good.write_text("said\n")
+    assert proposal.handed_text(good, "the word") == "said\n"
+    link = tmp_path / "link"
+    link.symlink_to(good)
+    sealed = tmp_path / "sealed"
+    sealed.write_text("x")
+    sealed.chmod(0)
+    for file, why in (
+        (link, "is not the word"),
+        (tmp_path, "is not the word"),
+        (sealed, "cannot be read"),
+    ):
+        with pytest.raises(findings.RefusedError) as refused:
+            proposal.handed_text(file, "the word")
+        assert str(refused.value) == f"{file} {why}; nothing is committed"
+
+
+def test_an_artifact_never_downloaded_is_made_empty(tmp_path: Path) -> None:
+    """Its directory and the one above; one already there keeps its files."""
+    candidates = tmp_path / "never" / "downloaded"
+    proposal.make_absent(candidates)
+    assert list(candidates.iterdir()) == []
+    (candidates / "a.txt").write_text("one")
+    proposal.make_absent(candidates)
+    assert proposal.check(candidates, only_txt) == {"a.txt": b"one"}
+
+
+def test_what_is_no_directory_is_left_for_check_to_refuse(tmp_path: Path) -> None:
+    """A file, and a link to nothing: neither raises, neither is replaced (#3650)."""
+    file = tmp_path / "file"
+    file.write_text("x")
+    dangling = tmp_path / "dangling"
+    dangling.symlink_to(tmp_path / "absent")
+    for candidates in (file, dangling):
+        proposal.make_absent(candidates)
+        with pytest.raises(findings.RefusedError) as refused:
+            proposal.check(candidates, only_txt)
+        assert str(refused.value) == (
+            f"{candidates} is not the downloaded artifact directory"
+        )
+    assert not (tmp_path / "absent").exists()
+
+
 def test_write_outputs_appends_each_step_output(tmp_path: Path) -> None:
     """Both answers, one line each, after what the step already wrote."""
     outputs = tmp_path / "output"
@@ -341,6 +402,22 @@ def test_a_blob_is_its_bytes(forge: stub_forge.Forge) -> None:
     oid = proposal.blob_id(text)
     assert proposal.blob(REPO, "a", oid) == text
     assert forge.argv() == [f"api repos/{REPO}/git/blobs/{oid} --jq .content --include"]
+
+
+@pytest.mark.parametrize("answer", ["abc", "{!}YWJj", "\u00e9"])
+def test_a_blob_that_is_not_base64_is_refused(
+    forge: stub_forge.Forge, answer: str
+) -> None:
+    """Cut short, with characters base64 has not, or not ASCII (#3650).
+
+    The second was read as the bytes `abc`, its other characters dropped.
+    """
+    (forge.state / f"blob-{OID}").write_text(f"{answer}\n")
+    with pytest.raises(findings.RefusedError) as refused:
+        proposal.blob(REPO, "fuzz/corpus/t/a", OID)
+    assert str(refused.value) == (
+        f"the forge's answer for fuzz/corpus/t/a, blob {OID}, is not base64"
+    )
 
 
 def test_a_blob_the_forge_refuses_is_named_by_its_path(
@@ -491,6 +568,28 @@ def test_a_refused_read_of_the_open_pull_request_is_named(
     assert str(refused.value) == (
         f"could not list the pull requests open from {BRANCH}"
     )
+
+
+def test_a_branch_s_name_is_quoted_in_the_address(forge: stub_forge.Forge) -> None:
+    """A `#` cut the address before `head`, so any open pull request answered."""
+    proposal.open_pull(REPO, "release#1", "a&b/c")
+    assert forge.argv() == [
+        (
+            f"api repos/{REPO}/pulls?state=open&base=release%231"
+            "&head=monumental-archive:a%26b/c --jq .[].number --include"
+        )
+    ]
+
+
+def test_a_repository_with_no_owner_is_the_forge_s_to_refuse(
+    forge: stub_forge.Forge,
+) -> None:
+    """Asked for as it is given; it ended in a `ValueError` (#3650)."""
+    asked = f"repos/under-test/pulls?state=open&base=main&head=under-test:{BRANCH}"
+    (forge.state / "refuse").write_text(f"GET {asked}\n")
+    with pytest.raises(findings.RefusedError, match=r"^could not list the pull"):
+        proposal.open_pull("under-test", "main", BRANCH)
+    assert forge.calls() == [f"GET {asked}"]
 
 
 def test_an_unsigned_commit_is_named_and_the_branch_never_moved(
