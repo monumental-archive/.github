@@ -309,7 +309,7 @@ def profiled(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> Prof
 @pytest.mark.parametrize(
     ("profile", "kept"), [("gate", False), ("audit", False), ("fuzz", True)]
 )
-def test_only_the_guided_pass_keeps_a_failing_input(
+def test_only_the_search_keeps_a_failing_input(
     profile: str, profiled: Profiled, *, kept: bool
 ) -> None:
     """Each fails for an input it drew, and the fuzz profile alone saves it."""

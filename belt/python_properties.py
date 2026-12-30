@@ -117,7 +117,7 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="belt python-properties", description="Run the property files"
     )
-    parser.add_argument("profile", choices=tuple(LABELS))
+    parser.add_argument("profile", choices=LABELS)
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args

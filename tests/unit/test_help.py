@@ -1198,17 +1198,18 @@ options:
   --crate-dir CRATE_DIR
 """,
     "property-runner": """\
-usage: belt property-runner [-h] {gate,audit} ...
+usage: belt property-runner [-h] {gate,audit,fuzz} ...
 
 Run the property files
 
 positional arguments:
-  {gate,audit}
-    gate        as test:python-properties
-    audit       as audit:python-properties
+  {gate,audit,fuzz}
+    gate             as test:python-properties
+    audit            as audit:python-properties
+    fuzz             as audit:python-fuzz
 
 options:
-  -h, --help    show this help message and exit
+  -h, --help         show this help message and exit
 """,
     "property-runner audit": """\
 usage: belt property-runner audit [-h] FILE [FILE ...]

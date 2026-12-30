@@ -9,7 +9,8 @@ these are the properties.
   whose signature prints an address.
 - Invariance (V): what is read of a search's record is each failing input
   and each test the fuzzer could not run, and no failure it has marked
-  fixed (#3806).
+  fixed (#3806); read again, it is the same but for an input given as its
+  choices alone, which no search tries again (#3808).
 """
 
 from __future__ import annotations
@@ -295,6 +296,7 @@ def test_the_record_is_every_failure_but_the_fixed(
     database = HypofuzzDatabase(InMemoryExampleDatabase())
     targets: list[types.SimpleNamespace] = []
     want: list[tuple[str, str]] = []
+    untried: list[tuple[str, str]] = []
     for i, (failures, fatal) in enumerate(tests):
         nodeid, key = f"prop_x.py::t{i}", bytes([i]) * 48
         targets.append(
@@ -305,7 +307,10 @@ def test_the_record_is_every_failure_but_the_fixed(
             database.failures(state=state).save(key, choices, seen)
             if state is not FailureState.FIXED:
                 parts = [f"the choices {choices!r}"] if said is None else said
-                want.append((nodeid, "\n".join(part for part in parts if part)))
+                named = (nodeid, "\n".join(part for part in parts if part))
+                want.append(named)
+                if said is None:
+                    untried.append(named)
         if fatal is not None:
             database.fatal_failures.save(key, FatalFailure(nodeid, fatal))
             want.append((nodeid, fatal))
@@ -317,8 +322,17 @@ def test_the_record_is_every_failure_but_the_fixed(
 
     with pytest.MonkeyPatch.context() as patched:
         patched.setattr(property_profiles, "collect_tests", collect)
-        got = property_profiles.recorded(args)
-    assert sorted((each.test, "\n".join(each.detail)) for each in got) == sorted(
+        first, second = (
+            sorted(
+                (each.test, "\n".join(each.detail))
+                for each in property_profiles.recorded(args)
+            )
+            for _ in range(2)
+        )
+    assert first == sorted(
         (nodeid, text.encode(errors="backslashreplace").decode().removesuffix("\n"))
         for nodeid, text in want
     )
+    for named in untried:
+        first.remove(named)
+    assert second == first

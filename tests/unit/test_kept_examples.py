@@ -22,13 +22,11 @@ if TYPE_CHECKING:
 REPO = "monumental-archive/.github"
 OURS = 1328349227
 FORK = 1328349999
-ENDPOINT = (
-    f"repos/{REPO}/actions/artifacts?name=hypothesis-example-db&per_page=100"
-)
+ENDPOINT = f"repos/{REPO}/actions/artifacts?name=hypothesis-example-db&per_page=100"
 
 
 def artifact(
-    run: int,
+    run: object,
     made: str,
     *,
     branch: str = "main",
@@ -110,6 +108,30 @@ def test_no_artifact_of_the_name_is_none() -> None:
     assert kept_examples.newest(pages([]), "main") is None
 
 
+@pytest.mark.parametrize(
+    ("listed", "words"),
+    [
+        ({}, "the pages is not a list"),
+        ([1], "a page is not an object"),
+        ([{}], "a page's artifacts is not a list"),
+        ([{"artifacts": [1]}], "an artifact is not an object"),
+        (
+            pages([artifact(51, "") | {"created_at": None}]),
+            "created_at is not a string",
+        ),
+        (
+            pages([artifact("51", "2026-12-29T11:00:00Z")]),
+            "a run's id is not an integer",
+        ),
+    ],
+)
+def test_a_listing_not_in_githubs_shape_is_refused(listed: object, words: str) -> None:
+    """Never read as none kept: the part that is wrong is named."""
+    with pytest.raises(findings.RefusedError) as refused:
+        kept_examples.newest(listed, "main")
+    assert str(refused.value) == words
+
+
 # The command.
 @pytest.mark.usefixtures("step")
 @pytest.mark.parametrize(
@@ -123,8 +145,10 @@ def test_no_artifact_of_the_name_is_none() -> None:
         (
             [],
             "",
-            "kept-examples: no run on main has kept a database:"
-            " the search starts from nothing\n",
+            (
+                "kept-examples: no run on main has kept a database:"
+                " the search starts from nothing\n"
+            ),
         ),
     ],
     ids=["one kept", "none kept"],
@@ -152,10 +176,10 @@ def test_a_listing_that_failed_is_red_and_names_no_run(runner: Runner) -> None:
     said = b"gh: Bad credentials (HTTP 401)\n"
     with answering(lambda _: Answer(1, err=said)) as tools:
         assert launcher.ended(lambda: kept_examples.main([])) == 1
-    assert (tools.out, tools.err) == (
-        "",
+    assert not tools.out
+    assert tools.err == (
         f"{said.decode()}kept-examples: could not list the artifacts named"
-        " hypothesis-example-db (gh exit 1)\n",
+        " hypothesis-example-db (gh exit 1)\n"
     )
     assert not runner.outputs()
 

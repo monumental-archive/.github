@@ -22,7 +22,7 @@ jobs:
     permissions:
       contents: read # this repository's contents, read-only
       issues: write # the callee's report job: its workflow's red-check issue (#1887)
-      actions: read # the callee's report job: the run's job list and job logs (#1887)
+      actions: read # the callee's report job, and its Python search's last database (#1887, #3808)
       checks: read # a cancelled leg's annotations
     uses: monumental-archive/.github/.github/workflows/repo-deep-tests.yml@294012d3167f4ea6e289ea3e0fc093878e4bb424 # v6.0.1
     secrets:

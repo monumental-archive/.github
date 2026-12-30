@@ -155,7 +155,9 @@ def front(
     return call
 
 
-@pytest.mark.parametrize(("profile", "label"), [("gate", GATE), ("audit", AUDIT), ("fuzz", FUZZ)])
+@pytest.mark.parametrize(
+    ("profile", "label"), [("gate", GATE), ("audit", AUDIT), ("fuzz", FUZZ)]
+)
 @pytest.mark.parametrize(
     "files",
     [

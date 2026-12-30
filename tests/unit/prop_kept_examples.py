@@ -15,6 +15,7 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 from hypothesis import example, given
 from hypothesis import strategies as st
@@ -28,51 +29,67 @@ from tests.support.workflow_command import read_back
 
 BRANCH = st.sampled_from(["main", "trunk", "a/lane"])
 OURS, FORK = 1, 2
-MADE = st.datetimes().map(lambda at: f"{at.replace(microsecond=0).isoformat()}Z")
-RUN: st.SearchStrategy[object] = st.fixed_dictionaries({
-    "id": st.integers(1, 9),
-    "head_branch": BRANCH | st.none(),
-    "repository_id": st.just(OURS),
-    "head_repository_id": st.sampled_from([OURS, OURS, FORK]),
-})
-ENTRY: st.SearchStrategy[dict[str, object]] = st.fixed_dictionaries({
-    "expired": st.booleans(),
-    "created_at": MADE,
-    "workflow_run": RUN | st.none(),
-})
 
 
-def paged(cut: list[list[dict[str, object]]]) -> list[object]:
-    """Lay out a listing's pages.
+class Kept(NamedTuple):
+    """One artifact: what decides whether it may be read, and by which run."""
 
-    Returns:
-        Each page's object.
+    expired: bool
+    made: str
+    run: int
+    # The branch the run was on, None for one GitHub names none for.
+    branch: str | None
+    # The repository that branch is in.
+    head: int
 
-    """
-    return [{"total_count": 0, "artifacts": entries} for entries in cut]
+    def listed(self) -> dict[str, object]:
+        """Lay it out as GitHub lists it.
+
+        Returns:
+            The entry.
+
+        """
+        return {
+            "expired": self.expired,
+            "created_at": self.made,
+            "workflow_run": {
+                "id": self.run,
+                "head_branch": self.branch,
+                "repository_id": OURS,
+                "head_repository_id": self.head,
+            },
+        }
 
 
-@given(st.lists(st.lists(ENTRY, max_size=4), max_size=3), BRANCH)
+KEPT = st.builds(
+    Kept,
+    st.booleans(),
+    st.datetimes().map(lambda at: f"{at.replace(microsecond=0).isoformat()}Z"),
+    st.integers(1, 9),
+    BRANCH | st.none(),
+    st.sampled_from([OURS, OURS, FORK]),
+)
+
+
+@given(st.lists(st.lists(KEPT, max_size=4), max_size=3), BRANCH)
 def test_the_run_named_is_the_newest_that_may_be_read(
-    cut: list[list[dict[str, object]]], branch: str
+    cut: list[list[Kept]], branch: str
 ) -> None:
     """No artifact left out is newer than it, and none is left out for none."""
-    own = {"head_branch": branch, "head_repository_id": OURS}
-    may = {
-        (entry["created_at"], run["id"])
+    may = [
+        one
         for page in cut
-        for entry in page
-        if isinstance(run := entry["workflow_run"], dict)
-        and own.items() <= run.items()
-        and not entry["expired"]
-    }
-    named = kept_examples.newest(paged(cut), branch)
-    newest = {run for made, run in may if all(made >= other for other, _ in may)}
+        for one in page
+        if (one.expired, one.branch, one.head) == (False, branch, OURS)
+    ]
+    pages = [{"artifacts": [one.listed() for one in page]} for page in cut]
+    named = kept_examples.newest(pages, branch)
+    newest = {one.run for one in may if all(one.made >= other.made for other in may)}
     assert named in newest if may else named is None
 
 
 PAGE: st.SearchStrategy[object] = st.fixed_dictionaries({
-    "artifacts": st.lists(ENTRY | JSON, max_size=3) | JSON
+    "artifacts": st.lists(KEPT.map(Kept.listed) | JSON, max_size=3) | JSON
 })
 
 
