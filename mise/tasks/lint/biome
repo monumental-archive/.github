@@ -105,18 +105,24 @@
 # the truth is 20, because it was looking for package.json in the canon.
 # 17 of biome's rules are type-aware and every one of them was dead.
 #
-# So the file is GENERATED for the length of one run, in a folder at the
-# tree's top that the clone's own exclude file ignores
-# (belt/scratch.py), leaving the tree exactly as found — no residue, and
-# nothing for ten repos to remember to .gitignore. The rules find the
-# project from there as they do from the root, the diagnostics the same,
-# and from outside the tree they do not. At the root itself the file was
-# a source of every cached lint that reads the tree, and one failed when
-# it vanished (#3584). That is also the whole of the enforcement, and
-# the reason this is not the #455 pattern with an extra step: a
-# repo-root config that `extends` the belt's copy anchors correctly too,
-# but a repo's own config is merged ON TOP and a repo can switch an org
-# rule off in it (proven). A config that exists only during the run has
+# So the file is GENERATED, and kept at one place in the tree,
+# `.belt/biome-org.generated.json`, that the clone's own exclude file
+# ignores (belt/scratch.py), so there is nothing for ten repos to
+# remember to .gitignore. The rules find the project from there as they
+# do from the root, the diagnostics the same, and from outside the tree
+# they do not. At the root itself the file was a source of every cached
+# lint that reads the tree, and one failed when it vanished (#3584). In
+# a folder of its own for each run, one task's folder vanished under
+# another task's biome while it scanned the tree, and that biome judged
+# nothing (#3858). So the file stays: a run writes it only where its
+# bytes differ, and never removes it.
+#
+# Every run composes the config and puts it there whatever the file held,
+# which is also the whole of the enforcement, and the reason this is not
+# the #455 pattern with an extra step: a repo-root config that `extends`
+# the belt's copy anchors correctly too, but a repo's own config is
+# merged ON TOP and a repo can switch an org rule off in it (proven). An
+# edit to the kept file is written over before biome reads it, so it is
 # no repo-side surface to lower.
 #
 # WHAT THE REPO STILL OWNS IS ONE FACT (#695): which of biome's rule
