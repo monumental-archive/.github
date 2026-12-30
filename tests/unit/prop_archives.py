@@ -148,6 +148,8 @@ def test_files_come_out_as_packed(
     Member(tarfile.SYMTYPE, "a", "../x", 0o777, b"", {}),
     Member(tarfile.REGTYPE, "a/b", "", 0o644, b"out", {}),
 ])
+# An unassigned code point, which APFS holds in no name.
+@example([Member(tarfile.REGTYPE, "\u0378", "", 0o644, b"", {})])
 def test_nothing_is_written_outside(members: list[Member]) -> None:
     """The directory beside the destination is as it was, however it ends."""
     with tempfile.TemporaryDirectory() as tmp:

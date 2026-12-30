@@ -182,8 +182,17 @@ def test_the_parents_of_the_destination_are_made(tmp_path: Path) -> None:
         ((regular("a/b"), regular("a")), "Is a directory"),
         ((regular("n" * 300),), "File name too long"),
         ((symlink("a", "a"), regular("a/b")), "Too many levels of symbolic links"),
+        ((symlink("a", "b"), regular("a/b/c")), "No such file or directory"),
+        ((regular("a/b"), symlink("a", "a")), "maximum recursion depth exceeded"),
     ],
-    ids=["a file then under it", "a directory then a file", "a long name", "a loop"],
+    ids=[
+        "a file then under it",
+        "a directory then a file",
+        "a long name",
+        "a loop",
+        "under a link to nothing",
+        "a directory then a link to itself",
+    ],
 )
 def test_members_that_conflict_are_refused_by_the_archive(
     members: tuple[tarfile.TarInfo, ...], said: str, tmp_path: Path
@@ -192,6 +201,22 @@ def test_members_that_conflict_are_refused_by_the_archive(
     source = tmp_path / "a.tar.gz"
     source.write_bytes(packed(*((member, b"") for member in members)))
     with pytest.raises(findings.RefusedError, match=said) as refused:
+        archives.extract(source, tmp_path / "into")
+    assert refused.value.subject == str(source)
+
+
+def test_a_name_the_filesystem_cannot_hold_is_refused_by_the_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """APFS takes no unassigned code point, and the gate's filesystem does (#3651)."""
+
+    def unheld(*_: object, **__: object) -> None:
+        raise OSError(errno.EILSEQ, "Illegal byte sequence")
+
+    monkeypatch.setattr(tarfile.TarFile, "extractall", unheld)
+    source = tmp_path / "a.tar.gz"
+    source.write_bytes(packed())
+    with pytest.raises(findings.RefusedError, match="Illegal byte sequence") as refused:
         archives.extract(source, tmp_path / "into")
     assert refused.value.subject == str(source)
 
