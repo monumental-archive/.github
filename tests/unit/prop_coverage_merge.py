@@ -11,7 +11,7 @@ generated tracefiles and generated rows' directories:
   its own totals, or a refusal that names the total that is no number.
 - Refusal (R): a report of any text is read, or refused by the record
   that is none, and never ends otherwise.
-- Invariance (V): over any rows, every file a row left is in the run's
+- Invariance (V): over any rows, every report a row left is in the run's
   directory with its bytes, every report merged, and the command is red
   exactly where one name was given two contents, the first kept.
 
@@ -139,6 +139,8 @@ def test_a_reports_figure_is_every_total_or_its_refusal(
             )
 
 
+# No report: PL/pgSQL's stand in their directory itself.
+NESTED = "plpgsql-coverage/deeper/db.json"
 BYTES = st.sampled_from([b"", b"a", b"b"])
 SIDE_BY_SIDE = st.dictionaries(
     st.sampled_from([
@@ -149,6 +151,7 @@ SIDE_BY_SIDE = st.dictionaries(
         "go/covcounters.x.1",
         "plpgsql-coverage/db.json",
         "plpgsql-coverage/r0.json",
+        NESTED,
         "plpgsql-coverage.json",
         "rust/marker",
     ]),
@@ -177,10 +180,11 @@ def places(row: str, name: str) -> list[str]:
     """Say where one row's file goes in the run's directory.
 
     Returns:
-        Its names there: none for a marker, whose directory alone is kept.
+        Its names there: none for a marker, whose directory alone is kept,
+        nor for a file below the PL/pgSQL reports.
 
     """
-    if name == "rust/marker":
+    if name in {"rust/marker", NESTED}:
         return []
     return (
         [f"plpgsql-coverage/{row}.json"] if name == "plpgsql-coverage.json" else [name]
@@ -228,6 +232,7 @@ SINGLE = {"plpgsql-coverage.json": b"a"}
 
 @given(rows=ROWS, held=SIDE_BY_SIDE, arrived=st.booleans())
 @example(rows=[(SINGLE, {})], held={}, arrived=True)
+@example(rows=[({NESTED: b"a"}, {})], held={}, arrived=True)
 @example(
     rows=[(SINGLE | {"plpgsql-coverage/r0.json": b"b"}, {})], held={}, arrived=True
 )
@@ -264,6 +269,7 @@ def test_every_file_a_row_left_is_gathered_or_named(
         assert (f"{len(came)} row(s) gathered" in tools.out) != clashed
         for name, content in want.items():
             assert (run / name).read_bytes() == content
+        assert (run / NESTED).exists() == (NESTED in held)
         for name in {name for _, reports in came for name in reports}:
             both = [r[name] for _, r in came if name in r]
             stated = "".join(r.text for r in both if isinstance(r, Tracefile))

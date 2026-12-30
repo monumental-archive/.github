@@ -17,6 +17,9 @@ generated repository declarations, manifests and nursery tables:
   gone, is no JSON or holds another shape declares nothing (.github#3659).
 - Refusal (R): each tsconfig's resolved document is its decoded value, and
   the first that is no JSON is refused by its tsconfig's name.
+- Invariance (V): every project is asked for its files where any project is
+  Node, and none is where none is; a document of another shape read before a
+  Node project is found is refused by its tsconfig's name (.github#3785).
 - Invariance (V): noNodejsModules is off for a file exactly when some
   project lists it and every project that lists it is Node, in
   whichever tsconfig and whichever spelling tsc printed (#2490).
@@ -30,11 +33,12 @@ import json
 import posixpath
 from pathlib import Path
 
+import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import biome_config as bc
-from belt import decoded, findings
+from belt import decoded, findings, tsconfig
 from tests.support import prop_json, trees
 from tests.support.outcome import outcome
 
@@ -184,6 +188,67 @@ def test_each_resolved_document_is_decoded_or_named(
     else:
         assert broken is None
         assert found == {name: value for name, (_, value) in documents.items()}
+
+
+# What tsc resolves a project to: Node's, another's, a document of no shape the
+# belt reads, or no JSON.
+TYPES = st.lists(st.sampled_from(["jest", "bun"]), max_size=2)
+SHAPELESS = prop_json.SCALAR | st.lists(prop_json.SCALAR, max_size=2)
+RESOLVED = st.one_of(
+    st.tuples(
+        st.just("node"),
+        TYPES.map(lambda types: {"compilerOptions": {"types": [*types, "node"]}}),
+    ),
+    st.tuples(
+        st.just("other"),
+        st.just({})
+        | (TYPES | prop_json.SCALAR).map(
+            lambda types: {"compilerOptions": {"types": types}}
+        ),
+    ),
+    st.tuples(
+        st.just("shapeless"),
+        SHAPELESS | SHAPELESS.map(lambda options: {"compilerOptions": options}),
+    ),
+).map(lambda drawn: (drawn[0], json.dumps(drawn[1]).encode())) | st.tuples(
+    st.just("unread"), st.sampled_from([b"", b"\xff", b"{"])
+)
+PROJECT = st.sampled_from(["tsconfig.json", "x/tsconfig.json", "x/y/tsconfig.json"])
+
+
+@given(st.dictionaries(PROJECT, RESOLVED))
+@example({"tsconfig.json": ("node", b'{"compilerOptions": {"types": ["node"]}}')})
+@example({"tsconfig.json": ("shapeless", b"[]")})
+def test_every_project_lists_its_files_where_one_is_node(
+    projects: dict[str, tuple[str, bytes]],
+) -> None:
+    """Nothing is listed for a tree with no Node project, or for a refusal."""
+    listed: list[str] = []
+
+    def listing(cfg: str) -> bytes:
+        listed.append(cfg)
+        return f"{cfg}'s own".encode()
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(tsconfig, "resolve", lambda cfg: projects[cfg][1])
+        patched.setattr(tsconfig, "listing", listing)
+        found = outcome(lambda: bc.listings(list(projects)))
+    kinds = {name: kind for name, (kind, _) in projects.items()}
+    # Every document is decoded first; the shapes are read up to a Node one.
+    unread = [name for name, kind in kinds.items() if kind == "unread"]
+    decided = [name for name, kind in kinds.items() if kind in {"node", "shapeless"}]
+    if isinstance(found, findings.RefusedError):
+        assert isinstance(found, bc.UnreadableProjectError)
+        [wrong, *_] = unread or decided
+        assert kinds[wrong] != "node"
+        assert found.detail[0].startswith(wrong)
+        assert listed == []
+        return
+    assert unread == []
+    node = bool(decided)
+    assert not node or kinds[decided[0]] == "node"
+    assert listed == (list(projects) if node else [])
+    assert found == {name: f"{name}'s own".encode() for name in listed}
 
 
 # The generated config is a fixed point, and the org's rules stay.
