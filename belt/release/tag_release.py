@@ -116,7 +116,15 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import decoded, findings, inputs, pinned, stele_derive, tracked
+from belt import (
+    decoded,
+    findings,
+    inputs,
+    pinned,
+    stele_derive,
+    tracked,
+    workflow_command,
+)
 from belt.release.pgrx import previous_release
 
 CHANGELOG = "CHANGELOG.md"
@@ -155,13 +163,13 @@ def untagged_writer() -> tuple[str, str] | None:
     command = ["log", "-1", "--first-parent", "--format=%H %s", "--", CHANGELOG]
     written = told(f"find what wrote {CHANGELOG}", command)
     if not written:
-        print(f"nothing awaits a tag: no commit wrote {CHANGELOG}")
+        workflow_command.say(f"nothing awaits a tag: no commit wrote {CHANGELOG}")
         return None
     commit, _, subject = written.removesuffix("\n").partition(" ")
     command = ["tag", "--contains", commit, "v[0-9]*"]
     tags = told("list the release tags", command).split()
     if tags:
-        print(
+        workflow_command.say(
             f"nothing awaits a tag: {commit}, the last commit to write"
             f" {CHANGELOG}, is in {', '.join(tags)}"
         )
@@ -181,7 +189,6 @@ def derive(plan: Path, repo: str) -> dict[str, object]:
             not read.
 
     """
-    sys.stdout.flush()
     done = subprocess.run(
         [
             pinned.tool("stele"),
@@ -285,7 +292,6 @@ def draft(repo: str, tag: str, notes: str) -> None:
         findings.RefusedError: a published release already names the tag.
 
     """
-    sys.stdout.flush()
     named = subprocess.run(
         [
             pinned.tool("gh"),
@@ -313,7 +319,7 @@ def draft(repo: str, tag: str, notes: str) -> None:
         text=True,
         check=True,
     )
-    print(f"{done} draft release {tag}")
+    workflow_command.say(f"{done} draft release {tag}")
 
 
 def mint(tag: str, version: str) -> None:
@@ -345,7 +351,6 @@ def mint(tag: str, version: str) -> None:
             tag,
         ],
     )
-    sys.stdout.flush()
     argv = ["git", "push", "origin", tag]
     push = subprocess.run(argv, stderr=subprocess.PIPE)
     said = decoded.shown_text(push.stderr)
@@ -362,13 +367,12 @@ def mint(tag: str, version: str) -> None:
             " of the release workflow then tags it (docs/runbook.md).",
             annotate=True,
         )
-    sys.stderr.write(said)
-    sys.stderr.flush()
+    workflow_command.say_lines(said, stream=sys.stderr)
     if push.returncode != 0:
         raise findings.RefusedError(
             f"{' '.join(argv)} exited {push.returncode}", status=push.returncode
         )
-    print(f"pushed {tag} (signed)")
+    workflow_command.say(f"pushed {tag} (signed)")
 
 
 def tag_release(repo: str, plan_path: Path) -> None:
@@ -386,7 +390,7 @@ def tag_release(repo: str, plan_path: Path) -> None:
     tracked.answer(f"check out {commit}", ["checkout", "--quiet", commit])
     plan = derive(plan_path, repo)
     if not is_release_commit(plan, subject):
-        print(
+        workflow_command.say(
             f"nothing awaits a tag: {commit}, the last commit to write"
             f" {CHANGELOG}, is not a release commit: {subject}"
         )

@@ -88,7 +88,7 @@ defaults:
 jobs:
   # WHICH POSTGRES MAJORS GET A LEG (#1148). A matrix has to exist before
   # its jobs do, so it is made first, alone, and cheaply, with no
-  # toolchain installed: `belt pgrx-plan` prints mise's own matrix,
+  # toolchain installed: `belt pgrx-plan` writes mise's own matrix,
   # `mise run --matrix-json`, at the Postgres versions the caller pins
   # (#3463), or `[]` where it pins none. It asks no cargo (#3568), so it
   # is a PLAN and is trusted as one: the `gate` job below holds it to the
@@ -252,19 +252,11 @@ jobs:
           CANON_PATH: ${{ steps.canon.outputs.path }}
           # mise reads the caller's own config here, for its pins.
           MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-        run: |
-          set -euo pipefail
-          pgrx=$(python -I "${CANON_PATH:?}" pgrx-plan)
-          echo "pgrx=${pgrx}" >> "${GITHUB_OUTPUT}"
-          echo "pgrx legs planned: ${pgrx}"
-          # Every leg the floor records has its owning job planned
-          # (#1875): the gate job always, `pgrx-pgNN` only with NN among
-          # the majors above. Each job judges only the legs it owns, so
-          # a recorded leg no job will measure is red here, by name. The
-          # matrix goes as mise wrote it, JSON for the helper's one
-          # decoder to read: no shell takes it apart (#1880).
-          python -I "${CANON_PATH:?}" coverage-floor planned \
-            --majors-json "${pgrx}"
+        # Every leg the floor records has its owning job planned (#1875):
+        # the gate job always, `pgrx-pgNN` only with NN among the majors
+        # planned. Each job judges only the legs it owns, so a recorded leg
+        # no job will measure is red here, by name.
+        run: python -I "${CANON_PATH:?}" pgrx-plan
 
   # Everything the gate runs except the extension's own suite, which the
   # `pgrx` legs below run one major each. This was the job named `ci`;

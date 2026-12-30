@@ -44,6 +44,7 @@ from belt import (
     mutants_typescript,
     mutation_tools,
     tracked,
+    workflow_command,
 )
 from belt.skipped import Skip, skipped
 
@@ -223,5 +224,5 @@ def main(argv: list[str]) -> int:
     if refused:
         raise ExceptionGroup(NAME, refused)
     names = ", ".join(language.name for language, _ in ships)
-    print(f"{NAME}: ok ({names} adopted)")
+    workflow_command.say(f"{NAME}: ok ({names} adopted)")
     return 0

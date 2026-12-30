@@ -46,7 +46,15 @@ import os
 import shutil
 from pathlib import Path
 
-from belt import findings, mise_config, selections, tool_run, toolbelt_lock, tracked
+from belt import (
+    findings,
+    mise_config,
+    selections,
+    tool_run,
+    toolbelt_lock,
+    tracked,
+    workflow_command,
+)
 from belt.skipped import skipped
 
 # What `mise lock` starts for a `pipx:` tool, by the keys of
@@ -130,7 +138,7 @@ def main(argv: list[str]) -> int:
     if handed:
         hand_over(Path(handed), moved)
     for path in moved:
-        print(f"{'wrote' if Path(path).exists() else 'removed'} {path}")
+        workflow_command.say(f"{'wrote' if Path(path).exists() else 'removed'} {path}")
     if not moved:
-        print("every lock is current")
+        workflow_command.say("every lock is current")
     return 0

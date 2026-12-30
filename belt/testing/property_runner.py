@@ -119,6 +119,7 @@ from belt import (
     session,
     shard,
     shard_times,
+    workflow_command,
 )
 from belt.skipped import skipped
 from belt.tree import ROOT
@@ -247,7 +248,6 @@ def searched(argv: list[str], seconds: int) -> int | None:
     """
     env = {n: v for n, v in os.environ.items() if not n.startswith("ORG_")}
     env["PYTHONPATH"] = str(ROOT)
-    sys.stdout.flush()
     end = time.monotonic() + seconds
     with session.started(argv, env, None, None, None) as tool:
         while tool.running() and time.monotonic() < end:
@@ -269,9 +269,9 @@ def guided(
 
     """
     seconds = fuzz_search.budget()
-    print(f"{label}: guided pass, {seconds}s over {len(files)} file(s)")
+    workflow_command.say(f"{label}: guided pass, {seconds}s over {len(files)} file(s)")
     ended = searched(fuzzer(files), seconds)
-    print(f"{label}: replaying what the guided pass saved")
+    workflow_command.say(f"{label}: replaying what the guided pass saved")
     status = pytest_main(
         arguments("replay", files, seed=None, count=count, report=None)
     )
@@ -296,7 +296,9 @@ def guided(
             f"the guided pass reached no test in its {seconds}s; its output is above",
         )
         return 1
-    print(f"{label}: guided pass ran its {seconds}s, no failing input saved")
+    workflow_command.say(
+        f"{label}: guided pass ran its {seconds}s, no failing input saved"
+    )
     return 0
 
 
@@ -363,7 +365,7 @@ def each(profile: str, files: list[Path], *, seed: int | None, count: int) -> bo
         ]
         runs = pool.map(alone, commands)
         for file, (status, said) in zip(files, runs, strict=True):
-            print(said, end="", flush=True)
+            workflow_command.say_lines(said)
             if status != 0:
                 red.append((file, status))
         if recorded:
@@ -393,7 +395,7 @@ def run(
     if profile == "audit":
         given = shard.number(environ.get(SEED))
         seed = random.getrandbits(64) if given is None else given
-        print(f"{label}: seed {seed} (reproduce: {SEED}={seed})", flush=True)
+        workflow_command.say(f"{label}: seed {seed} (reproduce: {SEED}={seed})")
     # Hypothesis's pytest plugin writes a patch of every failing example
     # under its storage directory, `.hypothesis` in the working tree by
     # default: outside it, so the run leaves the tree as it found it.
@@ -420,7 +422,7 @@ def run(
     count = workers(environ)
     held = each(profile, files, seed=seed, count=count)
     if held:
-        print(f"{label}: {len(files)} file(s) held")
+        workflow_command.say(f"{label}: {len(files)} file(s) held")
     elif seed is not None:
         findings.finding(
             "",
@@ -480,7 +482,9 @@ def main(argv: list[str]) -> int:
         shard.report(REPORTED, label, every, mine)
         if not mine:
             return skipped(f"shard {k}/{n} holds none of the {len(files)} file(s)")
-        print(f"{label}: shard {k}/{n}, {len(mine)} of {len(files)} file(s)")
+        workflow_command.say(
+            f"{label}: shard {k}/{n}, {len(mine)} of {len(files)} file(s)"
+        )
         chosen = [Path(f) for f in mine]
         # A named shard is one runner's share: it runs on one worker.
         # Unsharded (or 1/1), the run fans out over the machine's workers.

@@ -41,7 +41,7 @@ import string
 import subprocess
 import tempfile
 
-from belt import findings, inputs, stele_derive
+from belt import findings, inputs, stele_derive, workflow_command
 
 
 def header_line(body: str) -> None:
@@ -182,5 +182,5 @@ def main(argv: list[str]) -> int:
         path = pathlib.Path(handle.name)
         check(path, number)
         uncut(path)
-    print("squash-message: title and body mint a conforming commit")
+    workflow_command.say("squash-message: title and body mint a conforming commit")
     return 0

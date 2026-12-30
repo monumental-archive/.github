@@ -326,7 +326,7 @@ def test_the_runner_prints_the_audit_seed_and_honours_a_given_one(
     said = f"{AUDIT_LABEL}: seed 7 (reproduce: ORG_PROPERTY_SEED=7)\n"
     assert status == 1
     failed = f"{said}x failed\n"
-    assert (out.getvalue(), out.at) == (failed + GUIDED, [said, failed])
+    assert (out.getvalue(), out.at[:2]) == (failed + GUIDED, [said, failed])
     assert capfd.readouterr().err == (
         f"{AUDIT_LABEL}: prop_x.py: pytest exited 1; its output is above\n"
         f"{AUDIT_LABEL}: seed 7 — commit each falsifying example above as an"

@@ -36,10 +36,9 @@ import itertools
 import os
 import pathlib
 import re
-import sys
 from typing import TYPE_CHECKING
 
-from belt import commit_scopes, findings, tracked, typed_std
+from belt import commit_scopes, findings, tracked, typed_std, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
@@ -534,7 +533,7 @@ def main(argv: list[str]) -> int:
         if args.recent
         else commits
     )
-    sys.stdout.write(text_report(commits, window))
+    workflow_command.say_lines(text_report(commits, window))
     if args.summary:
         recent_window = f"since {args.recent}" if args.recent else window
         with args.summary.open("a") as handle:

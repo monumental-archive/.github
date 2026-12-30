@@ -1,7 +1,9 @@
-"""The one writer of workflow commands (#1660).
+"""The one writer of workflow commands and plain lines (#1660, #3700).
 
 Rows for `belt/workflow_command.py`: what it writes for a message that
-carries a newline, a CR or a `%`, and for each property; and the row
+carries a newline, a CR or a `%`, and for each property; what a plain
+line is written as, for each text the runner would read a command in;
+and the row
 #1660 names, a helper that quoted outside text into a refusal printing
 it as ONE line; and the law's reader, `command_strings`, on each shape
 it must find. The law, which keeps it the one writer, reads the
@@ -20,7 +22,12 @@ import pytest
 
 from belt import launcher, workflow_command
 from belt.release import pgrx_images
-from tests.support.workflow_command import Runner, command_strings, read_back
+from tests.support.workflow_command import (
+    Runner,
+    command_strings,
+    read_back,
+    stream_writes,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -111,8 +118,55 @@ def test_a_group_title_is_escaped_and_closed(capfd: pytest.CaptureFixture[str]) 
     assert capfd.readouterr().out == "::endgroup::\n"
 
 
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        pytest.param("naïve 50% ✓ a::b ::c", "naïve 50% ✓ a::b ::c", id="as given"),
+        pytest.param("a\n::error::b", "a\\n::error::b", id="newline"),
+        pytest.param("a\r\nb", "a\\r\\nb", id="carriage return"),
+        pytest.param("::error::x", "\\::error::x", id="command"),
+        pytest.param(" \u00a0::error::x", " \u00a0\\::error::x", id="blanks first"),
+        pytest.param("a ##[group]##[b", "a ##\\[group]##\\[b", id="bracket command"),
+        pytest.param("bad\udcffname", "bad\\udcffname", id="not UTF-8"),
+        pytest.param("", "", id="empty"),
+    ],
+)
+def test_a_plain_line(capfd: pytest.CaptureFixture[str], text: str, line: str) -> None:
+    """One line, in which the runner reads no command."""
+    workflow_command.say(text)
+    assert capfd.readouterr() == (f"{line}\n", "")
+
+
+@pytest.mark.parametrize(
+    ("text", "lines"),
+    [
+        pytest.param("a\n\n::error::b", "a\n\n\\::error::b\n", id="each its own"),
+        pytest.param("a\n", "a\n", id="the last line's end adds none"),
+        pytest.param("a\n\n", "a\n\n", id="a blank last line"),
+        pytest.param("a\r\nb\rc", "a\\r\nb\\rc\n", id="a carriage return"),
+        pytest.param("a\u2028b\fc", "a\u2028b\fc\n", id="no other line end"),
+        pytest.param("\n", "\n", id="one blank line"),
+        pytest.param("", "", id="no text"),
+    ],
+)
+def test_a_longer_text_is_a_plain_line_for_each_of_its_own(
+    capfd: pytest.CaptureFixture[str], text: str, lines: str
+) -> None:
+    """A tool's output: a line ends at a newline alone, and is escaped."""
+    workflow_command.say_lines(text)
+    assert capfd.readouterr() == (lines, "")
+
+
+def test_a_value_is_written_unchanged(capfd: pytest.CaptureFixture[str]) -> None:
+    """What a program reads: nothing escaped, and no line end added."""
+    workflow_command.value("::a\0b ##[c")
+    assert capfd.readouterr() == ("::a\0b ##[c", "")
+
+
 # Each command, written to the stream it was handed, and its line.
 LINES = {
+    "say": "x\n",
+    "say_lines": "x\n",
     "error": "::error::x\n",
     "warning": "::warning::x\n",
     "notice": "::notice::x\n",
@@ -129,6 +183,8 @@ def test_the_stream_is_the_callers(
     """stream= takes the line, and stdout gets nothing."""
     err = io.StringIO()
     writers = {
+        "say": lambda: workflow_command.say("x", stream=err),
+        "say_lines": lambda: workflow_command.say_lines("x", stream=err),
         "error": lambda: workflow_command.error("x", stream=err),
         "warning": lambda: workflow_command.warning("x", stream=err),
         "notice": lambda: workflow_command.notice("x", stream=err),
@@ -216,6 +272,23 @@ def test_double_colons_mid_text_are_allowed() -> None:
         'e = f"{x}::group::"\n'
     )
     assert command_strings(source) == []
+
+
+def test_each_way_to_a_standard_stream_is_seen() -> None:
+    """A print, one handed on, and a write to either stream or its buffer."""
+    source = (
+        'print("x")\n'
+        "say = print\n"
+        'sys.stdout.write("x")\n'
+        "sys.stderr.writelines(lines)\n"
+        'sys.stdout.buffer.write(b"x")\n'
+        "sys.stdout.flush()\n"
+        'out.write("x")\n'
+        "run(argv, stdout=sys.stderr)\n"
+        'workflow_command.say("x", stream=sys.stderr)\n'
+        "# print(x)\n"
+    )
+    assert stream_writes(source) == [1, 2, 3, 4, 5]
 
 
 # A step's outputs and a job's variables, read back as the runner does (#3708).

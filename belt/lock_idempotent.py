@@ -56,7 +56,15 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import decoded, findings, mise_config, selections, tool_run, tracked
+from belt import (
+    decoded,
+    findings,
+    mise_config,
+    selections,
+    tool_run,
+    tracked,
+    workflow_command,
+)
 from belt.lock_platforms import readable
 from belt.skipped import Skip, skipped
 
@@ -250,7 +258,7 @@ def regenerated(held: list[str], scratch: Path, n: int) -> Path:
     except OSError as err:
         tool_run.unstarted(err, "mise")
     if done.returncode:
-        print(decoded.shown_text(done.stdout), end="", file=sys.stderr)
+        workflow_command.say_lines(decoded.shown_text(done.stdout), stream=sys.stderr)
         raise findings.RefusedError(
             f"CANNOT_JUDGE {' '.join(held)} — `mise lock` failed in",
             ["scratch (above). Not judged, not passed."],
@@ -269,7 +277,7 @@ def compared(lock: str, fresh: Path, candidates: Path | None) -> Verdict:
 
     """
     if Path(lock).read_bytes() == fresh.read_bytes():
-        print(f"{TASK}: {lock} is what `mise lock` writes today")
+        workflow_command.say(f"{TASK}: {lock} is what `mise lock` writes today")
         return Verdict.SAME
     headline = f"{lock} is NOT what `mise lock` writes today."
     try:
@@ -380,5 +388,5 @@ def main(argv: list[str]) -> int:
         )
     if changed or any(verdict is not Verdict.SAME for _, verdict in verdicts):
         return 1
-    print(f"{TASK}: ok — {len(found)} lock(s), working tree unchanged")
+    workflow_command.say(f"{TASK}: ok — {len(found)} lock(s), working tree unchanged")
     return 0

@@ -435,7 +435,7 @@ class Zenodo:
             try:
                 answer = self._once(ask)
             except HttpError as e:
-                print(f"retrying after {e}", file=sys.stderr)
+                workflow_command.say(f"retrying after {e}", stream=sys.stderr)
             else:
                 again = (
                     answer.status in TRANSIENT
@@ -444,9 +444,9 @@ class Zenodo:
                 )
                 if not again:
                     return answer
-                print(
+                workflow_command.say(
                     f"retrying {ask.method} {ask.url}: HTTP {answer.status}",
-                    file=sys.stderr,
+                    stream=sys.stderr,
                 )
             time.sleep(2.0**retry)
         return self._once(ask)
@@ -575,7 +575,7 @@ class Mint:
         try:
             rec = decoded.load_json(self.zenodo.public(url))
         except (HttpError, decoded.UndecodableError) as e:
-            print(e, file=sys.stderr)
+            workflow_command.say(str(e), stream=sys.stderr)
             return None
         if not decoded.is_object(rec):
             return None
@@ -683,7 +683,9 @@ class Mint:
         """
         tar = gh(self.env, "api", f"repos/{self.repo}/tarball/{self.tag}")
         if tar.returncode != 0:
-            sys.stderr.write(decoded.shown_text(tar.stderr))
+            workflow_command.say_lines(
+                decoded.shown_text(tar.stderr), stream=sys.stderr
+            )
             raise findings.RefusedError(
                 f"the source tarball of {self.tag} could not be fetched", annotate=True
             )
@@ -760,7 +762,7 @@ class Mint:
             try:
                 got = decoded.load_json(z.get(url))
             except (HttpError, decoded.UndecodableError) as e:
-                print(e, file=sys.stderr)
+                workflow_command.say(str(e), stream=sys.stderr)
                 break
             if not decoded.is_array(got):
                 break
@@ -973,7 +975,7 @@ class Mint:
         try:
             answer = loaded_object(self.zenodo.post(dep.publish), "the publish answer")
         except (HttpError, findings.RefusedError) as e:
-            print(e, file=sys.stderr)
+            workflow_command.say(str(e), stream=sys.stderr)
             return None
         doi = nonempty(answer.get("doi"))
         if doi is None:

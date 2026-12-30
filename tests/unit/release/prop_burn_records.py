@@ -26,6 +26,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from belt import workflow_command
 from belt.release import burn_records, record_draft
 from tests.support import answering, prop_gh
 from tests.support.ended import ended
@@ -249,7 +250,7 @@ def test_the_burned_tags_are_the_burn_records(
     burned = ",".join(release.tag for release in releases if release.burned)
     output = [("tags", burned)] if stated else []
     said = ran("tags", listing, stated=stated)
-    assert said == (0, f"{burned}\n", "", {}, output)
+    assert said == (0, f"{workflow_command.plain(burned)}\n", "", {}, output)
 
 
 @given(RELEASES, st.sampled_from([0, 0, 1, 4]))

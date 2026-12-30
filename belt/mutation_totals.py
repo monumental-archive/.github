@@ -49,7 +49,7 @@ import itertools
 import re
 from pathlib import Path
 
-from belt import decoded, findings, shard
+from belt import decoded, findings, shard, workflow_command
 
 EXIT_RED = 1
 COVERS = ("whole", "shard")
@@ -240,7 +240,7 @@ def verdict(tally: Tally) -> int:
             findings.finding(lang, refusal)
         return EXIT_RED
     if not any(tally.adopted):
-        print(f"{label}: not adopted, skipped in all {tally.n} shards")
+        workflow_command.say(f"{label}: not adopted, skipped in all {tally.n} shards")
         return 0
     if not tally.mutants:
         findings.finding(
@@ -250,7 +250,7 @@ def verdict(tally: Tally) -> int:
     if tally.survived:
         findings.finding(lang, tally.totals())
         return EXIT_RED
-    print(f"{label}: {tally.totals()}")
+    workflow_command.say(f"{label}: {tally.totals()}")
     return 0
 
 

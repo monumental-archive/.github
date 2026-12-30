@@ -37,7 +37,7 @@ import re
 import shutil
 from pathlib import Path
 
-from belt import audit_badges, decoded, findings, tracked
+from belt import audit_badges, decoded, findings, tracked, workflow_command
 from belt.skipped import Skip, skipped
 from belt.typed_std import required
 
@@ -235,7 +235,9 @@ def compare(path: str, repo: str, ident: str, answer: bytes) -> int:
             [*lines, *STEP],
             subject=entry_name,
         )
-    print(f"audit:bestpractices: {entry_name}: the published entry matches {path}")
+    workflow_command.say(
+        f"audit:bestpractices: {entry_name}: the published entry matches {path}"
+    )
     return 0
 
 

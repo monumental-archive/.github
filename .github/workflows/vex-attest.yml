@@ -141,7 +141,7 @@ jobs:
           UNREADABLE: the attestation store could not be read — refusing to read that as unsigned
           OUTPUTS: >-
             "matrix=\({include: [.cells[] | {decision, slug, subjects, predicate}]} | tojson)",
-            "refusals=\([.refused[].decision] | join(" "))",
+            "refusals=\([.refused[].decision] | tojson)",
             "any=\(.cells | length > 0)"
         run: |
           set -euo pipefail
@@ -193,7 +193,9 @@ jobs:
       - sign-vex
     # always(): the refusals are the plan's, and they must redden the run
     # whether the signing legs ran, were skipped, or failed on their own.
-    if: ${{ always() && needs.plan.outputs.refusals != '' }}
+    # A JSON list, so no decision's file name can end its line (#3700);
+    # empty where the plan had no decision to read.
+    if: ${{ always() && needs.plan.outputs.refusals != '' && needs.plan.outputs.refusals != '[]' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions: {}

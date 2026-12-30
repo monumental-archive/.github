@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import re
 import subprocess
-import sys
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -63,8 +62,6 @@ def run(argv: Sequence[str], env: Mapping[str, str] | None = None) -> Done:
         Its status and its standard output.
 
     """
-    sys.stdout.flush()
-    sys.stderr.flush()
     done = subprocess.run(
         argv, stdout=subprocess.PIPE, env=None if env is None else dict(env)
     )

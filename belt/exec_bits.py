@@ -28,7 +28,7 @@ mode.
 import argparse
 from pathlib import Path
 
-from belt import findings, tracked
+from belt import findings, tracked, workflow_command
 from belt.skipped import skipped
 
 NAME = "lint:exec-bits"
@@ -82,5 +82,5 @@ def main(argv: list[str]) -> int:
             ],
         )
         return 1
-    print(f"{NAME}: {len(found)} scripts executable")
+    workflow_command.say(f"{NAME}: {len(found)} scripts executable")
     return 0

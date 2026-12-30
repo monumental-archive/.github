@@ -73,6 +73,7 @@ from belt import (
     rust_api,
     rust_task,
     selections,
+    workflow_command,
 )
 from belt.skipped import Skip, skipped
 
@@ -84,7 +85,7 @@ ABSENT = "404"
 
 def say(line: str) -> None:
     """Print one of the task's lines, before any command's own output."""
-    print(f"{LABEL}: {line}", flush=True)
+    workflow_command.say(f"{LABEL}: {line}")
 
 
 def index_status(crate: str) -> str:

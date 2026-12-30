@@ -57,6 +57,7 @@ from belt import (
     selections,
     stele_findings,
     tracked,
+    workflow_command,
     workflow_yaml,
 )
 from belt.skipped import skipped
@@ -199,7 +200,7 @@ def fix() -> int:
 
     """
     Path(RECORD).write_text(derived())
-    print(f"fix:surface-record: {RECORD} written")
+    workflow_command.say(f"fix:surface-record: {RECORD} written")
     return 0
 
 
@@ -223,7 +224,9 @@ def lint() -> int:
             [f"{SAID[each[0]]}: {each[2:]}" for each in differ if each[0] in SAID],
             subject=RECORD,
         )
-    print(f"lint:surface-record: {want.count('\n')} line(s), each one derived")
+    workflow_command.say(
+        f"lint:surface-record: {want.count('\n')} line(s), each one derived"
+    )
     return 0
 
 

@@ -283,7 +283,7 @@ def judge(name: str, version: str, sql_dir: str, paths: list[str]) -> None:
     # has asked the forge about these versions.
     installable = None if record is None else record.get(name)
     for line in notes(name, version, graph, installable):
-        print(line)
+        workflow_command.say(line)
     lost = stranded(name, version, graph, installable)
     if lost:
         raise ExceptionGroup(
@@ -306,7 +306,7 @@ def judge(name: str, version: str, sql_dir: str, paths: list[str]) -> None:
         workflow_command.notice(f"every installable {name} version reaches {version}")
         workflow_command.notice(f"installable set recorded {installable.provenance}")
     for path in sorted(paths):
-        print(f"ok  {Path(path).name}")
+        workflow_command.say(f"ok  {Path(path).name}")
 
 
 def crate_version(crate_dir: str) -> str:
@@ -343,7 +343,7 @@ def check() -> None:
     """
     controls = tracked.tracked("*.control")
     if not controls:
-        print(f"{TASK}: no extension control files tracked")
+        workflow_command.say(f"{TASK}: no extension control files tracked")
         return
     checked = 0
     for control in controls:
@@ -352,7 +352,7 @@ def check() -> None:
         sql_dir = f"{crate_dir}/sql"
         scripts = tracked.tracked(f"{sql_dir}/{name}--*--*.sql")
         if not scripts:
-            print(
+            workflow_command.say(
                 f"{TASK}: {name} has no upgrade scripts;"
                 " first publish has no predecessor to strand"
             )
@@ -368,7 +368,7 @@ def check() -> None:
             )
         judge(name, version, sql_dir, scripts)
         checked += 1
-    print(f"{TASK}: {checked} extension(s) checked")
+    workflow_command.say(f"{TASK}: {checked} extension(s) checked")
 
 
 def main(argv: list[str]) -> int:

@@ -70,6 +70,7 @@ from belt import (
     lazy_tools,
     pinned,
     tracked,
+    workflow_command,
 )
 from belt.skipped import skipped
 
@@ -214,11 +215,6 @@ def copy(target: str, dest: Path) -> int:
     return len(files)
 
 
-def said(text: str) -> None:
-    """Pass a tool's captured words through, as the shell's printf did."""
-    sys.stderr.write(text.rstrip("\n") + "\n")
-
-
 def rooted() -> bool:
     """Ask whether fuzz/Cargo.toml declares a workspace of its own.
 
@@ -311,7 +307,7 @@ def locked() -> bool:
         )
     else:
         findings.finding("", "the workspace does not resolve — cargo says:")
-    said(words)
+    workflow_command.say_lines(words, stream=sys.stderr)
     return False
 
 
@@ -385,7 +381,9 @@ def replayed(targets: list[str], scratch: Path) -> bool:
                 " — libFuzzer says:",
                 FIX,
             )
-            said(decoded.shown_text(run.stdout))
+            workflow_command.say_lines(
+                decoded.shown_text(run.stdout), stream=sys.stderr
+            )
     return findings.written() == before
 
 
@@ -421,7 +419,7 @@ def main(argv: list[str]) -> int:
         seeds = seeded(targets, scratch)
         if not replayed(targets, scratch):
             return 1
-    print(
+    workflow_command.say(
         f"lint:fuzz-build: {len(targets)} target(s) build, lockfile current,"
         f" {seeds} committed seed(s) replay clean"
     )

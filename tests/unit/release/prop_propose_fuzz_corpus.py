@@ -45,6 +45,7 @@ from tests.support import prop_artifact, prop_held_forge
 from tests.support import shared as support
 from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
+from tests.support.workflow_command import read_back
 
 # Segments the shapes are made of, those a path must never hold, and any
 # text at all.
@@ -349,7 +350,7 @@ def test_a_runner_says_what_it_hands_on(
             return
         assert (ended.status, ended.err) == (0, "")
         files = any(entry.kind in {"file", "sealed"} for entry in step.laid)
-        assert prop_held_forge.outputs(step.output.read_text()) == {
+        assert dict(read_back(step.output.read_text())) == {
             "staged": OUTPUTS[files],
             "reported": OUTPUTS[summary is not None],
         }
@@ -494,7 +495,7 @@ def test_what_is_planned_is_what_is_proposed(
             assert carried.items() <= old.items()
             assert carried.keys().isdisjoint(main)
             writes = bool(fresh) or propose_fuzz_corpus.BRANCH in before
-            assert prop_held_forge.outputs(step.output.read_text()) == {
+            assert dict(read_back(step.output.read_text())) == {
                 "writes": OUTPUTS[writes]
             }
         words = step.words.read_text()

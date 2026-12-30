@@ -69,7 +69,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, NoReturn
@@ -273,7 +272,6 @@ def blast_radius(repo: str) -> dict[str, object]:
     with tempfile.TemporaryDirectory() as scratch:
         written = Path(scratch) / canonical.name
         written.write_text(json.dumps(policy))
-        sys.stdout.flush()
         done = subprocess.run(
             [
                 pinned.tool("stele"),
@@ -362,7 +360,6 @@ def go(*args: str) -> str:
         findings.RefusedError: it failed, or printed what is not text.
 
     """
-    sys.stdout.flush()
     done = subprocess.run([pinned.toolchain("go"), *args], stdout=subprocess.PIPE)
     if done.returncode != 0:
         raise findings.RefusedError(f"go {args[0]} exited {done.returncode}")
@@ -510,7 +507,9 @@ def needs_human(repo: str, supported: str, why: str, detail: str) -> NoReturn:
         body = ISSUE_BODY.format(supported=supported, why=why, detail=quoted)
         labels = (standing_issue.LABEL,)
         if standing_issue.file_issue(repo, ISSUE_TITLE, body, labels) is None:
-            print("security-release: opened an issue — this one needs a maintainer")
+            workflow_command.say(
+                "security-release: opened an issue — this one needs a maintainer"
+            )
     raise DeclinedError(why)
 
 
@@ -535,7 +534,9 @@ def close(repo: str, issues: list[standing_issue.Issue], why: str) -> None:
         run_url = f"{server}/{repo}/actions/runs/{run_id}"
         said = f"No longer needed: {why}, by {run_url}."
         standing_issue.close(repo, issue.number, said)
-        print(f"security-release: closed #{issue.number} — nobody is needed")
+        workflow_command.say(
+            f"security-release: closed #{issue.number} — nobody is needed"
+        )
 
 
 def unaffected(supported: str) -> str:
@@ -562,7 +563,7 @@ def ask_for_the_issue(repo: str, name: str) -> None:
         report = blast_radius(repo)
         supported = supported_release(report, name)
     except DeclinedError as unknown:
-        print(f"security-release: the open issue stands — {unknown}")
+        workflow_command.say(f"security-release: the open issue stands — {unknown}")
         return
     if not is_affected(report, name):
         close(repo, issues, unaffected(supported))
@@ -647,10 +648,11 @@ def decide(plan_path: str, repo: str) -> tuple[int, str]:
         )
         needs_human(repo, supported, why, "\n".join(standing))
     if remedied:
-        print("security-release: releasing would remedy:")
-        print("\n".join(f"  {each}" for each in remedied))
+        workflow_command.say("security-release: releasing would remedy:")
+        for each in remedied:
+            workflow_command.say(f"  {each}")
     else:
-        print(
+        workflow_command.say(
             f"security-release: no finding of {supported} is in an ecosystem"
             " this tree resolves — a rebuild is the remedy"
         )
@@ -665,7 +667,9 @@ def decide(plan_path: str, repo: str) -> tuple[int, str]:
             needs_human(repo, supported, why, last)
     reason = f"{supported} is affected and main remedies it"
     close(repo, open_issues(repo), reason)
-    print(f"security-release: yes — merge Release PR #{number} ({subject})")
+    workflow_command.say(
+        f"security-release: yes — merge Release PR #{number} ({subject})"
+    )
     return number, reason
 
 
@@ -691,7 +695,7 @@ def main(argv: list[str]) -> int:
     try:
         number, reason = decide(plan, repo)
     except DeclinedError as no:
-        print(f"security-release: no — {no}")
+        workflow_command.say(f"security-release: no — {no}")
         emit({"merge": "false", "reason": f"{no}"})
         return 0
     except decoded.UndecodableError as shape:

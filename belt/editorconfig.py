@@ -18,7 +18,7 @@ its report its own words.
 
 import argparse
 
-from belt import findings, tool_run, tracked
+from belt import findings, tool_run, tracked, workflow_command
 from belt.selections import NOT_LOCK_TREES, VENDOR
 from belt.skipped import skipped
 
@@ -51,5 +51,5 @@ def main(argv: list[str]) -> int:
     status = tool_run.over(["editorconfig-checker", "--disable-indent-size"], files)
     if status != 0:
         return status
-    print(f"{NAME}: {len(files)} file(s) checked")
+    workflow_command.say(f"{NAME}: {len(files)} file(s) checked")
     return 0

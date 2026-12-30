@@ -77,7 +77,7 @@ def facts(env: Mapping[str, str]) -> int:
         if equals and name in OUTPUTS:
             outputs[name] = value
         else:
-            print(line)
+            workflow_command.say(line)
     workflow_command.assign(Path(inputs.required("GITHUB_OUTPUT", env=env)), outputs)
     return 0
 

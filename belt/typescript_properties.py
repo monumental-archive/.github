@@ -118,7 +118,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NoReturn
 
-from belt import decoded, findings, pinned, pnpm_lock, shard, tool_run, tracked
+from belt import (
+    decoded,
+    findings,
+    pinned,
+    pnpm_lock,
+    shard,
+    tool_run,
+    tracked,
+    workflow_command,
+)
 from belt.skipped import Skip, skipped
 
 EXIT_USAGE = 2
@@ -783,12 +792,14 @@ def properties(name: str, found: Population) -> int:
         if name == "gate":
             collects_none(vitest, scratch, files, config)
         if name == "audit":
-            print(
+            workflow_command.say(
                 f"{label}: seed {dealt.seed}"
                 f" (reproduce: ORG_PROPERTY_SEED={dealt.seed})"
             )
         if n > 1:
-            print(f"{label}: shard {k}/{n}, {dealt.runs} of {profile.runs} runs")
+            workflow_command.say(
+                f"{label}: shard {k}/{n}, {dealt.runs} of {profile.runs} runs"
+            )
         shard.report(
             REPORTED, "", [f"runs {i}/{n}" for i in range(1, n + 1)], [f"runs {k}/{n}"]
         )
@@ -810,7 +821,7 @@ def held(ran: Ran, *, audit: bool) -> int:
             dealt. `tool_run.run`'s when vitest cannot be started.
 
     """
-    print(
+    workflow_command.say(
         f"{ran.label}: seed {ran.dealt.seed}, {ran.dealt.runs} runs per property,"
         f" {ran.config or 'no vitest config'}"
     )
@@ -841,7 +852,7 @@ def held(ran: Ran, *, audit: bool) -> int:
     replays = [record.replay() for record in records if record.failed]
     # Out before a refusal, which is on stderr and speaks of the lines above it.
     for line in [*(record.line() for record in records), *replays]:
-        print(line, flush=True)
+        workflow_command.say(line)
     if status != 0:
         if audit:
             refuse(status, report, ran.dealt.seed)
@@ -849,7 +860,7 @@ def held(ran: Ran, *, audit: bool) -> int:
     found = unproven(reported(report), records, ran.files, ran.dealt)
     if found:
         raise findings.RefusedError("the run is not what it was dealt:", found)
-    print(f"{ran.label}: every property file held")
+    workflow_command.say(f"{ran.label}: every property file held")
     return 0
 
 

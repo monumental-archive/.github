@@ -304,7 +304,7 @@ def handover_mode() -> int:
     workflow_command.assign(
         outputs, {"staged": json.dumps(staged), "reported": json.dumps(reported)}
     )
-    print(
+    workflow_command.say(
         "the search staged inputs; the propose job proposes them"
         if staged
         else "the search staged nothing"
@@ -338,15 +338,19 @@ def plan_mode() -> int:
     held = proposal.blobs(repo, main)
     old = ends(old_proposal(repo, main, held), targets, set(said))
     for path in old.dropped:
-        print(f"dropped {path}: no target reads it")
+        workflow_command.say(f"dropped {path}: no target reads it")
     for target in old.silent:
-        print(f"{target.leg} did not report: what was proposed for it is carried")
+        workflow_command.say(
+            f"{target.leg} did not report: what was proposed for it is carried"
+        )
     # What a runner staged tonight stands over an old file of its name.
     unstaged = {path: oid for path, oid in old.carried.items() if path not in staged}
     carry(repo, unstaged, candidates)
     words.write_text(body(said, old))
     files = proposal.unheld(proposal.check(candidates, corpus_path_refusal), held)
-    print(f"{len(files)} corpus file(s) to propose, every one at a corpus path")
+    workflow_command.say(
+        f"{len(files)} corpus file(s) to propose, every one at a corpus path"
+    )
     writes = proposal.writes(repo, BRANCH, files)
     workflow_command.assign(outputs, {"writes": json.dumps(writes)})
     return 0

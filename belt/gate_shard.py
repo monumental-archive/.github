@@ -199,7 +199,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -1045,7 +1044,6 @@ def run_tasks(
         mise's exit status.
 
     """
-    sys.stdout.flush()
     flags = [] if report is None else ["--report-file", str(report)]
     return subprocess.run(run_args(tasks, *flags), env=started_in(env)).returncode
 
@@ -1091,7 +1089,9 @@ def run_hand(whose: str, names: list[str], at: int, of: int) -> int:
         mise's exit status; 0 where there is none to run.
 
     """
-    print(f"gate_shard: lint {at}/{of}, {whose}: {len(names)}: {' '.join(names)}")
+    workflow_command.say(
+        f"gate_shard: lint {at}/{of}, {whose}: {len(names)}: {' '.join(names)}"
+    )
     if not names:
         return 0
     where = os.environ.get(shard.REPORTS)
@@ -1137,7 +1137,6 @@ def run_side_by_side(groups: list[list[list[str]]], env: dict[str, str]) -> int:
         0 when every run passed, else the first non-zero status.
 
     """
-    sys.stdout.flush()
     handed = started_in(env)
     procs = [subprocess.Popen(run_args(g), env=handed) for g in groups]
     codes = [p.wait() for p in procs]
@@ -1343,7 +1342,7 @@ def deal(of: int, at: int | None) -> int:
     """
     if at is None:
         for k, hand in enumerate(hands(lint_tasks(), of), 1):
-            print(f"lint {k}/{of}: {' '.join(hand)}")
+            workflow_command.say(f"lint {k}/{of}: {' '.join(hand)}")
     else:
         file = Path(inputs.required("GITHUB_OUTPUT"))
         workflow_command.assign(file, cache_slots(at, of))

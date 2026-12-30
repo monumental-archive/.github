@@ -65,6 +65,7 @@ from belt import (
     tool_run,
     tracked,
     types_lint,
+    workflow_command,
 )
 from belt.decoded import (
     UndecodableError,
@@ -310,7 +311,9 @@ def lint(task: str, generated: Path, paths: list[str], *, skip: tuple[str, ...])
     if refused:
         start("ci", *options, *paths)
         raise ExceptionGroup(task, refused)
-    print(f"{task}: clean across {found.changed + found.unchanged} files")
+    workflow_command.say(
+        f"{task}: clean across {found.changed + found.unchanged} files"
+    )
     return 0
 
 

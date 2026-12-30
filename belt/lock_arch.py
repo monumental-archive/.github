@@ -29,7 +29,7 @@ import re
 import subprocess
 from typing import NamedTuple
 
-from belt import findings, pinned, selections
+from belt import findings, pinned, selections, workflow_command
 from belt.decoded import (
     UndecodableError,
     as_object,
@@ -285,12 +285,14 @@ def judge(found: list[Candidate]) -> None:
             continue
         native = next((a for a in assets if is_native(a, c.declared)), None)
         if native is None:
-            print(
+            workflow_command.say(
                 f"audit:lock-arch: {c.tool} [{c.platform}] resolves {c.asset};"
                 f" {c.repo}@{c.tag}"
             )
-            print(f"  publishes no {c.declared} asset at all, so emulation is the only")
-            print("  thing upstream offers — not a defect.")
+            workflow_command.say(
+                f"  publishes no {c.declared} asset at all, so emulation is the only"
+            )
+            workflow_command.say("  thing upstream offers — not a defect.")
         else:
             failed.append(f"{c.tool}[{c.platform}]")
             findings.finding(
@@ -358,5 +360,5 @@ def main(argv: list[str]) -> int:
     judge(found)
     if findings.written() > before:
         return 1
-    print("audit:lock-arch: ok")
+    workflow_command.say("audit:lock-arch: ok")
     return 0

@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, run_values, selections
+from belt import decoded, findings, run_values, selections, workflow_command
 from belt.shell_ceiling import CEILING, weight
 from belt.skipped import skipped
 
@@ -217,7 +217,7 @@ def ceiling(files: list[str], debt: Path) -> int:
             "or exactly the number its debt entry says",
         )
         return 1
-    print(
+    workflow_command.say(
         f"workflow-shell: every run: block holds at most {CEILING} lines, "
         "or exactly the number its debt entry says"
     )

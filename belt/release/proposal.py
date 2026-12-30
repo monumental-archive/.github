@@ -61,7 +61,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
-from belt import decoded, findings, inputs
+from belt import decoded, findings, inputs, workflow_command
 from belt.release import forge
 from belt.release.release_pr import run
 
@@ -399,12 +399,14 @@ def add(repo: str, slug: str, addition: Addition) -> None:
     except forge.RefusedError as refused:
         if not refused.says(STALE):
             raise
-        print(
+        workflow_command.say(
             f"{addition.branch} has moved from {addition.head}: nothing is"
             " written; the run of its new head writes what that needs"
         )
         return
-    print(f"{addition.branch} is {addition.head} plus {oid}, signature verified")
+    workflow_command.say(
+        f"{addition.branch} is {addition.head} plus {oid}, signature verified"
+    )
 
 
 def rebuild(at: Job, base: str, proposal: Proposal, files: Mapping[str, bytes]) -> None:
@@ -429,22 +431,22 @@ def rebuild(at: Job, base: str, proposal: Proposal, files: Mapping[str, bytes]) 
     )
     forge.place_branch(at.repo, branch, oid)
     forge.delete_branch(at.repo, following)
-    print(f"{branch} is {base} plus {oid}, signature verified")
+    workflow_command.say(f"{branch} is {base} plus {oid}, signature verified")
 
 
 def withdraw(at: Job, branch: str) -> None:
     """End a proposal with nothing left to add: close its PR, delete its branch."""
     if not forge.head(at.repo, branch):
-        print(f"nothing to propose, and there is no branch {branch}")
+        workflow_command.say(f"nothing to propose, and there is no branch {branch}")
         return
     existing = open_pull(at.repo, at.default, branch)
     if existing:
         why = f"{at.default} needs nothing this proposed any more"
         words = ("--comment", f"{why}; closed by {at.run_url}")
         run("pr", "close", existing, "--repo", at.repo, *words)
-        print(f"closed PR #{existing}")
+        workflow_command.say(f"closed PR #{existing}")
     forge.delete_branch(at.repo, branch)
-    print(f"deleted {branch}: nothing is left to propose")
+    workflow_command.say(f"deleted {branch}: nothing is left to propose")
 
 
 def propose(at: Job, proposal: Proposal) -> None:
@@ -467,8 +469,8 @@ def propose(at: Job, proposal: Proposal) -> None:
     # from: every pull-request call names it.
     if existing:
         run("pr", "edit", existing, "--repo", at.repo, *words, stdin=body)
-        print(f"updated PR #{existing}")
+        workflow_command.say(f"updated PR #{existing}")
     else:
         where = ("--head", proposal.branch, "--base", at.default)
         opened = run("pr", "create", "--repo", at.repo, *where, *words, stdin=body)
-        print(f"opened {opened}")
+        workflow_command.say(f"opened {opened}")

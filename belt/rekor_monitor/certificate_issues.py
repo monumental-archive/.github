@@ -39,7 +39,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings, inputs, standing_issue
+from belt import decoded, findings, inputs, standing_issue, workflow_command
 
 TARGET = "assert signer-certificates"
 EXIT_ERROR = 2
@@ -352,6 +352,6 @@ def main(argv: list[str]) -> int:
             status=refused.status,
         ) from refused
     for line in done:
-        print(f"findings: {line}")
-    print(f"findings: {len(done)} certificate(s) did not reconcile")
+        workflow_command.say(f"findings: {line}")
+    workflow_command.say(f"findings: {len(done)} certificate(s) did not reconcile")
     return 0

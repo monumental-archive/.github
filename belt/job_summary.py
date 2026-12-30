@@ -15,7 +15,7 @@ or that refuses to run with no page, writes it itself.
 import os
 from pathlib import Path
 
-from belt import findings
+from belt import findings, workflow_command
 
 
 def item(line: str) -> None:
@@ -28,5 +28,5 @@ def item(line: str) -> None:
 
 def say(line: str) -> None:
     """Print a line under the task's name, and add it to the run's page."""
-    print(f"{findings.task_name()}: {line}", flush=True)
+    workflow_command.say(f"{findings.task_name()}: {line}")
     item(line)

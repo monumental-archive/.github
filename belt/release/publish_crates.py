@@ -143,9 +143,9 @@ class Fetch(Protocol):
         ...
 
 
-def say(line: object) -> None:
+def say(line: str) -> None:
     """Print one job-log line at once, in order with cargo's own."""
-    print(line, flush=True)
+    workflow_command.say(line)
 
 
 def index_records(body: bytes) -> list[dict[str, object]] | None:

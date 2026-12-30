@@ -69,7 +69,15 @@ from itertools import accumulate
 from pathlib import Path
 from typing import TYPE_CHECKING, override
 
-from belt import bestpractices_owner, decoded, findings, identity, pinned, tracked
+from belt import (
+    bestpractices_owner,
+    decoded,
+    findings,
+    identity,
+    pinned,
+    tracked,
+    workflow_command,
+)
 from belt.job_summary import say
 from belt.skipped import skipped
 from belt.typed_std import required
@@ -1213,9 +1221,8 @@ def walk(owner: str) -> int:
         )
     if findings.written() > before:
         return 1
-    print(
-        f"{TASK}: {run.checked} shield(s) checked, all agree with their issuers",
-        flush=True,
+    workflow_command.say(
+        f"{TASK}: {run.checked} shield(s) checked, all agree with their issuers"
     )
     return 0
 

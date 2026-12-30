@@ -38,7 +38,7 @@ import tempfile
 from collections.abc import Iterator, Mapping, Sequence
 from typing import IO, NamedTuple
 
-from belt import decoded, findings
+from belt import decoded, findings, workflow_command
 
 # What a run or a listing is asked to mutate: each file and the lines of
 # it, or no lines for the whole of it.
@@ -273,5 +273,5 @@ def discover(stryker: str, config: str, selection: Selection) -> Discovered:
         finally:
             log.seek(0)
             said = log.read().decode(errors="replace")
-            sys.stderr.write(said)
+            workflow_command.say_lines(said, stream=sys.stderr)
     return Discovered(files, said)

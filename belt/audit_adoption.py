@@ -38,6 +38,7 @@ from belt import (
     pinned,
     stele_findings,
     tracked,
+    workflow_command,
 )
 from belt.skipped import skipped
 
@@ -266,7 +267,7 @@ def report(pop: adoption_population.Population, walk: Walk) -> int:
         )
     if findings.written() > before:
         return 1
-    print(
+    workflow_command.say(
         f"{TASK}: {len(pop.members)} roster repo(s), {walk.checked} derived"
         " obligations, no silent gaps"
     )

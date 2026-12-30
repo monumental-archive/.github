@@ -40,6 +40,7 @@ from tests.support import ended as endings
 from tests.support import prop_artifact, prop_held_forge
 from tests.support import shared as support
 from tests.support.outcome import outcome
+from tests.support.workflow_command import read_back
 
 MAIN = "a" * 40
 OLD = "b" * 40
@@ -269,7 +270,7 @@ class Step:
         """
         if not self.output.exists():
             return {}
-        return prop_held_forge.outputs(self.output.read_text())
+        return dict(read_back(self.output.read_text()))
 
 
 def repository(

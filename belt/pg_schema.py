@@ -57,7 +57,6 @@ import difflib
 import os
 import re
 import shutil
-import sys
 from pathlib import Path
 
 from belt import (
@@ -69,6 +68,7 @@ from belt import (
     rust_task,
     selections,
     tracked,
+    workflow_command,
 )
 from belt.skipped import skipped
 
@@ -169,14 +169,13 @@ def check(raw: str, snapshot: str) -> list[findings.RefusedError]:
     want, generated = read
     if want == generated:
         return []
-    sys.stdout.writelines(
-        difflib.unified_diff(
-            decoded.ended_lines(want),
-            decoded.ended_lines(generated),
-            fromfile=snapshot,
-            tofile="generated",
-        ),
-    )
+    for line in difflib.unified_diff(
+        decoded.ended_lines(want),
+        decoded.ended_lines(generated),
+        fromfile=snapshot,
+        tofile="generated",
+    ):
+        workflow_command.say(line.removesuffix("\n"))
     return [
         findings.RefusedError(
             f"the SQL surface differs from {snapshot}",
@@ -204,7 +203,7 @@ def write(raw: str, snapshot: str) -> list[findings.RefusedError]:
         return [refused]
     except OSError as err:
         return [findings.RefusedError(f"cannot write {snapshot}: {err}")]
-    print(f"{FIX}: wrote {snapshot}")
+    workflow_command.say(f"{FIX}: wrote {snapshot}")
     return []
 
 
@@ -300,9 +299,11 @@ def generated(
     if red is not None:
         return red
     if mode == "check":
-        print(f"{LINT}: SQL surface matches the snapshot:{done}")
+        workflow_command.say(f"{LINT}: SQL surface matches the snapshot:{done}")
     else:
-        print(f"{FIX}: snapshot written — read the diff before committing it:{done}")
+        workflow_command.say(
+            f"{FIX}: snapshot written — read the diff before committing it:{done}"
+        )
     return 0
 
 

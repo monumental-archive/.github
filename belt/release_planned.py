@@ -102,7 +102,9 @@ def judged(lines: list[str]) -> int:
                 "the Release PR is regenerated on the next push (#1472)",
             ],
         )
-    print(f"{NAME}: the release lands on {planned}, where it was planned")
+    workflow_command.say(
+        f"{NAME}: the release lands on {planned}, where it was planned"
+    )
     return 0
 
 

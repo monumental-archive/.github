@@ -48,7 +48,7 @@ import signal
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
 
-from belt import decoded, shard, typed_std
+from belt import decoded, shard, typed_std, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -346,5 +346,7 @@ def main(argv: list[str]) -> int:
     path = Path(args.times)
     kept = merge(collect(Path(args.reports)), shard.stored(path))
     path.write_text(json.dumps(kept, sort_keys=True))
-    print(f"shard-times: {sum(map(len, kept.values()))} units in {len(kept)} tasks")
+    workflow_command.say(
+        f"shard-times: {sum(map(len, kept.values()))} units in {len(kept)} tasks"
+    )
     return 0

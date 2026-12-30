@@ -239,7 +239,7 @@ def pack() -> dict[str, str]:
         raise findings.RefusedError("npm pack produced nothing", annotate=True)
     check_notices(pkg, packed)
     line = f"{hashlib.sha256(packed.read_bytes()).hexdigest()}  {tarball}"
-    print(line)
+    workflow_command.say(line)
     # registry-subjects: one tarball, one leg, the same digest the signer
     # is handed, carrying the publisher's name for a class that varies
     # nothing.

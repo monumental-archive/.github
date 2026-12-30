@@ -43,7 +43,7 @@ import pathlib
 import subprocess
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import findings, mise_config, own_config, tool_run
+from belt import findings, mise_config, own_config, tool_run, workflow_command
 from belt.decoded import (
     as_array,
     as_object,
@@ -305,5 +305,5 @@ def main(argv: list[str]) -> int:
     if red:
         return 1
     for pair in pinning:
-        print(f"{NAME}: {len(pair.pinned)} tools locked in {pair.lock}")
+        workflow_command.say(f"{NAME}: {len(pair.pinned)} tools locked in {pair.lock}")
     return 0

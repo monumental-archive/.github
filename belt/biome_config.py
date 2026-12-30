@@ -69,7 +69,7 @@ import posixpath
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import biome_domains, findings, tracked, tsconfig
+from belt import biome_domains, findings, tracked, tsconfig, workflow_command
 from belt.decoded import (
     UndecodableError,
     as_array,
@@ -559,11 +559,10 @@ def run(
         ) from bad
     args.out.write_text(json.dumps(config, indent=2) + "\n")
     named = ", ".join(sorted(claimed)) if claimed else "none"
-    print(
+    workflow_command.say(
         f"{NAME}: domains claimed: {named}; {silenced} nursery rule(s) off; "
         f"noNodejsModules off for {len(node.files)} file(s) "
-        f"in {node.projects} Node project(s)",
-        flush=True,
+        f"in {node.projects} Node project(s)"
     )
 
 

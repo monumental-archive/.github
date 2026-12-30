@@ -1374,6 +1374,16 @@ def test_a_clean_workspace_prints_its_population(
     assert want == planted_state.logged()
 
 
+def test_a_clippy_pass_is_in_the_log_as_it_is_kept(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Each line of either stream, its blanks and one with no end among them."""
+    script = "printf 'a  \\n'; printf '  bX' >&2; exit 3"
+    ended = rust_lint.clippy_pass(["sh", "-c", script], os.environ)
+    assert ended == (3, ["a  \n", "  bX"])
+    assert capfd.readouterr() == ("a  \n  bX\n", "")
+
+
 def test_clippy_mode_runs_the_clippy_passes_alone(
     every_workspace: EveryWorkspace,
     capfd: pytest.CaptureFixture[str],

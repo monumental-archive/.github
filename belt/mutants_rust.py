@@ -252,7 +252,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -278,6 +277,7 @@ from belt import (
     shard,
     tracked,
     typed_std,
+    workflow_command,
 )
 from belt.cargo_env import INCREMENTAL, NO_DEBUG
 from belt.mutation_diff import beside, label
@@ -1005,7 +1005,7 @@ def class_survivors(verdict: Verdict, run: Run, survivors: list[str]) -> None:
     unbuilt: list[str] = []
     uncovered: list[str] = []
     if survivors and not run.target.pgrx and not verdict.left:
-        print(
+        workflow_command.say(
             f"{label(LANGUAGE)}: {run.target.name}: measuring which lines its tests"
             f" run, for {len(survivors)} survivors"
         )
@@ -1120,8 +1120,8 @@ def at_limits(verdict: Verdict) -> None:
     CPU limit and the memory cap ended (belt/limits.py).
     """
     for mutant in verdict.timed_out:
-        print(f"{label(LANGUAGE)}: timed out: {mutant}")
-    print(
+        workflow_command.say(f"{label(LANGUAGE)}: timed out: {mutant}")
+    workflow_command.say(
         f"{label(LANGUAGE)}: ended at a limit: {verdict.ended} test runs by the CPU"
         f" limit, {verdict.capped} by the memory cap,"
         f" {len(verdict.timed_out)} mutants by the tool's own timeout"
@@ -1144,17 +1144,17 @@ def report(verdict: Verdict, named: tuple[int, int]) -> None:
 
     """
     for survivor in verdict.survivors:
-        print(f"{label(LANGUAGE)}: survived: {survivor}")
+        workflow_command.say(f"{label(LANGUAGE)}: survived: {survivor}")
     for survivor in verdict.not_covered:
-        print(
+        workflow_command.say(
             f"{label(LANGUAGE)}: not covered: {survivor}"
             " — add a test that runs this line"
         )
     for mutant in verdict.not_built:
-        print(f"{label(LANGUAGE)}: not built here: {mutant}")
+        workflow_command.say(f"{label(LANGUAGE)}: not built here: {mutant}")
     k, n = named
     scope = f" shard {k}/{n}:" if n > 1 else ""
-    print(
+    workflow_command.say(
         f"{label(LANGUAGE)}:{scope} {verdict.total} mutants, {verdict.killed} killed,"
         f" {verdict.survived - len(verdict.not_covered)} survived,"
         f" {len(verdict.not_covered)} not covered,"
@@ -1194,7 +1194,6 @@ def listing(flags: list[str], env: Mapping[str, str] | None = None) -> list[str]
         findings.RefusedError: cargo-mutants failed, its own words above.
 
     """
-    sys.stdout.flush()
     argv = [pinned.toolchain("cargo"), "mutants", "--list", *flags]
     done = subprocess.run(argv, stdout=subprocess.PIPE, env=env)
     if done.returncode != 0:
@@ -1317,12 +1316,12 @@ class Leg:
         if self.sharding:
             here = len(listing([*self.sharding, *cut], env))
         plan = Plan(every, listed, here)
-        print(
+        workflow_command.say(
             f"{label(LANGUAGE)}: mutating {name}{self.where}"
             f" ({plan.here} mutants, {plan.excluded} excluded)"
         )
         if plan.here == 0:
-            print(
+            workflow_command.say(
                 f"{label(LANGUAGE)}: {name}{self.where}: no mutants in this shard,"
                 " nothing to run"
             )
@@ -1369,7 +1368,7 @@ class Leg:
         if self.left:
             self.log.append(f"{target.name}'s doc tests: {NOT_STARTED}")
             return Run(target, plan, names, kept, tests)
-        print(
+        workflow_command.say(
             f"{label(LANGUAGE)}: {target.name}{self.where}: running its doc tests"
             f" for {len(missed)} survivors"
         )
@@ -1538,7 +1537,7 @@ def extensions(
         elif not pinned_icu(digits, env):
             yield f"{name} at {major}: no ICU headers for it are pinned (above)"
         else:
-            print(
+            workflow_command.say(
                 f"{label(LANGUAGE)}: {name} is a pgrx extension,"
                 f" mutated under its default major, {major}"
             )
@@ -1633,7 +1632,6 @@ def mutate_all(
     in_place = bool(os.environ.get("CI"))
     if in_place and (refused := mutation_diff.uncommitted(LANGUAGE)):
         raise ExceptionGroup("the tree is not clean", refused)
-    sys.stdout.flush()
     document = cargo_workspace.workspace()
     with tempfile.TemporaryDirectory() as scratch:
         where = Path(scratch)
@@ -1724,7 +1722,7 @@ def count_mutants(most: int) -> int:
             "a record explains nothing",
             [findings.RefusedError(line, subject=LANGUAGE) for line in wrong],
         )
-    print(f"{label(LANGUAGE)}: {sum(counts)} mutants listed")
+    workflow_command.say(f"{label(LANGUAGE)}: {sum(counts)} mutants listed")
     mutation_diff.start(sum(counts), max(counts), most)
     return 0
 
@@ -1785,7 +1783,7 @@ def build() -> int:
         if isinstance(target, str):
             raise findings.RefusedError(target, subject=LANGUAGE)
         for command in builds(target):
-            print(
+            workflow_command.say(
                 f"{label(LANGUAGE)}: building {target.name}: {pinned.spelled(command)}"
             )
             succeeded(command, {**target.env, **RUN_ENV})

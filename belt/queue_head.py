@@ -90,7 +90,7 @@ import subprocess
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import decoded, findings, inputs, tracked
+from belt import decoded, findings, inputs, tracked, workflow_command
 
 # The queue's branch for one entry. The base branch may hold slashes;
 # the entry's own segment is the last one.
@@ -554,5 +554,5 @@ def main(argv: list[str]) -> int:
         prog="belt queue-head",
         description="Verify the merge group against its pull request's current head",
     ).parse_args(argv)
-    print(verified())
+    workflow_command.say(verified())
     return 0

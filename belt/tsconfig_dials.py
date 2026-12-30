@@ -51,7 +51,7 @@ import argparse
 import json
 from typing import TYPE_CHECKING
 
-from belt import findings, launcher, tsconfig
+from belt import findings, launcher, tsconfig, workflow_command
 from belt.decoded import UndecodableError, is_object, lines, load_json, text_file
 from belt.skipped import skipped
 from belt.tree import MISE
@@ -196,7 +196,7 @@ def check(flags: Path, name: str, document: bytes) -> None:
             )
     if refused:
         raise ExceptionGroup(name, refused)
-    print(f"{NAME}: {name}: {len(required)} dial(s) at the org's level")
+    workflow_command.say(f"{NAME}: {name}: {len(required)} dial(s) at the org's level")
 
 
 def main(argv: list[str]) -> int:

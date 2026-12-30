@@ -18,7 +18,7 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import findings, tracked, yaml_lint
+from belt import findings, tracked, workflow_command, yaml_lint
 from belt.skipped import skipped
 
 # The comment and blank lines a file opens with, and the document start
@@ -43,5 +43,7 @@ def main(argv: list[str]) -> int:
         fixed, moved = HEADER.subn(rb"\2\1", path.read_bytes())
         if moved:
             path.write_bytes(fixed)
-            print(f"{findings.task_name()}: moved the header below `---` in {path}")
+            workflow_command.say(
+                f"{findings.task_name()}: moved the header below `---` in {path}"
+            )
     return 0

@@ -40,6 +40,7 @@ from belt.release import pack_wasm as pack
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.prop_json import JSON
+from tests.support.workflow_command import read_back
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -342,9 +343,11 @@ def test_a_tarball_ships_exactly_with_every_licence_file(
     else:
         line = f"{hashlib.sha256(did.tarball).hexdigest()}  {TARBALL}"
         want = 0, f"{line}\n"
-        # How an output is written is .github#3708's; which values are, this.
-        for value in (line, f"pkg@{VERSION}", f"package {line}"):
-            assert value in did.outputs
+        assert read_back(did.outputs) == [
+            ("subjects", line),
+            ("package", f"pkg@{VERSION}"),
+            ("registry-subjects", f"package {line}"),
+        ]
     assert (did.status, did.said) == want
     if want[0]:
         assert did.outputs == ""

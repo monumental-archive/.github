@@ -117,7 +117,7 @@ def fix(burned: str, published: list[str]) -> str | None:
 def tags(repo: str) -> None:
     """Say which tags burned."""
     burned = ",".join(releases(repo).burns)
-    print(burned)
+    workflow_command.say(burned)
     outputs = os.environ.get("GITHUB_OUTPUT")
     if outputs:
         workflow_command.assign(Path(outputs), {"tags": burned})
@@ -138,7 +138,9 @@ def fix_forward(repo: str) -> None:
         where = f"{repo}@{tag}"
         fixed = fix(tag, found.published)
         if fixed is None:
-            print(f"burn-records: {where} stays pending, nothing published above it")
+            workflow_command.say(
+                f"burn-records: {where} stays pending, nothing published above it"
+            )
             continue
         line = f"{record_draft.FIXED_IN}{fixed}"
         edit = forge.gh(
@@ -155,7 +157,7 @@ def fix_forward(repo: str) -> None:
             raise findings.RefusedError(
                 f"could not complete the record of {where}", status=edit.returncode
             )
-        print(f"burn-records: {where} fixed forward in {fixed}")
+        workflow_command.say(f"burn-records: {where} fixed forward in {fixed}")
 
 
 def main(argv: list[str]) -> int:

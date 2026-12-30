@@ -64,7 +64,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, locked, pinned
+from belt import decoded, findings, locked, pinned, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
@@ -209,7 +209,7 @@ def clean(target: Path, env: Mapping[str, str]) -> None:
             )
     except OSError as err:
         raise findings.RefusedError(f"could not clean {target}: {err}") from err
-    sys.stderr.write(done.stderr)
+    workflow_command.say_lines(done.stderr, stream=sys.stderr)
     if done.returncode != 0:
         raise findings.RefusedError(
             f"{pinned.spelled(asked)} exited {done.returncode}", status=done.returncode

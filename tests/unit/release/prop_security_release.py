@@ -26,7 +26,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, findings
+from belt import decoded, findings, workflow_command
 from belt.release import security_release
 from belt.release.security_release import Package
 from tests.support import answering, git_lists, prop_gh
@@ -507,7 +507,8 @@ def test_the_first_no_is_said(answers: Questions) -> None:
     assert run.outputs.keys() == {"merge", "reason", *(["pr"] if no is None else [])}
     if no is not None:
         # The output is the sentence the log says, whatever lines it holds.
-        assert f"security-release: no — {run.outputs['reason']}\n" == run.said.out
+        line = f"security-release: no — {run.outputs['reason']}"
+        assert f"{workflow_command.plain(line)}\n" == run.said.out
 
 
 # V: the supported release is this repository's own word of the fact.

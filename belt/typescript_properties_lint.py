@@ -21,7 +21,7 @@ import os
 import re
 from pathlib import Path, PurePath
 
-from belt import decoded, findings, tracked, typed_std
+from belt import decoded, findings, tracked, typed_std, workflow_command
 from belt import typescript_properties as properties
 from belt.skipped import Skip, skipped
 
@@ -340,7 +340,7 @@ def lint(files: list[str]) -> int:
             "properties live in *.prop.test.* files and take the belt's bounds:",
             found,
         )
-    print(f"{LABEL}: {len(files)} file(s) clean")
+    workflow_command.say(f"{LABEL}: {len(files)} file(s) clean")
     return 0
 
 

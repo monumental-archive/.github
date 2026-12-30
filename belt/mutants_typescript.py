@@ -1150,22 +1150,22 @@ def conclude(verdict: Verdict) -> None:
 
     """
     for survivor in verdict.survived:
-        print(f"{label(LANGUAGE)}: survived: {survivor.where}")
+        workflow_command.say(f"{label(LANGUAGE)}: survived: {survivor.where}")
         for test in survivor.tests or ("none recorded",):
-            print(f"    tests ran: {test}")
+            workflow_command.say(f"    tests ran: {test}")
     for where in verdict.not_covered:
-        print(f"{label(LANGUAGE)}: not covered: {where}")
-    print(
+        workflow_command.say(f"{label(LANGUAGE)}: not covered: {where}")
+    workflow_command.say(
         f"{label(LANGUAGE)}: {verdict.total} mutants, {verdict.killed} killed,"
         f" {len(verdict.survived)} survived, {len(verdict.not_covered)} not covered,"
         f" {verdict.not_viable} not viable, {verdict.excluded} excluded"
     )
     for line in verdict.timed_out:
-        print(f"{label(LANGUAGE)}: timed out: {line}")
+        workflow_command.say(f"{label(LANGUAGE)}: timed out: {line}")
     for line in verdict.at_cap:
-        print(f"{label(LANGUAGE)}: {CAPPED}: {line}")
+        workflow_command.say(f"{label(LANGUAGE)}: {CAPPED}: {line}")
     at_limit = len(verdict.timed_out) + len(verdict.at_cap)
-    print(
+    workflow_command.say(
         f"{label(LANGUAGE)}: {at_limit} of the {verdict.killed} killed ended at a"
         f" limit, {len(verdict.at_cap)} of them the memory cap, with no test failed"
     )
@@ -1235,14 +1235,14 @@ def reading(heading: str) -> Generator[None]:
     try:
         yield
     except (OSError, subprocess.CalledProcessError) as err:
-        print(f"not read: {err}")
+        workflow_command.say(f"not read: {err}")
     workflow_command.endgroup()
 
 
 def disk() -> None:
     """Say what is on the disk: its free space, and what Docker holds (#2994)."""
     with reading("disk"):
-        print(disk_free())
+        workflow_command.say(disk_free())
     if shutil.which("docker") is None:
         return
     for asked in (["docker", "system", "df", "-v"], ["docker", "ps", "--size"]):
@@ -1303,7 +1303,7 @@ def copied(line: bytes) -> str:
     said = line.decode(errors="replace").removesuffix("\n")
     if said.startswith(PROGRESS):
         said = f"{said}, {disk_free()}"
-    print(said, flush=True)
+    workflow_command.say(said)
     return said
 
 
@@ -1639,14 +1639,14 @@ def weekly(k: int, n: int, summary_dir: str | None) -> None:
         live = live_places(mine)
         running = dealt_config(config, dealt, live)
     shard = f"{label(LANGUAGE)}: shard {k}/{n}"
-    print(f"{shard}: {len(mine)} of {len(listing)} mutants")
+    workflow_command.say(f"{shard}: {len(mine)} of {len(listing)} mutants")
 
     def judging(report: object, capped: int) -> None:
         judge(mine, read_report(report, REPORT, capped), k, n, summary_dir)
 
     with beside(LANGUAGE, stale(asked)):
         if not live:
-            print(f"{shard}: nothing to run")
+            workflow_command.say(f"{shard}: nothing to run")
             judge(mine, [], k, n, summary_dir)
             return
         with tempfile.TemporaryDirectory() as scratch:
@@ -1718,9 +1718,9 @@ def gate(k: int, n: int, results: str) -> None:
     with refusing():
         every = shard_runner.vitest_files(shard_runner.run_out([*VITEST]))
     mine = every[k - 1 :: n]
-    print(f"{shard}: {len(mine)} of {len(every)} test files")
+    workflow_command.say(f"{shard}: {len(mine)} of {len(every)} test files")
     judged, left, files, listing = listed(base)
-    print(f"{shard}: {len(listing)} mutants listed")
+    workflow_command.say(f"{shard}: {len(listing)} mutants listed")
 
     def keep(report: object, capped: int) -> None:
         text = result(files, report, capped, left)
@@ -1732,7 +1732,7 @@ def gate(k: int, n: int, results: str) -> None:
             selecting = ["--mutate", argument(judged), "--testFiles", tests]
             mutated(keep, ADOPTION, selecting)
         else:
-            print(f"{shard}: nothing to run")
+            workflow_command.say(f"{shard}: nothing to run")
             keep(None, 0)
 
 
@@ -1775,7 +1775,7 @@ def leave(left: list[str]) -> None:
     """Name each range the cap left out, in the log and the run's summary."""
     for lines in left:
         said = f"left to the weekly run: {lines}"
-        print(f"{label(LANGUAGE)}: {said}")
+        workflow_command.say(f"{label(LANGUAGE)}: {said}")
         job_summary.item(f"`{said}`")
 
 
@@ -1869,7 +1869,7 @@ def count_mutants() -> int:
         return skipped(skip.why, subject=findings.leg(label(LANGUAGE)))
     base = mutation_diff.measured(LANGUAGE)
     found = listed(base)
-    print(f"{label(LANGUAGE)}: {len(found.listing)} mutants listed")
+    workflow_command.say(f"{label(LANGUAGE)}: {len(found.listing)} mutants listed")
     if not found.listing:
         leave(found.left)
     workflow_command.assign(

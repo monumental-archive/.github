@@ -40,7 +40,7 @@ import os
 import shutil
 import subprocess
 
-from belt import findings, go_modules, mise_config, offline, tracked
+from belt import findings, go_modules, mise_config, offline, tracked, workflow_command
 from belt.skipped import Skip, skipped
 
 CONFIG = ".golangci.yml"
@@ -129,7 +129,9 @@ def lint(directories: list[str], env: dict[str, str]) -> None:
                 " the rest by hand",
             )
     if findings.written() == before:
-        print(f"lint:go: {len(directories)} module(s) linted and format-checked")
+        workflow_command.say(
+            f"lint:go: {len(directories)} module(s) linted and format-checked"
+        )
 
 
 def main(argv: list[str]) -> int:

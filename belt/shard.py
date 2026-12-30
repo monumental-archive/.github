@@ -76,7 +76,7 @@ from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings
+from belt import decoded, findings, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -403,7 +403,7 @@ def hold(directory: Path, counts: dict[str, int]) -> None:
         )
     sharded = sorted(t for t, n in counts.items() if n > 1)
     named = ", ".join(sharded) or "none sharded"
-    print(f"shard: every shard's share is its whole population: {named}")
+    workflow_command.say(f"shard: every shard's share is its whole population: {named}")
 
 
 class Args(argparse.Namespace):
@@ -427,7 +427,7 @@ def name(variable: str) -> int:
     except findings.RefusedError as err:
         raise findings.RefusedError(str(err), status=2) from err
     k, n = named or (1, 1)
-    print(f"{k} {n}")
+    workflow_command.value(f"{k} {n}\n")
     return 0
 
 

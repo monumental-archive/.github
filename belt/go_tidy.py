@@ -25,7 +25,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from belt import findings, go_modules, offline, pinned
+from belt import findings, go_modules, offline, pinned, workflow_command
 from belt.skipped import Skip, skipped
 
 
@@ -83,5 +83,7 @@ def main(argv: list[str]) -> int:
     if red:
         return 1
     if not args.fix:
-        print(f"lint:go-tidy: {len(directories)} module(s) match their source")
+        workflow_command.say(
+            f"lint:go-tidy: {len(directories)} module(s) match their source"
+        )
     return 0

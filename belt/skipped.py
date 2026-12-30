@@ -33,7 +33,7 @@ The line is flushed as it is printed, as every line a command prints is
 
 from dataclasses import dataclass
 
-from belt import findings
+from belt import findings, workflow_command
 
 
 @dataclass(frozen=True)
@@ -51,5 +51,5 @@ def skipped(why: str, subject: str = "") -> int:
 
     """
     said = f"{subject}: {why}" if subject else why
-    print(f"{findings.task_name()}: {said}, skipped", flush=True)
+    workflow_command.say(f"{findings.task_name()}: {said}, skipped")
     return 0

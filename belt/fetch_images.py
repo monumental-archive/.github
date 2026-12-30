@@ -31,7 +31,7 @@ import subprocess
 import time
 from typing import TYPE_CHECKING
 
-from belt import findings, tool_run
+from belt import findings, tool_run, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -78,7 +78,7 @@ def fetch(images: Iterable[str], env: Mapping[str, str] | None = None) -> None:
             f"docker's daemon does not answer: {asked.stderr.strip()}"
         )
     for image in images:
-        print(f"{image}: {held(image, env)}", flush=True)
+        workflow_command.say(f"{image}: {held(image, env)}")
 
 
 def held(image: str, env: Mapping[str, str] | None) -> str:

@@ -63,7 +63,7 @@ from collections import Counter
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import decoded, findings, tool_run, tracked
+from belt import decoded, findings, tool_run, tracked, workflow_command
 from belt.skipped import skipped
 
 # The kind of domain row whose trigger packages are compared.
@@ -565,9 +565,8 @@ def main(argv: list[str]) -> int:
             refused.append(group)
     if refused:
         raise ExceptionGroup(task, refused)
-    print(
+    workflow_command.say(
         f"{task}: {' and '.join(agree)} agree with biome {said}"
-        f"{'' if table else '; no nursery table'}",
-        flush=True,
+        f"{'' if table else '; no nursery table'}"
     )
     return 0

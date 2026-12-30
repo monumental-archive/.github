@@ -43,6 +43,7 @@ from belt import (
     rust_task,
     rust_workspaces,
     selections,
+    workflow_command,
 )
 from belt.rust_task import features, output, run
 from belt.skipped import skipped
@@ -56,7 +57,7 @@ TASK = "lint:msrv"
 
 def say(line: str) -> None:
     """Print one of the task's lines, before any command's own output."""
-    print(f"{TASK}: {line}", flush=True)
+    workflow_command.say(f"{TASK}: {line}")
 
 
 def check(each: msrv_plan.Check, root: str, prepared: Mapping[str, str]) -> int:

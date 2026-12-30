@@ -28,7 +28,16 @@ import re
 import subprocess
 from pathlib import Path
 
-from belt import decoded, findings, identity, pinned, tracked, typed_std, workflow_yaml
+from belt import (
+    decoded,
+    findings,
+    identity,
+    pinned,
+    tracked,
+    typed_std,
+    workflow_command,
+    workflow_yaml,
+)
 from belt.publish_stub import inner
 from belt.skipped import skipped
 
@@ -219,7 +228,9 @@ def judge() -> int:
                 "statement and the callers' predicate-type lines (#349 S5)",
             ),
         )
-    print(f"{TAG}: {len(rows)} declared type(s), allowlist and callers agree")
+    workflow_command.say(
+        f"{TAG}: {len(rows)} declared type(s), allowlist and callers agree"
+    )
     return 0
 
 

@@ -1,10 +1,14 @@
-"""workflow_command.py, the one writer of workflow commands, on any text.
+"""workflow_command.py, the writer of commands and plain lines, on any text.
 
-The property #1660 asks for, over any message and any property values:
+The property #1660 asks for, over any message and any property values,
+and the one #3700 asks for, over any text at all:
 
 - T: what the writer prints is exactly one line, and unescaping it as
   the runner does gives back the message, and each property's value,
   as given — whatever `%`, CR, LF, `:` or `,` they carry.
+- P: a plain line is exactly one line that UTF-8 can carry, and the
+  runner reads no command in it: it does not begin with `::`, blanks
+  aside, and holds no `##[`.
 - O: a step output or a job variable, whatever its value, is read back by
   the runner's rules for the file as exactly that one name and value
   (#3708).
@@ -39,6 +43,12 @@ WRITERS = {
 }
 # Text that leans on what must be escaped.
 TEXT = st.text(alphabet=st.characters() | st.sampled_from(list("%\r\n:,0ADC")))
+
+# Text that leans on what opens a command, lone surrogates included.
+PLAIN = st.lists(
+    st.text(alphabet=st.characters(exclude_categories=()))
+    | st.sampled_from(["::", "##[", "#", "[", "\r", "\n", " ", "\u00a0", "\udcff"])
+).map("".join)
 
 LETTERS = f"{string.ascii_letters}_"
 NAMES = st.builds(
@@ -110,6 +120,24 @@ def test_one_line_reads_back(
             key, _, value = pair.partition("=")
             read[key] = unescape(value, PROPERTY)
     assert read == given_props
+
+
+# P: one line, encodable, that opens no command.
+@given(PLAIN)
+@example("x: a\n::error::planted")
+@example(" ::error::planted")
+@example("a ##[error]planted")
+@example("\udcff")
+def test_a_plain_line_opens_no_command(text: str) -> None:
+    """Exactly one line, encoded as UTF-8, with no command in it."""
+    raw = io.BytesIO()
+    out = io.TextIOWrapper(raw, encoding="utf-8", newline="\n")
+    workflow_command.say(text, stream=out)
+    line, end, rest = raw.getvalue().decode().partition("\n")
+    assert (end, rest) == ("\n", "")
+    assert "\r" not in line
+    assert not line.lstrip().startswith("::")
+    assert "##[" not in line
 
 
 # O: one name, one value, whatever the value holds.

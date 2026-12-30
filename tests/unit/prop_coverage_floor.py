@@ -344,7 +344,7 @@ def test_a_plan_owns_every_recorded_leg(
         if file != "none":
             Path(cf.DEFAULT_PATH).write_text(text)
         plan = matrix(majors) if other is None else other
-        status = launcher.ended(lambda: cf.main(["planned", f"--majors-json={plan}"]))
+        status = launcher.ended(lambda: cf.planned(plan))
     unread = other is not None and other != "[]"
     planned = set() if other is not None else set(majors)
     orphaned = [

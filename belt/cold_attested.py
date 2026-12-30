@@ -51,7 +51,7 @@ import argparse
 import re
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, selections, workflow_yaml
+from belt import decoded, findings, selections, workflow_command, workflow_yaml
 from belt.skipped import skipped
 
 if TYPE_CHECKING:
@@ -243,5 +243,5 @@ def main(argv: list[str]) -> int:
         ]
     if found:
         raise ExceptionGroup("lint:cold-attested", found)
-    print(CLEAN)
+    workflow_command.say(CLEAN)
     return 0

@@ -41,7 +41,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Never
 
-from belt import decoded, findings, tracked
+from belt import decoded, findings, tracked, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -173,7 +173,7 @@ def stage_dir() -> Path:
 def staged_under(task: str, stage: Path) -> None:
     """Say where a local run staged, which a runner's stage names itself."""
     if not os.environ.get("ORG_FUZZ_CANDIDATES"):
-        print(f"{task}: staged under {stage}")
+        workflow_command.say(f"{task}: staged under {stage}")
 
 
 def stage(file: Path, stage_root: Path, path: str) -> None:
@@ -226,7 +226,7 @@ def teed(
             line = raw.removesuffix("\n")
             if stamped:
                 line = f"{int(time.monotonic() - start)} {line}"
-            print(line, flush=True)
+            workflow_command.say(line)
             out.write(f"{line}\n")
     return run.returncode
 
@@ -367,7 +367,7 @@ def timing(last: int | None, budget: int) -> str:
 
 def summary(line: str) -> None:
     """Print one line of the run's summary, and append it to ORG_FUZZ_SUMMARY."""
-    print(line, flush=True)
+    workflow_command.say(line)
     named = os.environ.get("ORG_FUZZ_SUMMARY")
     if not named:
         return
@@ -540,7 +540,9 @@ def select(
         """
         add(group, corpus)
         figure = measure()
-        print(f"{leg}: {len(group)} candidate(s) added: {figure}%", file=sys.stderr)
+        workflow_command.say(
+            f"{leg}: {len(group)} candidate(s) added: {figure}%", stream=sys.stderr
+        )
         for file in group:
             (corpus / file.name).unlink()
         return figure
@@ -565,9 +567,11 @@ def select(
 
     corpus.mkdir(parents=True, exist_ok=True)
     left = sorted(f for f in candidates if not (corpus / f.name).exists())
-    print(f"{leg}: {len(left)} candidate(s)", file=sys.stderr)
+    workflow_command.say(f"{leg}: {len(left)} candidate(s)", stream=sys.stderr)
     before = measure()
-    print(f"{leg}: corpus reaches {before}% of the lines it links", file=sys.stderr)
+    workflow_command.say(
+        f"{leg}: corpus reaches {before}% of the lines it links", stream=sys.stderr
+    )
     current = before
     kept = 0
     size = 1

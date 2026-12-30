@@ -65,7 +65,7 @@ TOKEN_SHAPED = re.compile(r"[A-Za-z0-9_-]{32,}")
 
 def say(line: str) -> None:
     """Print one job-log line at once, in order with npm's own."""
-    print(line, flush=True)
+    workflow_command.say(line)
 
 
 def version_key(version: str) -> tuple[tuple[int, str], ...]:

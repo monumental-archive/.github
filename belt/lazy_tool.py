@@ -13,7 +13,7 @@ it cannot be had; 2 on a usage error, a name that is none of them included.
 
 import argparse
 
-from belt import lazy_tools
+from belt import lazy_tools, workflow_command
 
 
 def main(argv: list[str]) -> int:
@@ -28,5 +28,5 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("name", choices=lazy_tools.TOOLS, help="its command")
     name: str = parser.parse_args(argv).name
-    print(f"lazy-tool: {name}: {lazy_tools.tool(name)}")
+    workflow_command.say(f"lazy-tool: {name}: {lazy_tools.tool(name)}")
     return 0

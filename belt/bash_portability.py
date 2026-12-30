@@ -59,6 +59,7 @@ from belt import (
     selections,
     shell,
     tracked,
+    workflow_command,
 )
 from belt.skipped import skipped
 
@@ -291,5 +292,7 @@ def main(argv: list[str]) -> int:
         return EXIT_RED
     if trapped:
         return EXIT_RED
-    print(f"lint:bash-portability: {len(actions) + len(scripts)} files clean")
+    workflow_command.say(
+        f"lint:bash-portability: {len(actions) + len(scripts)} files clean"
+    )
     return 0

@@ -42,7 +42,7 @@ import argparse
 import pathlib
 from typing import TYPE_CHECKING
 
-from belt import findings, mise_config, selections, workflow_yaml
+from belt import findings, mise_config, selections, workflow_command, workflow_yaml
 from belt.decoded import (
     UndecodableError,
     as_object,
@@ -398,7 +398,7 @@ def covered(
             report(lock, platforms, missing)
             red = 1
             continue
-        print(
+        workflow_command.say(
             f"{NAME}: {len(entries)} configured entries with platform tables"
             f" in {lock} cover {','.join(sorted(platforms))}"
         )

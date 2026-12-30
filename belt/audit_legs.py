@@ -308,7 +308,7 @@ def said(job: str, answer: object) -> str:
         why, applies = f"skipped: {answer.why}", "false"
     else:
         why, applies = "applies", "true"
-    print(f"audit-legs: {job}: {why}", file=sys.stderr)
+    workflow_command.say(f"audit-legs: {job}: {why}", stream=sys.stderr)
     return applies
 
 

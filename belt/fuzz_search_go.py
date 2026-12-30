@@ -51,6 +51,7 @@ from belt import (
     pinned,
     selections,
     tracked,
+    workflow_command,
 )
 from belt.skipped import skipped
 
@@ -100,7 +101,9 @@ class Target:
         """
         race_flag = ["-race"] if race else []
         mode = "race detector on" if race else "plain"
-        print(f"{TASK}: {self.name} in {self.package} for {half}s, {mode}", flush=True)
+        workflow_command.say(
+            f"{TASK}: {self.name} in {self.package} for {half}s, {mode}"
+        )
         env = os.environ | {"CGO_ENABLED": "1"} if race else None
         status = fuzz_search.teed(
             [
@@ -287,7 +290,7 @@ class Search:
             )
         if self.crashed:
             return 1
-        print(
+        workflow_command.say(
             f"{TASK}: {self.ran} target(s) ran {self.half}s plain and"
             f" {self.half}s raced, clean"
         )

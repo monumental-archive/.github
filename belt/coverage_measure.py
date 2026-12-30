@@ -115,6 +115,7 @@ from belt import (
     pytest_env,
     rust_task,
     tracked,
+    workflow_command,
 )
 from belt.cargo_env import NO_DEBUG
 
@@ -159,7 +160,7 @@ COVER_TOTAL = 2
 
 def say(line: str) -> None:
     """Print one line to stderr, for the person reading the log."""
-    print(line, file=sys.stderr)
+    workflow_command.say(line, stream=sys.stderr)
 
 
 def to_stderr(argv: Sequence[str], env: Mapping[str, str] | None = None) -> None:
@@ -170,8 +171,6 @@ def to_stderr(argv: Sequence[str], env: Mapping[str, str] | None = None) -> None
             above, with its status.
 
     """
-    sys.stdout.flush()
-    sys.stderr.flush()
     done = subprocess.run(
         argv,
         stdout=sys.stderr,
@@ -913,9 +912,9 @@ def python_leg(leg: Leg) -> list[str]:
         )
         say(
             f"  pytest through {MEASURED_START} measured (#1667, #2177): `measured"
-            " pytest …`;\n  any other Python command is not measured, or"
-            f" {NO_TEST}"
+            " pytest …`;"
         )
+        say(f"  any other Python command is not measured, or {NO_TEST}")
         return []
     rc = f"--rcfile={settings}"
     # --keep: the run's data stays for any other reader in the same run.
@@ -1233,5 +1232,5 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
     for line in lines(args.label, args.selector):
-        print(line)
+        workflow_command.say(line)
     return 0

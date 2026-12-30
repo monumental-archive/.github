@@ -9,6 +9,8 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from belt import workflow_command
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -50,6 +52,43 @@ def command_strings(source: str) -> list[int]:
             ):
                 lines.add(node.lineno)
     return sorted(lines)
+
+
+# The standard streams, by the names a module writes to them.
+STREAMS = {"stdout", "stderr"}
+WRITES = {"write", "writelines"}
+
+
+def stream_writes(source: str) -> list[int]:
+    """Find the lines that write to a standard stream (#3700).
+
+    Returns:
+        The line of each use of `print`, and of each write to `sys.stdout`
+        or `sys.stderr`, their buffers' among them.
+
+    """
+    lines: set[int] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Name) and node.id == "print":
+            lines.add(node.lineno)
+        elif isinstance(node, ast.Attribute) and node.attr in WRITES:
+            stream = node.value
+            if isinstance(stream, ast.Attribute) and stream.attr == "buffer":
+                stream = stream.value
+            if isinstance(stream, ast.Attribute) and stream.attr in STREAMS:
+                lines.add(node.lineno)
+    return sorted(lines)
+
+
+def printed(text: str) -> str:
+    """Write a text of several lines as the log holds it (#3700).
+
+    Returns:
+        Each line as the plain writer gives it, ended; none for no text.
+
+    """
+    lines = text.removesuffix("\n").split("\n") if text else []
+    return "".join(f"{workflow_command.plain(line)}\n" for line in lines)
 
 
 def read_back(text: str) -> list[tuple[str, str]]:

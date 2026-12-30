@@ -53,7 +53,6 @@ its session capped (`whole_session`).
 import os
 import signal
 import subprocess
-import sys
 import tempfile
 import time
 from contextlib import contextmanager, nullcontext, suppress
@@ -263,7 +262,6 @@ def echoed(argv: list[str], env: dict[str, str]) -> int:
         The tool's exit status.
 
     """
-    sys.stdout.flush()
     with started(argv, env, None, None, None) as tool:
         while tool.running():
             time.sleep(TICK)

@@ -170,6 +170,7 @@ from belt import (
     shard,
     tracked,
     typed_std,
+    workflow_command,
 )
 from belt.mutation_diff import label
 from belt.skipped import Skip, skipped
@@ -236,7 +237,7 @@ class Progress:
         self.draw(first)
         for line in lines:
             # A return and a newline together leave the status standing.
-            print(self.text or self.status, flush=True)
+            workflow_command.say(self.text or self.status)
             self.text = self.status = self.written = ""
             self.draw(line)
         if self.clock() >= self.due:
@@ -257,7 +258,7 @@ class Progress:
     def write(self) -> None:
         """Write the latest status, unless it was the last thing written."""
         if self.status != self.written:
-            print(self.status, flush=True)
+            workflow_command.say(self.status)
             self.written = self.status
             self.due = self.clock() + MINUTE
 
@@ -573,7 +574,7 @@ def tests_ran(venv: str, name: str) -> None:
             subject=LANGUAGE,
         )
     for test in said or ["none recorded"]:
-        print(f"    tests ran: {test}", file=sys.stderr)
+        workflow_command.say(f"    tests ran: {test}", stream=sys.stderr)
 
 
 def survivor(venv: str, name: str) -> None:
@@ -906,7 +907,7 @@ def judge(venv: str, mine: list[str], where: str, files: list[str]) -> int:
     every = listed(listing(venv, tree))
     judged = results(every, mine)
     if every and not judged:
-        print(
+        workflow_command.say(
             f"{label(LANGUAGE)}: shard {where} holds none of the {len(every)} mutant(s)"
         )
         summary(where, "0\t0\t0\t0\tshard")
@@ -925,7 +926,7 @@ def judge(venv: str, mine: list[str], where: str, files: list[str]) -> int:
     killed = sum(counts[status] for status in KILLED)
     summary(where, f"{len(judged)}\t{killed}\t{len(judged) - killed}\t0\tshard")
     red = report(venv, judged, paths)
-    print(
+    workflow_command.say(
         f"{label(LANGUAGE)}: {len(judged)} mutant(s), {killed} killed"
         f" ({counts[CAPPED]} by the memory cap), shard {where}"
     )
@@ -985,14 +986,16 @@ def run(k: int, n: int, *, gating: bool) -> int:
         every = sorted({module_of(f) for f in files})
     mine = every[k - 1 :: n]
     if not mine:
-        print(f"{label(LANGUAGE)}: shard {where} holds none of the {len(every)} {kind}")
+        workflow_command.say(
+            f"{label(LANGUAGE)}: shard {where} holds none of the {len(every)} {kind}"
+        )
         summary(where, "0\t0\t0\t0\tshard")
         return 0
     if gating:
         share = f"{len(mine)} of {len(every)} {kind}"
-        print(f"{label(LANGUAGE)}: shard {where} judges {share}:")
+        workflow_command.say(f"{label(LANGUAGE)}: shard {where} judges {share}:")
         for unit in mine:
-            print(f"  {unit}")
+            workflow_command.say(f"  {unit}")
     venv = pytest_env.python(subject=LANGUAGE)
     status = judge(venv, mine, where, files)
     if not gating and stale(venv, [f for f in files if module_of(f) in mine]):

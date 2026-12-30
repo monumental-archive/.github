@@ -28,7 +28,7 @@ import tokenize
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import decoded, findings, tracked
+from belt import decoded, findings, tracked, workflow_command
 from belt.skipped import skipped
 
 PYTHON = frozenset({".py", ".pyi"})
@@ -200,5 +200,7 @@ def main(argv: list[str]) -> int:
             ],
         )
         return 1
-    print(f"lint:coverage-exclusions: {len(paths)} file(s), no coverage exclusions")
+    workflow_command.say(
+        f"lint:coverage-exclusions: {len(paths)} file(s), no coverage exclusions"
+    )
     return 0

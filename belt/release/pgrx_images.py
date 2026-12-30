@@ -94,12 +94,11 @@ import argparse
 import contextlib
 import shutil
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import archives, decoded, findings, pg_major
+from belt import archives, decoded, findings, pg_major, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -412,9 +411,9 @@ def prove(proof: Proof) -> int:
                 if status:
                     return status
     if below:
-        sys.stdout.write(
+        workflow_command.say(
             f"pg{proof.pg}: below 18, no extension_control_path;"
-            " path proof not applicable\n"
+            " path proof not applicable"
         )
     return 0
 

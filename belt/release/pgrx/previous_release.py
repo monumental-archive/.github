@@ -410,7 +410,7 @@ def fetch(args: Args) -> int:
         )
         return 0
     archives.extract(Path(args.tarball), Path(args.dest))
-    print(prev.version)
+    workflow_command.value(f"{prev.version}\n")
     return 0
 
 

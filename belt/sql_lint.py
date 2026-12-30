@@ -45,7 +45,15 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from belt import decoded, findings, mise_config, pg_snapshots, selections, tool_run
+from belt import (
+    decoded,
+    findings,
+    mise_config,
+    pg_snapshots,
+    selections,
+    tool_run,
+    workflow_command,
+)
 from belt.skipped import skipped
 from belt.tree import MISE
 
@@ -141,7 +149,7 @@ def sqlfluff(mode: str, files: list[str], left: int, config: Path) -> int:
         raise findings.RefusedError(
             "findings above — run fix:sql for the fixable ones; the rest by hand"
         )
-    print(
+    workflow_command.say(
         f"lint:sql: {len(files)} file(s) linted,"
         f" {left} pg-schema snapshot(s) left to lint:pg-schema"
     )

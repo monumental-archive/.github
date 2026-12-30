@@ -47,7 +47,7 @@ import itertools
 import re
 from pathlib import Path
 
-from belt import decoded, project_licence, tracked
+from belt import decoded, project_licence, tracked, workflow_command
 from belt.project_licence import UnderivedError
 
 CALLER = "fix:citation"
@@ -314,13 +314,15 @@ def main(argv: list[str]) -> int:
     # Asked of git, never the directory: an untracked file is not the
     # tree's (#2013).
     if not tracked.has("REUSE.toml", root=Path.cwd()):
-        print(f"{CALLER}: no REUSE.toml, nothing to derive from")
+        workflow_command.say(f"{CALLER}: no REUSE.toml, nothing to derive from")
         return 0
     try:
         done = derive()
     except UnderivedError as refusal:
-        print(refusal.said())
+        workflow_command.say_lines(refusal.said())
         return 0
     Path(OUT).write_text(done.text)
-    print(f"{CALLER}: rendered {OUT} (licence {done.licence}, author {done.person})")
+    workflow_command.say(
+        f"{CALLER}: rendered {OUT} (licence {done.licence}, author {done.person})"
+    )
     return 0

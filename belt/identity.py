@@ -23,7 +23,7 @@ directory (#2013).
 import argparse
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, tracked
+from belt import decoded, findings, tracked, workflow_command
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -127,5 +127,5 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
-    print(field(args.field))
+    workflow_command.value(f"{field(args.field)}\n")
     return 0

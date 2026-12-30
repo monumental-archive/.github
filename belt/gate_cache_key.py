@@ -681,7 +681,9 @@ def cargo(env: Mapping[str, str]) -> int:
     workflow_command.assign(
         Path(inputs.required("GITHUB_OUTPUT")), {"digest": digest, "inputs": named}
     )
-    print(f"{NAME}: {digest} for {decoded.lines(verbose)[0]}, inputs {named}")
+    workflow_command.say(
+        f"{NAME}: {digest} for {decoded.lines(verbose)[0]}, inputs {named}"
+    )
     return 0
 
 
@@ -711,7 +713,9 @@ def includes(paths: str) -> int:
         Path(inputs.required("GITHUB_OUTPUT")),
         {"kept": "true" if kept else "false"},
     )
-    print(f"{NAME}: {'a copy to keep' if kept else 'nothing fetched, no entry'}")
+    workflow_command.say(
+        f"{NAME}: {'a copy to keep' if kept else 'nothing fetched, no entry'}"
+    )
     return 0
 
 
@@ -725,7 +729,7 @@ def digest() -> int:
         0.
 
     """
-    print(directory_digest(rustc_verbose()))
+    workflow_command.value(f"{directory_digest(rustc_verbose())}\n")
     return 0
 
 
@@ -755,7 +759,9 @@ def main(argv: list[str], now: float | None = None) -> int:
             Path(inputs.required("GITHUB_OUTPUT")),
             {"built": "true" if kept else "false"},
         )
-        print(f"{NAME}: {'a tool to keep' if kept else 'nothing built, no entry'}")
+        workflow_command.say(
+            f"{NAME}: {'a tool to keep' if kept else 'nothing built, no entry'}"
+        )
         return 0
     try:
         plat = target(platform.system(), platform.machine())
@@ -767,5 +773,7 @@ def main(argv: list[str], now: float | None = None) -> int:
     facts = Facts(mise.version, plat, clock, config, mise.data)
     out = names(args.name, env, facts)
     workflow_command.assign(Path(inputs.required("GITHUB_OUTPUT")), out)
-    print(f"{NAME}: {out['key']} (fallback {out['prefix']}, of {facts.data})")
+    workflow_command.say(
+        f"{NAME}: {out['key']} (fallback {out['prefix']}, of {facts.data})"
+    )
     return 0

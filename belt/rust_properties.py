@@ -51,7 +51,7 @@ import re
 import subprocess
 from pathlib import Path, PurePosixPath
 
-from belt import decoded, findings, mise_tasks, selections
+from belt import decoded, findings, mise_tasks, selections, workflow_command
 from belt.skipped import Skip, skipped
 
 EXIT_USAGE = 2
@@ -190,7 +190,9 @@ def lint(label: str, pins: list[tuple[str, str]]) -> int:
     if low:
         raise findings.RefusedError(SLOW, [*low, UPDATE])
     for name, version in pins:
-        print(f"{label}: {name}: {NAME} {version}, reads the belt's seed")
+        workflow_command.say(
+            f"{label}: {name}: {NAME} {version}, reads the belt's seed"
+        )
     return 0
 
 
@@ -244,7 +246,9 @@ def audit(label: str, pins: list[tuple[str, str]]) -> int:
         return EXIT_USAGE
     if not runnable:
         return 1
-    print(f"{label}: seed {chosen} (reproduce: ORG_PROPERTY_SEED={chosen})", flush=True)
+    workflow_command.say(
+        f"{label}: seed {chosen} (reproduce: ORG_PROPERTY_SEED={chosen})"
+    )
     status = subprocess.run(
         ["mise", "run", "test"],
         env=os.environ | {"ORG_PROPERTY_SEED": str(chosen)},

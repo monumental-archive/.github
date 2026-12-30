@@ -50,6 +50,7 @@ from belt import (
     pinned,
     rust_task,
     tracked,
+    workflow_command,
 )
 from belt.skipped import skipped
 
@@ -255,7 +256,7 @@ def build(target: str, env: dict[str, str], work: Path) -> None:
         raise findings.RefusedError(
             f"{target}: its corpus could not be measured (above)"
         ) from err
-    print(f"{TASK}: {target} built, and its corpus reaches {figure}%")
+    workflow_command.say(f"{TASK}: {target} built, and its corpus reaches {figure}%")
 
 
 class Search:
@@ -299,10 +300,9 @@ class Search:
             self.failed.append(f"{target}(corpus)")
             return
         before = listed(artifacts)
-        print(
+        workflow_command.say(
             f"{TASK}: {target} for {self.secs}s under AddressSanitizer"
-            f" ({self.toolchain})",
-            flush=True,
+            f" ({self.toolchain})"
         )
         # finds/ first: libFuzzer writes what it finds into the first
         # directory. Each line is stamped with its second, for the summary.
@@ -436,7 +436,7 @@ class Search:
             )
         if self.crashed:
             return 1
-        print(f"{TASK}: all targets ran {self.secs}s clean under ASan")
+        workflow_command.say(f"{TASK}: all targets ran {self.secs}s clean under ASan")
         return 0
 
 

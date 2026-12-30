@@ -53,6 +53,7 @@ from belt import (
     python_roots,
     python_types_seams,
     selections,
+    workflow_command,
 )
 from belt.skipped import skipped
 from belt.tree import MISE
@@ -110,10 +111,9 @@ def check(cfg: Path, exe: str, files: list[str], roots: str) -> None:
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
     )
-    out = decoded.shown_text(done.stdout).rstrip("\n")
-    if out:
-        print(out, flush=True)
-    if f"{cfg}:" in out:
+    said = decoded.shown_text(done.stdout)
+    workflow_command.say_lines(said)
+    if f"{cfg}:" in said:
         findings.finding(
             "",
             f"mypy did not load {cfg} cleanly (above) — its defaults would be in force",
@@ -227,5 +227,5 @@ def main(argv: list[str]) -> int:
         check(MISE / "mypy.ini", exe, population, roots)
     if findings.written() > before:
         return 1
-    print(f"{task}: {len(files)} file(s) clean under mypy {version}")
+    workflow_command.say(f"{task}: {len(files)} file(s) clean under mypy {version}")
     return 0

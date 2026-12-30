@@ -142,43 +142,6 @@ def record(task: str, subject: str, message: str, detail: Iterable[str]) -> str:
     )
 
 
-def _text(s: str) -> str:
-    """Write each character UTF-8 cannot carry as its backslash escape.
-
-    The text stderr prints (its error handler is `backslashreplace`),
-    so the log line and the record are the same text (#1984).
-
-    Returns:
-        The text, every character encodable as UTF-8.
-
-    """
-    return s.encode(errors="backslashreplace").decode()
-
-
-def _plain(text: str) -> str:
-    """Write one line as a plain log line, as mise/workflow-command.sh's org_say.
-
-    The runner reads a line whose first non-blank characters are `::`,
-    and `##[` anywhere, as a command; CR and LF would begin a new line.
-    So CR and LF are written as a backslash and `r` or `n`, a leading
-    `::` gets a backslash before it, and `##[` gets one before its `[`.
-
-    Returns:
-        The line as it is printed.
-
-    """
-    text = text.replace("\r", "\\r").replace("\n", "\\n").replace("##[", "##\\[")
-    body = text.lstrip()
-    if body.startswith("::"):
-        text = f"{text[: len(text) - len(body)]}\\{body}"
-    return text
-
-
-def _say(text: str) -> None:
-    """Print one plain log line to stderr."""
-    print(_plain(text), file=sys.stderr)
-
-
 def records_file() -> Path | None:
     """Name the file this process's records are appended to (#1976).
 
@@ -210,7 +173,10 @@ def _append(task: str, line: str) -> None:
         with path.open("a") as out:
             out.write(f"{line}\n")
     except OSError as err:
-        _say(f"{task}: the finding was not recorded in {path}: {err}")
+        workflow_command.say(
+            f"{task}: the finding was not recorded in {path}: {err}",
+            stream=sys.stderr,
+        )
 
 
 def leg(label: str) -> str:
@@ -266,7 +232,7 @@ class RefusedError(Exception):
 
         """
         laid = _lines(*_escaped(self.task, self.subject, str(self), self.detail))
-        return "\n".join(_plain(line) for line in laid)
+        return "\n".join(workflow_command.plain(line) for line in laid)
 
     def write(self) -> None:
         """Write the finding it carries: the launcher's, or a catcher's that goes on."""
@@ -299,9 +265,9 @@ def _write(
     if annotate:
         workflow_command.error(head, stream=sys.stderr)
     else:
-        _say(head)
+        workflow_command.say(head, stream=sys.stderr)
     for line in indented:
-        _say(line)
+        workflow_command.say(line, stream=sys.stderr)
     _append(task, record(task, subject, message, lines))
 
 
@@ -314,7 +280,13 @@ def _escaped(
         The task, subject, message and detail lines, escaped.
 
     """
-    return _text(task), _text(subject), _text(message), [_text(d) for d in detail]
+    encodable = workflow_command.encodable
+    return (
+        encodable(task),
+        encodable(subject),
+        encodable(message),
+        [encodable(line) for line in detail],
+    )
 
 
 def _lines(task: str, subject: str, message: str, detail: list[str]) -> list[str]:

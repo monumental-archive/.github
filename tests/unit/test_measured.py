@@ -32,6 +32,7 @@ from belt import (
     pinned,
     shard,
     shard_runner,
+    workflow_command,
 )
 from belt.cargo_env import INCREMENTAL, NO_DEBUG
 from belt.tree import MISE, ROOT
@@ -497,7 +498,7 @@ def test_a_recording_shard_is_followed_before_it_is_run(
     def share(
         command: list[str], _k: int, _n: int, _env: object
     ) -> shard_runner.Handed:
-        print("the share")
+        workflow_command.say("the share")
         return shard_runner.Handed([*command, "ex/a"], reader=times)
 
     followed: list[tuple[Path, list[str]]] = []

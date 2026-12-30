@@ -73,6 +73,7 @@ from belt import (
     own_config,
     selections,
     tracked,
+    workflow_command,
 )
 from belt.skipped import skipped
 
@@ -427,12 +428,12 @@ class Inner:
 def report(count: int) -> None:
     """Say what was assembled and what this run does not exercise."""
     task = findings.task_name()
-    print(f"{task}: {count} stub(s) assembled into a scratch repository")
+    workflow_command.say(f"{task}: {count} stub(s) assembled into a scratch repository")
     for stub, why in DECLINED.items():
-        print(f"  not assembled: {stub} — {why}")
+        workflow_command.say(f"  not assembled: {stub} — {why}")
     # Before the inner tasks, which take minutes, so the report is read
     # while they run.
-    print(REPORT, end="", flush=True)
+    workflow_command.say_lines(REPORT)
 
 
 def gate(inner: Inner, names: list[str]) -> tuple[int, int]:
@@ -504,5 +505,7 @@ def main(argv: list[str]) -> int:
         written(inner)
         fixers, gates = gate(inner, inner.tasks())
     task = findings.task_name()
-    print(f"{task}: {fixers} fixer(s) then {gates} gate task(s), all green")
+    workflow_command.say(
+        f"{task}: {fixers} fixer(s) then {gates} gate task(s), all green"
+    )
     return 0

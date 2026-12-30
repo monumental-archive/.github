@@ -58,11 +58,10 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, pinned
+from belt import decoded, findings, pinned, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -111,7 +110,6 @@ def gh(*args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess[by
     if unsayable is not None:
         message = f"gh cannot be given {unsayable!r}: an argument holds no NUL"
         raise RefusedError(message, "")
-    sys.stdout.flush()
     return subprocess.run(
         [pinned.tool("gh"), *args],
         input=stdin,
@@ -180,7 +178,6 @@ def quietly(*args: str) -> bool:
         True when the call succeeds.
 
     """
-    sys.stdout.flush()
     return (
         subprocess.run(
             [pinned.tool("gh"), "api", *args],
@@ -255,7 +252,7 @@ def planned_head(repo: str, sha: str) -> str:
         message = f"could not {what}"
         raise RefusedError(message, "")
     if head != sha:
-        print(
+        workflow_command.say(
             f"main moved to {head} while this run was planning;"
             " the run for that commit maintains the Release PR"
         )

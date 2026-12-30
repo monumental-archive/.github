@@ -88,7 +88,7 @@ class Args(argparse.Namespace):
 
 def say(line: str) -> None:
     """Print one job-log line at once, in order with the children's own."""
-    print(line, flush=True)
+    workflow_command.say(line)
 
 
 def emit(files: list[str]) -> None:

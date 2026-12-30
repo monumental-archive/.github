@@ -42,7 +42,7 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import findings
+from belt import findings, workflow_command
 
 EXIT_REFUSED = 2
 # What Docker reads as a blank inside a line. The file is read with
@@ -126,5 +126,5 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
     for ref in bases(args.dockerfile):
-        print(ref, flush=True)
+        workflow_command.value(f"{ref}\n")
     return 0
