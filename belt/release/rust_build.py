@@ -212,7 +212,7 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from belt import (
     cargo_workspace,
@@ -224,6 +224,9 @@ from belt import (
     workflow_command,
 )
 from belt.release import exclude_flags, notices, notices_rust
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 # What each platform's linker is told so that it leaves out what a release
 # does not need, by the end of the target's name.
@@ -319,6 +322,22 @@ def scope(
         raise findings.RefusedError(f"cargo metadata: {err}", annotate=True) from err
     names = [package] if package else [p.name for p in covered]
     return [flag for name in names for flag in ("--package", name)], covered
+
+
+def shipments(
+    document: dict[str, object], package: str | None, targets: Iterable[str]
+) -> list[notices.Shipment]:
+    """Say what the build of a workspace compiles in, for each target.
+
+    `document` and `package` are `scope`'s, whose refusal this is.
+
+    Returns:
+        A shipment for each target, of the packages that ship a binary.
+
+    """
+    _, covered = scope(document, package)
+    names = [p.name for p in covered if p.bins]
+    return [notices.Shipment(names, target) for target in targets]
 
 
 def program(message: dict[str, object]) -> tuple[tuple[str, str], Path] | None:
@@ -453,30 +472,15 @@ def plan(
     return entries, lines
 
 
-def compile_and_stage(environ: dict[str, str]) -> None:
-    """Install the target, build it reproducibly, stage it and plan it.
+def compiled(
+    target: str, flags: list[str], environ: dict[str, str]
+) -> dict[tuple[str, str], Path]:
+    """Build a scope for a target, reproducibly (the module docstring).
 
-    An input not set (the reader's refusal), before any tool runs, a
-    workspace cargo cannot describe (#2444) and a build that shipped
-    nothing (`stage`'s) each end it at the launcher.
+    Returns:
+        Where each program is, as `programs` reads it.
+
     """
-    target = inputs.required("TARGET", env=environ, annotate=True)
-    stage_dir = inputs.required("STAGE_DIR", env=environ, annotate=True)
-    asked = inventory(environ)
-    flags, covered = scope(cargo_workspace.workspace(), environ.get("PACKAGE"))
-    subprocess.run([pinned.toolchain("rustup"), "target", "add", target], check=True)
-    if target.endswith("-linux-musl"):
-        subprocess.run(["sudo", "apt-get", "update", "-qq"], check=True)
-        subprocess.run(
-            ["sudo", "apt-get", "install", "-y", "-qq", "musl-tools"], check=True
-        )
-    # Before the compile, so that a crate with no licence text to give
-    # refuses the release in seconds.
-    notices.fill(
-        notices_rust.rust,
-        notices.Shipment([p.name for p in covered if p.bins], target),
-        Path(stage_dir),
-    )
     epoch = environ.get("SOURCE_DATE_EPOCH")
     if not epoch:
         command = ["log", "-1", "--pretty=%ct"]
@@ -520,7 +524,32 @@ def compile_and_stage(environ: dict[str, str]) -> None:
         env=build_env,
         stdout=subprocess.PIPE,
     )
-    staged = stage(covered, programs(build.stdout), Path(stage_dir))
+    return programs(build.stdout)
+
+
+def compile_and_stage(environ: dict[str, str]) -> None:
+    """Install the target, build it reproducibly, stage it and plan it.
+
+    An input not set (the reader's refusal), before any tool runs, a
+    workspace cargo cannot describe (#2444) and a build that shipped
+    nothing (`stage`'s) each end it at the launcher.
+    """
+    target = inputs.required("TARGET", env=environ, annotate=True)
+    stage_dir = inputs.required("STAGE_DIR", env=environ, annotate=True)
+    asked = inventory(environ)
+    document, package = cargo_workspace.workspace(), environ.get("PACKAGE")
+    flags, covered = scope(document, package)
+    (shipment,) = shipments(document, package, [target])
+    subprocess.run([pinned.toolchain("rustup"), "target", "add", target], check=True)
+    if target.endswith("-linux-musl"):
+        subprocess.run(["sudo", "apt-get", "update", "-qq"], check=True)
+        subprocess.run(
+            ["sudo", "apt-get", "install", "-y", "-qq", "musl-tools"], check=True
+        )
+    # Before the compile, so that a crate with no licence text to give
+    # refuses the release in seconds.
+    notices.fill(notices_rust.rust, shipment, Path(stage_dir))
+    staged = stage(covered, compiled(target, flags, environ), Path(stage_dir))
     workflow_command.notice(
         f"rust-build: staged {staged} binary(ies) for {target} in {stage_dir}"
     )

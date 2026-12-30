@@ -347,18 +347,30 @@ def test_a_library_that_does_not_state_one_version_is_refused(
 def test_a_musl_the_canon_holds_no_notice_for_refuses_the_release(
     cargo: Callable[[Graph], Path], graph: Graph, tmp_path: Path
 ) -> None:
-    """By musl, the version and the file to add, before anything is written."""
+    """By musl, the version and the file to add."""
     library = libc(cargo(graph), "x86_64")
     library.write_bytes(library.read_bytes().replace(b"1.2.5\0", b"9.9.9\0"))
     add = "mise/toolchain-notices/musl/9.9.9/COPYRIGHT"
-    out = tmp_path / "out"
     with pytest.raises(findings.RefusedError) as refused:
-        notices_rust.rust(SHIPMENT, out)
+        notices_rust.rust(SHIPMENT, tmp_path / "out")
     assert (str(refused.value), refused.value.annotate) == (
         f"the canon holds no notice for musl 9.9.9: {add}",
         True,
     )
-    assert not out.exists()
+
+
+def test_what_the_crates_owe_asks_nothing_of_the_toolchain(
+    cargo: Callable[[Graph], Path], graph: Graph, tmp_path: Path, store: standins.Store
+) -> None:
+    """The stage less the toolchain's part, for a target it holds nothing of."""
+    cargo(graph)
+    store.toolchain(tmp_path / "bin" / "rustc", "#!/usr/bin/env bash\nexit 3\n")
+    notices_rust.owed(SHIPMENT, tmp_path / "out")
+    assert texts.names(tmp_path / "out") == {
+        "library@1.0.0/LICENSE": "LICENSE\n",
+        "_texts/0BSD.txt": (notices.TEXTS / "0BSD.txt").read_text(),
+        "_texts/MIT.txt": (notices.TEXTS / "MIT.txt").read_text(),
+    }
 
 
 def test_a_toolchain_that_lacks_its_musl_refuses_the_release(

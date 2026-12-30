@@ -727,6 +727,10 @@ def test_the_stage_is_filled_for_the_packages_that_ship(
     assert run.status == 0, run.stderr
     shipment = notices.Shipment(["tool"], MUSL)
     assert run.filled == [(notices_rust.rust, shipment, Path("stage"))]
+    assert rust_build.shipments(WORKSPACE, package_named, [GNU, MUSL]) == [
+        notices.Shipment(["tool"], GNU),
+        shipment,
+    ]
 
 
 def test_a_refused_licence_ends_it_before_the_compile(

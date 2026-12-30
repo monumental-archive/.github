@@ -68,6 +68,18 @@ def test_the_cell_is_stated_as_it_was_built(
     assert fill(arch) == 0
     shipment = notices.Shipment(["edtf_pg"], target, "pg18")
     assert told == [(notices_rust.rust, shipment, Path("up"))]
+    crate = Path("crates/edtf-postgres")
+    assert shipment in cell_notices.shipments(crate, ["17", "18"])
+
+
+def test_an_extension_ships_a_cell_for_each_major_on_each_arch() -> None:
+    """The majors in the order given, each with its own feature."""
+    crate = Path("crates/edtf-postgres")
+    assert cell_notices.shipments(crate, ["18", "17"]) == [
+        notices.Shipment(["edtf_pg"], f"{arch}-unknown-linux-gnu", feature)
+        for feature in ("pg18", "pg17")
+        for arch in ("x86_64", "aarch64")
+    ]
 
 
 def test_a_failing_tools_status_is_the_steps(monkeypatch: pytest.MonkeyPatch) -> None:

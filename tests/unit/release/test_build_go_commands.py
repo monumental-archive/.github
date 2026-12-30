@@ -39,6 +39,7 @@ set -euo pipefail
 printf '%s\\n' "$*" >> "${STUB_LOG}"
 case $1 in
   list)
+    printf '%s\\n' "${GOOS}-${GOARCH} cgo=${CGO_ENABLED}" >> "${STUB_LOG}.targets"
     [[ -z ${STUB_LIST_FAILS-} ]] || { echo "go: no go.mod" >&2; exit 1; }
     if [[ $2 == -deps ]]; then
       printf 'false\\texample.com/dep\\tv1.0.0\\t%s\\n' "${STUB_MODULE}"
@@ -212,13 +213,23 @@ def test_a_staged_go_archive_holds_both_licence_directories(build: Build) -> Non
 def test_the_texts_are_listed_for_the_leg_s_target(
     build: Build, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The target is the leg's to name: the command has no default."""
+    """The target is the leg's to name: the command has no default.
+
+    What the build is filled for is what `shipments` gives for its target.
+    """
     kept: list[tuple[object, notices.Shipment, Path]] = []
     monkeypatch.setattr(notices, "fill", lambda *handed: kept.append(handed))
-    build("example.com/m/cmd/stele\n")
+    building = build("example.com/m/cmd/stele\n")
     assert build_go_commands.main([TARGET]) == 0
     shipment = notices.Shipment(["example.com/m/cmd/stele"], TARGET)
     assert kept == [(notices_go.go, shipment, Path("staged"))]
+    other = "darwin-amd64"
+    assert build_go_commands.shipments([other, TARGET]) == [
+        notices.Shipment(["example.com/m/cmd/stele"], other),
+        shipment,
+    ]
+    asked = building.go_log.with_name("go.log.targets").read_text().splitlines()
+    assert asked == [f"{each} cgo=0" for each in (TARGET, other, TARGET)]
     with pytest.raises(SystemExit):
         build_go_commands.main([])
 
@@ -251,10 +262,10 @@ def test_a_module_with_no_main_package_is_refused(
 
 
 def test_no_main_package_raises_its_refusal(build: Build) -> None:
-    """The build raises the refusal, annotated, status 1, naming no file."""
+    """The listing raises the refusal, annotated, status 1, naming no file."""
     build("\n\n")
     with pytest.raises(findings.RefusedError) as refused:
-        build_go_commands.build()
+        build_go_commands.commands(TARGET)
     error = refused.value
     assert (str(error), error.subject, error.status, error.annotate) == (
         "no main packages in this module — go-binary is the wrong class",
@@ -281,9 +292,10 @@ def test_two_commands_with_one_binary_name_are_refused(
 
 def test_one_binary_name_twice_raises_its_refusal(build: Build) -> None:
     """The second package's name is the refusal's, annotated, status 1."""
-    build("example.com/m/cmd/tool\nexample.com/m/internal/tool\n")
+    build("")
+    packages = ["example.com/m/cmd/tool", "example.com/m/internal/tool"]
     with pytest.raises(findings.RefusedError) as refused:
-        build_go_commands.build()
+        build_go_commands.build(packages)
     error = refused.value
     assert (str(error), error.subject, error.status, error.annotate) == (
         "two main packages both build a binary named tool",
@@ -340,7 +352,7 @@ def test_a_list_that_is_not_utf_8_is_refused(build: Build) -> None:
     """By name, and nothing is built."""
     building = build("example.com/m/\udcff\n")
     with pytest.raises(findings.RefusedError) as refused:
-        build_go_commands.build()
+        build_go_commands.commands(TARGET)
     assert str(refused.value) == "not UTF-8: byte 14 cannot be decoded"
     assert [line.split()[0] for line in building.go_log.read_text().splitlines()] == [
         "list"

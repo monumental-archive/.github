@@ -314,6 +314,7 @@ def test_the_package_is_filled_for_the_crate_and_its_target(pack: Pack) -> None:
     assert packing.fills == [
         (notices_rust.rust, shipment, Path("crates/edtf-wasm/pkg"))
     ]
+    assert pack_wasm.shipments("crates/edtf-wasm") == [shipment]
 
 
 def test_a_tool_that_fails_the_fill_fails_the_step_with_its_status(
