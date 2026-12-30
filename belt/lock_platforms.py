@@ -26,7 +26,7 @@ declared targets are read, never guessed: the stub's own
 canon's publish.yml declares for that input, PUBLISH in the package's own
 tree. A value is a string however YAML writes it, plain, quoted, folded
 or literal, and it is split by the build's own reader
-(belt/release/matrix.py's `split`), so the targets held here are the ones
+(belt/release/targets.py's `split`), so the targets held here are the ones
 the build builds (#3431), each on the platform the build's own table
 names (its `TARGETS`, #3381).
 
@@ -42,7 +42,7 @@ import argparse
 import pathlib
 from typing import TYPE_CHECKING
 
-from belt import findings, mise_config, selections, workflow_command, workflow_yaml
+from belt import findings, mise_config, selections, workflow_command
 from belt.decoded import (
     UndecodableError,
     as_object,
@@ -50,127 +50,52 @@ from belt.decoded import (
     is_object,
     toml_file,
 )
-from belt.publish_stub import inner, publish_calls
-from belt.release import matrix
+from belt.publish_stub import publish_calls
+from belt.release import targets
 from belt.skipped import skipped
 from belt.tracked import has
-from belt.tree import ROOT
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
 NAME = "lint:lock-platforms"
 # The canon's publish workflow, whose inputs declare the default targets.
-PUBLISH = ROOT / ".github" / "workflows" / "publish.yml"
-
-# The binary classes, and the publish input that declares each one's
-# targets. Other classes build on linux in containers or on the gate's
-# own platforms; these two fan out to one runner per target.
-CLASS_INPUT: dict[str, str] = {
-    "rust-binary": "binary-targets",
-    "go-binary": "go-targets",
-}
+PUBLISH = targets.WORKFLOWS / "publish.yml"
 
 Rows = list[tuple[str | None, list[str] | None]]
 # A lock entry: its tool, its version, the platform keys it carries.
 Entry = tuple[str, str, set[str]]
 
 
-# A refusal's status: a target list or a file this cannot read.
-EXIT_UNREADABLE = 2
-# What a target declaration this cannot read is refused with, and its remedy.
-TARGETS = "cannot read the declared release targets"
-DECLARE = (
-    "declare them as a comma-separated string, e.g. binary-targets: a,b — a target",
-    "list this cannot read is not one it may pass",
-)
-
-
-def fields(value: object, where: str) -> list[str]:
-    """Split a declared list as the build splits it.
-
-    Returns:
-        The fields, in order.
-
-    Raises:
-        findings.RefusedError: the value is no string, holds an
-            expression, or names nothing.
-
-    """
-    listed = matrix.split(value) if isinstance(value, str) else []
-    if not listed or "${{" in str(value):
-        raise findings.RefusedError(
-            f"{TARGETS} — {where}: {value!r} is not a comma-separated string",
-            DECLARE,
-            status=EXIT_UNREADABLE,
-        )
-    return listed
-
-
-def canon_defaults(path: pathlib.Path) -> dict[str, list[str]]:
-    """Read the declared default of each target input in the canon's publish.yml.
-
-    Returns:
-        input name -> the targets its default names.
-
-    Raises:
-        findings.RefusedError: an input is absent or declares no default.
-
-    """
-    trigger = inner(workflow_yaml.document(path), "on")
-    inputs = inner(inner(trigger, "workflow_call"), "inputs")
-    out: dict[str, list[str]] = {}
-    for name in CLASS_INPUT.values():
-        spec = inner(inputs, name)
-        if "default" not in spec:
-            raise findings.RefusedError(
-                f"{TARGETS} — {path}: no default declared for input {name}",
-                DECLARE,
-                status=EXIT_UNREADABLE,
-            )
-        out[name] = fields(spec["default"], f"{path} {name} default")
-    return out
-
-
 def targets_of(
-    wf: pathlib.Path, inputs: dict[str, object], defaults: dict[str, list[str]]
+    wf: pathlib.Path, inputs: dict[str, object], defaults: dict[str, object]
 ) -> list[tuple[str, str, str]]:
     """Resolve one publish call's declared binary targets.
 
     Returns:
-        (platform key, target, source) for every declared target.
-
-    Raises:
-        findings.RefusedError: a declaration `fields` cannot read, or one
-            that names a target no runner platform is known for.
+        (platform key, target, source) for every declared target; one that
+        cannot be read is `targets.binary`'s refusal.
 
     """
-    classes = fields(inputs["classes"], f"{wf} classes") if "classes" in inputs else []
+    stated = inputs.get("classes")
+    classes = targets.fields(stated, f"{wf} classes") if "classes" in inputs else []
     out = []
     for cls in classes:
-        name = CLASS_INPUT.get(cls)
+        name = targets.CLASS_INPUT.get(cls)
         if name is None:
             continue
-        platforms, _ = matrix.TARGETS[cls]
-        if name in inputs:
-            targets, origin = fields(inputs[name], f"{wf} {name}"), name
-        else:
-            targets, origin = defaults[name], f"{name}, the canon default"
-        for target in targets:
-            key = platforms.get(target)
-            if key is None:
-                raise findings.RefusedError(
-                    f"{TARGETS} — {wf}: {cls} target {target!r} has no known"
-                    " runner platform",
-                    DECLARE,
-                    status=EXIT_UNREADABLE,
-                )
-            out.append((key, target, f"{wf} ({cls}: {origin})"))
+        origin = name if name in inputs else f"{name}, the canon default"
+        out += [
+            (key, target, f"{wf} ({cls}: {origin})")
+            for target, key in targets.binary(
+                cls, (defaults | inputs).get(name), str(wf)
+            ).items()
+        ]
     return out
 
 
 def declared(
-    workflows: list[pathlib.Path], defaults: dict[str, list[str]]
+    workflows: list[pathlib.Path], defaults: dict[str, object]
 ) -> tuple[dict[str, list[str]], list[str]]:
     """Collect the platforms every publish call declares.
 
@@ -310,7 +235,7 @@ def readable[T](path: pathlib.Path, read: Callable[[pathlib.Path], T]) -> T:
             f"cannot be read — {err}",
             ["a file this cannot read is not one it may pass"],
             subject=refused or str(path),
-            status=EXIT_UNREADABLE,
+            status=targets.EXIT_UNREADABLE,
         ) from err
 
 
@@ -421,7 +346,7 @@ def main(argv: list[str]) -> int:
     # The workflows are the tree's too, asked of git there (#2013).
     listed = selections.selected("workflows", root=pathlib.Path.cwd())
     workflows = [pathlib.Path(path) for path in listed]
-    platforms, stubs = declared(workflows, canon_defaults(PUBLISH))
+    platforms, stubs = declared(workflows, targets.canon_defaults(PUBLISH))
     if not stubs:
         return skipped("no publish stub")
     if not platforms:

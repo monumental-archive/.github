@@ -24,9 +24,9 @@ gate starts that task under a config of its own, so the table would hold in a
 clone and not there.
 
 The belt's names are the files of this tree's `mise/tasks`. The configs are
-every one mise reads at the root, tracked (gate_cache_key.MISE_TOML), read as
-data: mise is not started in the caller's tree. The canon itself, by the repository
-the run is of, has the belt's tasks as its own.
+every one mise reads at the root, tracked (mise_config.MISE_TOML), read as
+data: mise is not started in the caller's tree. The canon itself, by the
+repository the run is of, has the belt's tasks as its own.
 
 Exit 0 with one line; 1 with every name that is taken; 2 on a usage error.
 """
@@ -36,7 +36,6 @@ from pathlib import Path
 
 from belt import (
     findings,
-    gate_cache_key,
     identity,
     include_pin,
     inputs,
@@ -75,7 +74,7 @@ def main(argv: list[str]) -> int:
             for path in (own, own / mise_config.DEFAULT)
             if path.is_file()
         ]
-    for config in tracked(*gate_cache_key.MISE_TOML):
+    for config in tracked(*mise_config.MISE_TOML):
         for name, task in mise_config.read(Path(config)).tasks.items():
             keys = sorted(key for key in task if key != ENVIRONMENT)
             if name in belt and keys:

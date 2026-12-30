@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings
+from belt import findings, launcher
 from belt.release import notices, notices_go
 from tests.unit.release import texts
 
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 GO_STUB = """#!/usr/bin/env bash
 set -euo pipefail
-printf '%s %s %s\\n' "${GOOS-}" "${GOARCH-}" "$*" >> "${STUB_LOG}"
+printf '%s %s %s %s\\n' "${GOOS-}" "${GOARCH-}" "${CGO_ENABLED-}" "$*" >> "${STUB_LOG}"
 [[ -z ${STUB_FAILS-} ]] || { echo "go: no go.mod" >&2; exit 3; }
 case $1 in
   list) printf '%s' "${STUB_LISTED}" ;;
@@ -98,10 +98,13 @@ def test_each_compiled_module_is_listed_once_in_name_order(
 ) -> None:
     """Many packages of one module are one module, for the target asked.
 
+    It is asked without cgo, as the class builds, whatever the machine has.
+
     A standard package prints an empty line, and is no module; the main
     module is the repository's own, wherever go prints it.
     """
     monkeypatch.setenv("GOOS", "darwin")
+    monkeypatch.setenv("CGO_ENABLED", "1")
     monkeypatch.setenv("STUB_LISTED", f"\n{SEMVER}\n{MAIN}{EDWARDS}{SEMVER}{MAIN}")
     commands = ["example.com/m/cmd/a", "example.com/m/cmd/b"]
     assert notices_go.modules(notices.Shipment(commands, "linux-arm64")) == [
@@ -111,8 +114,8 @@ def test_each_compiled_module_is_listed_once_in_name_order(
         ),
     ]
     assert go_log.read_text() == (
-        'linux arm64 list -deps -f {{with .Module}}{{.Main}}{{"\\t"}}{{.Path}}{{"\\t"}}'
-        '{{.Version}}{{"\\t"}}{{.Dir}}{{end}}'
+        'linux arm64 0 list -deps -f {{with .Module}}{{.Main}}{{"\\t"}}{{.Path}}'
+        '{{"\\t"}}{{.Version}}{{"\\t"}}{{.Dir}}{{end}}'
         " example.com/m/cmd/a example.com/m/cmd/b\n"
     )
 
@@ -176,7 +179,7 @@ def test_an_architecture_is_all_that_follows_the_first_dash(go_log: Path) -> Non
     """One go does not know is go's to refuse, by the name it was given."""
     shipment = notices.Shipment(["./a"], "linux-arm64-v8")
     assert notices_go.modules(shipment) == []
-    assert go_log.read_text().startswith("linux arm64-v8 list ")
+    assert go_log.read_text().startswith("linux arm64-v8 0 list ")
 
 
 def test_a_module_s_directory_may_have_any_name(
@@ -213,6 +216,20 @@ def test_a_go_artifact_s_notices_are_the_modules_and_the_toolchain_s(
     }
 
 
+@pytest.mark.usefixtures("source")
+def test_what_the_modules_owe_asks_nothing_of_the_toolchain(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The stage less the toolchain's part."""
+    monkeypatch.setenv("STUB_LISTED", EDWARDS)
+    monkeypatch.setenv("STUB_GOROOT", "nowhere")
+    notices_go.owed(SHIPMENT, tmp_path / "out")
+    carried = texts.names(tmp_path / "out")
+    module = "filippo.io/edwards25519@v1.2.0/LICENSE"
+    assert set(carried) == {module, *(f"_texts/{n}.txt" for n in notices.held())}
+    assert carried[module] == "mod/edwards25519/LICENSE\n"
+
+
 def test_a_licence_below_a_module_s_root_is_carried_at_its_path(
     source: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -235,9 +252,10 @@ def test_a_module_with_no_file_is_refused_at_the_version_go_mod_resolves(
     """Texts tracked for another version are not its own, and are named."""
     (source / "mod/edwards25519/LICENSE").unlink()
     monkeypatch.setenv("STUB_LISTED", f"{SEMVER}{EDWARDS}")
-    with pytest.RaisesGroup(findings.RefusedError) as every:
+    group = pytest.RaisesGroup(findings.RefusedError)
+    with pytest.RaisesGroup(group) as every:
         notices_go.go(SHIPMENT, tmp_path / "out")
-    (refused,) = every.value.exceptions
+    (refused,) = launcher.leaves(every.value)
     assert isinstance(refused, findings.RefusedError)
     assert str(refused) == (
         "filippo.io/edwards25519@v1.2.0 ships no licence file, and this repository"

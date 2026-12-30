@@ -7,7 +7,7 @@ leg's own hardware, the toolchain on PATH and the build environment
 
 The command list comes from the module's own package graph, never from
 a directory convention: a main package is what `go list` says is a
-main package, wherever it lives. Each builds to staged/<last path
+main package on the leg's target, wherever it lives. Each builds to staged/<last path
 element>. Two refusals: a module with no main package is the wrong
 class, and two main packages ending in the same element would build
 one binary name, the second over the first.
@@ -22,37 +22,61 @@ Exit status: 0 built, 1 refused, else go's own failing status.
 import argparse
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import decoded, findings, pinned
 from belt.release import notices, notices_go
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 MAINS = '{{if eq .Name "main"}}{{.ImportPath}}{{end}}'
 STAGED = Path("staged")
 
 
-def build() -> list[str]:
-    """List the main packages and build each.
+def commands(target: str) -> list[str]:
+    """List the module's main packages, as go sees them on a target.
+
+    A target that names no platform is `notices_go.platform`'s refusal.
 
     Returns:
-        The packages built.
+        Their import paths, in go's order.
 
     Raises:
-        findings.RefusedError: no main package, or two building one name.
+        findings.RefusedError: there is none.
 
     """
-    STAGED.mkdir(exist_ok=True)
-    listed = subprocess.run(
-        [pinned.toolchain("go"), "list", "-f", MAINS, "./..."],
-        check=True,
-        stdout=subprocess.PIPE,
-    ).stdout
-    pkgs = [p for p in decoded.lines(decoded.load_text(listed)) if p]
-    if not pkgs:
+    listed = notices_go.answer(
+        "list", "-f", MAINS, "./...", **notices_go.platform(target)
+    )
+    found = [p for p in decoded.lines(listed) if p]
+    if not found:
         raise findings.RefusedError(
             "no main packages in this module — go-binary is the wrong class",
             annotate=True,
         )
-    for p in pkgs:
+    return found
+
+
+def shipments(targets: Iterable[str]) -> list[notices.Shipment]:
+    """Say what the module's archive compiles in, for each target.
+
+    Returns:
+        A shipment for each target, of the commands it has there.
+
+    """
+    return [notices.Shipment(commands(target), target) for target in targets]
+
+
+def build(packages: list[str]) -> None:
+    """Build each main package into the stage.
+
+    Raises:
+        findings.RefusedError: two build one name.
+
+    """
+    STAGED.mkdir(exist_ok=True)
+    for p in packages:
         b = p.rpartition("/")[2]
         if (STAGED / b).exists():
             raise findings.RefusedError(
@@ -61,7 +85,6 @@ def build() -> list[str]:
         subprocess.run(
             [pinned.toolchain("go"), "build", "-o", str(STAGED / b), p], check=True
         )
-    return pkgs
 
 
 class Args(argparse.Namespace):
@@ -86,7 +109,8 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
     try:
-        shipment = notices.Shipment(build(), args.target)
+        (shipment,) = shipments([args.target])
+        build(shipment.packages)
         notices.fill(notices_go.go, shipment, STAGED)
     except subprocess.CalledProcessError as e:
         return e.returncode

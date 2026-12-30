@@ -20,9 +20,9 @@ override), and then what the action's own key never reached:
 (`self-hosted` when unset), `version` that of the mise on the machine,
 `period` whole 30-day periods since the epoch (`cache_max_age_days`
 at its default), and `config` the sha256 over every tracked mise config
-of the repository (MISE_CONFIGS), each as `<path>\0<sha256>\n`, paths
-sorted. No workflow hands the key a digest: every job that names a
-cache runs this one command.
+of the repository (mise_config.MISE_CONFIGS), each as
+`<path>\0<sha256>\n`, paths sorted. No workflow hands the key a digest:
+every job that names a cache runs this one command.
 
 The version and the path are mise's own words, `.version` and
 `.dirs.data` of one `mise doctor -J` (#3303, #3487): the canon action has
@@ -113,13 +113,13 @@ added one input by hand; this names them all. So `cargo` writes
 `inputs` beside `digest`: the sha256 over, in order, the runner image
 and the toolchain the build takes from it (below), and the content of
 every tracked file the cargo manifests, lockfiles, toolchain files and
-mise configs (MISE_CONFIGS) match, each as `<path>\0<sha256>\n`, paths
-sorted. A `mise.toml` is digested whole here: the canon commit it
-includes the belt at names the flags and variables that reach cargo. Tracked only
-(`tracked()`, #1986): an untracked Cargo.toml builds nothing in CI. The
-workflow puts `inputs` after `digest` in the key and leaves the fallback
-prefix at `digest`, so a pull request still falls back to any entry the
-same compiler filled.
+mise configs (mise_config.MISE_CONFIGS) match, each as
+`<path>\0<sha256>\n`, paths sorted. A `mise.toml` is digested whole
+here: the canon commit it includes the belt at names the flags and
+variables that reach cargo. Tracked only (`tracked()`, #1986): an
+untracked Cargo.toml builds nothing in CI. The workflow puts `inputs`
+after `digest` in the key and leaves the fallback prefix at `digest`, so
+a pull request still falls back to any entry the same compiler filled.
 
 THE KEY NAMES THE TOOLCHAIN, NOT THE IMAGE'S BUILD NUMBER (#2066). The
 image is in the key because a build reads from it: cargo does not
@@ -452,51 +452,6 @@ CARGO_FILES = (
 )
 
 
-# The mise configs a repository can carry (#1406, #3158), as pathspecs:
-# the ones jdx/mise-action v5.2.7 reads for its own cache key
-# (src/config-hash.ts MISE_CONFIG_FILE_PATTERNS, in its order), then the
-# files the canon includes from its own tree (#3459).
-MISE_CONFIGS = (
-    ".config/mise/conf.d/*.toml",
-    ".config/mise/conf.d/*/mise*.toml",
-    ".config/mise/config.toml",
-    ".config/mise/config.lock",
-    ".config/mise/config.*.toml",
-    ".config/mise/config.*.lock",
-    ".config/mise/mise.toml",
-    ".config/mise/mise.*.toml",
-    ".config/mise/mise.lock",
-    ".config/mise/mise.*.lock",
-    ".config/mise.toml",
-    ".config/mise.lock",
-    ".config/mise.*.toml",
-    ".config/mise.*.lock",
-    ".mise/conf.d/*.toml",
-    ".mise/conf.d/*/mise*.toml",
-    ".mise/config.toml",
-    ".mise/config.lock",
-    ".mise/config.*.toml",
-    ".mise/config.*.lock",
-    "mise/conf.d/*.toml",
-    "mise/conf.d/*/mise*.toml",
-    "mise/config.toml",
-    "mise/config.lock",
-    "mise/config.*.toml",
-    "mise/config.*.lock",
-    ".mise.toml",
-    ".mise.lock",
-    ".mise.*.toml",
-    ".mise.*.lock",
-    "mise.toml",
-    "mise.lock",
-    "mise.*.toml",
-    "mise.*.lock",
-    ".tool-versions",
-    "mise/include/*.toml",
-)
-# The configs mise reads at a repository's root (#3459): an include in any
-# of them is one mise takes.
-MISE_TOML = tuple(p for p in MISE_CONFIGS if p.endswith(".toml"))
 # The canon commit a config takes the belt at, which names no tool.
 BELT_REF = re.compile(rb"(\.git//mise/[^?\"]*\?ref=)[0-9a-f]{40}")
 
@@ -531,7 +486,9 @@ def config_digest(root: Path) -> str:
         The sha256, in hex, over each one's path and content.
 
     """
-    return hashlib.sha256(contents(root, *MISE_CONFIGS, without=BELT_REF)).hexdigest()
+    return hashlib.sha256(
+        contents(root, *mise_config.MISE_CONFIGS, without=BELT_REF)
+    ).hexdigest()
 
 
 # What a toolchain entry is when the runner has none (#2066).
@@ -628,7 +585,7 @@ def cargo_inputs(root: Path, env: Mapping[str, str]) -> str:
 
     """
     taken = f"{image(env)}\0{toolchain(env)}".encode()
-    held = contents(root, *CARGO_FILES, *MISE_CONFIGS)
+    held = contents(root, *CARGO_FILES, *mise_config.MISE_CONFIGS)
     return hashlib.sha256(taken + held).hexdigest()
 
 
@@ -700,7 +657,7 @@ def takes_the_canon() -> bool:
     canon = identity.repository()
     return any(
         entry.path
-        for name in tracked.tracked(*MISE_TOML)
+        for name in tracked.tracked(*mise_config.MISE_TOML)
         for entry in mise_config.remote_entries(Path(name), canon)
     )
 

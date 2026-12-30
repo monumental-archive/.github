@@ -1,6 +1,7 @@
 """Say what a Rust artifact compiles in, for the licence texts it carries (#3446).
 
-The Rust half of belt/release/notices.py, `rust`, handed to its `fill`.
+The Rust half of belt/release/notices.py: `rust`, handed to its `fill`,
+and `owed`, the part of it the repository's tracked files decide.
 
 What is compiled in is cargo's own answer: `cargo metadata` for the
 target, from the lock as it is and with the build's features, walked over
@@ -220,14 +221,13 @@ def musl(library: Path) -> notices.Package:
     return notices.Package("musl", version, MUSL / version)
 
 
-def rust(shipment: notices.Shipment, directory: Path) -> None:
-    """Fill the directory for Rust packages of the workspace here.
+def owed(shipment: notices.Shipment, directory: Path) -> None:
+    """Write what the crates compiled into packages of the workspace here owe.
 
     `cargo metadata` fetches the source of every crate the target needs,
-    so a runner that built elsewhere can answer. The toolchain is the one
-    `rustc` names, and it is the caller's to have here the one that built.
-    The licences are every crate's, the repository's own with them, and
-    MIT for musl; cargo allowed `MIT/Apache-2.0` for `OR` once.
+    so a machine that builds for another can answer. The licences are
+    every crate's, the repository's own with them; cargo allowed
+    `MIT/Apache-2.0` for `OR` once.
 
     Raises:
         findings.RefusedError: metadata that is not the shape cargo
@@ -251,12 +251,22 @@ def rust(shipment: notices.Shipment, directory: Path) -> None:
         for c in (*compiled.ours, *compiled.others)
         for name in licence_texts.identifiers(c.licence.replace("/", " "))
     }
+    notices.owe(packages, licences, directory)
+
+
+def rust(shipment: notices.Shipment, directory: Path) -> None:
+    """Fill the directory for Rust packages of the workspace here.
+
+    The crates' part, and then the toolchain's: the standard library's
+    notices, and musl's with MIT's text where the target links musl in. The
+    toolchain is the one `rustc` names, and it is the caller's to have here
+    the one that built.
+    """
+    owed(shipment, directory)
     toolchain = rustc.sysroot()
     if shipment.target.endswith("-linux-musl"):
         installed = toolchain / "lib" / "rustlib" / shipment.target / "lib"
-        packages.append(musl(installed / "self-contained" / "libc.a"))
-        licences.add("MIT")
-    notices.carry(packages, directory)
-    notices.full_texts(licences, directory)
+        library = installed / "self-contained" / "libc.a"
+        notices.owe([musl(library)], {"MIT"}, directory)
     pages = [toolchain / "share" / "doc" / "rust" / "COPYRIGHT-library.html"]
     notices.toolchain(pages, directory)

@@ -116,6 +116,7 @@ def modules(
     with answering(go) as tools:
         shipment = notices.Shipment(COMMANDS, target)
         found = outcome(lambda: notices_go.modules(shipment))
+    assert all(call.env["CGO_ENABLED"] == "0" for call in tools.calls)
     return found, [(call.env["GOOS"], call.env["GOARCH"]) for call in tools.calls]
 
 

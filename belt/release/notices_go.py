@@ -1,6 +1,7 @@
 """Say what a Go artifact compiles in, for the licence texts it carries (#3447).
 
-The Go half of belt/release/notices.py, `go`, handed to its `fill`.
+The Go half of belt/release/notices.py: `go`, handed to its `fill`, and
+`owed`, the part of it the repository's tracked files decide.
 
 What is compiled in is the toolchain's own answer: `go list -deps` for
 the target, by module, from the commands shipped. The main module is the
@@ -43,32 +44,46 @@ def answer(*arguments: str, **settings: str) -> str:
     return decoded.load_text(printed)
 
 
+def platform(target: str) -> dict[str, str]:
+    """Name a target to go as build-go-binary.yml builds for it.
+
+    The class names a target `<goos>-<goarch>` and builds without cgo,
+    which decides the files go reads, wherever go is asked.
+
+    Returns:
+        The settings of go's environment.
+
+    Raises:
+        findings.RefusedError: the target is not named so.
+
+    """
+    goos, _, goarch = target.partition("-")
+    if not goos or not goarch:
+        raise findings.RefusedError(f"{target!r} is not <goos>-<goarch>", annotate=True)
+    return {"GOOS": goos, "GOARCH": goarch, "CGO_ENABLED": "0"}
+
+
 def modules(shipment: notices.Shipment) -> list[notices.Package]:
     """List the modules compiled into the commands shipped.
 
-    The target is named as the class names one, `<goos>-<goarch>`. The
-    main module is the repository's own code, under its own `LICENSES/`,
-    and is left out.
+    A target that names no platform is `platform`'s refusal. The main
+    module is the repository's own code, under its own `LICENSES/`, and
+    is left out.
 
     Returns:
         Each module once, in name order, at the version go.mod resolves.
 
     Raises:
-        findings.RefusedError: the target is not named so, or go names no
-            directory for a module, as of one in a `vendor/`, which holds
-            the packages a build needs and not the module whole.
+        findings.RefusedError: go names no directory for a module, as of
+            one in a `vendor/`, which holds the packages a build needs
+            and not the module whole.
 
     """
-    goos, _, goarch = shipment.target.partition("-")
-    if not goos or not goarch:
-        raise findings.RefusedError(
-            f"{shipment.target!r} is not <goos>-<goarch>", annotate=True
-        )
     query = ["list", "-deps", "-f", MODULE, *shipment.packages]
     found: set[notices.Package] = set()
     # A directory is the last field, and any character but a newline may be
     # in its name.
-    for line in answer(*query, GOOS=goos, GOARCH=goarch).split("\n"):
+    for line in answer(*query, **platform(shipment.target)).split("\n"):
         if line:
             main, name, version, source = line.split("\t", 3)
             if main == "true":
@@ -83,13 +98,17 @@ def modules(shipment: notices.Shipment) -> list[notices.Package]:
     return sorted(found)
 
 
-def go(shipment: notices.Shipment, directory: Path) -> None:
-    """Write what a Go artifact owes.
+def owed(shipment: notices.Shipment, directory: Path) -> None:
+    """Write what the modules compiled into a Go artifact owe.
 
     A module declares no licence, so the artifact carries every text the
     canon holds.
     """
-    notices.carry(modules(shipment), directory)
-    notices.full_texts(notices.held(), directory)
+    notices.owe(modules(shipment), set(notices.held()), directory)
+
+
+def go(shipment: notices.Shipment, directory: Path) -> None:
+    """Write what a Go artifact owes: its modules' part, then the toolchain's."""
+    owed(shipment, directory)
     root = Path(answer("env", "GOROOT").strip())
     notices.toolchain([root / "LICENSE", root / "PATENTS"], directory)

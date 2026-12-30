@@ -26,6 +26,9 @@ where this takes under a second (a 1 GB image, 2026-12-28). A copy
 docker refuses is a directory the image lacks, in docker's words. The
 image is the daemon's own and is never pulled.
 
+`shipments` says what an image's binary compiles in, which `belt
+rust-build` fills the notices for beside it, before the image is built.
+
 Inputs from the step's environment: `GITHUB_REPOSITORY`, whose name
 after the owner is the directory's, and `UNTRUSTED_BINARY_CRATE`, the
 caller's declaration, blank where it makes none.
@@ -36,8 +39,8 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, fetch_images, findings, inputs
-from belt.release import notices
+from belt import cargo_workspace, decoded, fetch_images, findings, inputs
+from belt.release import notices, rust_build, targets, wasm_inventory_plan
 
 if TYPE_CHECKING:
     import subprocess
@@ -57,6 +60,29 @@ def owed(repository: str, binary_crate: str) -> list[str]:
     name = inputs.repository(repository, annotate=True).name
     texts = [notices.OWN, notices.THIRD_PARTY] if binary_crate else [notices.OWN]
     return [f"/usr/share/licenses/{name}/{directory}" for directory in texts]
+
+
+def shipments(binary_crate: str) -> list[notices.Shipment]:
+    """Say what the binary of an image compiles in, on each arch.
+
+    `binary_crate` is the crate's directory, as the caller declares it.
+
+    Returns:
+        A shipment for each arch's target; none where it is blank, since
+        nothing is compiled into the image.
+
+    Raises:
+        findings.RefusedError: the directory is not exactly one package.
+
+    """
+    if not binary_crate:
+        return []
+    names = wasm_inventory_plan.packages(binary_crate)
+    if len(names) != 1:
+        raise findings.RefusedError(f"binary-crate resolves to {len(names)} packages")
+    return rust_build.shipments(
+        cargo_workspace.workspace(), names[0], targets.IMAGE_TARGETS.values()
+    )
 
 
 def words(done: subprocess.CompletedProcess[bytes]) -> str:

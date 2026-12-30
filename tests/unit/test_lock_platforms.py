@@ -24,7 +24,6 @@ from typing import TYPE_CHECKING, Protocol
 import pytest
 
 from belt import findings, launcher, lock_platforms
-from belt.release import matrix
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -786,107 +785,6 @@ def test_a_red_lock_leaves_the_next_judged(
     )
 
 
-# The readers in process: what each one gives, and what is refused.
-def publish(tmp_path: Path, inputs: str) -> Path:
-    """Write a canon publish.yml whose `workflow_call` declares `inputs`.
-
-    Returns:
-        Its path.
-
-    """
-    path = tmp_path / "publish.yml"
-    path.write_text(f'"on":\n  workflow_call:\n{inputs}')
-    return path
-
-
-TARGET_INPUTS = (
-    "    inputs:\n"
-    "      binary-targets:\n"
-    "        default: x86_64-apple-darwin # the one\n"
-    "      go-targets:\n"
-    "        type: string\n"
-    "        default: 'darwin-arm64'\n"
-)
-
-
-def test_the_canon_defaults_are_read(tmp_path: Path) -> None:
-    """Each target input's default, comment and quotes stripped."""
-    got = lock_platforms.canon_defaults(publish(tmp_path, TARGET_INPUTS))
-    assert got == {
-        "binary-targets": ["x86_64-apple-darwin"],
-        "go-targets": ["darwin-arm64"],
-    }
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        pytest.param('"on":\n  push:\n', id="no workflow_call"),
-        pytest.param('"on":\n  workflow_call:\n', id="no inputs"),
-        pytest.param("name: publish\n", id="no on"),
-        pytest.param(
-            '"on":\n  workflow_call:\n  workflow_dispatch:\n' + TARGET_INPUTS,
-            id="inputs of another trigger",
-        ),
-        pytest.param(
-            '"on":\n  workflow_call:\n    inputs:\n      binary-targets:\n'
-            "      go-targets:\n        default: linux-amd64\n",
-            id="no default of its own",
-        ),
-    ],
-)
-def test_an_input_with_no_default_is_refused(tmp_path: Path, text: str) -> None:
-    """No default for binary-targets: refused, the input named."""
-    path = tmp_path / "publish.yml"
-    path.write_text(text)
-    with pytest.raises(findings.RefusedError) as refused:
-        lock_platforms.canon_defaults(path)
-    assert (str(refused.value), refused.value.detail, refused.value.status) == (
-        f"{TARGETS} — {path}: no default declared for input binary-targets",
-        DECLARE,
-        2,
-    )
-
-
-def test_a_default_that_is_no_string_is_refused(tmp_path: Path) -> None:
-    """The default named, with what it holds."""
-    path = publish(
-        tmp_path, TARGET_INPUTS.replace("x86_64-apple-darwin # the one", "true")
-    )
-    with pytest.raises(findings.RefusedError) as refused:
-        lock_platforms.canon_defaults(path)
-    assert (str(refused.value), refused.value.detail, refused.value.status) == (
-        (
-            f"{TARGETS} — {path} binary-targets default: True is not a"
-            " comma-separated string"
-        ),
-        DECLARE,
-        2,
-    )
-
-
-@pytest.mark.parametrize(
-    "value", ["a", "a,b", "a, b", " a,b,", "a,,b", ",a", ",", "a\nb", "a,b\nc,d"]
-)
-def test_the_check_and_the_build_split_one_value_alike(value: str) -> None:
-    """What the build would refuse or leave out is judged as it reads it."""
-    assert lock_platforms.fields(value, "w") == matrix.split(value)
-
-
-@pytest.mark.parametrize(
-    "value", ["", "  ", "\na", "${{ x }}", "a,${{ x }}", None, True, 18, ["a"]]
-)
-def test_what_names_no_list_is_refused(value: object) -> None:
-    """Nothing named, an expression, or no string: refused, by name."""
-    with pytest.raises(findings.RefusedError) as refused:
-        lock_platforms.fields(value, "w")
-    assert (str(refused.value), refused.value.detail, refused.value.status) == (
-        f"{TARGETS} — w: {value!r} is not a comma-separated string",
-        DECLARE,
-        2,
-    )
-
-
 @pytest.mark.parametrize(
     ("inputs", "named"),
     [
@@ -896,8 +794,9 @@ def test_what_names_no_list_is_refused(value: object) -> None:
             "wf binary-targets: ['a']",
         ),
         ({"classes": None}, "wf classes: None"),
+        ({"classes": "go-binary"}, "wf go-targets: None"),
     ],
-    ids=["classes", "targets", "nothing under classes"],
+    ids=["classes", "targets", "nothing under classes", "no default"],
 )
 def test_a_declaration_is_refused_by_its_name(
     inputs: dict[str, object], named: str
@@ -920,6 +819,23 @@ def test_a_field_with_nothing_in_it_is_no_target() -> None:
     }
     with pytest.raises(findings.RefusedError, match="target '' has no known"):
         lock_platforms.targets_of(Path("wf"), inputs, {})
+
+
+def test_each_binary_class_of_a_call_is_resolved() -> None:
+    """A stub that names both has the targets of both, each by its source."""
+    inputs: dict[str, object] = {
+        "classes": "rust-binary,go-binary",
+        "binary-targets": "x86_64-apple-darwin",
+    }
+    defaults: dict[str, object] = {"go-targets": "linux-arm64"}
+    assert lock_platforms.targets_of(Path("wf"), inputs, defaults) == [
+        ("macos-x64", "x86_64-apple-darwin", "wf (rust-binary: binary-targets)"),
+        (
+            "linux-arm64",
+            "linux-arm64",
+            "wf (go-binary: go-targets, the canon default)",
+        ),
+    ]
 
 
 def test_no_classes_is_no_target() -> None:

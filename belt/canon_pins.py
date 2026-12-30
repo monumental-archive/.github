@@ -49,7 +49,6 @@ from pathlib import Path
 from belt import (
     decoded,
     findings,
-    gate_cache_key,
     identity,
     mise_config,
     selections,
@@ -291,7 +290,7 @@ def main(argv: list[str]) -> int:
         (lint.lefthook, tracked(selections.VENDOR, *LEFTHOOK)),
         (lint.renovate, tracked(selections.VENDOR, *RENOVATE)),
         # After the YAML, which names the gate stub's commit.
-        (lint.mise, tracked(*gate_cache_key.MISE_TOML)),
+        (lint.mise, tracked(*mise_config.MISE_TOML)),
         (lint.workflow, selections.selected("workflows")),
     )
     for check, names in surfaces:

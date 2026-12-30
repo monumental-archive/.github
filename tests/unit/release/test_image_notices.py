@@ -6,6 +6,7 @@ refused as docker 29.7.2 refuses it, in the words it printed on
 2026-12-28 for an image with no such directory.
 """
 
+import json
 import os
 import shutil
 import sys
@@ -15,7 +16,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, findings, launcher
-from belt.release import image_notices
+from belt.release import image_notices, notices
 from tests.support.answering import Answer, answering
 
 if TYPE_CHECKING:
@@ -135,6 +136,59 @@ def absent(directory: str) -> str:
         f"Error response from daemon: Could not find the file {directory}"
         " in container c0ffee"
     )
+
+
+def workspace(root: Path, *directories: str) -> dict[str, object]:
+    """Spell cargo's account of a workspace, one member for each directory.
+
+    Returns:
+        The document, each member named `<n>-of-<directory>`, with a bin.
+
+    """
+    packages = [
+        {
+            "id": f"{number}-id",
+            "name": f"{number}-of-{directory}",
+            "manifest_path": str(root / directory / "Cargo.toml"),
+            "targets": [{"name": "tool", "kind": ["bin"]}],
+        }
+        for number, directory in enumerate(directories)
+    ]
+    return {"packages": packages, "workspace_default_members": []}
+
+
+def test_an_image_ships_its_crate_s_package_on_each_arch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The declared directory's package by cargo's name, for the musl targets."""
+    monkeypatch.chdir(tmp_path)
+    document = workspace(tmp_path.resolve(), "library", "tool")
+    with answering(lambda _: Answer(out=json.dumps(document).encode())):
+        shipped = image_notices.shipments("tool")
+    assert shipped == [
+        notices.Shipment(["1-of-tool"], f"{arch}-unknown-linux-musl")
+        for arch in ("x86_64", "aarch64")
+    ]
+
+
+def test_an_image_with_no_crate_ships_nothing_compiled() -> None:
+    """And cargo is not asked."""
+    assert image_notices.shipments("") == []
+
+
+@pytest.mark.parametrize("held", [(), ("tool", "tool")])
+def test_a_crate_directory_that_is_not_one_package_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held: tuple[str, ...]
+) -> None:
+    """In the words of the build step that makes the same demand."""
+    monkeypatch.chdir(tmp_path)
+    document = workspace(tmp_path.resolve(), *held)
+    with (
+        answering(lambda _: Answer(out=json.dumps(document).encode())),
+        pytest.raises(findings.RefusedError) as refused,
+    ):
+        image_notices.shipments("tool")
+    assert str(refused.value) == f"binary-crate resolves to {len(held)} packages"
 
 
 def test_an_image_with_both_passes(

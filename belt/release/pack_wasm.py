@@ -38,10 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from belt import archives, decoded, findings, inputs, pinned, workflow_command
-from belt.release import notices, notices_rust, wasm_inventory_plan
-
-# What `wasm-pack build` compiles the crate for.
-TARGET = "wasm32-unknown-unknown"
+from belt.release import notices, notices_rust, targets, wasm_inventory_plan
 
 # The directories of licence texts the package carries beside its code.
 NOTICES = (notices.OWN, notices.THIRD_PARTY)
@@ -207,6 +204,19 @@ def check_notices(pkg: Path, packed: Path) -> None:
         )
 
 
+def shipments(crate_dir: str) -> list[notices.Shipment]:
+    """Say what the package of a crate directory compiles in.
+
+    A directory that is not one package is `the_package`'s refusal.
+
+    Returns:
+        Its one shipment, the crate for wasm-pack's target.
+
+    """
+    crate = wasm_inventory_plan.the_package(wasm_inventory_plan.packages(crate_dir))
+    return [notices.Shipment([crate], targets.WASM_TARGET)]
+
+
 def pack() -> dict[str, str]:
     """Check the package, fill in its licence texts, pack it and hash the tarball.
 
@@ -230,8 +240,8 @@ def pack() -> dict[str, str]:
     manifest = read_manifest(document)
     version = inputs.required("UNTRUSTED_VERSION")
     check(manifest, version, inputs.required("GITHUB_REPOSITORY"))
-    crate = wasm_inventory_plan.the_package(wasm_inventory_plan.packages(crate_dir))
-    notices.fill(notices_rust.rust, notices.Shipment([crate], TARGET), pkg)
+    (shipment,) = shipments(crate_dir)
+    notices.fill(notices_rust.rust, shipment, pkg)
     package_json.write_text(json.dumps(declare(document), indent=2) + "\n")
     tarball = npm(dist, "pack", str(pkg.resolve()), "--silent")
     packed = dist / tarball

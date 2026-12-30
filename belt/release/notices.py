@@ -20,12 +20,14 @@ beside it, the same in every class:
 
 Every class calls `fill`, from the top of the repository being released,
 with its language's half: belt/release/notices_rust.py's `rust` or
-belt/release/notices_go.py's `go`. A half
-says what is compiled in, by its toolchain's own listing, and hands it to
-`carry`, `full_texts` and `toolchain`, which know no language. A half is
-a module of its own because a job installs the toolchain of the modules
-it reaches (tests/repo/release/test_job_installs.py): one that builds Go
-owes no Rust.
+belt/release/notices_go.py's `go`. A half says what is compiled in, by its
+toolchain's own listing, and is in two parts, by what decides each
+(#3853). `owed` is the packages', which the repository's tracked files
+decide: it hands them to `owe`, and `lint:notices` asks it on the pull
+request. The rest is the toolchain's, which only the machine that built
+holds. A half is a module of its own because a job installs the toolchain
+of the modules it reaches (tests/repo/release/test_job_installs.py): one
+that builds Go owes no Rust.
 
 A TEXT IS COPIED, NEVER RECOGNISED. A tool that matches licence texts
 was measured first (#3416): where it failed to match one it put in a
@@ -53,6 +55,7 @@ Imported, never run; stdlib only.
 """
 
 import os
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -332,6 +335,26 @@ def full_texts(identifiers: Iterable[str], directory: Path) -> None:
     for name in wanted:
         text = f"{name}.txt"
         write((TEXTS / text).read_bytes(), directory / "_texts" / text)
+
+
+def owe(packages: list[Package], licences: set[str], directory: Path) -> None:
+    """Carry what is owed for the packages compiled in: all of it, or why not.
+
+    Raises:
+        ExceptionGroup: `carry`'s refusals, then `full_texts`'s.
+
+    """
+    refused: list[ExceptionGroup[Exception]] = []
+    for part in (
+        partial(carry, packages, directory),
+        partial(full_texts, licences, directory),
+    ):
+        try:
+            part()
+        except ExceptionGroup as group:
+            refused.append(group)
+    if refused:
+        raise ExceptionGroup("licence texts owed for packages", refused)
 
 
 def toolchain(notices: Iterable[Path], directory: Path) -> None:

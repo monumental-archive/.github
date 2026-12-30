@@ -22,15 +22,28 @@ Exit status: 0 filled, 1 refused, else the failing tool's.
 import argparse
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from belt.release import notices, notices_rust
+from belt.release import notices, notices_rust, targets
 from belt.release.pgrx import inventory_plan
 
-# The target each arch's container compiles for: its own, on Debian.
-TARGETS = {
-    "amd64": "x86_64-unknown-linux-gnu",
-    "arm64": "aarch64-unknown-linux-gnu",
-}
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+
+def shipments(crate_dir: Path, majors: Iterable[str]) -> list[notices.Shipment]:
+    """Say what each cell of an extension's majors compiles in.
+
+    Returns:
+        A shipment for each major on each arch.
+
+    """
+    crate = inventory_plan.package_name(crate_dir)
+    return [
+        notices.Shipment([crate], arch.target, f"pg{major}")
+        for major in majors
+        for arch in targets.PGRX_ARCHES.values()
+    ]
 
 
 class Args(argparse.Namespace):
@@ -53,7 +66,7 @@ def main(argv: list[str]) -> int:
         prog="belt cell-notices",
         description="Fill one pgrx-extension cell's licence notices",
     )
-    arches: list[str] = list(TARGETS)
+    arches: list[str] = list(targets.PGRX_ARCHES)
     parser.add_argument("--crate-dir", required=True, type=Path)
     parser.add_argument("--pg", required=True)
     parser.add_argument("--arch", required=True, choices=arches)
@@ -62,10 +75,10 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
-    shipment = notices.Shipment(
-        [inventory_plan.package_name(args.crate_dir)],
-        TARGETS[args.arch],
-        f"pg{args.pg}",
+    (shipment,) = (
+        cell
+        for cell in shipments(args.crate_dir, [args.pg])
+        if cell.target == targets.PGRX_ARCHES[args.arch].target
     )
     try:
         notices.fill(notices_rust.rust, shipment, args.stage)

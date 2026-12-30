@@ -26,7 +26,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings
+from belt import decoded
 from belt.release import build_go_commands as commands
 from belt.release import notices
 from tests.support.answering import Answer, Call, answering
@@ -61,9 +61,7 @@ def refusal(names: list[str]) -> str | None:
 @given(
     LISTED,
     st.none() | st.tuples(st.integers(0, 6), st.integers(1, 255)),
-    st.from_regex(r"[a-z0-9-]{0,8}", fullmatch=True).filter(
-        lambda target: not target.startswith("-")
-    ),
+    st.from_regex(r"[a-z]{1,4}-[a-z0-9-]{1,4}", fullmatch=True),
 )
 @example(["example.com/a/tool", "", "example.com/b/tool"], None, "linux-amd64")
 @example([], None, "linux-amd64")
@@ -84,6 +82,7 @@ def test_each_command_builds_once_or_the_module_is_refused(
         if fails and len(tools.calls) - 1 == fails[0]:
             return Answer(fails[1])
         if call.argv[1] == "list":
+            assert target == f"{call.env['GOOS']}-{call.env['GOARCH']}"
             return Answer(out="".join(f"{package}\n" for package in listed).encode())
         Path(call.after("-o")).write_text(call.argv[-1])
         return Answer()
@@ -96,7 +95,8 @@ def test_each_command_builds_once_or_the_module_is_refused(
         patched.setattr(notices, "fill", fill)
         patched.chdir(tmp)
         did = ended("build-go-commands", lambda: commands.main([target]))
-        staged = sorted(p.name for p in (Path(tmp) / "staged").iterdir())
+        # No list, no stage.
+        staged = sorted(p.name for p in Path(tmp).glob("staged/*"))
     built = [call.argv[-1] for call in tools.calls if call.argv[1] == "build"]
     why = refusal(names)
     # How many builds a clash leaves to run: those before its second name.
@@ -119,19 +119,18 @@ def test_each_command_builds_once_or_the_module_is_refused(
 @given(st.binary().filter(lambda printed: 0 not in printed))
 @example(b"example.com/\xff\n")
 def test_any_list_is_read_or_refused(printed: bytes) -> None:
-    """R: bytes that are not UTF-8 name no package, and nothing is built."""
+    """R: bytes that are not UTF-8 name no package."""
 
     def go(call: Call) -> Answer:
-        return Answer(out=printed if call.argv[1] == "list" else b"")
+        assert call.argv[1] == "list"
+        return Answer(out=printed)
 
-    with (
-        tempfile.TemporaryDirectory() as tmp,
-        pytest.MonkeyPatch.context() as patched,
-        answering(go) as tools,
-    ):
-        patched.chdir(tmp)
-        found = outcome(commands.build)
-    if isinstance(found, findings.RefusedError):
-        assert all(call.argv[1] in {"list", "build"} for call in tools.calls)
-    else:
-        assert [call.argv[-1] for call in tools.calls[1:]] == found
+    with answering(go):
+        found = outcome(lambda: commands.commands("linux-amd64"))
+    try:
+        lines = decoded.lines(printed.decode())
+    except UnicodeDecodeError:
+        assert str(found).startswith("not UTF-8: ")
+        return
+    want = [line for line in lines if line]
+    assert found == want if want else str(found) == refusal([])

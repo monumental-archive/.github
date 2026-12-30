@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Protocol
 import pytest
 
 from belt import decoded, findings, launcher
-from belt.release import matrix, notices, notices_rust, rust_build
+from belt.release import notices, notices_rust, rust_build, targets
 from tests.support.answering import Answer, Call, answering
 from tests.unit.release import stubs
 
@@ -604,7 +604,9 @@ def test_an_msvc_target_links_with_brepro(build: Build) -> None:
     )
 
 
-@pytest.mark.parametrize("target", sorted({*matrix.TARGETS["rust-binary"][0]} - {MSVC}))
+@pytest.mark.parametrize(
+    "target", sorted({*targets.TARGETS["rust-binary"][0]} - {MSVC})
+)
 def test_no_other_target_s_flags_hold_brepro(build: Build, target: str) -> None:
     """The argument is the MSVC linker's alone."""
     run = build({"TARGET": target})
@@ -727,6 +729,18 @@ def test_the_stage_is_filled_for_the_packages_that_ship(
     assert run.status == 0, run.stderr
     shipment = notices.Shipment(["tool"], MUSL)
     assert run.filled == [(notices_rust.rust, shipment, Path("stage"))]
+    assert rust_build.shipments(WORKSPACE, package_named, [GNU, MUSL]) == [
+        notices.Shipment(["tool"], GNU),
+        shipment,
+    ]
+
+
+def test_the_stage_of_a_package_named_is_filled_for_it_alone(build: Build) -> None:
+    """One that no release builds unnamed, as an image's crate may be."""
+    document = workspace(TOOL, CHECKS, default=("tool",))
+    run = build({"PACKAGE": "checks"}, document=document, bins="check-image")
+    assert run.status == 0, run.stderr
+    assert [shipment.packages for _, shipment, _ in run.filled] == [["checks"]]
 
 
 def test_a_refused_licence_ends_it_before_the_compile(

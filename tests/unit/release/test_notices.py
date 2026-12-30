@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, tree
+from belt import findings, launcher, tree
 from belt.release import notices
 from tests.support import trees
 from tests.unit.release import texts
@@ -123,6 +123,25 @@ def refusals(
         assert isinstance(refused, findings.RefusedError)
         said.append((str(refused), refused.detail, refused.annotate))
     return said
+
+
+def test_what_packages_owe_is_refused_together(
+    repo: Callable[[dict[str, str]], Path], tmp_path: Path
+) -> None:
+    """A package with no text, and a licence with none, in one run."""
+    repo({})
+    package = notices.Package("a", "1.0.0", texts.unpacked(tmp_path / "a", "README"))
+    group = pytest.RaisesGroup(findings.RefusedError)
+    words = "^licence texts owed for packages$"
+    with pytest.RaisesGroup(group, group, match=words) as every:
+        notices.owe([package], {"MIT", "LicenseRef-Planted"}, tmp_path / "out")
+    at = "THIRD-PARTY-LICENSES/a@1.0.0/"
+    lacking = "ships no licence file, and this repository tracks none for it"
+    text = "LicenseRef-Planted: mise/licence-texts/LicenseRef-Planted.txt"
+    assert [str(refused) for refused in launcher.leaves(every.value)] == [
+        f"a@1.0.0 {lacking} at {at}",
+        f"the canon holds no text for {text}",
+    ]
 
 
 def test_a_package_s_own_files_are_carried_whole(
