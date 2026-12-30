@@ -88,9 +88,8 @@ fallback prefix alike: a toolchain change misses, and a fallback only
 ever restores an entry the same compiler filled. No `rustc` is red,
 never an empty digest: the step runs only where a cargo cache does.
 
-EVERY COVERAGE DIRECTORY NAMES ITS COMPILER (#1877). `digest` prints
-the first 16 hex characters of the same digest, for the pinned `rustc`
-(under RUSTUP_TOOLCHAIN when the caller sets it), and every coverage
+EVERY COVERAGE DIRECTORY NAMES ITS COMPILER (#1877). `directory_digest`
+is the first 16 hex characters of the same digest, and every coverage
 CARGO_TARGET_DIR ends in it. It is no longer the correctness guard:
 `cargo llvm-cov report` reads every workspace executable in the
 directory, and each measurement cleans the workspace's own first
@@ -98,7 +97,7 @@ directory, and each measurement cleans the workspace's own first
 compiler or a version bump. The digest keeps the nightly
 `rust-branches` leg, whose one-shot command cleans its own directory,
 away from the stable leg's executables, and keeps each compiler's
-dependencies warm. Same red branches as `cargo`.
+dependencies warm.
 
 THE CARGO KEY NAMES EVERY DECLARED INPUT, ONCE (#2045). An entry is
 saved only by a default-branch run that missed, and never written back,
@@ -653,9 +652,6 @@ def parse(argv: list[str] | None) -> Args:
     caches.add_parser(
         "cargo", help="digest the compiler and the inputs the cargo caches hold"
     )
-    caches.add_parser(
-        "digest", help="print the compiler's short digest, for a directory (#1877)"
-    )
     return parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
@@ -719,20 +715,6 @@ def includes(paths: str) -> int:
     return 0
 
 
-def digest() -> int:
-    """Print the compiler's short digest, for a coverage directory (#1877).
-
-    A compiler that cannot be named is refused, and nothing is printed
-    on stdout.
-
-    Returns:
-        0.
-
-    """
-    workflow_command.value(f"{directory_digest(rustc_verbose())}\n")
-    return 0
-
-
 def main(argv: list[str], now: float | None = None) -> int:
     """Write a cache's names to GITHUB_OUTPUT.
 
@@ -749,8 +731,6 @@ def main(argv: list[str], now: float | None = None) -> int:
     env = os.environ
     if args.cache == "cargo":
         return cargo(env)
-    if args.cache == "digest":
-        return digest()
     if args.cache == "includes":
         return includes(args.paths)
     if args.cache == "built":

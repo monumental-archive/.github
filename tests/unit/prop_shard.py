@@ -27,7 +27,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded, findings, shard
-from tests.support import shared as support
+from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
 
 # What an environment variable can hold.
@@ -62,21 +62,14 @@ def name_of(text: str) -> tuple[int, int] | None:
 @example("ORG_SHARD", " 2/3 ")
 @example("ORG_SHARD", "²/3")
 @example("ORG_SHARD", f"1/{LONG}")
-def test_a_name_is_printed_or_refused(variable: str, text: str) -> None:
-    """`k n` for a shard, `1 1` for none, else a usage error naming it."""
-    out = io.StringIO()
-    with pytest.MonkeyPatch.context() as patched, contextlib.redirect_stdout(out):
-        patched.setenv(variable, text)
-        named = (1, 1) if not text.strip() else name_of(text)
-        if named is None:
-            with pytest.raises(findings.RefusedError) as refused:
-                shard.main(["name", variable])
-            assert refused.value.status == support.USAGE
-            assert str(refused.value).startswith(f"{variable}={text!r} is not a shard")
-            assert not out.getvalue()
-            return
-        assert shard.main(["name", variable]) == 0
-    assert out.getvalue() == "{} {}\n".format(*named)
+def test_a_name_is_read_or_refused(variable: str, text: str) -> None:
+    """(k, n) for a shard, None for no text, else a refusal naming both."""
+    got = outcome(lambda: shard.parse(text, variable))
+    named = name_of(text)
+    if text.strip() and named is None:
+        assert str(got).startswith(f"{variable}={text!r} is not a shard")
+        return
+    assert got == named
 
 
 # V: what the shards themselves write.
