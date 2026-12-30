@@ -116,21 +116,29 @@ def testcases(path: Path) -> list[dict[str, str]]:
     return [attrs for name, attrs in decoded.xml_file(path) if name == "testcase"]
 
 
-def seconds(case: dict[str, str], key: str) -> float:
+def seconds(case: dict[str, str]) -> float:
     """Read one testcase's `time`.
 
     Returns:
-        Its seconds.
-
-    Raises:
-        UndecodableError: it has none, or it is no finite number, which
-            the kept times could not hold.
+        Its seconds, NaN where it has none or it is no number.
 
     """
     try:
-        taken = float(case["time"])
+        return float(case["time"])
     except KeyError, ValueError:
-        taken = math.nan
+        return math.nan
+
+
+def finite(taken: float, key: str) -> float:
+    """Hold a unit's seconds to what the kept times can hold.
+
+    Returns:
+        The seconds.
+
+    Raises:
+        UndecodableError: they are no finite number, naming the unit.
+
+    """
     if not math.isfinite(taken):
         raise decoded.UndecodableError(f"testcase {key} has no time")
     return taken
@@ -153,7 +161,8 @@ def pytest_report(path: Path) -> Times:
         if file is None:
             msg = "a testcase has no file: the report is not xunit1"
             raise decoded.UndecodableError(msg)
-        out[file] = out.get(file, 0.0) + seconds(case, file)
+        # The sum is held too: finite seconds can add up past a float.
+        out[file] = finite(out.get(file, 0.0) + seconds(case), file)
     return out
 
 
@@ -175,7 +184,7 @@ def nextest_report(path: Path) -> Times:
             msg = "a testcase has no classname and name: the report is not nextest's"
             raise decoded.UndecodableError(msg)
         unit = f"{case['classname']} {case['name']}"
-        out[unit] = seconds(case, unit)
+        out[unit] = finite(seconds(case), unit)
     return out
 
 

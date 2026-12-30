@@ -158,10 +158,10 @@ def test_a_nextest_listing_is_the_tests_that_match(
     )
 )
 def test_any_nextest_listing_is_read_or_refused(document: object) -> None:
-    """A shape that is not nextest's: the decoder's refusal, no other end."""
-    try:
-        found = shard_runner.matching(json.dumps(document).encode())
-    except decoded.UndecodableError:
+    """A shape that is not nextest's: refused by the command, no other end."""
+    found = outcome(lambda: shard_runner.matching(json.dumps(document).encode()))
+    if isinstance(found, findings.RefusedError):
+        assert "is not nextest's listing" in str(found)
         return
     assert all(isinstance(unit, str) for unit in found)
 
@@ -353,6 +353,8 @@ def test_the_shards_of_a_command_are_its_population(
 )
 @example("pytest", 0, BROKEN)
 @example("go test", 0, BROKEN)
+@example("nextest", 0, BROKEN)
+@example("vitest", 0, BROKEN)
 @example("vitest", None, b"")
 def test_a_runner_that_lists_nothing_is_refused(
     name: str, status: int | None, said: bytes
@@ -372,6 +374,11 @@ def test_a_runner_that_lists_nothing_is_refused(
         assert isinstance(refused, findings.RefusedError)
         assert f"failed (exit {status})" in str(refused)
         assert tools.err == 2 * decoded.shown_text(said)
+    elif status == 0 and said == BROKEN:
+        # Whichever runner it is, its listing's refusal says what was asked.
+        assert isinstance(refused, findings.RefusedError)
+        assert str(refused).startswith("`")
+        assert "not UTF-8: byte 1" in str(refused)
     elif not isinstance(refused, findings.RefusedError):
         # Any words are the packages `go list` names.
         assert (status, name) == (0, "go test")

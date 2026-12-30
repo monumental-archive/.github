@@ -1419,11 +1419,21 @@ def test_a_file_no_path_can_name_is_refused(
     assert str(refused.value) == f"{where} is not a path"
 
 
-def test_a_record_that_is_no_object_is_refused_by_name() -> None:
-    """A line of JSON that is not a record."""
+@pytest.mark.parametrize(
+    ("line", "said"),
+    [
+        (b"5", " is not an object"),
+        (b"{", ": Expecting property name enclosed in double quotes: line 1"),
+        (b"\xff", ": not UTF-8: byte 0 cannot be decoded"),
+    ],
+    ids=["no object", "cut short", "no text"],
+)
+def test_a_line_that_is_no_record_is_refused_by_name(line: bytes, said: str) -> None:
+    """What a worker that died mid-write leaves, or anything else: its number."""
+    whole = json.dumps(FIELDS).encode()
     with pytest.raises(decoded.UndecodableError) as refused:
-        tp.recorded(b"5\n")
-    assert str(refused.value) == "property record 1 is not an object"
+        tp.recorded(whole + b"\n" + line)
+    assert str(refused.value).startswith(f"property record 2{said}")
 
 
 @pytest.mark.parametrize(

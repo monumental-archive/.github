@@ -505,12 +505,13 @@ def test_what_a_config_includes_is_kept_where_mise_keeps_it(
 @given(st.binary(max_size=8))
 @example(b"a\0b")
 @example(b"a\xff")
+@example(b"\n")
 def test_any_word_of_mises_is_a_directory_or_refused(said: bytes) -> None:
-    """The path it printed, its line end aside; text or a path of none, refused."""
+    """The path it printed, its line end aside; what names none is refused."""
     with answering(lambda _: Answer(out=said)):
         got = outcome(gk.cache_directory)
     text = text_of(Answer(out=said))
-    if text is None or "\0" in text.strip():
+    if text is None or not text.strip() or "\0" in text:
         assert isinstance(got, findings.RefusedError)
         return
     assert got == Path(text.strip())

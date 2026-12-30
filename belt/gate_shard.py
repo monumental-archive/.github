@@ -1143,22 +1143,24 @@ def run_side_by_side(groups: list[list[list[str]]], env: dict[str, str]) -> int:
     return next((c for c in codes if c), 0)
 
 
-def variables(answer: dict[str, object]) -> dict[str, str]:
+def variables(answer: object) -> dict[str, str]:
     """Read the environment `mise env --json` gives, a variable a key.
 
     Returns:
         Each that is text, by its name.
 
     Raises:
-        UndecodableError: one no environment can hold: a name that is
-            empty or has a `=`, or a NUL in the name or the value.
+        UndecodableError: it is no object, or has a variable no
+            environment can hold: a name that is empty or has a `=`, or a
+            NUL in the name or the value.
 
     """
-    given = {name: value for name, value in answer.items() if isinstance(value, str)}
+    named = decoded.as_object(answer, "the answer")
+    given = {name: value for name, value in named.items() if isinstance(value, str)}
     for name, value in given.items():
         if not name or "=" in name or "\0" in f"{name}{value}":
             raise decoded.UndecodableError(
-                f"mise env --json: {name!r} is no variable an environment can hold"
+                f"{name!r} is no variable an environment can hold"
             )
     return given
 
@@ -1178,6 +1180,9 @@ def rust_export(task: str) -> int:
     Returns:
         0, or the export's status.
 
+    Raises:
+        findings.RefusedError: what mise printed is no environment.
+
     """
     if (
         not os.environ.get("ORG_COVERAGE_RUN")
@@ -1191,8 +1196,13 @@ def rust_export(task: str) -> int:
     )
     if done.returncode != 0:
         return done.returncode
-    answer = decoded.as_object(decoded.load_json(done.stdout), "mise env --json")
-    with coverage_run.overriding(variables(answer) | rust):
+    try:
+        given = variables(decoded.load_json(done.stdout))
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(
+            f"`mise env --json` printed no environment: {err}"
+        ) from err
+    with coverage_run.overriding(given | rust):
         return coverage_measure.main([task, "rust-export"])
 
 

@@ -146,11 +146,15 @@ def test_every_record_is_read_whole_and_in_one_order(
     st.sampled_from(sorted(FIELDS)).flatmap(
         lambda field: st.builds(lambda held, odd: {**held, field: odd}, RECORD, JSON)
     )
-    | JSON
+    | JSON,
+    st.none() | st.integers(1, 40),
 )
-def test_any_record_is_read_or_refused_by_its_number(record: object) -> None:
-    """A field of another shape: the decoder's refusal, no other end."""
-    got = outcome(lambda: tp.recorded(json.dumps(record).encode()))
+def test_any_record_is_read_or_refused_by_its_number(
+    record: object, cut: int | None
+) -> None:
+    """A field of another shape, or a line cut short: refused, no other end."""
+    line = json.dumps(record).encode()[:cut]
+    got = outcome(lambda: tp.recorded(line))
     if isinstance(got, findings.RefusedError):
         assert isinstance(got, decoded.UndecodableError)
         assert str(got).startswith("property record 1")

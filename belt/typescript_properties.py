@@ -483,11 +483,18 @@ def recorded(source: bytes) -> list[Record]:
         Each property's record, by file, then test, then examples: which
         property ends first is the machine's to say.
 
+    Raises:
+        decoded.UndecodableError: a line is no JSON, by its number.
+
     """
     out: list[Record] = []
     for number, line in enumerate(decoded.lines(source), 1):
         where = f"property record {number}"
-        fields = decoded.as_object(decoded.load_json(line), where)
+        try:
+            record = decoded.load_json(line)
+        except decoded.UndecodableError as err:
+            raise decoded.UndecodableError(f"{where}: {err}") from err
+        fields = decoded.as_object(record, where)
         path = fields.get("path")
         out.append(
             Record(

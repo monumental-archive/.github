@@ -3163,21 +3163,34 @@ def test_a_variable_no_environment_can_hold_is_refused(
     """`mise env --json` answering one: named, and nothing measured."""
     seen = plant_export(gate, track)
     (gate.bin / "env-text").write_text(json.dumps({"OK": "1", name: value}))
-    with pytest.raises(decoded.UndecodableError) as refused:
+    with pytest.raises(findings.RefusedError) as refused:
         gate_shard.main(["run", "test", "test:ts", "1", "1", "false"])
     assert str(refused.value) == (
-        f"mise env --json: {name!r} is no variable an environment can hold"
+        f"`mise env --json` printed no environment: {name!r} is no variable an"
+        " environment can hold"
     )
     assert not seen
     assert "OK" not in os.environ
 
 
-def test_an_environment_that_is_no_object_is_red_by_name(
-    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("printed", "why"),
+    [
+        ("[]\n", "the answer is not an object"),
+        ("mise\n", "Expecting value: line 1 column 1 (char 0)"),
+    ],
+    ids=["a list", "no JSON"],
+)
+def test_an_answer_that_is_no_environment_is_red_by_name(
+    printed: str,
+    why: str,
+    gate: Gate,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """`mise env --json` answering a list: refused, nothing measured."""
+    """`mise env --json` answering anything else: refused, nothing measured."""
     seen = plant_export(gate, track)
-    (gate.bin / "env-text").write_text("[]\n")
+    (gate.bin / "env-text").write_text(printed)
     gate.monkeypatch.setenv("MISE_TASK_NAME", "test:ts")
     assert (
         launcher.ended(
@@ -3186,7 +3199,8 @@ def test_an_environment_that_is_no_object_is_red_by_name(
         == 1
     )
     assert not seen
-    assert "test:ts: mise env --json is not an object" in capfd.readouterr().err
+    said = f"test:ts: `mise env --json` printed no environment: {why}"
+    assert said in capfd.readouterr().err
 
 
 @pytest.mark.parametrize(

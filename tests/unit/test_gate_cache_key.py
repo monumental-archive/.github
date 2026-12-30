@@ -475,8 +475,9 @@ def test_a_mise_that_names_no_cache_is_refused(
             ),
         ),
         (b"a\0b\n", "what `mise cache path` printed is not a path"),
+        (b"\n", "`mise cache path` printed no directory"),
     ],
-    ids=["no text", "no path"],
+    ids=["no text", "no path", "nothing"],
 )
 def test_a_cache_directory_that_is_none_is_refused(
     printed: bytes, said: str, monkeypatch: pytest.MonkeyPatch

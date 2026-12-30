@@ -278,6 +278,8 @@ def cache_directory() -> Path:
             decoded.lines(decoded.shown_text(done.stderr)),
         )
     said = printed(command, done.stdout).strip()
+    if not said:
+        raise findings.RefusedError(f"`{command}` printed no directory")
     return decoded.as_path(said, f"what `{command}` printed")
 
 
@@ -344,7 +346,7 @@ def built(data: Path) -> bool:
 
 
 def printed(command: str, output: bytes) -> str:
-    """Read what a compiler printed, as text.
+    """Read what a command printed, as text.
 
     Returns:
         The text.

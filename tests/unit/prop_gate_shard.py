@@ -832,7 +832,8 @@ VARIABLE = st.sampled_from(["", "=", "\0", "a"])
     status=st.integers(0, 2),
     document=st.just(GIVEN)
     | st.dictionaries(VARIABLE, VARIABLE).map(lambda odd: {**GIVEN, **odd})
-    | JSON,
+    | JSON
+    | st.just(b"mise\xff"),
     export=st.integers(0, 2),
 )
 @example(
@@ -851,7 +852,8 @@ def test_a_measured_rust_row_exports_in_the_rust_environment(
     def answers(call: Call) -> Answer:
         assert call.argv == ["mise", "env", "--json"]
         assert call.env["MISE_ENV"] == "rust"
-        return Answer(status, json.dumps(document).encode())
+        said = document if isinstance(document, bytes) else None
+        return Answer(status, said or json.dumps(document).encode())
 
     files = dict.fromkeys(held - {"run"}, "")
     env = {"ORG_COVERAGE_RUN": "run" if "run" in held else ""}
@@ -866,6 +868,7 @@ def test_a_measured_rust_row_exports_in_the_rust_environment(
         assert (got, seen) == (status, [])
     elif not is_environment(document):
         assert isinstance(got, findings.RefusedError)
+        assert str(got).startswith("`mise env --json` printed no environment: ")
         assert seen == []
     else:
         mark = decoded.as_object(document, "the environment").get("MARK")

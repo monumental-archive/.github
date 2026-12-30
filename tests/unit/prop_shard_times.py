@@ -87,6 +87,7 @@ CASE = st.fixed_dictionaries(
 @example([{"file": "a", "time": "nan"}])
 @example([{"classname": "b", "name": "t", "time": "1e999"}])
 @example([{"file": "a", "time": "0.5"}, {"file": "a", "time": "0.25"}])
+@example([{"file": "a", "time": "1e308"}, {"file": "a", "time": "1e308"}])
 def test_a_junit_report_is_its_times_or_refused(cases: list[dict[str, str]]) -> None:
     """Each file's sum and each test's seconds, where every case says both."""
     timed = [taken(case.get("time", "")) for case in cases]
@@ -94,15 +95,20 @@ def test_a_junit_report_is_its_times_or_refused(cases: list[dict[str, str]]) -> 
         (shard_times.pytest_report, ("file",)),
         (shard_times.nextest_report, ("classname", "name")),
     ):
-        if None in timed or any(key not in case for case in cases for key in keys):
+        whole = all(key in case for case in cases for key in keys)
+        want: dict[str, float] = {}
+        # What a file's cases add up to, which can pass what a float holds.
+        sums = [0.0]
+        for case, seconds in zip(cases, timed, strict=True):
+            if whole and seconds is not None:
+                unit = " ".join(case[key] for key in keys)
+                before = want.get(unit, 0.0) if keys == ("file",) else 0.0
+                want[unit] = before + seconds
+                sums.append(want[unit])
+        if None in timed or not whole or not all(map(math.isfinite, sums)):
             with pytest.raises(decoded.UndecodableError):
                 support.from_file(read, document(cases))
             continue
-        want: dict[str, float] = {}
-        for case, seconds in zip(cases, timed, strict=True):
-            unit = " ".join(case[key] for key in keys)
-            before = want.get(unit, 0.0) if keys == ("file",) else 0.0
-            want[unit] = before + (seconds or 0.0)
         assert support.from_file(read, document(cases)) == want
 
 

@@ -164,6 +164,15 @@ def test_a_cached_go_package_records_nothing() -> None:
             id="pytest-time-nan",
         ),
         pytest.param(
+            shard_times.pytest_report,
+            (
+                b'<testsuite><testcase file="f.py" time="1e308"/>'
+                b'<testcase file="f.py" time="1e308"/></testsuite>'
+            ),
+            "testcase f.py has no time",
+            id="pytest-times-past-a-float",
+        ),
+        pytest.param(
             shard_times.nextest_report,
             b'<testsuite><testcase classname="b" name="t" time="1e999"/></testsuite>',
             "testcase b t has no time",
