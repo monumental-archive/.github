@@ -197,7 +197,7 @@ def main(argv: list[str]) -> int:
     for name in workflows:
         try:
             texts[name] = decoded.lines(decoded.text_file(Path(name)))
-        except (OSError, decoded.UndecodableError) as err:
+        except decoded.UndecodableError as err:
             unread.append(
                 findings.RefusedError(str(err), subject=name, status=EXIT_ERROR)
             )

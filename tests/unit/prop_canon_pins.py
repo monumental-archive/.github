@@ -313,3 +313,26 @@ def test_a_file_that_is_not_there_is_refused(surface: str) -> None:
         with pytest.raises(findings.RefusedError) as refused:
             checks.get(surface, lint.mise)(path)
     assert (refused.value.subject, refused.value.status) == (path, 2)
+
+
+@given(
+    st.sampled_from([FULL, "b" * 40]),
+    VERSION,
+    st.sets(st.sampled_from(["lefthook.yml", "renovate.json", "mise.toml"])),
+)
+def test_a_tree_of_versioned_references_is_counted(
+    commit: str, version: str, others: set[str]
+) -> None:
+    """A gate stub, and any other surface that follows it: none is an offender."""
+    entry = f"git::https://github.com/{CANON}.git//mise/tasks?ref={commit}"
+    written_as = {
+        "lefthook.yml": f"- git_url: https://github.com/{CANON}\n  ref: {version}\n",
+        "renovate.json": f'["github>{CANON}#{version}"]\n',
+        "mise.toml": f'[task_config]\nincludes = [\n  "{entry}", # {version}\n]\n',
+    }
+    stub = f"jobs:\n  ci:\n    uses: {GATE}@{commit} # {version}\n"
+    files = {name: written_as[name] for name in others}
+    with trees.standing({".github/workflows/ci.yml": stub, **files}):
+        said = ended("lint:canon-pins", lambda: canon_pins.main([]))
+    count = f"{len(others) + 1} canon references, all versioned"
+    assert said == (0, f"lint:canon-pins: {count}\n", "")

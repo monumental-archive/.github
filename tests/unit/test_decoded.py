@@ -474,12 +474,31 @@ def test_a_file_that_decodes_is_its_document(
     "read",
     [decoded.toml_file, decoded.json_file, decoded.text_file, decoded.xml_file],
 )
-def test_a_missing_file_is_the_system_s_error(read: FileReader, tmp_path: Path) -> None:
-    """Whether the file is there is the caller's question (#3116)."""
+def test_a_file_that_is_not_there_is_refused_by_its_own_kind(
+    read: FileReader, tmp_path: Path
+) -> None:
+    """In the system's own words, for a caller to whom it is an answer (#3712)."""
     path = tmp_path / "document"
-    with pytest.raises(FileNotFoundError) as caught:
+    with pytest.raises(decoded.AbsentError) as caught:
         read(path)
-    assert caught.value.filename == str(path)
+    said = f"[Errno 2] No such file or directory: '{path}'"
+    assert (caught.value.subject, str(caught.value)) == (str(path), said)
+    assert isinstance(caught.value.why, FileNotFoundError)
+
+
+@pytest.mark.parametrize(
+    "read",
+    [decoded.toml_file, decoded.json_file, decoded.text_file, decoded.xml_file],
+)
+def test_a_file_that_cannot_be_read_is_refused(
+    read: FileReader, tmp_path: Path
+) -> None:
+    """A directory: there, so not the absent kind (#3712)."""
+    with pytest.raises(decoded.UnreadableError) as caught:
+        read(tmp_path)
+    said = f"[Errno 21] Is a directory: '{tmp_path}'"
+    assert (caught.value.subject, str(caught.value)) == (str(tmp_path), said)
+    assert not isinstance(caught.value, decoded.AbsentError)
 
 
 def test_a_document_round_trips_through_the_loader() -> None:

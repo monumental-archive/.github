@@ -2,9 +2,10 @@
 
 The properties of `test_pgrx_build.py`'s PreviousRelease and
 OnePredecessor rows (#1556, #1592), over generated upgrade graphs,
-release listings, versions and crate directories. Each property tests
-one of the helper's pure functions; what `gh` and `tar` answer is the
-I/O layer's, held by the table rows in test_pgrx_build.py.
+release listings, versions and crate directories
+(tests/support/prop_pgrx_releases.py). The first properties test the
+helper's pure functions; the last run the command itself, `gh` answered
+in this process (tests/support/answering.py, #3656).
 
 The predecessor is no longer GitHub's latest release (#1592): it is the
 newest version the extension's upgrade graph upgrades TO, LOWER than the
@@ -27,26 +28,44 @@ and that release's tag whatever it is named. So:
   any crate directory below the checkout, trailing slashes or not.
 - R: any listing text is read without a raise, each row a tab-split
   line of it, and judged.
+- V: a `sql/` directory lists its files and nothing else in it, and an
+  absent one lists none.
+- V: `guard` ends with `gh`'s status where the listing failed, refuses
+  exactly the stranded release, and is green on any other.
+- V: `fetch` unpacks the predecessor's tarball and prints its version
+  exactly where the forge serves it; it is green and silent where there
+  is none, ends with `gh`'s status where the listing failed, and refuses
+  an archive cut short.
+- R: any bytes `gh` prints are a listing or a refusal.
+- R: a version with no digit in it is refused by name, in either mode.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import contextlib
 import posixpath
+import tempfile
+from pathlib import Path
 
+import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded
+from belt import decoded, findings
 from belt.release.pgrx import previous_release as previous
-
-# A small pool, so graphs and listings meet: 1.0.10 beside 1.0.2 is the
-# order a string sort gets wrong.
-VERSION = st.sampled_from(["0.2.0", "1.0.2", "1.0.10", "1.2.3", "1.3.0", "10.0.0"])
-NAME = st.sampled_from(["demo", "demo_ext"])
-TAG = st.one_of(
-    VERSION.map("v{}".format),
-    st.from_regex(r"[a-z-]{1,8}v[0-9.]{1,6}", fullmatch=True),
+from tests.support import archives
+from tests.support.answering import Answer, answering
+from tests.support.prop_pgrx_releases import (
+    ARCHES,
+    EDGES,
+    MAJORS,
+    VERSION,
+    Forge,
+    history,
+    model,
+    rows,
+    scripts,
 )
 
 
@@ -69,9 +88,6 @@ CARRIES_1_0_10 = "demo-1.0.10-pg18-linux-amd64.tar.gz"
 CARRIES_1_0_2 = "demo-1.0.2-pg18-linux-amd64.tar.gz"
 # An older line: releasing 1.2.3 beside a published 1.3.0.
 CARRIES_1_3_0 = "demo-1.3.0-pg18-linux-amd64.tar.gz"
-EDGES = st.lists(st.tuples(VERSION, VERSION), max_size=5)
-
-
 # A listing that lists the newer of two carried targets first, and one
 # whose newest carried target is above the version released.
 STRING_SORTED: list[tuple[str, str]] = [
@@ -84,60 +100,6 @@ NEWER_FIRST: list[tuple[str, str]] = [
 ]
 TO_1_0_10: list[tuple[str, str]] = [("0.2.0", "1.0.2"), ("1.0.2", "1.0.10")]
 TO_1_3_0: list[tuple[str, str]] = [("1.0.2", "1.0.10"), ("1.0.10", "1.3.0")]
-
-
-def rows(name: str) -> st.SearchStrategy[list[tuple[str, str]]]:
-    """Draw a listing: this extension's tarballs, another's, and noise.
-
-    Returns:
-        The strategy of `(tag, asset)` per asset, in listing order.
-
-    """
-    asset = st.one_of(
-        VERSION.map(lambda v: f"{name}-{v}-pg18-linux-amd64.tar.gz"),
-        VERSION.map(lambda v: f"other-{v}-pg18-linux-amd64.tar.gz"),
-        st.sampled_from(["checksums.txt", f"{name}.cdx.json"]),
-    )
-    return st.lists(st.tuples(TAG, asset), max_size=8)
-
-
-def model(
-    listing: list[tuple[str, str]],
-    edges: list[tuple[str, str]],
-    name: str,
-    version: str,
-) -> tuple[str, str] | None:
-    """Answer the predecessor from its definition, independently.
-
-    Returns:
-        `(version, tag)`, or None.
-
-    """
-    carried: dict[str, str] = {}
-    for tag, asset in listing:
-        for _, to in edges:
-            if asset.startswith(f"{name}-{to}-pg"):
-                carried.setdefault(to, tag)
-
-    def numeric(v: str) -> list[int]:
-        return [int(p) for p in v.split(".")]
-
-    lower = {v: t for v, t in carried.items() if numeric(v) < numeric(version)}
-    if not lower:
-        return None
-    newest = max(lower, key=numeric)
-    return newest, lower[newest]
-
-
-def scripts(name: str, edges: list[tuple[str, str]]) -> list[str]:
-    """Name the graph's scripts, beside a README and a stranger's.
-
-    Returns:
-        The `sql/` directory's file names.
-
-    """
-    edge = [f"{name}--{frm}--{to}.sql" for frm, to in edges]
-    return ["README.md", "other--0.2.0--10.0.0.sql", *edge]
 
 
 # V: the predecessor is the definition's, in any order.
@@ -234,3 +196,162 @@ def test_any_listing_is_read_and_judged(text: str, version: str) -> None:
         listing, scripts("crate", [("0.2.0", "1.0.2")]), "crate", version
     )
     assert verdict.message
+
+
+STATUS = st.sampled_from([0, 0, 0, 1, 4])
+# Mostly a version above every other, as the one a release cuts is.
+NEXT = st.just("11.0.0") | VERSION
+# What a tarball holds is only carried: extraction reads no name.
+MEMBERS = {"pkgroot/demo.control": b"x=1"}
+ARCHIVE = archives.packed(MEMBERS)
+
+
+def plant(root: Path, crate: str, names: list[str]) -> None:
+    """Lay the crate's `sql/` directory out, a directory beside its files."""
+    sql = root / crate / "sql"
+    (sql / "nested--1.0.0--9.9.9.sql").mkdir(parents=True)
+    for name in names:
+        (sql / name).write_text("")
+
+
+# V: the files, and only the files.
+@given(
+    st.none()
+    | st.dictionaries(SEGMENT.map(str.lower), st.sampled_from(["file", "directory"]))
+)
+def test_a_directory_lists_its_files(entries: dict[str, str] | None) -> None:
+    """A directory in it is no script, and an absent one has none."""
+    with tempfile.TemporaryDirectory() as tmp:
+        sql = Path(tmp) / "sql"
+        if entries is not None:
+            sql.mkdir()
+        for name, kind in (entries or {}).items():
+            if kind == "file":
+                (sql / name).write_text("")
+            else:
+                (sql / name).mkdir()
+        listed = previous.scripts_in(sql)
+    files = [name for name, kind in (entries or {}).items() if kind == "file"]
+    assert sorted(listed) == sorted(files)
+
+
+# V: the command's status is the verdict, over the tree and the forge.
+@given(st.data(), CRATE, NEXT, STATUS)
+def test_the_guard_ends_as_it_judges(
+    data: st.DataObject,
+    crate: str,
+    version: str,
+    listed: int,
+) -> None:
+    """Refused where stranded; `gh`'s status where nothing was read."""
+    name = posixpath.basename(crate).replace("-", "_")
+    edges, listing = data.draw(history(name))
+    names = data.draw(st.sampled_from([scripts(name, edges), None]))
+    known = edges if names is not None else []
+    forge = Forge(listing, listed=listed)
+    prev = model(listing, known, name, version)
+    rerun = any(asset.startswith(f"{name}-{version}-pg") for _, asset in listing)
+    stranded = not (rerun or prev is None or (prev[0], version) in known)
+    argv = [f"--repo=acme/{name}", f"--version={version}", f"--crate-dir={crate}"]
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        contextlib.chdir(tmp),
+        answering(forge.answer) as tools,
+    ):
+        if names is not None:
+            plant(Path(tmp), crate, names)
+        if stranded and not listed:
+            with pytest.raises(findings.RefusedError, match="no upgrade path"):
+                previous.main(["guard", *argv])
+        else:
+            assert previous.main(["guard", *argv]) == listed
+    # Green says why, in one notice; a refusal and a failed read say none.
+    noted = tools.out.startswith("::notice::")
+    assert noted == (not listed and not stranded), tools.out
+
+
+# V: what is fetched is the predecessor's cell, or nothing, and says so.
+@given(
+    st.data(),
+    CRATE,
+    NEXT,
+    st.tuples(st.sampled_from(MAJORS), st.sampled_from(ARCHES)),
+)
+def test_fetch_unpacks_what_the_forge_serves(
+    data: st.DataObject,
+    crate: str,
+    version: str,
+    cell: tuple[str, str],
+) -> None:
+    """The version on stdout, and the tarball unpacked, or neither."""
+    name = posixpath.basename(crate).replace("-", "_")
+    edges, listing = data.draw(history(name))
+    listed, downloaded = data.draw(STATUS), data.draw(STATUS)
+    kept = data.draw(st.just(len(ARCHIVE)) | st.integers(0, len(ARCHIVE) - 1))
+    forge = Forge(listing, lambda _: downloaded or ARCHIVE[:kept], listed)
+    prev = model(listing, edges, name, version)
+    rerun = any(asset.startswith(f"{name}-{version}-pg") for _, asset in listing)
+    pg, arch = cell
+    served = (
+        not (listed or downloaded or rerun)
+        and prev is not None
+        and (prev[1], f"{name}-{prev[0]}-pg{pg}-linux-{arch}.tar.gz") in listing
+    )
+    argv = [f"--repo=acme/{name}", f"--version={version}", f"--crate-dir={crate}"]
+    argv += [f"--pg={pg}", f"--arch={arch}", "--tarball=prev.tar.gz", "--dest=prevroot"]
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        contextlib.chdir(tmp),
+        answering(forge.answer) as tools,
+    ):
+        plant(Path(tmp), crate, scripts(name, edges))
+        if served and kept < len(ARCHIVE):
+            with pytest.raises(findings.RefusedError) as refused:
+                previous.main(["fetch", *argv])
+            assert refused.value.subject == "prev.tar.gz"
+        else:
+            assert previous.main(["fetch", *argv]) == listed
+            held = {
+                path.relative_to("prevroot").as_posix(): path.read_bytes()
+                for path in Path("prevroot").rglob("*")
+                if path.is_file()
+            }
+            assert held == (MEMBERS if served else {})
+    whole = served and kept == len(ARCHIVE)
+    assert tools.out == (f"{prev[0]}\n" if whole and prev else "")
+    assert tools.err.startswith("::notice::") == (not listed and not served)
+
+
+# R: no argument ends in another exception than the belt's own refusal.
+@given(
+    st.sampled_from(["guard", "fetch"]),
+    st.text(st.characters(codec="utf-8").filter(lambda c: not c.isdecimal())),
+    EDGES,
+)
+def test_what_is_no_version_is_refused(
+    mode: str, version: str, edges: list[tuple[str, str]]
+) -> None:
+    """No digit, so no part of it is a number: the refusal quotes it."""
+    argv = [mode, "--repo=acme/demo", f"--version={version}", "--crate-dir=demo"]
+    if mode == "fetch":
+        argv += ["--pg=18", "--arch=amd64", "--tarball=t", "--dest=d"]
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        contextlib.chdir(tmp),
+        answering(Forge([]).answer),
+    ):
+        plant(Path(tmp), "demo", scripts("demo", edges))
+        with pytest.raises(findings.RefusedError) as refused:
+            previous.main(argv)
+    assert str(refused.value) == f"{version!r} is not a version, X.Y.Z"
+
+
+# R: nor does what gh prints.
+@given(st.binary() | st.text().map(str.encode), STATUS)
+def test_any_listing_gh_prints_is_read_or_refused(out: bytes, status: int) -> None:
+    """A failed read keeps gh's status, whatever it printed."""
+    with contextlib.suppress(findings.RefusedError):
+        with answering(lambda _: Answer(status, out)):
+            ended, listing = previous.listing("acme/demo")
+        assert ended == status
+        assert not (status and listing)

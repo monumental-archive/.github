@@ -15,9 +15,8 @@ words.
 
 import argparse
 
-from belt import tool_run
+from belt import tool_run, tracked
 from belt.skipped import skipped
-from belt.tracked import tracked
 from belt.tree import MISE
 
 
@@ -32,7 +31,7 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt typos", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    files = tracked()
+    files = tracked.files()
     if not files:
         return skipped("empty tree")
     return tool_run.over(

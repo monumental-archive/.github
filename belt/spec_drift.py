@@ -125,14 +125,14 @@ def coverage(pin: list[str], names: list[str]) -> Iterator[findings.RefusedError
     """Hold the mappings to the pin, both ways.
 
     The pin equals the page by now, so each of its lines is
-    `id tick-count`.
+    `id tick-count`; an id may hold a space, as the page wrote it.
 
     Yields:
         A refusal naming the pinned ids nothing maps or declines, then
         one naming the mapped ids the pin lacks; none when both hold.
 
     """
-    ids = [line.split()[0] for line in pin]
+    ids = [line.rpartition(" ")[0] for line in pin]
     uncovered = [i for i in ids if i not in names]
     stale = [i for i in names if i not in ids]
     if uncovered:

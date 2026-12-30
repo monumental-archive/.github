@@ -29,7 +29,7 @@ from hypothesis import strategies as st
 from belt import decoded, findings, workflow_command
 from belt.release import security_release
 from belt.release.security_release import Package
-from tests.support import answering, prop_gh
+from tests.support import answering, git_lists, prop_gh
 from tests.support.ended import Ended, ended
 from tests.support.prop_json import JSON
 from tests.support.workflow_command import read_back
@@ -41,22 +41,6 @@ SUBJECT = "chore: release v1.0.1"
 NAME = st.from_regex(r"[a-z][a-z0-9_-]{0,5}", fullmatch=True)
 VERSION = st.sampled_from(["1.0.0", "1.0.1", "2.0.0"])
 MODULE = st.sampled_from(["golang.org/x/Net", "example.com/a", "example.com/B"])
-
-
-def no_nul(printed_: bytes) -> bytes:
-    """Take the NULs out of a log.
-
-    The issue that quotes it is filed by an argument to `gh`, and no
-    argument holds one.
-
-    Returns:
-        The rest.
-
-    """
-    return printed_.replace(b"\0", b"")
-
-
-LOG = st.binary(max_size=8).map(no_nul)
 
 
 class Tree(NamedTuple):
@@ -101,20 +85,27 @@ class World(NamedTuple):
             The answers.
 
         """
-        tracks = "git ls-files --error-unmatch -- "
         return {
             "gh pr list ": self.pulls,
             "gh issue list ": self.issues,
             "gh issue create ": answering.Answer(self.created),
             "gh issue close ": answering.Answer(),
             "stele assert blast-radius ": self.report,
-            f"{tracks}go.mod": answering.Answer(int(self.modules is None)),
-            f"{tracks}Cargo.lock": answering.Answer(int(self.lock is None)),
             "go list ": self.modules or answering.Answer(1),
             "go env ": answering.Answer(0, b"go1.27.4\n"),
             "mise run audit:deny": self.deny,
             "mise run audit:go-vulns": self.vulns,
         }
+
+    def tracked(self) -> list[str]:
+        """Name the files git holds.
+
+        Returns:
+            Those of the languages the tree has.
+
+        """
+        held = {"go.mod": self.modules, "Cargo.lock": self.lock}
+        return [name for name, there in held.items() if there is not None]
 
 
 class Run(NamedTuple):
@@ -137,9 +128,13 @@ def ran(world: World) -> Run:
     closed: list[str] = []
 
     def answer(call: answering.Call) -> answering.Answer | None:
+        if "ls-files" in call.argv:
+            return git_lists.listed(call, world.tracked())
         words = " ".join(call.argv)
         if words.startswith("gh issue create "):
-            opened.append(call.after("--body"))
+            assert call.after("--body-file") == "-"
+            assert isinstance(call.stdin, bytes)
+            opened.append(call.stdin.decode())
         if words.startswith("gh issue close "):
             closed.append(call.after("close"))
         answers = world.answers().items()
@@ -375,7 +370,7 @@ ASKED = st.builds(
     Asked,
     deny=st.sampled_from([0, 0, 1]),
     vulns=st.sampled_from([0, 0, 1]),
-    log=st.lists(LOG, max_size=30),
+    log=st.lists(st.binary(max_size=8), max_size=30),
     files=st.booleans(),
     already=st.booleans(),
     created=st.sampled_from([0, 0, 1]),
@@ -585,16 +580,6 @@ LOCK = st.sampled_from([
 ]) | st.binary(max_size=20)
 
 
-def given_as(answer: prop_gh.Answer) -> answering.Answer:
-    """Hand a drawn answer to the stand-in.
-
-    Returns:
-        The same answer.
-
-    """
-    return answering.Answer(answer.status, answer.out, answer.err)
-
-
 def asked(body: st.SearchStrategy[object]) -> st.SearchStrategy[answering.Answer]:
     """Draw any answer of a tool that prints one document.
 
@@ -602,20 +587,7 @@ def asked(body: st.SearchStrategy[object]) -> st.SearchStrategy[answering.Answer
         The answer.
 
     """
-    return prop_gh.answers(prop_gh.single(body)).map(given_as)
-
-
-def quiet(answer: answering.Answer) -> answering.Answer:
-    """Take a tool's words out of its answer.
-
-    What `gh` says of a listing that failed is read by standing_issue, and
-    held by that module's own property.
-
-    Returns:
-        The rest of the answer.
-
-    """
-    return answering.Answer(answer.status, answer.out)
+    return prop_gh.answers(prop_gh.single(body))
 
 
 YES = scanned(Tree([("a", "2.0.0")], None), [("crates.io", "a@1.0.0")])
@@ -629,15 +601,13 @@ WORLD = st.one_of(
     asked(st.lists(PULL | JSON) | JSON).map(lambda pulls: YES._replace(pulls=pulls)),
     asked(REPORT | JSON).map(lambda report: YES._replace(report=report)),
     LOCK.map(lambda lock: YES._replace(lock=lock)),
-    prop_gh.answers(st.binary()).map(
-        lambda modules: YES._replace(modules=given_as(modules))
-    ),
+    prop_gh.answers(st.binary()).map(lambda modules: YES._replace(modules=modules)),
     st.builds(
         lambda log, issues: YES._replace(
             deny=answering.Answer(1, log), files=True, issues=issues
         ),
-        LOG,
-        asked(JSON).map(quiet),
+        st.binary(max_size=8),
+        asked(JSON),
     ),
 )
 

@@ -192,7 +192,7 @@ def document(path: str) -> str:
     """
     try:
         return decoded.text_file(Path(path))
-    except (OSError, decoded.UndecodableError) as error:
+    except decoded.UndecodableError as error:
         raise RenderError(str(error), subject=path) from error
 
 
@@ -210,7 +210,7 @@ def render() -> dict[str, str]:
     for source in (LEVELS, REQUIREMENTS):
         try:
             data[source] = decoded.toml_file(Path(source))
-        except (OSError, decoded.UndecodableError) as error:
+        except decoded.UndecodableError as error:
             raise RenderError(str(error), subject=source) from error
     out: dict[str, str] = {}
     for table in TABLES:

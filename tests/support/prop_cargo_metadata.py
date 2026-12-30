@@ -7,7 +7,8 @@ the code its `document()`, so what a row expects is never read back out of
 the JSON.
 
 What is drawn is what cargo can print. A package is a member, or another
-party's from a registry. Two may share a name, never a name and a version.
+party's from a registry. Two may share a name, never a name and a version,
+and never both as members: cargo refuses such a workspace.
 One member may be at the workspace's root. Each package declares features, a
 `rust-version` or none, where it publishes, a licence expression, a licence
 file, both or neither, and the cargo-fuzz marker or not. It has targets, and
@@ -275,6 +276,13 @@ def draw_workspace(draw: st.DrawFn) -> Workspace:
         st.composite(draw_package)(), max_size=5, unique_by=lambda package: package.spec
     )
     packages = draw(drawn)
+    ours: set[str] = set()
+    for at, package in enumerate(packages):
+        packages[at] = replace(
+            package, member=package.name not in ours and package.member
+        )
+        if packages[at].member:
+            ours.add(package.name)
     members = [at for at, package in enumerate(packages) if package.member]
     if draw(st.booleans()) and members:
         at = draw(st.sampled_from(members))
@@ -314,6 +322,7 @@ def test_a_document_names_only_what_it_holds(workspace: Workspace) -> None:
     assert len(ids) == len(held)
     members = {package.id for package in workspace.members}
     assert members <= held
+    assert len({package.name for package in workspace.members}) == len(members)
     assert {package.id for package in workspace.defaults} <= members
     assert set(workspace.edges) == held
     assert {edge.to for edges in workspace.edges.values() for edge in edges} <= held

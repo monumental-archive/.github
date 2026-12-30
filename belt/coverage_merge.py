@@ -58,6 +58,7 @@ import argparse
 import filecmp
 import json
 import math
+import re
 import shutil
 from pathlib import Path
 
@@ -66,9 +67,29 @@ from belt import decoded, findings, workflow_command
 # Each vitest task's report in a row's run directory (#2407).
 TS_REPORTS = "typescript/*/lcov.info"
 
+# A total of lines, at most what a 64-bit counter prints.
+COUNT = re.compile(r"\s*(\d{1,20})\s*")
+
 # One source file's hits per line, and per branch (line, block, branch).
-type Hits = tuple[dict[int, int], dict[tuple[str, str, str], int]]
+type Hits = tuple[dict[int, int], dict[tuple[int, str, str], int]]
 type Lcov = dict[str, Hits]
+
+
+def add_hits(hits: Hits, record: str, value: str) -> None:
+    """Add one `DA` or `BRDA` record to its file's hits.
+
+    A value that is not the record's is Python's own `ValueError`, or
+    `OverflowError` for a count no integer is: `read_lcov` names both.
+    """
+    lines, branches = hits
+    if record == "DA":
+        line, count = value.split(",")[:2]
+        lines[int(line)] = lines.get(int(line), 0) + int(float(count))
+        return
+    line, block, branch, taken = value.split(",")[:4]
+    key = (int(line), block, branch)
+    count_taken = 0 if taken == "-" else int(float(taken))
+    branches[key] = branches.get(key, 0) + count_taken
 
 
 def read_lcov(text: str) -> Lcov:
@@ -81,6 +102,12 @@ def read_lcov(text: str) -> Lcov:
         Per source file: hits per line, and hits per branch (line, block,
         branch); a branch never taken counts 0.
 
+    Raises:
+        decoded.UndecodableError: a line or branch record is not one, or a
+            file's name ends in a carriage return, quoted: written again,
+            that would be part of its line's end, and the name another
+            file's.
+
     """
     out: Lcov = {}
     # The records of the file open, from its SF to its end_of_record.
@@ -88,19 +115,18 @@ def read_lcov(text: str) -> Lcov:
     for raw in decoded.lines(text):
         record, _, value = raw.partition(":")
         if record == "SF":
+            if value.endswith("\r"):
+                raise decoded.UndecodableError(f"{raw!r} is not an lcov SF record")
             current = out.setdefault(value.replace("\\", "/"), ({}, {}))
         elif current is None:
             continue
-        elif record == "DA":
-            lines = current[0]
-            number, hits = value.split(",")[:2]
-            lines[int(number)] = lines.get(int(number), 0) + int(float(hits))
-        elif record == "BRDA":
-            branches = current[1]
-            line, block, branch, taken = value.split(",")[:4]
-            count = 0 if taken == "-" else int(float(taken))
-            key = (line, block, branch)
-            branches[key] = branches.get(key, 0) + count
+        elif record in {"DA", "BRDA"}:
+            try:
+                add_hits(current, record, value)
+            except (ValueError, OverflowError) as err:
+                raise decoded.UndecodableError(
+                    f"{raw!r} is not an lcov {record} record"
+                ) from err
         elif record == "end_of_record":
             current = None
     return out
@@ -116,17 +142,6 @@ def merge_lcov(into: Lcov, more: Lcov) -> None:
             have_branches[key] = have_branches.get(key, 0) + hits
 
 
-def branch_order(item: tuple[tuple[str, str, str], int]) -> tuple[int, str, str]:
-    """Order a branch record by its line, as a number, then block and branch.
-
-    Returns:
-        The sort key.
-
-    """
-    (line, block, branch), _ = item
-    return int(line), block, branch
-
-
 def write_lcov(data: Lcov) -> str:
     """Write a tracefile, its LF/LH/BRF/BRH counted from its records.
 
@@ -137,7 +152,7 @@ def write_lcov(data: Lcov) -> str:
     out: list[str] = []
     for source in sorted(data):
         lines, branches = data[source]
-        ordered = sorted(branches.items(), key=branch_order)
+        ordered = sorted(branches.items())
         out.extend([
             f"SF:{source}",
             *(f"BRDA:{ln},{block},{br},{hits}" for (ln, block, br), hits in ordered),
@@ -149,6 +164,42 @@ def write_lcov(data: Lcov) -> str:
             "end_of_record",
         ])
     return "".join(f"{line}\n" for line in out)
+
+
+def lines_percent(report: Path) -> str:
+    """Read the share of lines hit of those found, over every file of a report.
+
+    The report's own totals, LH over LF: cargo-llvm-cov's json summary gives
+    the same two counts (measured on a two-member workspace, 7/17 whole and
+    5/11 with one member excluded).
+
+    Returns:
+        The percentage as `%.16g` prints it; "" for a report that is not
+        there, or that found no line.
+
+    Raises:
+        decoded.UndecodableError: a total is no number, quoted; the subject
+            is the report. Left out, its file's lines would be missing from
+            one count and not the other.
+
+    """
+    try:
+        text = decoded.text_file(report)
+    except decoded.UnreadableError:
+        return ""
+    totals = {"LF": 0, "LH": 0}
+    for line in decoded.lines(text):
+        record, _, value = line.partition(":")
+        if record not in totals:
+            continue
+        count = COUNT.fullmatch(value)
+        if count is None:
+            raise decoded.UndecodableError(
+                f"{line!r} is not an lcov {record} record", subject=str(report)
+            )
+        totals[record] += int(count[1])
+    found, hit = totals["LF"], totals["LH"]
+    return f"{hit * 100 / found:.16g}" if found > 0 else ""
 
 
 def percent(covered: int, total: int) -> float:
@@ -250,13 +301,18 @@ def merged_files(paths: list[Path]) -> Lcov:
     Returns:
         The merged tracefile.
 
+    Raises:
+        decoded.UndecodableError: one is not a tracefile; the subject is
+            the file.
+
     """
     data: Lcov = {}
     for path in paths:
-        merge_lcov(
-            data,
-            read_lcov(decoded.text_file(path)),
-        )
+        text = decoded.text_file(path)
+        try:
+            merge_lcov(data, read_lcov(text))
+        except decoded.UndecodableError as err:
+            raise decoded.UndecodableError(str(err), subject=str(path)) from err
     return data
 
 

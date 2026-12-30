@@ -7,10 +7,13 @@
 # Property 3 of the org's testing standard, "varies its inputs" (#1336),
 # for Python (#1332): the gate half, the Go split's `lint:go-fuzz-seeds`
 # in shape. Deterministic, so it may gate: `derandomize=True` derives
-# each test's examples from the test itself, `max_examples` is bounded,
-# and there is no example database and no deadline — two runs execute
-# the same examples and print the same bytes. The profile is the belt's
-# (property_profiles.py); a test restating a bound is refused.
+# each test's seed from the test itself, and each file runs in a process
+# of its own (#3780), so what a test draws is a function of its file and
+# the code that file loads, however the files are dealt. `max_examples`
+# is bounded, and there is no example database and no deadline: two runs
+# of one tree execute the same examples. The profile is the belt's
+# (property_profiles.py); a test restating a bound, or whose seed would
+# hold a memory address, is refused.
 #
 # `prop_*.py`, never `test_*.py`: a repository's own `test` task does
 # not collect them, so its ordinary suites run without Hypothesis

@@ -31,7 +31,7 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt hadolint", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    files = selections.selected("dockerfiles")
+    files = selections.files("dockerfiles")
     if not files:
         return skipped("no Dockerfile tracked")
     status = tool_run.over(

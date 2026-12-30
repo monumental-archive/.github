@@ -11,6 +11,7 @@ over the workflows of tests/support/prop_workflows.py.
 - V: the lint names each script shfmt would write another way, on its line,
   and each `disable=` directive; after the fixer no literal block is one
   of them, and a second run of it changes nothing.
+- R: whatever shfmt answers is read, or refused by the file it was asked of.
 - R: a file of any shape is judged or refused by its name.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
@@ -29,6 +30,7 @@ from belt import run_values
 from belt.shell import DISABLE
 from tests.support import prop_workflows as drawn
 from tests.support import trees
+from tests.support.answering import Answer, answering
 from tests.support.ended import ended
 from tests.support.prop_damaged import broken
 from tests.support.prop_workflows import workflows
@@ -36,6 +38,7 @@ from tests.support.prop_workflows import workflows
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support.answering import Call
     from tests.support.prop_workflows import Workflow
 
 
@@ -82,6 +85,9 @@ def test_rewrite_round_trip(workflow: Workflow, data: st.DataObject) -> None:
     assert [line if line.strip() else "" for line in kept] == [
         line if line.strip() else "" for line in lines
     ]
+    # A block that is not where the parser says is left to the lint.
+    moved = [""] * len(lines)
+    assert es.rewritten(moved, found, formatter(answers)) == (0, moved)
 
 
 FLOW = ".github/workflows/a.yml"
@@ -119,8 +125,8 @@ def judged(run: run_values.Run) -> bool:
     return run.style != run_values.FOLDED and SCRIPTS[run.text.rstrip("\n")] is False
 
 
-def scripts(workflow: Workflow) -> list[run_values.Run]:
-    """List the values the lint judges.
+def scripts(runs: list[run_values.Run]) -> list[run_values.Run]:
+    """List the values the lint judges, of those given in file order.
 
     Returns:
         Each that runs under bash or sh, an alias only where no value above
@@ -128,7 +134,7 @@ def scripts(workflow: Workflow) -> list[run_values.Run]:
 
     """
     found: list[run_values.Run] = []
-    for run in run_values.runs_from(workflow.lines, workflow.runs):
+    for run in runs:
         above = any((one.text, one.shell) == (run.text, run.shell) for one in found)
         if run_values.shell_family(run) and not (run.alias and above):
             found.append(run)
@@ -137,10 +143,22 @@ def scripts(workflow: Workflow) -> list[run_values.Run]:
 
 @given(FILES)
 def test_the_fixer_leaves_nothing_it_can_write(workflow: Workflow) -> None:
-    """Each finding by its line, then what is left when the blocks are written."""
-    found = scripts(workflow)
+    """Each finding by its line, then what is left when the blocks are written.
+
+    A block written writes each alias of it too. An alias of another value is
+    judged once the block above it that held the same script no longer does.
+    """
+    runs = list(run_values.runs_from(workflow.lines, workflow.runs))
+    found = scripts(runs)
     bad = [run for run in found if judged(run)]
     blocks = [run for run in bad if run.style == run_values.LITERAL]
+    written = {run.line for run in blocks}
+    others = [
+        run
+        for run, origin in zip(runs, workflow.origins, strict=True)
+        if origin not in written
+    ]
+    kept = [run for run in scripts(others) if judged(run)]
     disabled = [run for run in found if "disable=" in run.text]
     with trees.standing({FLOW: workflow.source}) as root:
         first = ended("lint:shell-embedded", lambda: es.main([]))
@@ -149,7 +167,7 @@ def test_the_fixer_leaves_nothing_it_can_write(workflow: Workflow) -> None:
         again = ended("fix:shell-embedded", lambda: es.main(["--write"]))
         last = ended("lint:shell-embedded", lambda: es.main([]))
         assert (root / FLOW).read_bytes() == after
-    for said, left in ((first, bad), (last, [r for r in bad if r not in blocks])):
+    for said, left in ((first, bad), (last, kept)):
         assert said.status == int(bool(left or disabled))
         assert said.err.count(DISABLE) == len(disabled)
         assert said.err.count("is not shfmt-formatted") == len(left)
@@ -162,10 +180,49 @@ def test_the_fixer_leaves_nothing_it_can_write(workflow: Workflow) -> None:
         assert after == workflow.source
 
 
-@given(drawn.DOCUMENT.flatmap(broken))
-def test_any_shape_is_judged_or_refused(shape: object) -> None:
+SOURCE = "echo  a\n"
+ANSWERS = (
+    st.binary(max_size=12)
+    | st.text(max_size=12).map(str.encode)
+    | st.just(f"#!/usr/bin/env bash\n{SOURCE}".encode())
+)
+
+
+@given(st.sampled_from([0, 0, 0, 1]), ANSWERS)
+def test_whatever_shfmt_answers_is_read_or_refused(status: int, out: bytes) -> None:
+    """Not UTF-8, it is refused by the file, which is left as it was."""
+
+    def answer(call: Call) -> Answer:
+        # The other call asks for a script's comments: it parses none.
+        return Answer(status, out) if call.argv[-1] == "-" else Answer(1)
+
+    flow = "jobs:\n  a:\n    steps:\n      - run: |\n          echo  a\n"
+    with (
+        trees.standing({FLOW: flow}) as root,
+        answering(answer, real=["git", "yq"]),
+    ):
+        first = ended("lint:shell-embedded", lambda: es.main([]))
+        fixed = ended("fix:shell-embedded", lambda: es.main(["--write"]))
+        after = (root / FLOW).read_text()
+    try:
+        script = out.decode().replace("\r\n", "\n").partition("\n")[2]
+    except UnicodeDecodeError:
+        script = None
+    if status == 0 and script is None:
+        assert f"{FLOW}: what shfmt wrote is not UTF-8" in first.err
+        assert f"{FLOW}: what shfmt wrote is not UTF-8" in fixed.err
+        assert (first.status, fixed.status, after) == (1, 1, flow)
+        return
+    changed = status == 0 and script != SOURCE
+    assert (first.status, fixed.status) == (int(changed), 0)
+    assert f"reformatted {int(changed)} run: block(s)" in fixed.out
+    assert (after == flow) or changed
+
+
+@given(st.none() | drawn.DOCUMENT.flatmap(broken).map(json.dumps))
+def test_any_shape_is_judged_or_refused(shape: str | None) -> None:
     """Never a traceback, by either half, and a finding names the file."""
-    with trees.standing({FLOW: json.dumps(shape)}):
+    with trees.standing({} if shape is None else {FLOW: shape}):
         for argv in ([], ["--write"]):
             said = ended("lint:shell-embedded", functools.partial(es.main, argv))
             assert said.status == 0 or FLOW in said.err

@@ -76,7 +76,8 @@ def locate(manifest: str) -> Path:
         The root manifest, resolved physically.
 
     Raises:
-        findings.RefusedError: cargo refused, carrying cargo's text.
+        findings.RefusedError: cargo refused, carrying cargo's text, or
+            printed what names no path.
 
     """
     done = subprocess.run(
@@ -90,14 +91,19 @@ def locate(manifest: str) -> Path:
             "plain",
         ],
         capture_output=True,
-        text=True,
     )
     if done.returncode != 0:
         raise findings.RefusedError(
             f"cargo locate-project failed for {manifest}",
-            decoded.lines((done.stderr + done.stdout).strip()),
+            decoded.lines(decoded.shown_text(done.stderr + done.stdout).strip()),
         )
-    return Path(done.stdout.strip()).resolve()
+    try:
+        root = decoded.as_path(decoded.load_text(done.stdout).strip(), "its answer")
+    except decoded.UndecodableError as bad:
+        raise findings.RefusedError(
+            f"cargo locate-project names no root for {manifest}", [str(bad)]
+        ) from bad
+    return root.resolve()
 
 
 def ordered(found: set[str]) -> list[str]:
@@ -123,7 +129,7 @@ def placed(manifest: str, known: set[Path], top: Path) -> str:
 
     """
     root = locate(manifest)
-    if root not in known:
+    if root not in known or not root.is_relative_to(top):
         raise findings.RefusedError(
             f"{manifest} belongs to a workspace outside this tree: {root}", [REMEDY]
         )

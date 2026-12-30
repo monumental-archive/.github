@@ -48,7 +48,7 @@ import pytest
 from belt import decoded, findings, go_toolchain, launcher, limits, mutants_go
 from belt.mutation_tools import GOMU
 from belt.skipped import Skip
-from tests.support import sessions, standins
+from tests.support import sessions, standins, trees
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -924,6 +924,24 @@ def test_a_failing_go_list_is_red(planted: Planted) -> None:
     assert got.stderr == f"{LABEL}: go list exited 1\n"
 
 
+def test_a_line_that_is_no_package_is_red(planted: Planted) -> None:
+    """A path and no directory: go's line in the refusal (#3660)."""
+    planted.report(KILLED)
+    planted.listing.write_text(f"{MODULE}\n")
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stderr == f"{LABEL}: go list named no directory: {MODULE}\n"
+
+
+def test_a_file_no_path_can_hold_is_red(planted: Planted) -> None:
+    """A NUL in a name go lists (#3685)."""
+    planted.report(KILLED)
+    planted.listing.write_text(f"{MODULE}/a\t{planted.root}/a\ta\0.go\n")
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stderr == "audit:mutants: a file go list names is not a path\n"
+
+
 def isolated(planted: Planted, *names: str) -> str:
     """Make a PATH holding only mise and the named stubs from the shims.
 
@@ -1382,6 +1400,12 @@ def test_a_record_in_a_file_gomu_does_not_mutate_is_red(planted: Planted) -> Non
         f"{LABEL}: a/a_test.go:2: //mutants:equivalent is in no mutated file\n"
         f"{LABEL}: b/b.go:6: //mutants:equivalent is in no mutated file\n" + RED_TAIL,
     )
+
+
+def test_a_source_gone_from_the_tree_holds_no_record() -> None:
+    """Deleted and not staged: passed over, and the next is read (#3704)."""
+    with trees.standing({"a.go": None, "b.go": f"package b {SAME}\n"}):
+        assert [record.path for record in mutants_go.read_records()] == ["b.go"]
 
 
 # --- the recorded runs ---
@@ -2150,6 +2174,15 @@ def test_a_record_nothing_can_match_is_the_listings_to_name(
     assert (got.stderr, got.returncode, bool(said)) == (want, int(red), not red)
 
 
+def test_a_count_no_tree_has_is_no_total(gated: Planted) -> None:
+    """More digits than Python reads: refused, never a traceback (#3660)."""
+    changing(gated, "a/a.go")
+    gated.said.write_text(f"Total: {'9' * 5000} mutant(s) across 1 file(s)\n")
+    got, output = gated.listed()
+    assert (got.returncode, output) == (1, {})
+    assert got.stderr == f"{GATED}: gomu's dry run says no total\n"
+
+
 def test_a_malformed_record_is_red_in_the_listing(gated: Planted) -> None:
     """Anywhere in the tree, whatever the change touches."""
     gated.write("b/b_test.go", f"package b\n{SAME}\n")
@@ -2192,6 +2225,17 @@ def test_an_argument_is_a_usage_error(
     assert ended.value.code == support.USAGE
     said = "invalid choice: 'go' (choose from 'listing', 'gate', 'verdict')"
     assert said in capfd.readouterr().err
+
+
+@pytest.mark.parametrize("runners", ["0", "-1", "x"])
+def test_the_listing_takes_a_count_of_runners(
+    capfd: pytest.CaptureFixture[str], runners: str
+) -> None:
+    """None, or fewer, is a usage error, as in the Rust leg (#3660)."""
+    with pytest.raises(SystemExit) as ended:
+        mutants_go.main(["listing", runners])
+    assert ended.value.code == support.USAGE
+    assert "is not a positive whole number" in capfd.readouterr().err
 
 
 # --- the records' text ---
@@ -2259,6 +2303,8 @@ def test_a_record_is_its_mutant_its_reason_and_its_site(
         (" return 12 0", "return", "12 0"),
         (" return the sign is total", "return", "the sign is total"),
         (" return 2nd value is why", "return", "2nd value is why"),
+        # A column no line has: more digits than Python reads (#3660).
+        (f" return {'1' * 5000} a b", "return", f"{'1' * 5000} a b"),
     ],
 )
 def test_a_record_without_the_three_fields_names_no_mutant(

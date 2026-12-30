@@ -183,8 +183,9 @@ def write(path: Path, table: Table) -> None:
         capture_output=True,
     )
     if done.returncode:
+        words = decoded.shown_text(done.stderr).strip()
         raise findings.RefusedError(
-            f"yq could not write it: {done.stderr.decode().strip()}", subject=str(path)
+            f"yq could not write it: {words}", subject=str(path)
         )
     path.write_bytes(done.stdout)
 

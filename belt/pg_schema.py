@@ -20,7 +20,8 @@ ONE MAJOR, THE HIGHEST DECLARED, `lint:pg-clippy`'s choice and reason:
 the surface is one set of `#[pg_extern]`s, not one per major, and
 `test:pgrx` compiles every major anyway. Each extension's `cargo pgrx
 schema` runs with its own major's ICU headers and Postgres
-(belt/rust_task.py's `at_major`, #1774, #1940), its raw output under
+(belt/rust_task.py's `at_major`, #1774, #1940), and makes no request
+where the run is offline (belt/offline.py), its raw output under
 `<target>/pg-schema/`, which cargo already ignores, so a reader can
 open it after a red.
 
@@ -61,6 +62,7 @@ from pathlib import Path
 from belt import (
     decoded,
     findings,
+    offline,
     pg_snapshots,
     pinned,
     rust_task,
@@ -108,7 +110,7 @@ def surface(raw: str) -> str:
     """
     try:
         text = decoded.text_file(Path(raw))
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise findings.RefusedError(
             f"cannot read the generated schema: {err}", subject=raw
         ) from err
@@ -138,7 +140,7 @@ def recorded(snapshot: str) -> str:
         )
     try:
         return decoded.text_file(Path(snapshot))
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise findings.RefusedError(f"cannot be read: {err}", subject=snapshot) from err
 
 
@@ -333,4 +335,5 @@ def main(argv: list[str]) -> int:
         if stray is not None:
             raise stray
         return skipped("no Cargo.toml tracked")
+    os.environ.update(offline.given(offline.CARGO))
     return body(args.mode)

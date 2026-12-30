@@ -9,6 +9,8 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from belt import workflow_command
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -76,6 +78,17 @@ def stream_writes(source: str) -> list[int]:
             if isinstance(stream, ast.Attribute) and stream.attr in STREAMS:
                 lines.add(node.lineno)
     return sorted(lines)
+
+
+def printed(text: str) -> str:
+    """Write a text of several lines as the log holds it (#3700).
+
+    Returns:
+        Each line as the plain writer gives it, ended; none for no text.
+
+    """
+    lines = text.removesuffix("\n").split("\n") if text else []
+    return "".join(f"{workflow_command.plain(line)}\n" for line in lines)
 
 
 def read_back(text: str) -> list[tuple[str, str]]:

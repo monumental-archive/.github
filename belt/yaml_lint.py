@@ -26,10 +26,9 @@ the belt's (belt/pinned.py).
 import argparse
 from pathlib import Path
 
-from belt import findings, pinned, pnpm_lock, tool_run
+from belt import findings, pinned, pnpm_lock, tool_run, tracked
 from belt.selections import NOT_LOCK_TREES, VENDOR
 from belt.skipped import skipped
-from belt.tracked import tracked
 from belt.tree import MISE
 
 # The YAML a human wrote (#718), which this lint judges and fix:yaml
@@ -63,7 +62,7 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt yaml-lint", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    files = tracked(*YAML)
+    files = tracked.files(*YAML)
     if not files:
         return skipped("no hand-written YAML tracked")
     yamllint = [pinned.tool("yamllint", "pypi"), "-c", str(MISE / "yamllint.yaml")]

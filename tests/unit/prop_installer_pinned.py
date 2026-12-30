@@ -26,7 +26,7 @@ from tests.support.ended import ended
 from tests.support.prop_damaged import broken
 
 if TYPE_CHECKING:
-    from tests.support.prop_workflows import Workflow
+    from tests.support.prop_workflows import Tree
 
 TASK = "lint:installer-pinned"
 FLOW = ".github/workflows/a.yml"
@@ -49,12 +49,16 @@ VERSIONS: st.SearchStrategy[object] = st.sampled_from([
 INPUTS = st.dictionaries(
     st.sampled_from(["version", "version", "cache"]), VERSIONS, max_size=2
 )
-STEPS = drawn.steps(REFERENCES, INPUTS)
+PINNED = st.fixed_dictionaries({
+    "uses": st.just("jdx/mise-action@v3"),
+    "with": st.fixed_dictionaries({"version": st.sampled_from(PINS)}),
+}).map(dict[str, object])
+STEPS = drawn.steps(REFERENCES, INPUTS) | st.lists(PINNED, max_size=3)
 DOCUMENTS = st.one_of(drawn.of_jobs(drawn.built(STEPS)), drawn.action(STEPS))
 
 
 @given(st.dictionaries(st.sampled_from([FLOW, ACTION]), drawn.workflows(DOCUMENTS)))
-def test_each_step_pins_the_one_version(tree: dict[str, Workflow]) -> None:
+def test_each_step_pins_the_one_version(tree: Tree) -> None:
     """The steps with no pin are one finding, two versions another."""
     tree = dict(sorted(tree.items()))
     with trees.standing({name: held.source for name, held in tree.items()}):

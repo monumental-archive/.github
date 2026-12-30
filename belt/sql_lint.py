@@ -175,7 +175,7 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
-    files = selections.selected("sql")
+    files = selections.files("sql")
     if not files:
         return skipped("no SQL tracked")
     columns = keyword_columns()

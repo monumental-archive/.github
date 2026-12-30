@@ -41,12 +41,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, launcher, pgrx_env, session
+from belt import decoded, findings, launcher, pgrx_env, pinned, session
 from belt import mutants_rust as helper
 from belt.mutation_tools import CARGO_MUTANTS
 from belt.skipped import Skip
 from belt.tree import ROOT
-from tests.support import sessions, standins
+from tests.support import sessions, standins, trees
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -1232,6 +1232,16 @@ def test_a_path_with_a_blank_is_read_whole(
     }
 
 
+def test_only_a_files_own_rule_names_a_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The last file's colon ends the build's rule too, and a variable's its line."""
+    monkeypatch.chdir(tmp_path)
+    variable = "\n# env-dep:ENDS=x:\n"
+    (tmp_path / "a.d").write_text(dep_info("src/a b:") + variable)
+    assert helper.sources_read(tmp_path) == {tmp_path / "src" / "a b:"}
+
+
 def test_a_relative_path_is_under_the_workspace_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1726,6 +1736,27 @@ def test_a_failing_listing_stops_the_leg(planted: Planted) -> None:
     assert (ran.returncode, ran.stdout) == (1, "")
     assert ran.stderr == f"{LABEL}: {listed} exited 1\n"
     assert calls(ran.log) == [METADATA, listed]
+
+
+def test_a_listing_that_is_not_utf8_stops_the_leg(planted: Planted) -> None:
+    """The belt's refusal of bytes that are no text, never a traceback (#3660)."""
+    planted.plant(package("alpha", str(planted.tree)), result=outcomes(3, 3, 0))
+    planted.files["all"].write_bytes(b"src/caf\xe9.rs:1:1: delete !\n")
+    ran = planted.run_leg()
+    assert (ran.returncode, ran.stdout) == (1, "")
+    assert ran.stderr == "audit:mutants: not UTF-8: byte 7 cannot be decoded\n"
+
+
+def test_a_host_that_is_not_utf8_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The compiler's answer is read as the listing's is (#3660)."""
+    rustc = tmp_path / "rustc"
+    rustc.write_text("#!/bin/sh\nprintf '\\377\\n'\n")
+    rustc.chmod(0o755)
+    monkeypatch.setattr(pinned, "toolchain", lambda _: str(rustc))
+    with pytest.raises(decoded.UndecodableError, match=r"^not UTF-8: byte 0 "):
+        helper.host()
 
 
 def test_pgrx_crate_runs_under_its_default_major(planted: Planted) -> None:
@@ -2822,9 +2853,32 @@ def test_a_name_off_the_listing_form_holds_no_record() -> None:
     assert helper.unmatched(found, ["a listing banner"]) == want
 
 
+def test_a_line_no_file_has_is_no_site() -> None:
+    """More digits than Python reads: the survivor stands (#3660)."""
+    named = f"src/lib.rs:{'1' * 5000}:1: delete !"
+    assert [line for _, _, line in helper.sites([named, SURVIVOR])] == [12]
+
+
+def test_a_name_no_path_can_hold_is_refused(tmp_path: Path) -> None:
+    """A NUL in a survivor's file, or in one the build read (#3685)."""
+    with pytest.raises(decoded.UndecodableError, match=r"^a survivor's file is not a "):
+        helper.sites(["src/\0.rs:1:1: delete !"])
+    (tmp_path / "a.d").write_text("src/\0.rs:\n")
+    with pytest.raises(
+        decoded.UndecodableError, match=r"^a file the build read is not"
+    ):
+        helper.sources_read(tmp_path)
+
+
 def test_a_line_naming_no_mark_holds_no_record() -> None:
     """A file with no mark has no record, whatever else it says."""
     assert helper.records_in("src/lib.rs", "// mutants: other\nfn f() {}\n") == []
+
+
+def test_a_source_gone_from_the_tree_holds_no_record() -> None:
+    """Deleted and not staged: passed over, and the next is read (#3704)."""
+    with trees.standing({"a.rs": None, "b.rs": f"{MARK} {EQUAL}: one value\n"}):
+        assert [record.path for record in helper.read_records()] == ["b.rs"]
 
 
 def run_of(
@@ -3196,23 +3250,26 @@ def test_an_unset_shard_is_the_whole_population(planted: Planted) -> None:
     assert (planted.tmp / "summary" / "rust.tsv").read_text() == "1/1\tskipped\n"
 
 
-def test_a_config_that_is_not_utf8_is_still_judged(planted: Planted) -> None:
-    """Its reason lines are read, an undecodable byte replaced."""
-    config = 'exclude_re = [\n  # a \xff byte\n  "replace banner",\n]\n'
-    planted.plant(
-        package("alpha", str(planted.tree)),
-        listed=NAMES[1:],
-        result=outcomes(2, 2, 0),
-    )
-    (planted.tree / CONFIG).write_bytes(config.encode("latin-1"))
+def test_a_config_that_is_not_utf8_is_refused(planted: Planted) -> None:
+    """cargo-mutants reads no such config either, so nothing is started."""
+    planted.plant(package("alpha", str(planted.tree)), result=outcomes(2, 2, 0))
+    (planted.tree / CONFIG).write_bytes(b"# a \xff byte\n")
     planted.git("add", CONFIG)
     ran = planted.run_leg()
-    assert ran.returncode == 0, ran.stderr
-    assert ran.stdout.splitlines() == [
-        f"{LABEL}: mutating workspace (2 mutants, 1 excluded)",
-        counted(LABEL, 2, 2, excluded=1),
-        limits(LABEL),
-    ]
+    assert (ran.returncode, ran.stdout) == (1, "")
+    assert ran.stderr == (
+        f"audit:mutants: {CONFIG}: not UTF-8: byte 4 cannot be decoded\n"
+    )
+
+
+def test_a_config_gone_from_the_tree_is_refused(planted: Planted) -> None:
+    """Tracked, and deleted from the disk: named, never a traceback (#3660)."""
+    planted.plant(package("alpha", str(planted.tree)), result=outcomes(2, 2, 0))
+    (planted.tree / CONFIG).unlink()
+    ran = planted.run_leg()
+    assert (ran.returncode, ran.stdout) == (1, "")
+    assert ran.stderr.startswith(f"audit:mutants: {CONFIG}: ")
+    assert "No such file or directory" in ran.stderr
 
 
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:

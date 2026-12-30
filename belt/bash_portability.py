@@ -13,7 +13,7 @@ logic (#1911). Two halves:
   its line's in the file (#3488). A `run` value is one belt/run_values.py
   calls shell: bash or sh, a script an alias reuses read once under
   each. Nothing else of a workflow or an action is read. One that is
-  not a regular file is counted and not read.
+  no file in the working tree is passed over (`selections.files`).
   EXIT traps in the shell files, task files among them (#2189): belt/exit_trap.py,
   its findings its own; a regular file it cannot decode as UTF-8 is
   exit 2, by name.
@@ -36,8 +36,8 @@ none it walks the directory). A tracked file gone from the working tree
 is no regular file, so it is passed over, and is in no count: only
 shfmt can say a file is shell. A shfmt that ends with a
 status that is not 0 is refused in its own words and with that status,
-and one that cannot be started by name (belt/tool_run.py). With no
-workflow, action or shell file it says it skipped.
+and one that cannot be started by name (belt/shell.py's `shell_files`).
+With no workflow, action or shell file it says it skipped.
 
 A shell file is read as bytes, as grep reads it. Exit 0 when clean, 1 on
 a finding, 2 on a usage error or a file that cannot be read or parsed,
@@ -47,9 +47,7 @@ the refusal naming the file. Stdlib only, and yq and shfmt.
 from __future__ import annotations
 
 import argparse
-import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -59,16 +57,14 @@ from belt import (
     findings,
     run_values,
     selections,
-    tool_run,
+    shell,
+    tracked,
     workflow_command,
 )
 from belt.skipped import skipped
-from belt.tracked import tracked
 
 EXIT_RED = 1
 EXIT_ERROR = 2
-# What names the shell files among a list of files.
-FIND = ["shfmt", "--find"]
 # POSIX [[:space:]] within one line.
 SPACE = r"[ \t\r\f\v]"
 COMMENT = re.compile(rf"{SPACE}*#")
@@ -257,42 +253,11 @@ def traps(names: list[str]) -> int:
     for name in names:
         try:
             decoded.text_file(Path(name))
-        except (OSError, decoded.UndecodableError) as err:
+        except decoded.UndecodableError as err:
             raise findings.RefusedError(
                 str(err), subject=name, status=EXIT_ERROR
             ) from err
     return exit_trap.main(names)
-
-
-def shell_files(files: list[str]) -> list[str]:
-    """Name the shell files among some files, as `shfmt --find` names them.
-
-    The files are handed to shfmt as `xargs` hands them, in as many
-    invocations as the argument limit needs; none is no invocation.
-
-    Returns:
-        The names it printed, in its order.
-
-    Raises:
-        findings.RefusedError: shfmt could not name them, in its own
-            words and with its status.
-
-    """
-    names: list[str] = []
-    for batch in tool_run.batches(FIND, files, tool_run.capacity()):
-        try:
-            done = subprocess.run([*FIND, *batch], capture_output=True)
-        except OSError as err:
-            tool_run.unstarted(err, FIND[0])
-        if done.returncode != 0:
-            raise findings.RefusedError(
-                "could not name the shell files:",
-                decoded.lines(os.fsdecode(done.stderr)),
-                subject=FIND[0],
-                status=tool_run.status(done.returncode),
-            )
-        names += [os.fsdecode(line) for line in done.stdout.split(b"\n") if line]
-    return names
 
 
 def main(argv: list[str]) -> int:
@@ -311,12 +276,12 @@ def main(argv: list[str]) -> int:
         ),
     )
     parser.parse_args(argv)
-    scripts = shell_files([n for n in tracked(":!vendor/**") if Path(n).is_file()])
-    actions = selections.selected("actions")
+    scripts = shell.shell_files(tracked.files(":!vendor/**"))
+    actions = selections.files("actions")
     if not actions and not scripts:
         return skipped("nothing to check")
     found = "".join([
-        *(run_hits(name) for name in actions if Path(name).is_file()),
+        *(run_hits(name) for name in actions),
         *(hits(name) for name in scripts),
     ])
     trapped = traps(scripts)

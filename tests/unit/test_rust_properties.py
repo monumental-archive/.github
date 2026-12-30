@@ -348,7 +348,18 @@ def test_a_given_seed_is_the_one_handed_on(given: str, tree: Planter) -> None:
     assert got.cases == "unset"
 
 
-@pytest.mark.parametrize("given", ["notanumber", "-1", str(1 << 64)])
+def test_a_line_end_after_a_seed_is_no_part_of_one() -> None:
+    """Proptest reads the variable whole, and a number with one is none."""
+    assert rp.seed("7\n") is None
+
+
+def test_a_seeds_leading_zeros_are_no_digit_of_it() -> None:
+    """However many, the number is the one after them, as proptest reads it."""
+    assert rp.seed("0" * 5000 + "7") == 7
+    assert rp.seed("0" * 5000) == 0
+
+
+@pytest.mark.parametrize("given", ["notanumber", "-1", str(1 << 64), "9" * 5000])
 def test_a_seed_proptest_would_not_read_is_a_usage_error(
     given: str, tree: Planter
 ) -> None:
@@ -502,6 +513,9 @@ def test_versions_against_the_minimum() -> None:
         ("0.10.1", True),
         ("1.7.0-rc.1", True),
         ("not-a-version", True),
+        ("1.8.0\n", True),
+        ("\u0661.8.0", True),
+        (f"1.{'9' * 5000}.0", True),
         ("1.7.0", False),
         ("1.7.0+build", False),
         ("1.12.0", False),

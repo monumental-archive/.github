@@ -18,10 +18,9 @@ its report its own words.
 
 import argparse
 
-from belt import findings, tool_run, workflow_command
+from belt import findings, tool_run, tracked, workflow_command
 from belt.selections import NOT_LOCK_TREES, VENDOR
 from belt.skipped import skipped
-from belt.tracked import tracked
 
 NAME = "lint:editorconfig"
 CONFIG = ".editorconfig"
@@ -41,7 +40,7 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt editorconfig", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    files = tracked(VENDOR, NOT_LOCK_TREES)
+    files = tracked.files(VENDOR, NOT_LOCK_TREES)
     if not files:
         return skipped("empty tree")
     if CONFIG not in files:
