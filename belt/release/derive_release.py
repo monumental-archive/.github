@@ -19,7 +19,8 @@ their inputs and routes what stele prints.
   dist/<base>-<version>.vex.openvex.json; a gate-class advisory with
   no decision fails here.
 
-Exit status: 1 an input not set, else stele's own.
+Exit status: 1 an input not set, or a fact stele gave twice, else stele's
+own.
 """
 
 import argparse
@@ -41,7 +42,8 @@ OUTPUTS = ("facts", "epoch")
 def facts(env: Mapping[str, str]) -> int:
     """Derive the facts, the outputs to GITHUB_OUTPUT.
 
-    An input not set is the reader's refusal.
+    An input not set is the reader's refusal, and a fact given twice
+    `step_output.named`'s.
 
     Returns:
         stele's exit status; nothing is written when it failed.
