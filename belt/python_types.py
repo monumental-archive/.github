@@ -88,11 +88,7 @@ def running() -> str | None:
         raise findings.RefusedError(
             f"`mypy --version` printed text that is {err}"
         ) from err
-    match words:
-        case [_, version, *_]:
-            return version
-        case _:
-            return None
+    return words[1] if len(words) > 1 else None
 
 
 def seams(files: list[str]) -> None:
