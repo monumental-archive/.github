@@ -763,6 +763,11 @@ def statics(tree: Tree, refused: list[UnderivedError]) -> list[str]:
                 )
             )
             continue
+        try:
+            decoded.as_path(path, f"static shield '{claim}': its file")
+        except decoded.UndecodableError as error:
+            refused.append(UnderivedError(str(error)))
+            continue
         if not has(path):
             refused.append(
                 UnderivedError(

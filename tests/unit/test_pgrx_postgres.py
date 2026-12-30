@@ -155,18 +155,13 @@ TOO_LONG = "9" * 4301
 
 
 @pytest.mark.parametrize("head", [TOO_LONG, "214749"])
-def test_a_number_no_major_can_be_is_refused(head: str) -> None:
-    """By a version's reader and by the pins'; 214748 is the largest there can be."""
+def test_a_pin_of_a_number_no_major_can_be_is_refused(head: str) -> None:
+    """The pin's version is quoted; 214748 is the largest there can be."""
     version = f"{head}.1"
     pin: dict[str, object] = {"version": version, "active": True, "installed": True}
-    for read in (
-        lambda: pgrx_postgres.major_of(version),
-        lambda: pgrx_postgres.pinned(pgrx_postgres.entries([pin])),
-    ):
-        with pytest.raises(decoded.UndecodableError) as refused:
-            read()
-        assert str(refused.value) == f"{version!r} names no Postgres major"
-    assert pgrx_postgres.major_of("214748.1") == 214_748
+    with pytest.raises(decoded.UndecodableError) as refused:
+        pgrx_postgres.pinned(pgrx_postgres.entries([pin]))
+    assert str(refused.value) == f"{version!r} names no Postgres major"
 
 
 def test_an_install_path_no_path_can_be_is_refused() -> None:
@@ -347,22 +342,6 @@ def test_a_listing_that_is_not_json_is_red(listing: bytes, reason: str) -> None:
         f"{PIN} did not give JSON",
         (reason,),
     )
-
-
-@pytest.mark.parametrize(
-    ("version", "major"), [("18.7.0", 18), ("17", 17), ("100.1", 100)]
-)
-def test_a_versions_major_is_its_first_number(version: str, major: int) -> None:
-    """The number before the first dot, or the whole of one with none."""
-    assert pgrx_postgres.major_of(version) == major
-
-
-@pytest.mark.parametrize("version", ["", "latest", ".7", "015.1", "0.1", "-18", "²"])
-def test_a_version_with_no_major_is_refused(version: str) -> None:
-    """No canonical number in front: named as written, never guessed."""
-    with pytest.raises(decoded.UndecodableError) as refused:
-        pgrx_postgres.major_of(version)
-    assert str(refused.value) == f"{version!r} names no Postgres major"
 
 
 CELL = pgrx_postgres.PACKAGE
