@@ -6,7 +6,8 @@ on it, asserting the leg's exact words: a survivor red by its module
 and function, a mutant no test reaches red by name, one whose tests
 ended in an exception red with its code (#3198), a timeout green and
 counted killed, a shard's share, a shard with no mutant, the
-gate's judgement of a touched function alone (#2698, #3089), a run
+gate's listing and its judgement of a touched function alone (#2698,
+#3089), by the mutants a shard is dealt and no other (#3829), a run
 red at its baseline, a package with no mutant, and the canon's shape,
 a mutated package named `belt`. mutmut is given what it is designed
 for (#2706): its section names the unit suite, so a repository row
@@ -18,21 +19,23 @@ filter names it. The leg's own decisions are tests/unit/test_mutants_python.py's
 import configparser
 import subprocess
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import launcher, mutants_python
+from belt import launcher, mutants_python, pytest_env
 from tests.repo import support as repo_support
 from tests.support import sessions
 from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 # How the leg names itself in its log, run as the weekly task.
 LABEL = "audit:mutants: python"
+# And run as the gate's.
+GATED = "test:python-mutants: python"
 SPIN = '''"""A loop whose mutant never ends."""
 
 
@@ -316,41 +319,16 @@ def test_a_shard_whose_modules_hold_no_mutant_is_green_by_name(
     assert tsv == "1/3\t0\t0\t0\t0\tshard\n"
 
 
-@pytest.mark.parametrize(
-    "row",
-    [
-        pytest.param(
-            (
-                '"""Add."""',
-                "total",
-                "1 mutant(s), 1 killed (0 by the memory cap), shard 1/1",
-            ),
-            id="a function",
-        ),
-        pytest.param(
-            (
-                '"""Double."""',
-                "held",
-                "shard 1/1 holds none of the 3 mutant(s)",
-            ),
-            id="a decorated function",
-        ),
-    ],
-)
-def test_the_gate_judges_the_touched_function_alone(
-    row: tuple[str, str, str],
-    tmp_path: Path,
-    mutants_gate: Callable[[Path], None],
-    track: support.Track,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """`weak`'s survivors, in the same file, are nobody's here (#3089).
+@pytest.fixture
+def beside(
+    tmp_path: Path, mutants_gate: Callable[[Path], None], track: support.Track
+) -> Callable[[str], None]:
+    """Plant the chain with `weak` and `held` in its module, the change's base.
 
-    `held` has no mutant: mutmut generates every mutant and runs its
-    stats, then asserts "Filtered for specific mutants, but nothing
-    matches" and exits 1; its list still names the others'.
+    Returns:
+        A function that changes the docstring it is given.
+
     """
-    docstring, name, said = row
     tests = support.CHAIN_TESTS + "    chain.weak(5)\n    assert chain.held(2) == 4\n"
     root = support.chain_tree(tmp_path / "repo", tests, track)
     module = root / "pkg" / "chain.py"
@@ -358,15 +336,127 @@ def test_the_gate_judges_the_touched_function_alone(
     module.write_text(chain + BESIDE)
     track(root)
     mutants_gate(root)
-    module.write_text(module.read_text().replace(docstring, '"""Changed."""'))
+
+    def change(docstring: str) -> None:
+        text = module.read_text()
+        assert docstring in text
+        module.write_text(text.replace(docstring, '"""Changed."""'))
+
+    return change
+
+
+def test_the_gate_judges_the_touched_function_alone(
+    beside: Callable[[str], None], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`weak`'s survivors, in the same file, are nobody's here (#3089)."""
+    beside('"""Add."""')
     status = launcher.ended(lambda: mutants_python.main(["gate"]))
     out, err = capfd.readouterr()
     assert status == 0, err
     assert (
-        f"test:python-mutants: python: shard 1/1 judges 1 of 1 function(s):\n"
-        f"  pkg.chain:{name}\n"
+        f"{GATED}: shard 1/1 judges 1 of 1 mutant(s):\n  pkg.chain:total: 1\n"
     ) in out
-    assert out.endswith(f"test:python-mutants: python: {said}\n")
+    assert out.endswith(
+        f"{GATED}: 1 mutant(s), 1 killed (0 by the memory cap), shard 1/1\n"
+    )
+
+
+def test_a_touched_function_that_holds_no_mutant_starts_no_run(
+    beside: Callable[[str], None], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """None is made under a decorator: mutmut's list names the others' alone."""
+    beside('"""Double."""')
+    status = launcher.ended(lambda: mutants_python.main(["gate"]))
+    out, err = capfd.readouterr()
+    assert status == 0, err
+    assert out.endswith(f"{GATED}: shard 1/1 holds none of the 0 mutant(s)\n")
+    assert not Path("mutants").exists()
+
+
+# Two functions, one of several mutants.
+SEVERAL = '''"""Two functions."""
+
+
+def scale(a: int, b: int) -> int:
+    """Scale."""
+    c = a * 2
+    return c + b - 1
+
+
+def add(a: int, b: int) -> int:
+    """Add."""
+    return a + b
+'''
+SEVERAL_TESTS = """from pkg import several
+
+
+def test_scale() -> None:
+    assert several.scale(3, 5) == 10
+
+
+def test_add() -> None:
+    assert several.add(2, 3) == 5
+"""
+
+
+@pytest.fixture
+def several(
+    tmp_path: Path, mutants_gate: Callable[[Path], None], track: support.Track
+) -> list[str]:
+    """Plant the two functions, a change to each, and list their mutants.
+
+    Returns:
+        Each mutant's name, sorted, as mutmut generates them.
+
+    """
+    root = support.package_tree(
+        tmp_path / "repo", "several", SEVERAL, SEVERAL_TESTS, track=track
+    )
+    mutants_gate(root)
+    module = root / "pkg" / "several.py"
+    module.write_text(SEVERAL.replace('Scale."', 'Rescale."').replace('Add."', 'Sum."'))
+    venv = pytest_env.python()
+    return sorted(
+        mutants_python.generated(venv, {"pkg/several.py": module.read_text()})
+    )
+
+
+def test_a_shard_s_run_judges_the_mutants_it_is_named_and_no_other(
+    several: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After the run, mutmut's own list leaves every other `not checked`.
+
+    The other shard holds mutants of the same function as this one does.
+    """
+    monkeypatch.setenv("MUTANTS_SHARD", "2/2")
+    assert mutants_python.main(["gate"]) == 0
+    mine = several[1::2]
+    assert {name.rpartition("__mutmut_")[0] for name in several[::2]} & {
+        name.rpartition("__mutmut_")[0] for name in mine
+    }
+    after = mutants_python.listed(
+        mutants_python.listing(pytest_env.python(), Path.cwd())
+    )
+    assert after == {
+        name: "killed" if name in mine else "not checked" for name in several
+    }
+
+
+def test_the_listing_counts_what_the_real_mutmut_generates(
+    several: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Fewer than 20: one runner, and no copy left in the checkout."""
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    assert mutants_python.main(["listing", "8"]) == 0
+    assert capfd.readouterr().out.endswith(
+        f"{GATED}: {len(several)} mutant(s) listed\n"
+    )
+    assert output.read_text() == f"count={len(several)}\nshards=[1]\nof=1\n"
+    assert not Path("mutants").exists()
 
 
 def test_a_failed_run_with_the_shards_mutants_listed_is_red(

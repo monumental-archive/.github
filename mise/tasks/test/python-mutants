@@ -7,7 +7,8 @@
 # `test:rust-mutants`' pair for Python (#2698): `audit:mutants`' Python
 # leg on the functions the change touches, since mutmut selects by module
 # and function and not by line (belt/mutants_python.py). Run by ci.yml's
-# `gate (python mutants)`, under the one switch, and not in the `ci`
-# sum. Guarded and skip-clean: no `setup.cfg` `[mutmut]`, nothing runs.
+# `gate (python mutants k/n)` jobs, as many as the listing job says
+# (#3829), under the one switch, and not in the `ci` sum. Guarded and
+# skip-clean: no `setup.cfg` `[mutmut]`, nothing runs.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." mutants-python gate

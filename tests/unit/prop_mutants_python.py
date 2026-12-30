@@ -19,7 +19,6 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import codecs
 import contextlib
-import fnmatch
 import io
 import itertools
 import json
@@ -27,7 +26,6 @@ import os
 import shlex
 import signal
 import tempfile
-from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -38,6 +36,7 @@ from belt import (
     decoded,
     findings,
     mutants_python,
+    mutation_diff,
     pytest_run,
     session,
 )
@@ -150,18 +149,17 @@ def test_any_output_reads_as_a_terminal_shows_it(run: Played) -> None:
     assert out.getvalue() == want + (f"{ended}\n" if ended else "")
 
 
-@given(run=PLAYED, units=st.lists(MODULE, max_size=3))
+@given(run=PLAYED, named=st.lists(MUTANT, max_size=3))
 def test_a_run_is_its_status_and_what_the_cap_ended(
-    run: Played, units: list[str]
+    run: Played, named: list[tuple[str, str, int]]
 ) -> None:
-    """Whatever it writes, and a pattern of its own for each unit."""
+    """Whatever it writes, and mutmut handed each name as it is."""
+    names = [*itertools.starmap(mangled, named)]
     out = io.StringIO()
     with playing(run) as commands, contextlib.redirect_stdout(out):
-        done = mutants_python.mutate("python", Path.cwd(), units)
+        done = mutants_python.mutate("python", Path.cwd(), names)
     assert done == (run.status, run.ended)
-    assert commands == [
-        ["python", "-m", "mutmut", "run", *(f"{unit}.x*" for unit in units)]
-    ]
+    assert commands == [["python", "-m", "mutmut", "run", *names]]
     assert out.getvalue().count("\n") >= b"".join(run.writes).count(b"\n")
 
 
@@ -238,26 +236,51 @@ def test_any_setup_cfg_is_read_skipped_or_refused_by_name(setup: bytes) -> None:
         )
 
 
-@given(MUTANT, MUTANT)
-def test_a_mutants_name_is_its_function_and_its_pattern_reaches_it(
-    mutant: tuple[str, str, int], other: tuple[str, str, int]
+@given(MUTANT)
+def test_a_mutants_name_is_its_function(mutant: tuple[str, str, int]) -> None:
+    """Read back as the module and the function it was made from."""
+    assert mutants_python.function_of(mangled(*mutant)) == mutant[:2]
+
+
+@given(
+    every=st.lists(st.tuples(MUTANT, st.booleans()), max_size=12),
+    n=st.integers(1, 5),
+)
+def test_the_gates_shards_share_the_touched_functions_mutants(
+    every: list[tuple[tuple[str, str, int], bool]], n: int
 ) -> None:
-    """Read back, matched by its function's and its module's, kept for both alone."""
-    module, function, _ = mutant
-    unit = f"{module}:{function}"
-    name, another = mangled(*mutant), mangled(*other)
-    assert mutants_python.function_of(name) == (module, function)
-    assert fnmatch.fnmatchcase(name, mutants_python.pattern(unit))
-    assert fnmatch.fnmatchcase(name, mutants_python.pattern(module))
-    if other[:2] != mutant[:2]:
-        assert not fnmatch.fnmatchcase(another, mutants_python.pattern(unit))
-    every = {name: "killed", another: "killed"}
-    assert mutants_python.results(every, [unit]) == {
-        mangled(*one): "killed" for one in (mutant, other) if one[:2] == mutant[:2]
-    }
-    assert mutants_python.results(every, [module]) == {
-        mangled(*one): "killed" for one in (mutant, other) if one[0] == module
-    }
+    """Each on one shard, no other on any, and no two apart by more than one."""
+    touched: dict[str, list[str]] = {}
+    for (module, function, _), touches in every:
+        if touches:
+            touched.setdefault(f"{module.replace('.', '/')}.py", []).append(function)
+    functions = {mutant[:2] for mutant, touches in every if touches}
+    names = {mangled(*mutant): mutant[:2] for mutant, _ in every}
+    shares: list[list[str]] = []
+
+    def ran(_venv: str, named: list[str]) -> mutants_python.Ran:
+        shares.append(named)
+        return mutants_python.Ran(0, 0, dict.fromkeys(names, "killed"))
+
+    with (
+        tempfile.TemporaryDirectory() as tree,
+        pytest.MonkeyPatch.context() as patched,
+        contextlib.redirect_stdout(io.StringIO()),
+    ):
+        patched.chdir(tree)
+        patched.delenv("MUTANTS_SUMMARY_DIR", raising=False)
+        for path in touched:
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
+            Path(path).write_text("")
+        patched.setattr(mutation_diff, "measured", lambda _language: "the base")
+        patched.setattr(mutants_python, "touched", lambda _files, _base: touched)
+        patched.setattr(mutants_python, "generated", lambda _venv, _sources: [*names])
+        patched.setattr(mutants_python, "ran", ran)
+        assert {mutants_python.gate("python", k, n, []) for k in range(1, n + 1)} == {0}
+    want = sorted(name for name, function in names.items() if function in functions)
+    assert sorted(name for share in shares for name in share) == want
+    sizes = sorted([*map(len, shares), *[0] * (n - len(shares))])
+    assert sizes[-1] - sizes[0] <= 1
 
 
 @given(st.text())
@@ -429,14 +452,14 @@ COMMENT = "# pragma: no mutate -- why"
     list_=st.lists(MUTANT, max_size=5),
     done=st.tuples(st.integers(0, 3), st.booleans(), VALUE),
 )
-def test_a_generation_counts_the_files_without_the_pragmas_dropped(
+def test_a_generation_lists_the_files_without_the_pragmas_dropped(
     held: dict[str, list[bool]],
     list_: list[tuple[str, str, int]],
     done: tuple[int, bool, str],
 ) -> None:
     """The pragmas asked about are gone from the copy, and no other line is.
 
-    mutmut's list counts where it said it had generated the mutants; where it
+    mutmut's list is read where it said it had generated the mutants; where it
     did not, its exit and its words are the refusal.
     """
     status, generates, words = done
@@ -475,13 +498,13 @@ def test_a_generation_counts_the_files_without_the_pragmas_dropped(
         for path, lines in sources.items():
             Path(path).parent.mkdir(parents=True, exist_ok=True)
             Path(path).write_text("\n".join(lines))
+        bare = mutants_python.bared(dropped)
         if generates:
-            assert mutants_python.generated("python", dropped) == Counter(
-                (module, function) for module, function, _ in {*list_}
-            )
+            names = {mangled(*one): None for one in list_}
+            assert mutants_python.generated("python", bare) == [*names]
         else:
             with pytest.raises(findings.RefusedError) as raised:
-                mutants_python.generated("python", dropped)
+                mutants_python.generated("python", bare)
             assert str(raised.value).startswith(f"mutmut run exited {status} before")
             assert raised.value.detail == tuple(decoded.lines(said))
 

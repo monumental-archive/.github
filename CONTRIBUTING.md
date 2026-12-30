@@ -485,6 +485,7 @@ holds the texts, red on any identifier a `REUSE.toml` names without its
 [#3360]: https://github.com/monumental-archive/.github/issues/3360
 [#3370]: https://github.com/monumental-archive/.github/issues/3370
 [#3671]: https://github.com/monumental-archive/.github/issues/3671
+[#3829]: https://github.com/monumental-archive/.github/issues/3829
 
 ### A random test varies everything its boundary takes
 
@@ -745,6 +746,13 @@ join their reports and gives the one verdict. In the gate a Go record is
 held stale only on a line the change adds; the weekly run holds them all,
 and there gomu gives some of its verdicts twice, by both of its engines, and
 a mutant the two judge differently is red.
+
+Python's mutants are listed before any runner starts too ([#3829]). One
+job, `gate (python mutants listing)`, has mutmut generate those of the
+functions the change touches, running no test, and starts one runner for
+every 20, up to the `[mutants]` count, and none for none. Each runner takes
+every n-th of them by name, so no two differ by more than one mutant, and
+one function's are shared between them.
 
 A gain in one mutation leg is decided for all four (the
 [code standard](#code-standard), "One of several").
