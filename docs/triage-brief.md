@@ -420,6 +420,12 @@ names the orchestrator brief, word for word as that brief gives it:
 and every line, before anything else, and run this batch by it and by
 nothing else." Nothing else is in the block.
 
+The blocks are text for the owner, and he starts every orchestrator
+himself, in a session of his own. You start no session for a batch:
+not an orchestrator, not a lane, and you do not offer to. "Give me
+the cards", "the orch cards" and "the batches" all ask for these
+blocks and nothing else.
+
 Around the blocks, so that he can find the one to paste and knows
 whether it can start: first, one table of every batch, with its
 number, a name of a few words, its issues, and its state (running, can
