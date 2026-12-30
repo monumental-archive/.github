@@ -178,6 +178,7 @@ def test_any_lock_is_read_or_refused(doc: dict[str, object]) -> None:
         assert all(keys for _, _, keys in support.from_file(lp.lock_entries, text))
 
 
+STUB = ".github/workflows/publish.yml"
 CLASSES = {
     "rust-binary": "binary-targets",
     "go-binary": "go-targets",
@@ -209,6 +210,9 @@ TOOLS: st.SearchStrategy[dict[str, Tool]] = st.dictionaries(
         st.booleans(),
     ),
 )
+
+
+UNDECLARED: dict[str, str | None] = {"binary-targets": None, "go-targets": None}
 
 
 def stubbed(classes: list[str], declared: dict[str, str | None]) -> str:
@@ -258,11 +262,34 @@ def owed(classes: list[str], declared: dict[str, str | None]) -> set[str] | None
         "go-targets": DECLARED,
     }),
     tools=TOOLS,
+    absent=st.sampled_from([
+        None,
+        None,
+        None,
+        "mise.rust.toml",
+        "mise.rust.lock",
+        STUB,
+    ]),
+)
+@example(
+    classes=["rust-binary"], declared=UNDECLARED, tools={}, absent="mise.rust.toml"
+)
+@example(
+    classes=["rust-binary"], declared=UNDECLARED, tools={}, absent="mise.rust.lock"
+)
+@example(classes=["rust-binary"], declared=UNDECLARED, tools={}, absent=STUB)
+@example(classes=["rust-crate"], declared=UNDECLARED, tools={}, absent=None)
+@example(
+    classes=["rust-binary"],
+    declared=UNDECLARED,
+    tools={"node": ({"linux-x64"}, None, True)},
+    absent=None,
 )
 def test_a_platform_a_build_runs_on_and_a_tool_is_not_locked_for_is_red(
     classes: list[str],
     declared: dict[str, str | None],
     tools: dict[str, Tool],
+    absent: str | None,
 ) -> None:
     """2 where the declaration cannot be read, whatever the locks hold."""
     platforms = owed(classes, declared)
@@ -278,10 +305,16 @@ def test_a_platform_a_build_runs_on_and_a_tool_is_not_locked_for_is_red(
     planting = {
         "mise.rust.toml": prop_toml.written({"tools": pins}),
         "mise.rust.lock": prop_toml.written({"tools": entries}),
-        ".github/workflows/publish.yml": stubbed(classes, declared),
+        STUB: stubbed(classes, declared),
     }
+    planting.pop(absent or "", None)
     with trees.standing(planting):
         status, out, err = ended("lint:lock-platforms", lambda: lp.main([]))
+    if absent:
+        said = {"mise.rust.toml": "mise config", "mise.rust.lock": "mise.lock"}
+        skip = f"{lp.NAME}: no {said.get(absent, 'publish stub')}, skipped\n"
+        assert (status, out, err) == (0, skip, "")
+        return
     if platforms is None:
         assert (status, out) == (2, "")
         assert lp.TARGETS in err

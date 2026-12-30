@@ -302,6 +302,8 @@ def test_any_pin_is_written_as_it_is_or_refused(
 
 
 @given(wanted=WANTED, plain=st.booleans())
+@example(wanted={"node": (True, [("", "cargo:{}", "1.2")])}, plain=True)
+@example(wanted={"node": (True, [("rust", "{}", "1.2.3")])}, plain=True)
 def test_an_install_takes_each_tool_from_the_file_that_pins_it(
     *, wanted: Wanted, plain: bool
 ) -> None:

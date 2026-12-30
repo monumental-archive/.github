@@ -13,7 +13,7 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded, identity, include_pin
@@ -114,6 +114,7 @@ def broken(name: str, lists: Lists) -> list[str]:
     st.none() | CONFIGS,
     st.sampled_from(["o/consumer", ""]),
 )
+@example({"mise.toml": ([(TOOLS, MOVED)], [])}, None, "o/consumer")
 def test_the_belt_is_the_stubs_and_the_tasks_have_no_third_place(
     drawn: dict[str, Lists], held: str | None, repository: str
 ) -> None:

@@ -3,6 +3,7 @@
 - `main` (V): the locks named and handed over are exactly those that differ
   from what git holds, a removed one listed beside the rest, whichever files
   `mise lock` wrote, and mise is asked with every environment of the tree.
+- `main` (V): a tree with no `mise.toml` is a skip, and mise is not asked.
 - `main` (V): a mise that fails at any of its four calls is a refusal that
   names the call, and nothing is handed over.
 
@@ -14,7 +15,7 @@ import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded, lock_follow
@@ -31,6 +32,7 @@ CALLS = ["install python aqua:astral-sh/uv", "lock", "config ls", "lock --check"
 class Tree(NamedTuple):
     """One example: a tree's locks, and what mise does to them."""
 
+    root: bool  # whether it has a mise.toml
     environments: set[str]
     held: dict[str, str]
     writes: dict[str, str | None]  # None for a file it removes
@@ -39,7 +41,8 @@ class Tree(NamedTuple):
     @property
     def configs(self) -> list[str]:
         """Name the tree's configs."""
-        return ["mise.toml", *(f"mise.{name}.toml" for name in self.environments)]
+        named = [f"mise.{name}.toml" for name in self.environments]
+        return ["mise.toml", *named] if self.root else named
 
     @property
     def moved(self) -> dict[str, str | None]:
@@ -73,6 +76,7 @@ class Tree(NamedTuple):
 
 TREE = st.builds(
     Tree,
+    st.sampled_from([True, True, True, False]),
     st.sets(st.sampled_from(["go", "rust"])),
     st.dictionaries(st.sampled_from(LOCKS), TEXT),
     st.dictionaries(st.sampled_from([*LOCKS, "stray"]), st.none() | TEXT),
@@ -80,7 +84,23 @@ TREE = st.builds(
 )
 
 
+# A graph mise removes, a lock it writes, and a tree of an environment alone.
+REMOVED = Tree(
+    root=True,
+    environments=set(),
+    held={GRAPHS[0]: "a\n"},
+    writes={GRAPHS[0]: None},
+    failing=None,
+)
+WRITTEN = REMOVED._replace(writes={"mise.lock": "a\n"})
+ROOTLESS = REMOVED._replace(root=False, environments={"go"})
+
+
 @given(TREE, st.sampled_from(["set", "empty", "unset"]))
+@example(REMOVED, "set")
+@example(WRITTEN, "set")
+@example(WRITTEN, "unset")
+@example(ROOTLESS, "set")
 def test_the_locks_that_moved_are_the_ones_handed_over(tree: Tree, handed: str) -> None:
     """Each at its own path; the tree alone is written where none is asked for."""
     with tempfile.TemporaryDirectory() as beside:
@@ -97,6 +117,10 @@ def test_the_locks_that_moved_are_the_ones_handed_over(tree: Tree, handed: str) 
             for path in Path(beside).rglob("*")
             if path.is_file()
         }
+    if not tree.root:
+        said = "lock-follow: no mise.toml tracked, skipped\n"
+        assert (status, out, err, given_over) == (0, said, "", {})
+        return
     if tree.failing:
         assert (status, out, given_over) == (1, "", {})
         assert f"`mise {tree.failing}`" in err
