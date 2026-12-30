@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import canon_files, notices_owed
+from belt import canon_files, findings, notices_owed
 from belt.notices_owed import Declared
 from belt.release import notices, notices_rust, targets
 from tests.support import trees
@@ -191,6 +191,18 @@ def test_a_package_with_no_licence_file_is_named_before_any_build() -> None:
     assert did == (1, "", unlicensed("library@1.0.0"))
     assert platforms(calls) == [APPLE, MSVC]
     assert {call.argv[1] for call in calls} == {"metadata"}
+
+
+def test_the_refusals_are_one_group() -> None:
+    """Raised whole, for a caller that is not the launcher."""
+    files = planted(publish("rust-binary", TWO))
+    with trees.standing(files, untracked=sources()) as root:
+        words = "^licence texts a release owes$"
+        with (
+            answering(lambda _: tools(root), real=["git", "yq"]),
+            pytest.RaisesGroup(findings.RefusedError, match=words),
+        ):
+            notices_owed.main([])
 
 
 def test_a_package_whose_text_is_tracked_passes() -> None:
