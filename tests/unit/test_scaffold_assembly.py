@@ -476,6 +476,14 @@ def test_the_inner_mise_is_held_to_no_gates_config(
     assert env.keys() & held.keys() == set()
 
 
+def test_the_inner_mise_is_given_no_environment_of_the_tasks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The task's own are on for its tools; each task inside names its own (#3753)."""
+    monkeypatch.setenv("MISE_ENV", "rust,go")
+    assert "MISE_ENV" not in scaffold_assembly.clean()
+
+
 def test_an_inherited_git_variable_is_scrubbed(
     canon: Canon,
     run: Callable[[], tuple[int, str, str]],

@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import canon_files, scaffold_assembly, selections
+from belt import canon_files, mise_config, scaffold_assembly, selections
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
@@ -124,6 +124,15 @@ def test_the_task_assembles_the_canons_own_scaffold(
         ["fix:canon-files", "fix:one"],
         "lint:one",
     )
+
+
+def test_the_header_names_every_environment_the_assembly_starts() -> None:
+    """Each is installed before the inner mise, which can fetch none (#3753)."""
+    tasks = mise_config.belt_tasks()
+    held = {name: {*mise_config.environments(task)} for name, task in tasks.items()}
+    header = held.pop(TASK)
+    started = (held[name] for name in held if name.startswith(("fix:", "lint:")))
+    assert header == set().union(*started)
 
 
 def test_every_task_of_the_assembly_is_told_it_is_offline(
