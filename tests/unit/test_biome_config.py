@@ -98,7 +98,7 @@ def belt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 CLAIMS: tuple[set[str], ...] = (set(), {"react"})
 # The domains the org fixes, never a repository's to claim.
-ORG_DOMAINS = ["biomePlugin", "project", "test", "types"]
+ORG_DOMAINS = ["biomePlugin", "github", "project", "test", "types"]
 
 
 def org_config() -> dict[str, object]:
@@ -151,8 +151,8 @@ def test_identity_and_org_are_both_populated(domains: biome_config.Domains) -> N
     assert domains.org
 
 
-def test_org_domains_are_the_four_the_org_fixes(domains: biome_config.Domains) -> None:
-    """biomePlugin, project, test and types are org strictness, never identity."""
+def test_org_domains_are_the_five_the_org_fixes(domains: biome_config.Domains) -> None:
+    """biomePlugin, github, project, test and types are the org's, not identity."""
     assert sorted(domains.org) == ORG_DOMAINS
 
 
@@ -228,7 +228,7 @@ def test_a_repository_may_not_lower_a_domain_it_claims(
 def test_org_domains_may_not_be_named_at_all(
     domain: str, domains: biome_config.Domains
 ) -> None:
-    """project, types and test are strictness, not identity."""
+    """An org domain is strictness, not identity."""
     problems = check(
         {"linter": {"domains": {domain: "all"}}},
         domains.identity,
@@ -450,7 +450,7 @@ def test_every_unclaimed_identity_domain_is_none(
 def test_org_domains_are_all_whatever_the_repository_said(
     generate_test: GenerateTest, domain: str
 ) -> None:
-    """project, types and test never move."""
+    """An org domain never moves."""
     assert generate_test.written[domain] == "all"
 
 
@@ -994,7 +994,7 @@ def test_a_rule_with_no_domain_stays_on_everywhere(
 def test_org_fixed_domains_are_never_silenced(
     domain: str, domains: biome_config.Domains
 ) -> None:
-    """biomePlugin, project, types and test are the org's level, not identity."""
+    """An org domain is the org's level, not identity."""
     block, silenced = build(set(), domains, {"aRule": domain})
     assert block["aRule"] == "on"
     assert silenced == 0
@@ -1010,12 +1010,12 @@ def test_a_rule_missing_from_the_table_stays_on(domains: biome_config.Domains) -
 def test_the_delivered_tables_silence_the_measured_counts(
     domains: biome_config.Domains, nursery: dict[str, str]
 ) -> None:
-    """175 for a repo claiming nothing, 169 for one claiming react."""
+    """178 for a repo claiming nothing, 172 for one claiming react."""
     org = org_config()
     _config, none = biome_config.generate(org, set(), domains, nursery)
     _config, react = biome_config.generate(org, {"react"}, domains, nursery)
-    assert none == 175
-    assert react == 169
+    assert none == 178
+    assert react == 172
     # The difference is exactly react's own nursery rules, which is
     # what claiming a domain buys back.
     react_rules = sum(1 for d in nursery.values() if d == "react")
@@ -1811,7 +1811,7 @@ def test_the_closing_line_counts_node_files_and_projects(
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
     assert out == (
-        "biome-config: domains claimed: none; 175 nursery"
+        "biome-config: domains claimed: none; 178 nursery"
         " rule(s) off; noNodejsModules off for 2 file(s) in 1 Node project(s)\n"
     )
 

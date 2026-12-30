@@ -28,7 +28,7 @@
 # not name (#3228), and a named one has its row in
 # biome-nursery-domains.tsv, each row of which `lint:biome-domains`
 # holds to a domain this file names. So a domain only nursery rules
-# carry has a row here too: `convex` is one at 2.6.11.
+# carry has a row here too: `convex` and `github` are two at 2.6.12.
 #
 # KIND is the one adjudicated column. `project` and `types` are org
 # strictness on biome's own metadata: neither has a dependency trigger at
@@ -37,7 +37,9 @@
 # the org's level, not the repo's shape. `biomePlugin` is the same:
 # no trigger, and its rules judge only code importing biome's own plugin
 # runtime (`@biomejs/runtime/plugin`), so they cost any other repo
-# nothing.
+# nothing. So is `github`: no trigger, and its rules judge workflow
+# YAML, which the belt hands biome none of (`FILES` in belt/biome.py),
+# so they find nothing in any repo.
 #
 # `test` IS triggered by a dependency (jest, mocha, ava, vitest) and is
 # still org-fixed, which is the one row that needs an argument rather
@@ -73,3 +75,4 @@ project	org	noPrivateImports
 types	org	useArrayFind
 test	org	noExcessiveNestedTestSuites
 biomePlugin	org	useBiomeKindSets
+github	org	useGithubActionsWorkflowName

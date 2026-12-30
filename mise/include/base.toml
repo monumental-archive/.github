@@ -143,7 +143,7 @@ yq = "4.55.1"
 gh = "2.108.0"
 # The org's JS/TS/JSON layer (#82): `preset: "all"` for the seven
 # stable groups, and every nursery rule NAMED in mise/biome-org.json, on
-# or "off" — 486 stable and 402 nursery at 2.6.11, counted from the
+# or "off" — 486 stable and 417 nursery at 2.6.12, counted from the
 # pinned version's schema. Nursery is biome's unstable group, and biome
 # has no switch for it that takes exceptions, so a nursery rule is on
 # only when it is named, and one a bump adds is off until it is.
