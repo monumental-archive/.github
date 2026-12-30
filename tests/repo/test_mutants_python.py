@@ -508,7 +508,7 @@ def test_old() -> None:
 """,
     "tests/test_two.py": """from pathlib import Path
 
-from pkg import two
+from pkg import one, two
 
 
 def test_add() -> None:
@@ -516,11 +516,14 @@ def test_add() -> None:
 
 
 def test_words() -> None:
-    assert Path("words.txt").read_text()
+    if Path("words.txt").read_text() == "two\\n":
+        assert one.seed(1) == 8
 """,
     "words.txt": "one\n",
 }
 DOUBLE = "    return a * 2\n"
+# What the function's first mutant is on the kept map, and then on this tree's.
+SEED_LINES = [f"{sign} pkg.one.x_seed__mutmut_1\n" for sign in ("🫥", "🎉")]
 SEEDED = """
 
 @pytest.fixture(autouse=True)
@@ -530,10 +533,9 @@ def _seeded() -> None:
 
 
 def edited(tree: Path) -> None:
-    """Rewrite one function, and touch one that has survivors."""
+    """Rewrite one function."""
     module = tree / "pkg" / "one.py"
-    text = module.read_text().replace(DOUBLE, "    return a + a\n")
-    module.write_text(text.replace("Called, and", "It is called, and"))
+    module.write_text(module.read_text().replace(DOUBLE, "    return a + a\n"))
 
 
 def extracted(tree: Path) -> None:
@@ -554,18 +556,29 @@ def replaced(tree: Path) -> None:
     (tree / "tests" / "test_fresh.py").write_text(text)
 
 
-def seeded(tree: Path) -> None:
-    """Have the conftest alone reach the function the change touches."""
+def touch_seed(tree: Path) -> None:
+    """Touch the function nothing reached at the push."""
     module = tree / "pkg" / "one.py"
     module.write_text(module.read_text().replace("calls this yet", "else calls this"))
+
+
+def seeded(tree: Path) -> None:
+    """Have the conftest alone reach the function the change touches."""
+    touch_seed(tree)
     conftest = tree / "tests" / "conftest.py"
     conftest.write_text(conftest.read_text() + SEEDED)
 
 
-def edited_beside_a_file(tree: Path) -> None:
-    """Rewrite a function, and change the file a test reads."""
-    edited(tree)
+def worded(tree: Path) -> None:
+    """Have the file a test reads alone make it reach the function."""
+    touch_seed(tree)
     (tree / "words.txt").write_text("two\n")
+
+
+def unchecked(tree: Path) -> None:
+    """Touch the function whose answer no test checks."""
+    module = tree / "pkg" / "one.py"
+    module.write_text(module.read_text().replace("Called, and", "It is called, and"))
 
 
 @pytest.fixture
@@ -574,19 +587,13 @@ def pushed(
 ) -> Path:
     """Plant the push's tree and fill its `mutants/`, as the push's job does.
 
-    Its section says what the canon's does where a file has changed.
-
     Returns:
         The tree.
 
     """
     root = tmp_path / "push"
-    canon = configparser.ConfigParser()
-    canon.read_string((repo_support.CANON / "setup.cfg").read_text())
-    policy = canon.get("mutmut", "on_dependency_change")
     setup = f"{support.MUTMUT_SETUP}also_copy = words.txt\n"
-    planted = KEPT | {"setup.cfg": f"{setup}on_dependency_change = {policy}\n"}
-    for name, text in planted.items():
+    for name, text in {**KEPT, "setup.cfg": setup}.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text)
     track(root)
@@ -610,8 +617,8 @@ def judged(
     Returns:
         A function that makes the change in a tree checked out afresh, given
         the push's `mutants/`, file times and all, where the tree is `kept`.
-        It returns the status, the leg's own lines and its findings, and all
-        that was printed.
+        It returns the status, how many mutants the leg judged and what it
+        made of them, and its findings; and all that was printed.
 
     """
 
@@ -630,50 +637,50 @@ def judged(
         capfd.readouterr()
         status = launcher.ended(lambda: mutants_python.main(["gate"]))
         out, err = capfd.readouterr()
-        # Past the line that names the base.
-        _, *lines = [line for line in out.splitlines() if line.startswith(GATED)]
-        return (status, lines, err), out
+        # Past the line that names the base, less one on a second run.
+        lines = [line for line in out.splitlines() if line.startswith(GATED)]
+        return (status, [lines[1], lines[-1]], err), out
 
     return judge
 
 
 @pytest.mark.parametrize(
-    ("change", "want", "said"),
+    ("change", "want", "lines"),
     [
-        (edited, (1, 3), "Found 2 new or changed tests, "),
-        (extracted, (0, 3), "Found 1 new or changed tests, "),
-        (replaced, (0, 2), "1 test file(s) changed since the last run"),
-        (seeded, (0, 2), "changed; rerunning all mutants: tests/conftest.py\n"),
-        (
-            edited_beside_a_file,
-            (1, 3),
-            "changed; rerunning all mutants: words.txt\n",
-        ),
+        (edited, (0, 1, 1), ["Found 1 new or changed tests, "]),
+        (extracted, (0, 3, 1), ["Found 1 new or changed tests, "]),
+        (replaced, (0, 2, 1), ["1 test file(s) changed since the last run"]),
+        (seeded, (0, 2, 2), SEED_LINES),
+        (worded, (0, 2, 2), SEED_LINES),
+        (unchecked, (1, 2, 2), ["🙁 pkg.one.x_weak__mutmut_1\n"] * 2),
     ],
-    ids=["edited", "extracted", "replaced", "seeded", "beside"],
+    ids=["edited", "extracted", "replaced", "seeded", "worded", "unchecked"],
 )
 def test_a_run_from_the_kept_mutants_gives_the_verdict_of_one_from_nothing(
     change: Callable[[Path], None],
-    want: tuple[int, int],
-    said: str,
+    want: tuple[int, int, int],
+    lines: list[str],
     judged: Callable[[Callable[[Path], None], str], tuple[Verdict, str]],
 ) -> None:
     """The status, the counts and the findings, each alike.
 
     mutmut's own lines say what it made again: one module, and of the suite
-    the tests that reach the edited functions alone, or the whole.
+    the tests that reach the edited functions alone. A mutant the kept map
+    does not kill has a second run, and no other does.
     """
     nothing, _ = judged(change, "nothing")
     kept, out = judged(change, "kept")
     assert kept == nothing
-    status, mutants = want
+    status, mutants, runs = want
     assert kept[0] == status
     assert kept[1][0] == (
         f"{GATED}: shard 1/1 judges {mutants} of {mutants} mutant(s):"
     )
     assert "(1 files mutated, 0 ignored, 2 unmodified)" in out
-    assert said in out
-    assert ("rerunning all mutants" in out) is ("rerunning all mutants" in said)
+    assert out.count("Running mutation testing\n") == runs
+    at = -1
+    for line in lines:
+        at = out.index(line, at + 1)
 
 
 def test_a_failed_run_with_the_shards_mutants_listed_is_red(

@@ -4734,14 +4734,20 @@ the digest of `mise/pytest/uv.lock` and the commit, since two commits of
 mutmut call themselves one version and mutmut trusts a directory by its
 version. Each is made from nothing.
 
-`setup.cfg` sets `on_dependency_change = rerun`. mutmut compares functions
-itself, and of a `conftest.py`, or a file that is neither Python nor
-documentation, it knows only that it changed. Probed: a `conftest.py` that
-starts to call a touched function, no test file changed. Under the
-default, `warn`, its mutants are `no tests`, a wrong red; under `rerun`
-they are killed. The price is that a change that also touches such a file
-makes the whole-suite run again, which is right, since the unit rows read
-such files.
+The kept map is trusted for a kill, and made again for anything else.
+mutmut compares functions and test files itself, and of a `conftest.py`, or
+a file that is not Python, it knows only that it changed, and warns. A map
+kept over such a change can lack a test, so a mutant reads `no tests` or
+`survived`; it cannot make a kill, which is a test that fails with the
+mutant on after it passed with it off. So where the gate's run on the kept
+map leaves a mutant that is not killed, the leg removes
+`mutants/mutmut-stats.json`, mutmut's own way to have its map made again,
+and runs those mutants once more. Probed on a scratch package: two
+functions edited, one newly reached through a fixture in `conftest.py` and
+one through a data file under `also_copy`, no test file changed. On the
+kept map all 8 mutants were `no tests`; with the file removed, and from
+nothing, all 8 were killed. The weekly run restores its own commit's
+directory, whose map is of its tree, and runs once.
 
 What the commit changes beside, read in its source and changelog: it
 mutates decorated functions and the methods of nested classes, and still
@@ -4754,7 +4760,10 @@ tests together, and a mutant so ended is a timeout, killed as before; and
 it stops where a collected test is Hypothesis's, which none is, since the
 belt's pytest collects `test_*.py` alone (#3771).
 
-Rejected: the weekly run as the one that saves (its directory grows older
+Rejected: `on_dependency_change = rerun`, which makes the whole-suite run on
+every runner of a change to any file that is neither Python nor
+documentation, 113 of the 170 merges that touch `belt/*.py` among main's
+last 300; the weekly run as the one that saves (its directory grows older
 all week); the push starting from the last push's (each entry would rest
 on every one before it); `confirm_survivors` and
 `test_import_time_mutants` (each can only turn into a kill what the leg

@@ -797,11 +797,12 @@ what the Rust mutation jobs start from, each package alone and all
 together, and judges nothing ([#3370]). It fills what the Python mutation
 jobs start from too: mutmut's mutants of the whole package and its map of
 which tests reach which function, for which mutmut judges one mutant whose
-result nobody reads ([#3310]). A change that touches none of a
-language's code starts none of its runners. A change to a mutation tool
-or to its config, the repository's own or the belt's, can move the
-verdict on lines nobody touched: that is the weekly run's, which judges
-every mutant.
+result nobody reads ([#3310]). A mutant not killed on that map is run once
+more, on one made of the pull request's own tree. A change that touches
+none of a language's code starts none of its runners. A change to a
+mutation tool or to its config, the repository's own or the belt's, can
+move the verdict on lines nobody touched: that is the weekly run's, which
+judges every mutant.
 
 Mutation in the gate has one switch for every language, the GitHub
 Actions variable `GATE_MUTANTS`, set on a repository or on the

@@ -285,6 +285,51 @@ def test_the_gates_shards_share_the_touched_functions_mutants(
     assert sizes[-1] - sizes[0] <= 1
 
 
+RUN = st.tuples(st.sampled_from([0, 0, 0, 1]), st.lists(STATUS, min_size=3, max_size=3))
+
+
+@given(first=RUN, second=RUN, kept=st.booleans())
+def test_the_gate_takes_each_mutant_from_the_run_that_judged_it(
+    first: tuple[int, list[str]], second: tuple[int, list[str]], *, kept: bool
+) -> None:
+    """A second run of what a kept map did not kill, and of nothing else."""
+    names = [mangled("pkg.a", "f", n) for n in (1, 2, 3)]
+    runs = iter([first, second])
+    asked: list[list[str]] = []
+    told: list[dict[str, str]] = []
+
+    def ran(_venv: str, named: list[str]) -> mutants_python.Ran:
+        asked.append(named)
+        status, statuses = next(runs)
+        return mutants_python.Ran(status, 0, dict(zip(names, statuses, strict=True)))
+
+    def judge(_venv: str, judged: dict[str, str], _where: str, _paths: object) -> int:
+        told.append(judged)
+        return 0
+
+    with (
+        trees.standing({str(mutants_python.MAP): "{}"} if kept else {}),
+        pytest.MonkeyPatch.context() as patched,
+        contextlib.redirect_stdout(io.StringIO()),
+    ):
+        patched.setattr(mutants_python, "population", lambda _venv, _files: names)
+        patched.setattr(mutants_python, "ran", ran)
+        patched.setattr(mutants_python, "judge", judge)
+        got = outcome(lambda: mutants_python.gate("python", 1, 1, []))
+    listed = dict(zip(names, first[1], strict=True))
+    left = [name for name in names if listed[name] not in mutants_python.KILLED]
+    again = kept and bool(left) and not first[0]
+    assert asked == ([names, left] if again else [names])
+    if first[0] or (again and second[0]):
+        assert isinstance(got, mutants_python.RunFailedError)
+        assert told == []
+        return
+    if again:
+        later = dict(zip(names, second[1], strict=True))
+        listed |= {name: later[name] for name in left}
+    assert told == [listed]
+
+
 @given(st.text())
 def test_any_name_is_a_mutants_or_itself(name: str) -> None:
     """One mutmut never wrote is its own module, of no function."""

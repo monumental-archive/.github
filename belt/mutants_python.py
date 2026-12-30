@@ -22,10 +22,8 @@ rows read beside the package (`also_copy`); and, where it runs them
 under xdist, mutmut's two whole-selection passes' arguments
 (`pytest_add_cli_args_stats_run`, `pytest_add_cli_args_clean_run`).
 mutmut's defaults are its maximum (`mutate_only_covered_lines` false,
-`max_stack_depth` -1, nothing excluded, no `type_check_command`), but for
-one key that a kept `mutants/` needs, `on_dependency_change = rerun`
-(below). The org writes every repository's section, so the leg does not
-police it.
+`max_stack_depth` -1, nothing excluded, no `type_check_command`). The
+org writes every repository's section, so the leg does not police it.
 
 THE BELT ADDS ONE THING, its pytest configuration. mutmut runs as
 `python -m mutmut` in the belt's pytest environment, with
@@ -65,12 +63,20 @@ command that only prepares, so it is given one mutant, for which it
 generates the whole package and runs the whole suite for its map. That
 mutant's result is not read. ci.yml's `python-mutants-build` runs it on the
 push to the default branch and saves the directory, for the gate's runners
-and the weekly run's. mutmut compares functions itself; of any other file
-that is neither Python nor documentation, and of a `conftest.py`, it knows
-only that it changed. By default it then warns and keeps its map, in which
-a function such a change makes a test reach has no test: a wrong red. So
-the section says `rerun`, and mutmut runs the whole suite for its map
-again.
+and the weekly run's.
+
+A KEPT MAP IS TRUSTED FOR A KILL ALONE (#3310). mutmut compares functions
+and test files itself; of a `conftest.py`, or a file that is not Python, it
+knows only that it changed, and warns. Where such a change makes a test
+reach a function, the kept map lacks the test, and the function's mutants
+read `no tests` or `survived`. It makes no kill of a mutant no test kills: a
+kill is a test that fails with the mutant on, after it passed with it off.
+So `gate` runs its mutants on the map it finds, and where every one is
+killed that is the verdict. Where any is not, it removes the map, for which
+mutmut then runs the whole suite again, and runs those alone once more:
+they are judged by the second run, and the rest by the first. A map the
+first run had to make is of this tree, and so is the weekly run's, which its
+own commit's push made: neither has a second run.
 
 THE VERDICT. A timeout is killed, as in the Rust and Go legs (#2672):
 the suite noticed, by hanging. mutmut ends a mutant at three limits, each
@@ -216,6 +222,8 @@ LANGUAGE = "python"
 SHARD = "MUTANTS_SHARD"
 SETUP = "setup.cfg"
 COPY = "mutants"
+# Where mutmut keeps its map, which it makes again where the file is gone.
+MAP = Path(COPY, "mutmut-stats.json")
 # A mutant the memory cap killed, in this leg's word: mutmut has none.
 CAPPED = "ended by the memory cap"
 # A mutant the run was named and its list does not hold, in the leg's word.
@@ -941,28 +949,39 @@ def nothing(where: str, held: str) -> int:
     return 0
 
 
-def judge(
-    venv: str, done: Ran, judged: dict[str, str], where: str, files: list[str]
-) -> int:
-    """Judge this shard's mutants by what the run found of each.
+def found(done: Ran, named: Iterable[str], paths: dict[str, str]) -> dict[str, str]:
+    """Read what a run found of some mutants.
 
-    The files are the adopted ones, which hold every mutant.
+    `paths` is each module's source file. What the memory cap ended is read
+    before another run writes over it.
+
+    Returns:
+        Each mutant's status, by name.
+
+    Raises:
+        RunFailedError: mutmut's run failed.
+
+    """
+    if done.status != 0:
+        raise RunFailedError(done.status, done.capped)
+    judged = {name: done.every.get(name, UNLISTED) for name in named}
+    return at_cap(judged, paths) if done.capped else judged
+
+
+def judge(venv: str, judged: dict[str, str], where: str, paths: dict[str, str]) -> int:
+    """Judge this shard's mutants by what was found of each.
+
+    `paths` is each module's source file.
 
     Returns:
         0 when every mutant was killed, 1 otherwise.
 
     Raises:
-        RunFailedError: mutmut's run failed.
-        findings.RefusedError: it generated no mutant.
+        findings.RefusedError: there is none.
 
     """
-    if done.status != 0:
-        raise RunFailedError(done.status, done.capped)
     if not judged:
         raise findings.RefusedError(EMPTY, subject=LANGUAGE)
-    paths = {module_of(path): path for path in files}
-    if done.capped:
-        judged = at_cap(judged, paths)
     counts = Counter(judged.values())
     killed = sum(counts[status] for status in KILLED)
     summary(where, f"{len(judged)}\t{killed}\t{len(judged) - killed}\t0\tshard")
@@ -996,15 +1015,12 @@ def weekly(venv: str, k: int, n: int, files: list[str]) -> int:
     if not mine:
         return nothing(where, f"{len(every)} module(s)")
     done = ran(venv, [f"{module}.x*" for module in mine])
-    judged = {
-        name: status
-        for name, status in done.every.items()
-        if function_of(name)[0] in mine
-    }
-    if done.every and not judged:
+    held = [name for name in done.every if function_of(name)[0] in mine]
+    if done.every and not held:
         status = nothing(where, f"{len(done.every)} mutant(s)")
     else:
-        status = judge(venv, done, judged, where, files)
+        paths = {module_of(path): path for path in files}
+        status = judge(venv, found(done, held, paths), where, paths)
     if stale(venv, [path for path in files if module_of(path) in mine]):
         return EXIT_RED
     return status
@@ -1042,6 +1058,8 @@ def population(venv: str, files: list[str]) -> list[str]:
 def gate(venv: str, k: int, n: int, files: list[str]) -> int:
     """Judge shard k of n of the mutants of the functions a change touches.
 
+    One that a kept map does not kill is run once more, on a map of this tree.
+
     Returns:
         0 when every mutant was killed or the shard holds none, 1
         otherwise.
@@ -1058,9 +1076,18 @@ def gate(venv: str, k: int, n: int, files: list[str]) -> int:
     )
     for (module, function), count in counted(mine).items():
         workflow_command.say(f"  {module}:{function}: {count}")
-    done = ran(venv, mine)
-    judged = {name: done.every.get(name, UNLISTED) for name in mine}
-    return judge(venv, done, judged, where, files)
+    paths = {module_of(path): path for path in files}
+    kept = MAP.exists()
+    judged = found(ran(venv, mine), mine, paths)
+    left = [name for name in mine if judged[name] not in KILLED]
+    if kept and left:
+        workflow_command.say(
+            f"{label(LANGUAGE)}: {len(left)} not killed on the kept map: running"
+            " them on a new one"
+        )
+        MAP.unlink()
+        judged |= found(ran(venv, left), left, paths)
+    return judge(venv, judged, where, paths)
 
 
 def list_mutants(most: int) -> int:

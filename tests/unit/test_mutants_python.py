@@ -16,7 +16,8 @@ its own and nothing on its path, and `PYTEST_ADDOPTS` ending with the
 belt's `-c` after a caller's value, in a session under a memory cap, which
 says which killed mutants are its own (#3211); its
 statuses written on as lines (#3177); the `mutants/` it starts from left
-as it is, and how `build` fills one (#3310). Which pragmas are asked about
+as it is, the second run of what a kept map does not kill, and how
+`build` fills one (#3310). Which pragmas are asked about
 together, in what copy, and which are refused. The verdict and the readers
 of mutmut's names.
 The rows that run the real mutmut are tests/repo/test_mutants_python.py's.
@@ -1952,6 +1953,150 @@ def test_the_gate_starts_from_the_kept_mutants_and_judges_its_own(
     assert (judged_since(out)[-1], err) == (
         f"{GATED}: 1 mutant(s), 1 killed (0 by the memory cap), shard 1/1",
         "",
+    )
+
+
+class Runs:
+    """Mutmut's runs, each stood in: what it was named, and the map it met."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Start with none, and with no run to answer."""
+        self.named: list[list[str]] = []
+        self.on_a_map: list[bool] = []
+        # Each run's exit and what the cap ended, and what its list says.
+        self.answers: list[tuple[tuple[int, int], dict[str, str]]] = []
+        monkeypatch.setattr(mutants_python, "ran", self.ran)
+
+    def ran(self, venv: str, named: list[str]) -> mutants_python.Ran:
+        """Answer a run, which leaves a map as mutmut's does.
+
+        Returns:
+            The run.
+
+        """
+        assert venv == VENV
+        self.named.append(named)
+        self.on_a_map.append(mutants_python.MAP.exists())
+        mutants_python.MAP.parent.mkdir(exist_ok=True)
+        mutants_python.MAP.write_text("{}")
+        (status, capped), listed = self.answers.pop(0)
+        return mutants_python.Ran(status, capped, listed)
+
+
+@pytest.fixture
+def twice(gated: Callable[[list[Edit]], None], monkeypatch: pytest.MonkeyPatch) -> Runs:
+    """Touch a function of two mutants and one of one, over a kept map (#3310).
+
+    Returns:
+        The runs, still to be answered.
+
+    """
+    generates(monkeypatch, EVERY)
+    gated([ADDED, SUBBED])
+    mutants_python.MAP.parent.mkdir()
+    mutants_python.MAP.write_text("{}")
+    return Runs(monkeypatch)
+
+
+ADD, SUB_1, SUB_2 = (EVERY[0], EVERY[2], EVERY[3])
+WELL = (0, 0)
+
+
+def test_what_a_kept_map_kills_is_run_once(
+    twice: Runs, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A timeout is a kill, and the map is left there."""
+    twice.answers = [(WELL, {ADD: "killed", SUB_1: "timeout", SUB_2: "killed"})]
+    assert mutants_python.main(["gate"]) == 0
+    assert (twice.named, twice.on_a_map) == ([[ADD, SUB_1, SUB_2]], [True])
+    assert mutants_python.MAP.exists()
+    assert judged_since(capfd.readouterr().out)[-2:] == [
+        "  pkg.sub:sub: 2",
+        f"{GATED}: 3 mutant(s), 3 killed (0 by the memory cap), shard 1/1",
+    ]
+
+
+def test_what_a_kept_map_does_not_kill_is_run_again_alone(
+    twice: Runs, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """On no map; the first run's kill stands, whatever the second lists for it."""
+    twice.answers = [
+        (WELL, {ADD: "killed", SUB_1: "no tests", SUB_2: "survived"}),
+        (WELL, {ADD: "not checked", SUB_1: "killed", SUB_2: "killed"}),
+    ]
+    assert mutants_python.main(["gate"]) == 0
+    assert twice.named == [[ADD, SUB_1, SUB_2], [SUB_1, SUB_2]]
+    assert twice.on_a_map == [True, False]
+    assert judged_since(capfd.readouterr().out)[-2:] == [
+        f"{GATED}: 2 not killed on the kept map: running them on a new one",
+        f"{GATED}: 3 mutant(s), 3 killed (0 by the memory cap), shard 1/1",
+    ]
+
+
+def test_what_neither_map_kills_is_red_as_the_second_run_found_it(
+    twice: Runs, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`no tests` on the kept map, and a survivor on this tree's."""
+    monkeypatch.setattr(mutants_python, "survivor", lambda _venv, _name: None)
+    twice.answers = [
+        (WELL, {ADD: "killed", SUB_1: "no tests", SUB_2: "killed"}),
+        (WELL, {SUB_1: "survived"}),
+    ]
+    assert mutants_python.main(["gate"]) == 1
+    out, err = capfd.readouterr()
+    assert err == f"test:python-mutants: pkg.sub.sub: 1 mutant(s) survived\n  {SUB_1}\n"
+    assert judged_since(out)[-1] == (
+        f"{GATED}: 3 mutant(s), 2 killed (0 by the memory cap), shard 1/1"
+    )
+
+
+def test_a_map_the_first_run_made_is_not_made_again(
+    twice: Runs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No entry was restored: what is not killed is red after the one run."""
+    monkeypatch.setattr(mutants_python, "survivor", lambda _venv, _name: None)
+    mutants_python.MAP.unlink()
+    twice.answers = [(WELL, {ADD: "killed", SUB_1: "survived", SUB_2: "killed"})]
+    assert mutants_python.main(["gate"]) == 1
+    assert (len(twice.named), twice.on_a_map) == (1, [False])
+
+
+@pytest.mark.parametrize(
+    ("done", "said"),
+    [
+        ((3, 0), "exited 3"),
+        ((137, 1), "exited 137; the memory cap ended a process of it"),
+    ],
+    ids=["failed", "capped"],
+)
+def test_a_second_run_that_did_not_end_well_is_refused(
+    done: tuple[int, int], said: str, twice: Runs
+) -> None:
+    """As a first is, whatever its list says."""
+    twice.answers = [
+        (WELL, {ADD: "killed", SUB_1: "no tests", SUB_2: "killed"}),
+        (done, {SUB_1: "killed"}),
+    ]
+    with pytest.raises(mutants_python.RunFailedError) as raised:
+        mutants_python.main(["gate"])
+    assert str(raised.value) == f"mutmut run {said}; see above"
+
+
+def test_what_the_cap_killed_is_told_by_each_run(
+    twice: Runs, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """One the cap killed in the first run is not run again; nor is it lost."""
+    Path("mutants/pkg").mkdir()
+    Path("mutants/pkg/add.py.meta").write_text(coded({ADD: -9}))
+    Path("mutants/pkg/sub.py.meta").write_text(coded({SUB_1: -9, SUB_2: None}))
+    twice.answers = [
+        ((0, 1), {ADD: "segfault", SUB_1: "no tests", SUB_2: "killed"}),
+        ((0, 1), {SUB_1: "segfault"}),
+    ]
+    assert mutants_python.main(["gate"]) == 0
+    assert twice.named[1] == [SUB_1]
+    assert judged_since(capfd.readouterr().out)[-1] == (
+        f"{GATED}: 3 mutant(s), 3 killed (2 by the memory cap), shard 1/1"
     )
 
 

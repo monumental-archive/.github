@@ -2397,8 +2397,9 @@ jobs:
   # and not by line, so every mutant of a touched function is judged, and
   # the runners share them out by name, one function's between several
   # (belt/mutants_python.py). Each starts from the `mutants/` the push to the
-  # default branch left (#3310). Due as Rust's runners are: where the listing
-  # passed and counted any.
+  # default branch left (#3310), and runs a mutant not killed on that one's
+  # map once more, on a map of its own tree. Due as Rust's runners are: where
+  # the listing passed and counted any.
   python-mutants:
     name: gate (python mutants ${{ matrix.shard }}/${{ needs.python-mutants-listing.outputs.of }})
     needs:
