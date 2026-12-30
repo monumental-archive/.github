@@ -73,7 +73,7 @@ def git_line(text: str, parsed: int) -> int:
 
     """
     above = io.StringIO(text, newline="").readlines()[: parsed - 1]
-    return 1 + "".join(above).count("\n")
+    return 1 + sum(line.endswith("\n") for line in above)
 
 
 def name_findings(text: str) -> list[tuple[int, str]]:
