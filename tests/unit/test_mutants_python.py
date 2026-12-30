@@ -1461,6 +1461,18 @@ def test_each_pragma_is_found_with_the_function_that_holds_it(
     assert mutants_python.held(holding) == [*four]
 
 
+def test_a_pragma_in_a_nested_class_s_method_is_held_by_it(holding: str) -> None:
+    """Under the name its mutants have, so the leg finds what it hides (#3310)."""
+    Path(holding).write_text(
+        "class Outer:\n    class Inner:\n        def size(self) -> int:\n"
+        "            return 2  # pragma: no mutate -- a size\n"
+    )
+    (pragma,) = mutants_python.held(holding)
+    mutant = "pkg.m.xǁOuterǁInnerǁsize__mutmut_1"
+    assert pragma.key() == mutants_python.function_of(mutant)
+    assert pragma.function == "Outer.Inner.size"
+
+
 def test_a_round_asks_about_one_pragma_of_every_function(four: Four) -> None:
     """As many rounds as the most one function holds, and none for none."""
     constant, size, first, total = four

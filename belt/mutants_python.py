@@ -382,7 +382,7 @@ def function_of(name: str) -> tuple[str, str]:
     """Split a mutant's name into its module and its function.
 
     Returns:
-        The module and the function, a method as `Class.method`.
+        The module and the function, a method behind each class it is in.
 
     """
     found = MUTANT.fullmatch(name)
