@@ -1,12 +1,11 @@
-"""Tests for rust_suppressions.py, one row per reader and manifest branch (#1857).
+"""Tests for rust_suppressions.py, one row per check and manifest branch (#1857).
 
 `test_rust_lint.py` runs the task over planted trees; these rows hold
-the helper's own branches: where text that reads `#![allow(` is not an
-attribute (a comment, a doc comment, a string, a raw string, a char),
-where an attribute's own literal holds `allow(`, each manifest shape
-that is or is not a lint table, each form an expectation of a lint
-the ladder allows can take (#3215), and each item an expectation can
-stand on (#3230).
+the helper's own branches: where an attribute's own literal holds
+`allow(`, each manifest shape that is or is not a lint table, each form
+an expectation of a lint the ladder allows can take (#3215), and each
+item an expectation can stand on (#3230). How a source's attributes are
+read is tests/unit/test_rust_source.py's.
 """
 
 from typing import TYPE_CHECKING
@@ -15,6 +14,7 @@ import pytest
 
 from belt import decoded
 from belt import rust_suppressions as rsup
+from belt.rust_source import attributes
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -43,47 +43,8 @@ def allows(text: str) -> Found:
         The line and the words of each one `inner_allows` found.
 
     """
-    found = rsup.inner_allows(rsup.attributes(text))
+    found = rsup.inner_allows(attributes(text))
     return [(each.line, each.said) for each in found]
-
-
-# Every attribute is read once, whole, inner or outer.
-def test_inner_and_outer_attributes_are_read_in_source_order() -> None:
-    """Each with its line, its kind, its bare code and its own words."""
-    text = (
-        '#![doc = "a]b"]\n'
-        "#[derive(Debug)] #[cfg(\n    test, // why\n)]\n"
-        "struct S([u8; 2]);\n"
-    )
-    assert rsup.attributes(text) == [
-        rsup.Attribute(
-            1,
-            inner=True,
-            module=True,
-            code="#![doc =      ]",
-            said='#![doc = "a]b"]',
-        ),
-        rsup.Attribute(
-            2,
-            inner=False,
-            module=False,
-            code="#[derive(Debug)]",
-            said="#[derive(Debug)]",
-        ),
-        rsup.Attribute(
-            2,
-            inner=False,
-            module=False,
-            code="#[cfg(\n    test,       \n)]",
-            said="#[cfg( test, // why )]",
-        ),
-    ]
-
-
-def test_a_comment_inside_the_opener_is_whitespace() -> None:
-    """`# /* a */ ! /* b */ [allow(x)]` is the same attribute to rustc."""
-    text = "# /* a */ ! /* b */ [allow(x)]"
-    assert allows(text) == [(1, text)]
 
 
 # Only a real inner attribute that allows is found.
@@ -95,11 +56,6 @@ def test_plain_and_cfg_attr_allows_are_found() -> None:
         (3, "#![cfg_attr(test, allow(x))]"),
     ]
     assert want == allows(text)
-
-
-def test_spacing_inside_the_opener_is_still_an_attribute() -> None:
-    """`# ! [allow (x)]` is the same attribute to rustc."""
-    assert allows("# ! [allow (x)]\n") == [(1, "# ! [allow (x)]")]
 
 
 def test_an_inner_attribute_in_a_module_body_is_found() -> None:
@@ -119,55 +75,6 @@ def test_expect_and_outer_allow_are_not_this_checks() -> None:
     assert allows(text) == []
 
 
-# Text that is not code, each closed exactly where Rust closes it: the
-# allow written right after it is found, at its line, and nothing in it.
-DECOYS = [
-    "//! #![allow(dead_code)]\n",
-    "// #![allow(dead_code)]\n",
-    "/* outer /* #![allow(x)] */ still #![allow(y)] */",
-    "/* ends where its close does *//",
-    "/**/",
-    '"#![allow(x)] \\" #![allow(y)]"',
-    '"a\\\\"',
-    '"two\nlines #![allow(x)]"',
-    'r"#![allow(x)]"',
-    'r#"#![allow(x)] " #![allow(y)]"#',
-    'br"#![allow(x)]"',
-    'cr##"#![allow(x)] "# #![allow(y)]"##',
-    "'#'",
-    "'\"'",
-    "'\\''",
-    "'\\\\'",
-    "'\\u{1F600}'",
-    "b'\"'",
-    "fn g<'a>(x: &'a str) -> &'a str { x }",
-    "'outer: loop {}",
-    "let é = 1;\n",
-]
-
-
-@pytest.mark.parametrize("decoy", DECOYS)
-def test_text_in_comments_and_literals_is_not_an_attribute(decoy: str) -> None:
-    """Comments, strings, raw strings, chars, lifetimes, Unicode words."""
-    assert allows(f"{decoy}#![allow(z)]") == [(decoy.count("\n") + 1, "#![allow(z)]")]
-
-
-def test_brackets_inside_an_attribute_are_its_own() -> None:
-    """The attribute ends at the `]` that closes its own `[`."""
-    text = "#![cfg_attr(any(), allow(x), x = [[1], [2]])]\nfn f() {}\n"
-    assert allows(text) == [(1, "#![cfg_attr(any(), allow(x), x = [[1], [2]])]")]
-
-
-def test_an_inner_opener_inside_an_attribute_opens_its_own_bracket() -> None:
-    """`#![` in an attribute's tokens is a `[` of the attribute's own.
-
-    Its `]` does not close the attribute, and the `allow(` after it is
-    the attribute's.
-    """
-    text = "#![attr(#![x], allow(y))]\n"
-    assert allows(text) == [(1, "#![attr(#![x], allow(y))]")]
-
-
 def test_allow_inside_an_attributes_own_literal_is_not_an_allow() -> None:
     """`allow(` in a reason or a doc string is not the attribute's."""
     text = (
@@ -177,23 +84,6 @@ def test_allow_inside_an_attributes_own_literal_is_not_an_allow() -> None:
         "#![expect(dead_code /* allow(x) */)]\n"
     )
     assert allows(text) == []
-
-
-def test_a_raw_identifier_is_not_a_raw_string() -> None:
-    """`r#allow` is a name; the attribute after it is still read."""
-    text = "fn r#allow() {}\n#![allow(x)]\n"
-    assert allows(text) == [(2, "#![allow(x)]")]
-
-
-def test_a_word_is_read_whole() -> None:
-    """A raw string cannot open inside a word, as rustc reads it.
-
-    Before edition 2021 `xr"…"` is the name `xr` and a plain string,
-    whose escaped quote does not end it; read from the `r`, it would be
-    a raw string that ends there, and `allow(x)` after it code.
-    """
-    text = '#![attr(xr"\\"allow(x)")]\n#![allow(z)]\n'
-    assert allows(text) == [(2, "#![allow(z)]")]
 
 
 @pytest.mark.parametrize(
@@ -209,22 +99,6 @@ def test_a_comment_between_allow_and_its_list_is_still_an_allow(
 ) -> None:
     """A comment is whitespace to rustc: `allow /* c */ (x)` allows."""
     assert allows(text) == [(1, attribute)]
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "/* open #![allow(x)]",
-        '"open #![allow(x)]',
-        "'\\",
-        'r#"open " #![allow(x)]',
-        "#![allow(x",
-    ],
-)
-def test_unterminated_input_ends_the_scan(text: str) -> None:
-    """An unclosed comment, string, char or attribute ends cleanly."""
-    want = [(1, "#![allow(x")]
-    assert (want if text.startswith("#!") else []) == allows(text)
 
 
 # Every `allow` level in every lint table, nothing else.
@@ -386,7 +260,7 @@ UNHELD_REMEDY = (
 )
 def test_an_expectation_of_an_allowed_lint_is_refused(text: str, found: Found) -> None:
     """The attribute's line and the lint, and no held lint beside it."""
-    assert rsup.unheld_expectations(rsup.attributes(text)) == found
+    assert rsup.unheld_expectations(attributes(text)) == found
 
 
 # An expectation on a module or a crate, by either spelling (#3230).

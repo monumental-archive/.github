@@ -18,6 +18,6 @@
 # Skips where no package.json is tracked, by lint:types' own selection. One
 # tracked with no node_modules is red, as there: the two domains would be
 # judged without the packages they read. In a clone the two are started together,
-# and each writes biome's config in a folder of its own (belt/scratch.py).
+# and both read the one config the belt keeps in the tree (belt/scratch.py).
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." biome types

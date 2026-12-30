@@ -2,7 +2,7 @@
 
 The properties of `test_biome.py`'s fixed rows (#3665), over generated
 reports, statuses and lists of tracked files, git and biome answered in
-this process and the generated config left empty (its own properties are
+this process and the config composed as an empty object (its own properties are
 `prop_biome_config.py`'s):
 
 - Round trip (T): the counts are read exactly from a summary of whole
@@ -196,11 +196,13 @@ def ran(
         answering(answer) as tools,
     ):
         patched.chdir(scratch)
-        patched.setattr(biome_config, "write_config", lambda args: args.out.touch())
+        patched.setattr(biome_config, "text", lambda: "{}\n")
         tree.plant()
         got = ended(biome.TASKS[mode], lambda: biome.main([mode]))
-        assert not list(Path().glob(".belt-*"))
-    return got, [call for call in tools.calls if call.program == "biome"]
+        runs = [call for call in tools.calls if call.program == "biome"]
+        kept = [path.read_text() for path in Path().glob(".belt/*")]
+        assert kept == (["{}\n"] if runs else [])
+    return got, runs
 
 
 PATHS = st.lists(st.sampled_from(["a.ts", "é d/b.css", "wide.ts"]), unique=True)
