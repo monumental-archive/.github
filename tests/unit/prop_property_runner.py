@@ -195,16 +195,22 @@ class Fuzzer:
 
     @contextlib.contextmanager
     def started(
-        self, argv: list[str], env: dict[str, str], *streams: None
+        self,
+        argv: list[str],
+        env: dict[str, str],
+        cwd: None,
+        cap: None,
+        output: Path,
     ) -> Generator[Fuzzer]:
-        """Stand in for the session a tool is started in.
+        """Stand in for the session a tool is started in, writing its output.
 
         Yields:
             The fuzzer, running.
 
         """
-        del streams
+        del cwd, cap
         self.argv, self.env = argv, env
+        output.write_bytes(b"drawn \xff\n")
         if self.saves:
             Path(env[property_runner.STORAGE], "examples").mkdir()
         yield self

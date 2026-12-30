@@ -34,7 +34,10 @@ database, in this run's scratch directory. One more pytest run, under the
 `replay` profile, tries what was saved and nothing else, so its verdict is
 the search's. A fuzzer that ended before its budget searched less than it
 was asked to, and is red where the replay does not say why; so is one that
-spent its budget before it reached a test, which saved nothing at all.
+spent its budget before it reached a test, which saved nothing at all. What
+the fuzzer and the tests under it print is kept in a file of the scratch
+directory, and printed above those two findings alone (#3725): a property
+may write to stderr for every input tried.
 
 No profile has a deadline or the `too_slow` health check: both
 measure wall time, and wall time on a shared runner is not a property of
@@ -233,8 +236,10 @@ def fuzzer(files: list[Path]) -> list[str]:
     ]
 
 
-def searched(argv: list[str], seconds: int) -> int | None:
+def searched(argv: list[str], seconds: int, output: Path) -> int | None:
     """Run the fuzzer until its budget is spent, and end all it started.
+
+    All that it and the tests under it print goes to `output`.
 
     HypoFuzz sets up a test's fixtures and runs none of pytest's hooks, so
     a repository's hook that clears the job's environment does not run: the
@@ -250,7 +255,7 @@ def searched(argv: list[str], seconds: int) -> int | None:
     env = {n: v for n, v in os.environ.items() if not n.startswith("ORG_")}
     env["PYTHONPATH"] = str(ROOT)
     end = time.monotonic() + seconds
-    with session.started(argv, env, None, None, None) as tool:
+    with session.started(argv, env, None, None, output) as tool:
         while tool.running() and time.monotonic() < end:
             time.sleep(session.TICK)
         return tool.process.returncode
@@ -264,6 +269,9 @@ def guided(
 ) -> int:
     """Search the files by coverage, then try every failing input it saved.
 
+    What the search printed is shown where it searched less than it was
+    asked to and the replay does not say why, above the finding.
+
     Returns:
         0 when the search reached the tests, ran its budget and saved
         nothing that fails, 1 otherwise.
@@ -271,7 +279,9 @@ def guided(
     """
     seconds = fuzz_search.budget()
     workflow_command.say(f"{label}: guided pass, {seconds}s over {len(files)} file(s)")
-    ended = searched(fuzzer(files), seconds)
+    storage = Path(os.environ[STORAGE])
+    output = storage / "fuzzer.log"
+    ended = searched(fuzzer(files), seconds, output)
     workflow_command.say(f"{label}: replaying what the guided pass saved")
     status = pytest_main(
         arguments("replay", files, seed=None, count=count, report=None)
@@ -284,23 +294,21 @@ def guided(
         )
         return 1
     if ended is not None:
-        findings.finding(
-            "",
-            f"the guided pass ended before its {seconds}s (exit {ended}),"
-            " and no failing input it saved says why; its output is above",
+        short = (
+            f"ended before its {seconds}s (exit {ended}),"
+            " and no failing input it saved says why"
         )
-        return 1
     # HypoFuzz's first write, as each worker starts on its tests.
-    if not (Path(os.environ[STORAGE]) / "examples").is_dir():
-        findings.finding(
-            "",
-            f"the guided pass reached no test in its {seconds}s; its output is above",
+    elif not (storage / "examples").is_dir():
+        short = f"reached no test in its {seconds}s"
+    else:
+        workflow_command.say(
+            f"{label}: guided pass ran its {seconds}s, no failing input saved"
         )
-        return 1
-    workflow_command.say(
-        f"{label}: guided pass ran its {seconds}s, no failing input saved"
-    )
-    return 0
+        return 0
+    workflow_command.say_lines(decoded.shown_text(output.read_bytes()))
+    findings.finding("", f"the guided pass {short}; its output is above")
+    return 1
 
 
 def alone(argv: list[str]) -> tuple[int, str]:
