@@ -1,4 +1,4 @@
-"""rust_properties.py's lock reading and seeds, on inputs nobody wrote down.
+"""rust_properties.py's lock reading and runs, on inputs nobody wrote down.
 
 The properties of `test_rust_properties.py`'s fixed rows (.github#3659),
 over generated lock files, versions, seeds and answers of mise, which is
@@ -8,7 +8,6 @@ stood in for:
   order, whatever else is locked; any TOML document is read or refused.
 - Invariance (V): a version is at the minimum exactly where semver orders it
   at 1.7.0 or above; any text that is no semver is below it.
-- Refusal (R): a seed is a u64 written in digits, read whole, or none.
 - Invariance (V): a run is a skip where every lock reads and none locks
   proptest; `lint` is red on an unreadable lock and on a proptest below the
   minimum; `audit` starts the `test` task once, at the seed it printed, and
@@ -19,7 +18,6 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import re
-import string
 from typing import NamedTuple
 
 from hypothesis import example, given
@@ -138,34 +136,6 @@ def test_what_is_no_semver_is_below_the_minimum(text: str) -> None:
     formed = re.fullmatch(r"([0-9]+\.){2}[0-9]+([-+][0-9A-Za-z.+-]+)?", text)
     if not rust_properties.below_minimum(text):
         assert formed is not None
-
-
-@given(st.integers(0, 1 << 65), st.integers(0, 3))
-@example(U64, 0)
-@example(U64 + 1, 0)
-@example(0, 5000)
-def test_a_seed_is_a_u64(number: int, zeros: int) -> None:
-    """Read whole, zeros before it aside; one past 64 bits is none."""
-    found = rust_properties.seed("0" * zeros + str(number))
-    assert found == (number if number <= U64 else None)
-
-
-@given(st.none() | st.text("0123456789-+ \n٣", max_size=6) | st.text())
-@example(None)
-@example("")
-@example("5\n")
-@example("9" * 5000)
-def test_any_other_seed_is_none_or_drawn(given_: str | None) -> None:
-    """None of the drawn text is a seed but digits; none given is drawn."""
-    found = rust_properties.seed(given_)
-    if not given_:
-        assert found is not None
-        assert 0 <= found <= U64
-    elif found is None:
-        assert set(given_) - set(string.digits) or int(given_.lstrip("0")[:25]) > U64
-    else:
-        assert not set(given_) - set(string.digits)
-        assert found == int(given_)
 
 
 TASK = "lint:drawn"

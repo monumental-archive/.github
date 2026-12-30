@@ -424,15 +424,31 @@ def test_a_vitest_that_cannot_start_is_one_finding(
     ids=["word", "sign", "script", "long"],
 )
 def test_a_bad_audit_seed_is_a_usage_error(seed: str, leg: Leg) -> None:
-    """ORG_PROPERTY_SEED that is no integer Python reads: exit 2, named."""
+    """ORG_PROPERTY_SEED that is no number in ASCII digits: exit 2, named."""
     done = leg(
         AUDIT,
         {"pnpm-lock.yaml": LOCK_BOTH, "a.prop.test.ts": PROPERTY},
         env={"ORG_PROPERTY_SEED": seed},
     )
     assert done.returncode == 2
-    said = f"ORG_PROPERTY_SEED must be a non-negative integer, got '{seed}'"
+    said = f"ORG_PROPERTY_SEED must be an integer from 0 to 2147483647, got '{seed}'"
     assert said in done.stderr
+
+
+def test_a_seed_no_run_could_have_drawn_is_refused(leg: Leg) -> None:
+    """2^31, one past the last the audit draws: refused, not run as 0 (#3774)."""
+    done = leg(AUDIT, AUDIT_FILES, env={"ORG_PROPERTY_SEED": str(2**31)})
+    assert (done.returncode, done.argv, done.stdout) == (2, None, "")
+    assert done.stderr == (
+        "audit:typescript-properties: ORG_PROPERTY_SEED must be an integer from 0"
+        " to 2147483647, got '2147483648'\n"
+    )
+
+
+def test_the_last_seed_a_run_could_have_drawn_is_run(leg: Leg) -> None:
+    """2^31 - 1 is below the bound: handed to fast-check as it was given."""
+    done = leg(AUDIT, AUDIT_FILES, env={"ORG_PROPERTY_SEED": str(2**31 - 1)})
+    assert (done.returncode, done.seed) == (0, "2147483647"), done.stderr
 
 
 def test_a_bad_seed_with_no_fast_check_is_the_skip(leg: Leg) -> None:
@@ -490,7 +506,7 @@ def test_a_bad_seed_raises_the_usage_refusal(
         tp.main([AUDIT])
     got = refused.value
     assert (str(got), got.subject, got.status, got.task) == (
-        "ORG_PROPERTY_SEED must be a non-negative integer, got 'seven'",
+        "ORG_PROPERTY_SEED must be an integer from 0 to 2147483647, got 'seven'",
         "",
         2,
         "audit:typescript-properties",
@@ -953,7 +969,7 @@ def test_one_of_one_is_the_whole_run_at_the_base() -> None:
 
 
 def test_a_seed_past_fast_check_s_bound_begins_again() -> None:
-    """The last seed fast-check takes, then 0: a shard's, or one given."""
+    """The last seed fast-check takes, then 0 for the shard after it."""
     assert tp.share(10, 2**31 - 1, 1, 2).seed == 2**31 - 1
     assert tp.share(10, 2**31 - 1, 2, 2).seed == 0
 
@@ -1468,8 +1484,8 @@ def test_the_task_is_named_where_mise_named_none(leg: Leg) -> None:
     """Run outside mise, a finding still carries the task's name (#1934)."""
     done = leg(AUDIT, AUDIT_FILES, env={"ORG_PROPERTY_SEED": "-1"})
     assert done.stderr == (
-        "audit:typescript-properties: ORG_PROPERTY_SEED must be a"
-        " non-negative integer, got '-1'\n"
+        "audit:typescript-properties: ORG_PROPERTY_SEED must be an integer from 0"
+        " to 2147483647, got '-1'\n"
     )
 
 
@@ -1479,7 +1495,7 @@ def test_a_given_task_name_wins(leg: Leg) -> None:
         AUDIT, AUDIT_FILES, env={"ORG_PROPERTY_SEED": "x", "MISE_TASK_NAME": "mine"}
     )
     assert done.stderr == (
-        "mine: ORG_PROPERTY_SEED must be a non-negative integer, got 'x'\n"
+        "mine: ORG_PROPERTY_SEED must be an integer from 0 to 2147483647, got 'x'\n"
     )
 
 

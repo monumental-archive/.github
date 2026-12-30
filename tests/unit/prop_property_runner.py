@@ -34,7 +34,16 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, findings, launcher, session, shard, shard_times, tree
+from belt import (
+    decoded,
+    findings,
+    launcher,
+    property_seed,
+    session,
+    shard,
+    shard_times,
+    tree,
+)
 from belt.testing import property_runner
 from tests.support import shared as support
 from tests.support.answering import Answer, Call, answering
@@ -337,7 +346,7 @@ def run_of(profile: str, environ: dict[str, str], said: Said) -> Did:
 def test_a_run_holds_only_where_every_part_of_it_did(profile: str, said: Said) -> None:
     """0 where each part ended well; each other end is said, once."""
     label = property_runner.LABELS[profile]
-    did = run_of(profile, {property_runner.SEED: "7"}, said)
+    did = run_of(profile, {property_seed.VARIABLE: "7"}, said)
     done = did.done
     assert "--collect-only" in did.here[0]
     if said.refused or said.collected:
@@ -391,14 +400,14 @@ def test_a_run_holds_only_where_every_part_of_it_did(profile: str, said: Said) -
 @example(LONG)
 def test_the_audits_seed_is_the_one_given_or_a_fresh_one(named: str | None) -> None:
     """Printed before anything runs, and handed to the run; never the gate's."""
-    environ = {} if named is None else {property_runner.SEED: named}
+    environ = {} if named is None else {property_seed.VARIABLE: named}
     did = run_of("audit", environ, HELD)
     [words] = did.alone.values()
     [seed] = [word for word in words if word.startswith("--hypothesis-seed=")]
     number = seed.partition("=")[2]
     if named is not None and named.isdecimal() and named != LONG:
         assert int(number) == int(named)
-    first = f"seed {number} (reproduce: {property_runner.SEED}={number})\n"
+    first = f"seed {number} (reproduce: {property_seed.VARIABLE}={number})\n"
     assert did.done.out.partition(": ")[2].startswith(first)
     gate = run_of("gate", environ, HELD)
     gates = [*gate.here, *gate.alone.values()]

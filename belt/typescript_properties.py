@@ -110,7 +110,6 @@ ORG_SHARD, 127 or 126 where vitest cannot be started
 import argparse
 import json
 import os
-import random
 import re
 import subprocess
 import tempfile
@@ -123,6 +122,7 @@ from belt import (
     findings,
     pinned,
     pnpm_lock,
+    property_seed,
     shard,
     tool_run,
     tracked,
@@ -594,32 +594,6 @@ def leaked(listing: Path, files: list[str]) -> list[str]:
     return [f for f in files if str(Path(f).resolve()) in found]
 
 
-def seed_of(profile: Profile) -> int:
-    """Name the seed the whole run takes: the gate's, or the audit's.
-
-    Returns:
-        The gate's fixed seed; for the audit ORG_PROPERTY_SEED, or a
-        fresh one when it is unset or empty.
-
-    Raises:
-        findings.RefusedError: ORG_PROPERTY_SEED is no seed, a usage
-            error.
-
-    """
-    if profile.seed is not None:
-        return profile.seed
-    given = os.environ.get("ORG_PROPERTY_SEED")
-    if not given:
-        return random.randrange(SEED_BOUND)
-    seed = shard.number(given) if given.isascii() else None
-    if seed is None:
-        raise findings.RefusedError(
-            f"ORG_PROPERTY_SEED must be a non-negative integer, got '{given}'",
-            status=EXIT_USAGE,
-        )
-    return seed
-
-
 @dataclass(frozen=True)
 class Population:
     """What a run works on: the lockfile's pins, and the property files."""
@@ -781,7 +755,11 @@ def properties(name: str, found: Population) -> int:
     """
     profile = PROFILES[name]
     label, files = profile.label, found.files
-    base = seed_of(profile)
+    base = (
+        property_seed.read(os.environ, SEED_BOUND)
+        if profile.seed is None
+        else profile.seed
+    )
     k, n = shard_named()
     dealt = share(profile.runs, base, k, n)
     vitest = runner(found.pins)
