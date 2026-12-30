@@ -7,14 +7,13 @@ The properties beside `test_shard.py`'s fixed rows (#3663):
 - Judgment (J): the union is whole exactly where every planned task's
   shards are its population, each unit on one of them; anything a report
   says otherwise is a line that names the task.
-- Refusal (R): a shard's name, a report and a `<task>=<shards>` argument
-  are each read or refused, whatever they hold, and end no other way.
+- Refusal (R): a shard's name and a report are each read or refused,
+  whatever they hold, and end no other way.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import argparse
 import contextlib
 import io
 import json
@@ -80,21 +79,6 @@ def test_a_name_is_printed_or_refused(variable: str, text: str) -> None:
     assert out.getvalue() == "{} {}\n".format(*named)
 
 
-# R: one argument of `union`.
-@given(st.text(max_size=8) | st.builds("{}={}".format, UNIT, PART))
-@example("a=b=2")
-@example("a=²")
-@example(f"a={LONG}")
-def test_a_count_is_read_or_refused(text: str) -> None:
-    """The last `=` splits it: a task, and a whole number from 1."""
-    task, _, shards = text.rpartition("=")
-    if task and shards.isdecimal() and shards != LONG and int(shards) > 0:
-        assert shard.planned(text) == (task, int(shards))
-        return
-    with pytest.raises(argparse.ArgumentTypeError):
-        shard.planned(text)
-
-
 # V: what the shards themselves write.
 @given(
     st.lists(UNIT, unique=True, min_size=1, max_size=8),
@@ -104,7 +88,7 @@ def test_a_count_is_read_or_refused(text: str) -> None:
 def test_every_shards_own_reports_are_whole(
     units: list[str], n: int, times: dict[str, float] | None
 ) -> None:
-    """Each shard deals and reports for itself; `union` reads them whole."""
+    """Each shard deals and reports for itself; `hold` reads them whole."""
     out = io.StringIO()
     with tempfile.TemporaryDirectory() as scratch, pytest.MonkeyPatch.context() as env:
         reports = Path(scratch, "reports")
@@ -119,7 +103,7 @@ def test_every_shards_own_reports_are_whole(
             env.setenv(shard.VARIABLE, f"{k}/{n}")
             shard.report("pytest", "tests", units, shard.dealt(units, k, n))
         with contextlib.redirect_stdout(out):
-            assert shard.main(["union", str(reports), f"test:a={n}"]) == 0
+            shard.hold(reports, {"test:a": n})
     sharded = "test:a" if n > 1 else "none sharded"
     assert out.getvalue().endswith(f"is its whole population: {sharded}\n")
 

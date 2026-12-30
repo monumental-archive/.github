@@ -52,9 +52,10 @@ ORG_SHARD_TIMES names the file the default branch's last push kept,
 `{task: {unit: seconds}}` (`times`); every row of a run reads the same
 file, so every shard computes the same deal.
 
-THE UNION IS THE POPULATION. `belt shard union <dir> <task>=<n> …` reads
-every report the rows kept and is red, by name, unless for every task
-planned with n shards, every runner and scope it reported:
+THE UNION IS THE POPULATION. `hold(directory, counts)`, which `belt
+gate-shard union` calls for each platform, reads every report the rows
+kept and is red, by name, unless for every task planned with n shards,
+every runner and scope it reported:
 
 - every shard 1..n reported, each with the same population;
 - every item of the population ran on exactly one shard: none dropped,
@@ -387,24 +388,6 @@ def whole(name: str, n: int, shards: dict[int, list[dict[str, object]]]) -> list
     return red
 
 
-def planned(text: str) -> tuple[str, int]:
-    """Read one `<task>=<shards>` argument.
-
-    Returns:
-        The task and its count.
-
-    Raises:
-        ArgumentTypeError: it is not that shape, or the count is no
-            positive whole number.
-
-    """
-    task, _, shards = text.rpartition("=")
-    count = number(shards)
-    if not task or not count:
-        raise argparse.ArgumentTypeError(f"{text!r} is not <task>=<shards>")
-    return task, count
-
-
 def hold(directory: Path, counts: dict[str, int]) -> None:
     """Hold every shard's report in a directory to the tasks planned.
 
@@ -426,9 +409,6 @@ def hold(directory: Path, counts: dict[str, int]) -> None:
 class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
-    mode: str
-    directory: str
-    counts: list[tuple[str, int]]
     variable: str
 
 
@@ -452,28 +432,20 @@ def name(variable: str) -> int:
 
 
 def main(argv: list[str]) -> int:
-    """Check the union of every shard's report, or read a shard's name.
+    """Read a shard's name.
 
     Returns:
-        0 when every planned task's shards are its whole population, or
-        the name is read; 2 for a malformed command line.
+        0 when the name is read; 2 for a malformed command line.
 
     """
     parser = argparse.ArgumentParser(
-        prog="belt shard",
-        description="Read a shard; hold every shard's share to its population",
+        prog="belt shard", description="Read a shard's name"
     )
     modes = parser.add_subparsers(dest="mode", required=True)
-    union_ = modes.add_parser("union", help="hold the shards' reports")
-    union_.add_argument("directory", metavar="REPORTS_DIR")
-    union_.add_argument("counts", nargs="*", type=planned, metavar="TASK=SHARDS")
     name_ = modes.add_parser("name", help="print the shard a variable names, `k n`")
     name_.add_argument("variable", metavar="VARIABLE")
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
-    if args.mode == "name":
-        return name(args.variable)
-    hold(Path(args.directory), dict(args.counts))
-    return 0
+    return name(args.variable)

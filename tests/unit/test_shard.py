@@ -11,7 +11,6 @@ process), run each share for real, and hold what the two shards
 reported to the whole suite.
 """
 
-import argparse
 import json
 import os
 import subprocess
@@ -212,7 +211,7 @@ def test_each_defect_of_the_union_is_a_finding(
     """Red: every defect written by name, nothing on stdout, exit 1."""
     as_task("gate")
     (tmp_path / "t.ran.json").write_text(json.dumps(doc(1, 2, ["a", "b", "c"])))
-    assert launcher.ended(lambda: shard.main(["union", str(tmp_path), "t=2"])) == 1
+    assert launcher.ended(lambda: shard.hold(tmp_path, {"t": 2})) == 1
     want = (
         "gate: t: r: shard(s) 2 of 2 reported nothing\ngate: t: r: ran on no shard: d\n"
     )
@@ -229,7 +228,7 @@ def test_the_unions_refusals_say_what_they_share(tmp_path: Path) -> None:
         pytest.RaisesExc(findings.RefusedError, match=r"^t: r: ran on no shard: d$"),
         match=r"^a shard's share is not its population$",
     ):
-        shard.main(["union", str(tmp_path), "t=2"])
+        shard.hold(tmp_path, {"t": 2})
 
 
 def test_a_whole_union_names_every_sharded_task(
@@ -240,12 +239,7 @@ def test_a_whole_union_names_every_sharded_task(
         for k, ran in ((1, ["a", "c"]), (2, ["b", "d"])):
             report = doc(k, 2, ran) | {"task": task}
             (tmp_path / f"{task}.{k}.ran.json").write_text(json.dumps(report))
-    assert (
-        launcher.ended(
-            lambda: shard.main(["union", str(tmp_path), "a=2", "b=2", "c=1"])
-        )
-        == 0
-    )
+    assert launcher.ended(lambda: shard.hold(tmp_path, {"a": 2, "b": 2, "c": 1})) == 0
     want = "shard: every shard's share is its whole population: a, b\n"
     assert capfd.readouterr() == (want, "")
 
@@ -254,7 +248,7 @@ def test_no_report_names_none_sharded(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Green with every task on one shard: none is named."""
-    assert launcher.ended(lambda: shard.main(["union", str(tmp_path), "t=1"])) == 0
+    assert launcher.ended(lambda: shard.hold(tmp_path, {"t": 1})) == 0
     want = "shard: every shard's share is its whole population: none sharded\n"
     assert capfd.readouterr() == (want, "")
 
@@ -342,26 +336,6 @@ def test_a_shard_of_another_count_is_red() -> None:
     """A shard that names itself of 3 in a task planned on 2: red."""
     got = shard.union([doc(1, 3, ["a", "c"]), doc(2, 2, ["b", "d"])], {"t": 2})
     assert got == ["t: r: a shard named itself of 3, not 2"]
-
-
-@pytest.mark.parametrize(
-    ("text", "want"), [("t=2", ("t", 2)), ("ci:x=y=3", ("ci:x=y", 3))]
-)
-def test_a_count_is_after_the_last_equals_sign(
-    text: str, want: tuple[str, int]
-) -> None:
-    """The task is everything before the last `=`."""
-    assert shard.planned(text) == want
-
-
-@pytest.mark.parametrize(
-    "text", ["t", "=2", "t=", "t=x", "t=0", pytest.param(f"t={LONG}", id="long")]
-)
-def test_a_count_that_is_not_task_equals_shards_is_refused(text: str) -> None:
-    """No `=`, no task, no count, or a count below 1: refused by name."""
-    with pytest.raises(argparse.ArgumentTypeError) as caught:
-        shard.planned(text)
-    assert str(caught.value) == f"{text!r} is not <task>=<shards>"
 
 
 def test_a_malformed_shard_ends_the_reader(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -704,20 +678,6 @@ def test_no_report_without_a_directory_and_a_shard(
 @pytest.mark.parametrize(
     ("argv", "error"),
     [
-        (
-            ["union", ".", "t=0"],
-            (
-                "belt shard union: error: argument TASK=SHARDS: 't=0' is not"
-                " <task>=<shards>"
-            ),
-        ),
-        (
-            ["union"],
-            (
-                "belt shard union: error: the following arguments are required:"
-                " REPORTS_DIR"
-            ),
-        ),
         ([], "belt shard: error: the following arguments are required: mode"),
         (
             ["name"],
@@ -728,7 +688,7 @@ def test_no_report_without_a_directory_and_a_shard(
 def test_a_malformed_command_line_is_a_usage_error(
     argv: list[str], error: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A count that is no positive number, or no directory: argparse's exit 2."""
+    """No mode, or no variable: argparse's exit 2."""
     with pytest.raises(SystemExit) as ended:
         shard.main(argv)
     out, err = capfd.readouterr()
