@@ -843,12 +843,16 @@ def test_the_build_is_made_as_a_runner_makes_it() -> None:
 
 
 def test_the_kept_mutants_are_made_as_a_runner_starts() -> None:
-    """The runners' steps and environment, up to the restore of what this makes."""
+    """The runners' steps and environment, up to the restore of what this makes.
+
+    And by the task they start, which names the tools their suite starts
+    (#3894): the step names none of its own.
+    """
     jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
-    shared = workflow_yaml.steps(jobs["python-mutants"])[:-2]
+    *shared, _, leg = workflow_yaml.steps(jobs["python-mutants"])
     *first, make, save = workflow_yaml.steps(jobs[KEPT])
     assert first == shared
-    assert make["run"] == "mise run belt -- mutants-python build"
+    assert (make["run"], "env" in make) == (f"{leg['run']} build", False)
     assert save["name"] == "Save the kept mutants (default branch only)"
     assert jobs[KEPT]["env"] == jobs["python-mutants"]["env"]
 

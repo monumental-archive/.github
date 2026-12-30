@@ -63,7 +63,9 @@ command that only prepares, so it is given one mutant, for which it
 generates the whole package and runs the whole suite for its map. That
 mutant's result is not read. ci.yml's `python-mutants-build` runs it on the
 push to the default branch and saves the directory, for the gate's runners
-and the weekly run's.
+and the weekly run's. It starts it as `test:python-mutants build`, the task
+the gate's runners start, since the whole suite needs the tools of the
+environments a repository gives that task (#3894).
 
 A KEPT MAP IS TRUSTED FOR A KILL ALONE (#3310). mutmut compares functions
 and test files itself; of a `conftest.py`, or a file that is not Python, it

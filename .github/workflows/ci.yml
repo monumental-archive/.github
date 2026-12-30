@@ -2497,8 +2497,9 @@ jobs:
   # test reaches which function, before the first mutant, and it is designed
   # to start again from the `mutants/` an earlier run left. So the push to
   # the default branch makes that directory (belt/mutants_python.py's
-  # `build`) and saves it for the runners above and repo-mutants.yml's.
-  # mutmut has no command that only prepares, so it judges one mutant,
+  # `build`) and saves it for the runners above and repo-mutants.yml's. It
+  # starts the runners' own task, which names the tools the suite starts
+  # (#3894). mutmut has no command that only prepares, so it judges one mutant,
   # whose result nothing reads.
   #
   # It restores no `mutants/`: each entry is made from nothing, so nothing
@@ -2576,9 +2577,7 @@ jobs:
         run: mise run belt -- gate-cache-key mutmut
 
       - name: Make the mutants the mutation runners start from
-        env:
-          MISE_ENV: python
-        run: mise run belt -- mutants-python build
+        run: mise run test:python-mutants build
 
       # unattested-path: the write half of the entry the mutation runners
       # restore, on its standing (#3310). A build that failed ends the job
