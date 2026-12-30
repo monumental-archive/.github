@@ -312,7 +312,7 @@ def test_an_unset_seed_is_drawn_printed_and_handed_on(tree: Planter) -> None:
         pytest.fail(f"no seed line: {got.stdout}")
     assert typed_std.group(found, 1) == typed_std.group(found, 2)
     assert typed_std.group(found, 1) == got.seed
-    assert int(typed_std.group(found, 1) or "") < 1 << rp.SEED_BITS
+    assert int(typed_std.group(found, 1) or "") < rp.SEED_BOUND
     assert got.calls == ["tasks ls --hidden --json", "run test"]
     assert got.cases == "unset"
 
@@ -348,17 +348,6 @@ def test_a_given_seed_is_the_one_handed_on(given: str, tree: Planter) -> None:
     assert got.cases == "unset"
 
 
-def test_a_line_end_after_a_seed_is_no_part_of_one() -> None:
-    """Proptest reads the variable whole, and a number with one is none."""
-    assert rp.seed("7\n") is None
-
-
-def test_a_seeds_leading_zeros_are_no_digit_of_it() -> None:
-    """However many, the number is the one after them, as proptest reads it."""
-    assert rp.seed("0" * 5000 + "7") == 7
-    assert rp.seed("0" * 5000) == 0
-
-
 @pytest.mark.parametrize("given", ["notanumber", "-1", str(1 << 64), "9" * 5000])
 def test_a_seed_proptest_would_not_read_is_a_usage_error(
     given: str, tree: Planter
@@ -368,9 +357,9 @@ def test_a_seed_proptest_would_not_read_is_a_usage_error(
     assert (got.returncode, got.stdout) == (2, "")
     assert got.stderr == (
         "audit:rust-properties: ORG_PROPERTY_SEED must be an integer from 0 to"
-        f" 2^64-1, got '{given}'\n"
+        f" 18446744073709551615, got '{given}'\n"
     )
-    assert "run test" not in got.calls
+    assert got.calls == []
 
 
 @pytest.mark.parametrize("status", [0, 1, 101])
@@ -413,16 +402,15 @@ def test_no_test_task_is_red_by_lock_file(tree: Planter) -> None:
     assert got.calls == ["tasks ls --hidden --json"]
 
 
-def test_no_test_task_and_a_bad_seed_are_both_said(tree: Planter) -> None:
-    """Neither check reads the other's result: one run says both."""
+def test_a_bad_seed_is_said_alone_where_no_test_task_is(tree: Planter) -> None:
+    """The seed is read before mise is asked for the tasks (#3774)."""
     got = tree(LOCKED).run("audit", STUB_HAS_TEST="0", ORG_PROPERTY_SEED="-1")
     assert (got.returncode, got.stdout) == (2, "")
     assert got.stderr == (
-        f"audit:rust-properties: Cargo.lock{NO_TEST}"
         "audit:rust-properties: ORG_PROPERTY_SEED must be an integer from 0 to"
-        " 2^64-1, got '-1'\n"
+        " 18446744073709551615, got '-1'\n"
     )
-    assert got.calls == ["tasks ls --hidden --json"]
+    assert got.calls == []
 
 
 def test_a_mise_that_cannot_list_is_red_by_its_words(tree: Planter) -> None:

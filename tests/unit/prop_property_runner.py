@@ -5,7 +5,7 @@ The example rows over the runner and its stand-in pytest are
 
 - Judgment (J): a run holds only where the collection and every file's
   own process did, and the audit's seed is the one given or a fresh one,
-  said (#3663).
+  said, or refused before anything runs (#3663, #3774).
 - Refusal (R): any argument list that names no profile and a file is
   a usage error, exit 2, never a traceback.
 - Invariance (V): for any n, the shards 1/n to n/n partition the files:
@@ -22,6 +22,7 @@ import dataclasses
 import html
 import io
 import os
+import re
 import sys
 import tempfile
 import time
@@ -34,7 +35,16 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, findings, launcher, session, shard, shard_times, tree
+from belt import (
+    decoded,
+    findings,
+    launcher,
+    property_seed,
+    session,
+    shard,
+    shard_times,
+    tree,
+)
 from belt.testing import property_runner
 from tests.support import shared as support
 from tests.support.answering import Answer, Call, answering
@@ -337,7 +347,7 @@ def run_of(profile: str, environ: dict[str, str], said: Said) -> Did:
 def test_a_run_holds_only_where_every_part_of_it_did(profile: str, said: Said) -> None:
     """0 where each part ended well; each other end is said, once."""
     label = property_runner.LABELS[profile]
-    did = run_of(profile, {property_runner.SEED: "7"}, said)
+    did = run_of(profile, {property_seed.VARIABLE: "7"}, said)
     done = did.done
     assert "--collect-only" in did.here[0]
     if said.refused or said.collected:
@@ -390,15 +400,22 @@ def test_a_run_holds_only_where_every_part_of_it_did(profile: str, said: Said) -
 @example("²")
 @example(LONG)
 def test_the_audits_seed_is_the_one_given_or_a_fresh_one(named: str | None) -> None:
-    """Printed before anything runs, and handed to the run; never the gate's."""
-    environ = {} if named is None else {property_runner.SEED: named}
+    """Printed before anything runs, and handed to the run; never the gate's.
+
+    One no run could have drawn ends the audit before any of it (#3774).
+    """
+    environ = {} if named is None else {property_seed.VARIABLE: named}
     did = run_of("audit", environ, HELD)
+    if named and not (re.fullmatch(r"[0-9]{1,20}", named) and int(named) < 2**64):
+        assert (did.done.status, did.done.out) == (support.USAGE, "")
+        assert (did.here, did.alone, did.pools) == ([], {}, [])
+        return
     [words] = did.alone.values()
     [seed] = [word for word in words if word.startswith("--hypothesis-seed=")]
     number = seed.partition("=")[2]
-    if named is not None and named.isdecimal() and named != LONG:
+    if named:
         assert int(number) == int(named)
-    first = f"seed {number} (reproduce: {property_runner.SEED}={number})\n"
+    first = f"seed {number} (reproduce: {property_seed.VARIABLE}={number})\n"
     assert did.done.out.partition(": ")[2].startswith(first)
     gate = run_of("gate", environ, HELD)
     gates = [*gate.here, *gate.alone.values()]
