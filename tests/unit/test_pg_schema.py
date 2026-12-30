@@ -16,15 +16,6 @@ one (`-- crates/edtf-postgres/src/lib.rs:42` became `:43`) and the task
 stayed green; a second argument added to `edtf_level` reddened it on
 exactly that statement.
 
-Mutation-checked, one mutant at a time against the normaliser: the
-`--` strip removed reds 3 rows, the `/* */` strip made line-local reds 4,
-whitespace kept un-collapsed reds 4, the sort removed reds 1 (the
-reorder row — edtf's items happen to generate in sorted order). Against
-the judging and writing branches: the tracked guard skipped reds 3, git
-answering "tracked" for everything reds 3, every comparison passing
-reds 2, the write skipped reds 2, the fixer writing raw output
-unnormalised reds 3, and the mode guard removed reds 1.
-
 The judging and writing branches run against real git repositories,
 each judgement's refusals written as the walk over the extensions
 writes them,
@@ -323,6 +314,30 @@ def test_type_annotation_comments_are_invisible() -> None:
 
 
 # What MUST diff: the surface itself.
+@pytest.mark.parametrize(
+    ("recorded", "generated"),
+    [
+        ("a TEXT DEFAULT '--', b INT", "a TEXT DEFAULT '--', b TEXT"),
+        ("a TEXT DEFAULT 'x  y', b INT", "a TEXT DEFAULT 'x y', b INT"),
+        ("a TEXT DEFAULT '/* a */', b INT", "a TEXT DEFAULT '/* b */', b INT"),
+    ],
+    ids=["after a comment mark", "white space", "inside comment marks"],
+)
+def test_a_change_inside_or_after_a_literal_diffs(
+    recorded: str, generated: str
+) -> None:
+    """A literal is surface, and a mark inside one hides nothing (#3828)."""
+    schema = "CREATE FUNCTION f({}) RETURNS INT LANGUAGE c;"
+    assert normalise(schema.format(recorded)) == f"{schema.format(recorded)}\n"
+    assert normalise(schema.format(generated)) == f"{schema.format(generated)}\n"
+
+
+def test_a_semicolon_inside_a_literal_is_one_statement() -> None:
+    """It ends none, so the record is one line (#3828)."""
+    comment = "COMMENT ON TYPE t IS 'a; b';"
+    assert normalise(f"{comment}\nCREATE TYPE a;") == f"{comment}\nCREATE TYPE a;\n"
+
+
 def test_added_argument_changes_exactly_that_statement() -> None:
     """The planted signature change, and nothing else, differs."""
     before = normalise(RAW).splitlines()
@@ -464,6 +479,52 @@ def test_surface_change_is_red_with_the_diff_and_read_it_first(
         "  if it is intended, run `mise run fix:pg-schema` and commit the"
         " snapshot with\n"
         "  the upgrade script it implies (sql/<ext>--<previous>--<this>.sql)\n"
+    )
+
+
+def test_an_argument_changed_after_a_comment_mark_is_red(
+    in_repo: InRepo, capfd: pytest.CaptureFixture[str], as_task: Callable[[str], None]
+) -> None:
+    """A default of `'--'` hides no argument after it (#3828)."""
+    schema = "CREATE FUNCTION f(a TEXT DEFAULT '--', b {}) RETURNS INT;\n"
+    in_repo.track(normalise(schema.format("INT")))
+    as_task(LINT)
+    status = said(pg_schema.check(write(schema.format("TEXT")), SNAPSHOT))
+    out, err = capfd.readouterr()
+    assert status == 1
+    assert out.splitlines()[3:] == [
+        f"-{schema.format('INT').rstrip()}",
+        f"+{schema.format('TEXT').rstrip()}",
+    ]
+    assert err.startswith(f"{LINT}: the SQL surface differs from {SNAPSHOT}\n")
+
+
+@pytest.mark.parametrize(
+    ("text", "words"),
+    [
+        ("SELECT 1", "unterminated statement: 'SELECT 1'"),
+        ("SELECT 'a;", "' opened at line 1 is never closed: \"'a;\""),
+        ("/* a;", "/* opened at line 1 is never closed: '/* a;'"),
+    ],
+    ids=["statement", "quote", "comment"],
+)
+def test_a_text_that_ends_inside_is_red_by_name(
+    in_repo: InRepo,
+    capfd: pytest.CaptureFixture[str],
+    as_task: Callable[[str], None],
+    text: str,
+    words: str,
+) -> None:
+    """The snapshot and the generation alike, each by its file (#3828)."""
+    in_repo.track(text)
+    raw = write(text)
+    as_task(LINT)
+    status = said(pg_schema.check(raw, SNAPSHOT))
+    out, err = capfd.readouterr()
+    assert (status, out) == (2, "")
+    assert err == (
+        f"{LINT}: {SNAPSHOT}: cannot be read: {words}\n"
+        f"{LINT}: {raw}: cannot read the generated schema: {words}\n"
     )
 
 
