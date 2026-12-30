@@ -150,6 +150,12 @@ def test_files_come_out_as_packed(
 ])
 # An unassigned code point, which APFS holds in no name.
 @example([Member(tarfile.REGTYPE, "\u0378", "", 0o644, b"", {})])
+# tarfile copies a directory it cannot link to, its mode with it.
+@example([
+    Member(tarfile.DIRTYPE, "a", "", 0o555, b"", {}),
+    Member(tarfile.LNKTYPE, "b", "a", 0o644, b"", {}),
+    Member(tarfile.REGTYPE, "b/c", "", 0o644, b"", {}),
+])
 def test_nothing_is_written_outside(members: list[Member]) -> None:
     """The directory beside the destination is as it was, however it ends."""
     with tempfile.TemporaryDirectory() as tmp:
