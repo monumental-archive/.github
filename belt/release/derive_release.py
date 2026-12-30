@@ -19,7 +19,8 @@ their inputs and routes what stele prints.
   dist/<base>-<version>.vex.openvex.json; a gate-class advisory with
   no decision fails here.
 
-Exit status: 1 an input not set, else stele's own.
+Exit status: 1 an input not set, or a fact stele gave twice, else stele's
+own.
 """
 
 import argparse
@@ -28,7 +29,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, inputs, pinned, stele_findings, workflow_command
+from belt import decoded, inputs, pinned, stele_findings, step_output, workflow_command
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -41,7 +42,8 @@ OUTPUTS = ("facts", "epoch")
 def facts(env: Mapping[str, str]) -> int:
     """Derive the facts, the outputs to GITHUB_OUTPUT.
 
-    An input not set is the reader's refusal.
+    An input not set is the reader's refusal, and a fact given twice
+    `step_output.named`'s.
 
     Returns:
         stele's exit status; nothing is written when it failed.
@@ -71,14 +73,10 @@ def facts(env: Mapping[str, str]) -> int:
     )
     if done.returncode != 0:
         return done.returncode
-    outputs: dict[str, str] = {}
-    for line in decoded.lines(decoded.load_text(done.stdout)):
-        name, equals, value = line.partition("=")
-        if equals and name in OUTPUTS:
-            outputs[name] = value
-        else:
-            workflow_command.say(line)
-    workflow_command.assign(Path(inputs.required("GITHUB_OUTPUT", env=env)), outputs)
+    file = Path(inputs.required("GITHUB_OUTPUT", env=env))
+    workflow_command.assign(
+        file, step_output.named(decoded.load_text(done.stdout), OUTPUTS)
+    )
     return 0
 
 

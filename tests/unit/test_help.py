@@ -1639,6 +1639,38 @@ positional arguments:
 options:
   -h, --help  show this help message and exit
 """,
+    "step-output": """\
+usage: belt step-output [-h] {text,lines} ...
+
+Write a step's outputs from stdin
+
+positional arguments:
+  {text,lines}
+    text        stdin is one output's value
+    lines       stdin holds name=value lines
+
+options:
+  -h, --help    show this help message and exit
+""",
+    "step-output text": """\
+usage: belt step-output text [-h] [--variable] NAME
+
+positional arguments:
+  NAME
+
+options:
+  -h, --help  show this help message and exit
+  --variable  set a variable of the job instead
+""",
+    "step-output lines": """\
+usage: belt step-output lines [-h] NAME [NAME ...]
+
+positional arguments:
+  NAME
+
+options:
+  -h, --help  show this help message and exit
+""",
     "surface-record": """\
 usage: belt surface-record [-h] {fix,lint}
 

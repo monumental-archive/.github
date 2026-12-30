@@ -95,7 +95,9 @@ def lacking(env: dict[str, str], *names: str) -> bool:
 def test_each_line_is_an_output_or_is_printed(
     env: dict[str, str], lines: list[str], status: int
 ) -> None:
-    """The outputs in stele's order, the rest to the log."""
+    """The outputs in stele's order, the rest to the log; none of a name twice."""
+    stated = [line for line in lines if line.startswith(("facts=", "epoch="))]
+    names = [line.partition("=")[0] for line in stated]
     said = "".join(f"{line}\n" for line in lines).encode()
     with (
         tempfile.TemporaryDirectory() as tmp,
@@ -109,6 +111,11 @@ def test_each_line_is_an_output_or_is_printed(
                 derive_release.facts(given_env)
             assert not tools.calls
             return
+        if not status and len({*names}) < len(names):
+            with pytest.raises(findings.RefusedError, match="twice"):
+                derive_release.facts(given_env)
+            assert not output.read_bytes()
+            return
         assert derive_release.facts(given_env) == status
         written, printed = output.read_bytes().decode(), tools.out
     (call,) = tools.calls
@@ -117,13 +124,11 @@ def test_each_line_is_an_output_or_is_printed(
         ("--title", env["IMAGE_TITLE"]),
         ("--description", env["IMAGE_DESCRIPTION"]),
     } <= {*itertools.pairwise(call.argv)}
-    stated = [line for line in lines if line.startswith(("facts=", "epoch="))]
     others = [line for line in lines if line not in stated]
     if status:
         stated = others = []
-    # Of a name given twice the last value stands, as the runner has it.
-    outputs = dict(line.split("=", 1) for line in stated)
-    assert dict(read_back(written)) == outputs
+    outputs = [tuple(line.split("=", 1)) for line in stated]
+    assert read_back(written) == outputs
     assert printed == "".join(f"{workflow_command.plain(line)}\n" for line in others)
 
 

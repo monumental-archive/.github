@@ -280,7 +280,7 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" --mode "${UNTRUSTED_MODE}" \
             --subjects "${RUNNER_TEMP}/subjects.sha256" --images "${RUNNER_TEMP}/images.json" \
             "${args[@]}" --out "${RUNNER_TEMP}/verified.sha256"
-          { echo "subjects<<SUBJECTS_EOF" && cat "${RUNNER_TEMP}/verified.sha256" && echo "SUBJECTS_EOF"; } >> "${GITHUB_OUTPUT}"
+          python -I "${CANON_PATH:?}" step-output text subjects < "${RUNNER_TEMP}/verified.sha256"
 
       # A rehearsal has no release to carry a source verdict, so the
       # source mode refuses one, as verdict mode does.
@@ -330,7 +330,7 @@ jobs:
         run: |
           set -euo pipefail
           asset=$(jq -r '.evidence.sourceVerdictBundle // empty' "${CANON_PATH}/slsa/policy.json")
-          echo "asset=${asset}" >> "${GITHUB_OUTPUT}"
+          python -I "${CANON_PATH:?}" step-output text asset <<< "${asset}"
 
       # The tag's source verdict (stele#468): proven, signed under this
       # workflow's identity and self-proved by `stele emit source-vsa`,
@@ -380,6 +380,7 @@ jobs:
         id: published-source
         if: ${{ inputs.mode == 'verdict' }}
         env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
           UNTRUSTED_VERSION: ${{ inputs.version }}
           ASSET: ${{ steps.facts.outputs.asset }}
           GH_TOKEN: ${{ github.token }}
@@ -391,7 +392,7 @@ jobs:
           mkdir -p "${RUNNER_TEMP}/published-source"
           if gh release download "v${UNTRUSTED_VERSION}" --repo "${GITHUB_REPOSITORY}" \
             --pattern "${ASSET}" --dir "${RUNNER_TEMP}/published-source"; then
-            echo "path=${RUNNER_TEMP}/published-source/${ASSET}" >> "${GITHUB_OUTPUT}"
+            python -I "${CANON_PATH:?}" step-output text path <<< "${RUNNER_TEMP}/published-source/${ASSET}"
           fi
 
       # Everything verb-shaped is `stele emit vsa` (stele#21, stele#392):
@@ -435,7 +436,8 @@ jobs:
             --policy-ref "${POLICY_REF}" --policy-repo monumental-archive/.github --policy-tree "${CANON_PATH}" \
             --out "${RUNNER_TEMP}/vsa-predicate.json" | tee "${RUNNER_TEMP}/emit-vsa.log"
           sed -n -e 's/^emit: source revision /src=/p' -e 's/^emit: policy ref .* is commit /policy-sha=/p' \
-            "${RUNNER_TEMP}/emit-vsa.log" >> "${GITHUB_OUTPUT}"
+            "${RUNNER_TEMP}/emit-vsa.log" \
+            | python -I "${CANON_PATH:?}" step-output lines src policy-sha
           # The subjects the verdict covers are exactly the manifest this
           # run just re-proved — the same lines, no re-derivation.
           cp "${RUNNER_TEMP}/verified.sha256" "${RUNNER_TEMP}/vsa-subjects.sha256"
