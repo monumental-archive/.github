@@ -244,6 +244,29 @@ def test_a_tree_that_names_no_platform_has_the_canon_s(
     assert deny_config.targets() == LINUX
 
 
+def test_the_targets_of_the_classes_follow_the_platforms_once_each(
+    plant: Callable[[dict[str, bytes]], None],
+) -> None:
+    """One a platform or another class has is named once; Go's is none."""
+    plant({
+        "shards.toml": b'platforms = ["windows-x64", "linux-arm64"]\n',
+        ".github/canon.toml": (
+            b'default-branch = "main"\n[workflows."publish.yml"]\n'
+            b'classes = "go-binary,rust-binary,pgrx-extension,wasm-npm"\n'
+            b'binary-targets = "x86_64-unknown-linux-musl,x86_64-pc-windows-msvc"\n'
+            b'[workflows."continuous.yml"]\nbinary-crate = "crates/cli"\n'
+        ),
+    })
+    assert deny_config.targets() == [
+        "x86_64-pc-windows-msvc",
+        "aarch64-unknown-linux-gnu",
+        "x86_64-unknown-linux-musl",
+        "x86_64-unknown-linux-gnu",
+        "wasm32-unknown-unknown",
+        "aarch64-unknown-linux-musl",
+    ]
+
+
 def test_a_config_is_written_whole_where_it_is_asked_for(tmp_path: Path) -> None:
     """Its directory is made, and one that is there is kept."""
     path = tmp_path / "a" / "b" / "deny.toml"

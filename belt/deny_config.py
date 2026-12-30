@@ -14,7 +14,8 @@ is first, so the line cargo-deny names is that line of its file.
 - `targets` is `targets()`: those the repository tests or ships, since a
   crate only another target compiles needs no allowance. They are the one
   each platform of its `shards.toml` compiles for, or of the canon's
-  default where it names none (belt/gate_table.py).
+  default where it names none (belt/gate_table.py), and each its
+  `.github/canon.toml` declares for a class (belt/release/targets.py).
 - `allow-build-scripts` is `[]` where the repository lists none, and left
   out where it lists one, whose header defines the key. With no key at all
   cargo-deny lets every build script run, so no list has to say none.
@@ -26,7 +27,7 @@ version, and an ignore would be a second copy keyed by the advisory alone.
 A list written in another form (`skip = [...]` under `[bans]`) opens a table
 the policy opens, so the two are no TOML document, and the file is refused.
 
-The readers here start no tool but git.
+The readers here start no tool but git and yq.
 
 Imported, never run; stdlib only.
 """
@@ -35,6 +36,7 @@ import json
 from pathlib import Path, PurePosixPath
 
 from belt import decoded, findings, gate_table, tracked
+from belt.release import targets as release_targets
 from belt.tree import MISE
 
 POLICY = MISE / "deny-org.toml"
@@ -79,20 +81,22 @@ def beside(manifest: str, name: str) -> str:
 
 
 def targets() -> list[str]:
-    """Derive the targets the repository tests.
+    """Derive the targets the repository tests or ships.
 
     A `shards.toml` that holds a defect is `gate_table.read_platforms`'s
-    refusal.
+    refusal, and a declaration that cannot be read
+    `release_targets.declared`'s.
 
     Returns:
-        Each target once, in the order the file names them.
+        Each target once: the platforms', then the classes', in the order
+        the files name them.
 
     """
     platforms = gate_table.read_platforms(
         tracked.tracked(gate_table.FILE), Path(), gate_table.images()
     )
     tested = [HOSTS[platform] for platform in platforms or gate_table.platforms()]
-    return list(dict.fromkeys(tested))
+    return list(dict.fromkeys(tested + release_targets.declared("rust")))
 
 
 def named(table: dict[str, object], above: str = "") -> list[str]:
