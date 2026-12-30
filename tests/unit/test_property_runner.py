@@ -151,29 +151,17 @@ def alone(monkeypatch: pytest.MonkeyPatch) -> Alone:
 
 
 class Search:
-    """A stand-in for the guided pass's search: each call, and one answer."""
+    """A stand-in for a search its budget ended, which reached the tests."""
 
     def __init__(self, alone: Alone) -> None:
-        """Answer as a search its budget ended, which reached the tests.
-
-        `alone` is the random run before it.
-        """
+        """Hold no call yet; `alone` is the random run before it."""
         self.alone = alone
-        self.answer: int | None = None
-        self.reached = True
         self.calls: list[tuple[list[str], int]] = []
 
-    def __call__(self, argv: list[str], seconds: int) -> int | None:
-        """Record one call.
-
-        Returns:
-            The answer told.
-
-        """
+    def __call__(self, argv: list[str], seconds: int, output: Path) -> None:
+        """Record one call, and save what a search that ran saves."""
         self.calls.append((argv, seconds))
-        if self.reached:
-            (Path(os.environ[property_runner.STORAGE]) / "examples").mkdir()
-        return self.answer
+        (output.parent / "examples").mkdir()
 
 
 @pytest.fixture
@@ -190,12 +178,12 @@ def search(monkeypatch: pytest.MonkeyPatch, alone: Alone) -> Search:
     return stand_in
 
 
-# What a guided pass that found nothing prints, over one file.
-GUIDED = (
+# What every guided pass prints over one file, and one that found nothing.
+SEARCHED = (
     f"{AUDIT_LABEL}: guided pass, 9s over 1 file(s)\n"
     f"{AUDIT_LABEL}: replaying what the guided pass saved\n"
-    f"{AUDIT_LABEL}: guided pass ran its 9s, no failing input saved\n"
 )
+GUIDED = f"{SEARCHED}{AUDIT_LABEL}: guided pass ran its 9s, no failing input saved\n"
 
 
 # The runner over a stand-in pytest: collect, then run.
@@ -343,75 +331,6 @@ def test_the_runner_prints_the_audit_seed_and_honours_a_given_one(
     assert search.calls == [(property_runner.fuzzer([Path("prop_x.py")]), 9)]
 
 
-def test_a_failing_input_the_guided_pass_saved_is_red(
-    labelled: Callable[[str], None],
-    capfd: pytest.CaptureFixture[str],
-    search: Search,
-) -> None:
-    """The random run held and the replay failed: exit 1, what to do named.
-
-    Said once, whether or not the search ran its budget: HypoFuzz ends when
-    every test has a failing input.
-    """
-    search.answer = 1
-    labelled("audit")
-    status = property_runner.run(
-        "audit",
-        [Path("prop_x.py")],
-        {"ORG_PROPERTY_SEED": "7"},
-        pytest_main=Pytest((0, []), (1, [])),
-    )
-    assert status == 1
-    assert capfd.readouterr().err == (
-        f"{AUDIT_LABEL}: the guided pass's replay exited 1 — commit each"
-        " falsifying example above as an @example row with its fix\n"
-    )
-
-
-@pytest.mark.parametrize("ended", [0, 1])
-def test_a_search_that_ended_early_is_red_though_nothing_replays(
-    ended: int,
-    labelled: Callable[[str], None],
-    capfd: pytest.CaptureFixture[str],
-    search: Search,
-) -> None:
-    """The fuzzer stopped by itself, whatever its status, and saved nothing."""
-    search.answer = ended
-    labelled("audit")
-    status = property_runner.run(
-        "audit",
-        [Path("prop_x.py")],
-        {"ORG_PROPERTY_SEED": "7"},
-        pytest_main=Pytest((0, []), (0, [])),
-    )
-    assert status == 1
-    assert capfd.readouterr().err == (
-        f"{AUDIT_LABEL}: the guided pass ended before its 9s (exit {ended}),"
-        " and no failing input it saved says why; its output is above\n"
-    )
-
-
-def test_a_search_that_reached_no_test_is_red(
-    labelled: Callable[[str], None],
-    capfd: pytest.CaptureFixture[str],
-    search: Search,
-) -> None:
-    """Its budget went on starting: nothing was searched, so nothing held."""
-    search.reached = False
-    labelled("audit")
-    status = property_runner.run(
-        "audit",
-        [Path("prop_x.py")],
-        {"ORG_PROPERTY_SEED": "7"},
-        pytest_main=Pytest((0, []), (0, [])),
-    )
-    assert status == 1
-    assert capfd.readouterr().err == (
-        f"{AUDIT_LABEL}: the guided pass reached no test in its 9s;"
-        " its output is above\n"
-    )
-
-
 def test_the_gate_starts_no_guided_pass(
     labelled: Callable[[str], None], search: Search
 ) -> None:
@@ -438,13 +357,27 @@ def test_the_fuzzer_runs_the_files_on_every_core(
     ]
 
 
-NEVER_ENDS = """
+# The end of a stand-in fuzzer that never ends: the budget is spent once it
+# has written all it writes, so no machine is too slow for a row.
+SPENT = """
+: > "${TREE_PIDS}.spent"
+exec sleep 600
+"""
+# What it was given, then a process of its own and a search that ran.
+STARTS = """
 printf '%s\\n' "${PYTHONPATH}" "${HYPOTHESIS_STORAGE_DIRECTORY}" \
   "${ORG_FINDINGS-unset}" > "${TREE_PIDS}.env"
 sleep 600 & note "$!"
-mkdir "${HYPOTHESIS_STORAGE_DIRECTORY}/examples"
-exec sleep 600
 """
+REACHES = """
+mkdir "${HYPOTHESIS_STORAGE_DIRECTORY}/examples"
+"""
+# What a stand-in fuzzer prints, on both streams, and how a log shows it.
+PRINTS = """
+printf 'drawn \\377\\n'
+echo '::error::tried' >&2
+"""
+PRINTED = "drawn \\xff\n\\::error::tried\n"
 
 
 @pytest.fixture
@@ -461,7 +394,107 @@ def tool(session_tree: sessions.Tree, monkeypatch: pytest.MonkeyPatch) -> sessio
     return session_tree
 
 
-@pytest.mark.usefixtures("alone")
+@pytest.fixture
+def budget(tool: sessions.Tree, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give the guided pass 9 s, spent when the planted fuzzer says so."""
+
+    def clock() -> float:
+        return 9.0 if Path(f"{tool.pids}.spent").exists() else 0.0
+
+    waiting = types.SimpleNamespace(monotonic=clock, sleep=time.sleep)
+    monkeypatch.setattr(property_runner, "time", waiting)
+    monkeypatch.setenv("FUZZ_SECONDS", "9")
+
+
+@pytest.fixture
+def audited(
+    tool: sessions.Tree,
+    labelled: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> Callable[[str, int], tuple[int, str]]:
+    """Run the audit over one file that holds, and a planted fuzzer.
+
+    Returns:
+        A function that takes the fuzzer's body and the replay's status, and
+        gives the run's status and its log from the guided pass on, both
+        streams in the order they were written.
+
+    """
+
+    def audit(body: str, replayed: int) -> tuple[int, str]:
+        monkeypatch.setattr(property_runner, "fuzzer", lambda _: [tool.tool(body)])
+        monkeypatch.setattr(sys, "stderr", sys.stdout)
+        labelled("audit")
+        status = property_runner.run(
+            "audit",
+            [Path("prop_x.py")],
+            {},
+            pytest_main=Pytest((0, []), (replayed, [])),
+        )
+        _, _, log = capfd.readouterr().out.partition("1 file(s) held\n")
+        return status, log
+
+    return audit
+
+
+@pytest.mark.usefixtures("alone", "budget")
+def test_a_guided_pass_that_held_writes_none_of_the_fuzzers_output(
+    audited: Callable[[str, int], tuple[int, str]],
+) -> None:
+    """It is in the run's scratch storage, and the log is the belt's own lines."""
+    status, log = audited(f"{PRINTS}{REACHES}{SPENT}", 0)
+    assert (status, log) == (0, GUIDED)
+    kept = Path(os.environ[property_runner.STORAGE]) / "fuzzer.log"
+    assert kept.read_bytes() == b"drawn \xff\n::error::tried\n"
+
+
+@pytest.mark.usefixtures("alone", "budget")
+def test_a_red_replay_writes_none_of_the_fuzzers_output(
+    audited: Callable[[str, int], tuple[int, str]],
+) -> None:
+    """The replay failed: exit 1, what to do named, once.
+
+    Whether or not the search ran its budget: HypoFuzz ends when every test
+    has a failing input.
+    """
+    status, log = audited(f"{PRINTS}exit 1\n", 1)
+    said = (
+        f"{SEARCHED}{AUDIT_LABEL}: the guided pass's replay exited 1 — commit each"
+        " falsifying example above as an @example row with its fix\n"
+    )
+    assert (status, log) == (1, said)
+
+
+@pytest.mark.usefixtures("alone", "budget")
+@pytest.mark.parametrize("ended", [0, 1])
+def test_a_guided_pass_that_ended_early_writes_the_fuzzers_output_above_its_finding(
+    ended: int, audited: Callable[[str, int], tuple[int, str]]
+) -> None:
+    """The fuzzer stopped by itself, whatever its status, and saved nothing."""
+    status, log = audited(f"{PRINTS}exit {ended}\n", 0)
+    said = (
+        f"{SEARCHED}{PRINTED}{AUDIT_LABEL}: the guided pass ended before its 9s"
+        f" (exit {ended}), and no failing input it saved says why; its output is"
+        " above\n"
+    )
+    assert (status, log) == (1, said)
+
+
+@pytest.mark.usefixtures("alone", "budget")
+def test_a_guided_pass_that_reached_no_test_writes_the_fuzzers_output_above_its_finding(
+    audited: Callable[[str, int], tuple[int, str]],
+) -> None:
+    """Its budget went on starting: nothing was searched, so nothing held."""
+    status, log = audited(f"{PRINTS}{SPENT}", 0)
+    said = (
+        f"{SEARCHED}{PRINTED}{AUDIT_LABEL}: the guided pass reached no test in its"
+        " 9s; its output is above\n"
+    )
+    assert (status, log) == (1, said)
+
+
+@pytest.mark.usefixtures("alone", "budget")
 def test_a_fuzzer_that_never_ends_is_ended_and_what_it_saved_replayed(
     tool: sessions.Tree,
     labelled: Callable[[str], None],
@@ -471,19 +504,10 @@ def test_a_fuzzer_that_never_ends_is_ended_and_what_it_saved_replayed(
     """At its budget nothing it started is left, and the replay runs.
 
     It was given the tree on its path and this run's storage directory, and
-    none of the belt's own variables. What this process had printed is out
-    before the fuzzer writes. The clock reaches the budget once the tool has
-    written all it writes, so no machine is too slow for the row.
+    none of the belt's own variables. The pass's first line is out before it.
     """
-
-    def clock() -> float:
-        storage = Path(os.environ[property_runner.STORAGE])
-        return 9.0 if (storage / "examples").is_dir() else 0.0
-
-    waiting = types.SimpleNamespace(monotonic=clock, sleep=time.sleep)
-    monkeypatch.setattr(property_runner, "time", waiting)
-    monkeypatch.setattr(property_runner, "fuzzer", lambda _: [tool.tool(NEVER_ENDS)])
-    monkeypatch.setenv("FUZZ_SECONDS", "9")
+    body = f"{STARTS}{REACHES}{SPENT}"
+    monkeypatch.setattr(property_runner, "fuzzer", lambda _: [tool.tool(body)])
     monkeypatch.setenv("ORG_FINDINGS", str(tool.folder / "findings"))
     stub = Pytest((0, []), (0, []))
     labelled("audit")
@@ -503,13 +527,15 @@ def test_a_fuzzer_that_never_ends_is_ended_and_what_it_saved_replayed(
 
 def test_a_fuzzer_that_ends_by_itself_gives_its_status(tool: sessions.Tree) -> None:
     """Well inside its budget: the search returns at once, with the status."""
-    assert property_runner.searched([tool.tool("exit 3\n")], 600) == 3
+    output = tool.folder / "output"
+    assert property_runner.searched([tool.tool("exit 3\n")], 600, output) == 3
 
 
 def test_the_search_stops_when_its_budget_is_spent(
     tool: sessions.Tree, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """At the budget's last second and not a look after it."""
+    output = tool.folder / "output"
     clock = iter([100.0, 101.0, 105.0])
     slept: list[float] = []
     with monkeypatch.context() as patched:
@@ -518,7 +544,7 @@ def test_the_search_stops_when_its_budget_is_spent(
             "time",
             types.SimpleNamespace(monotonic=lambda: next(clock), sleep=slept.append),
         )
-        ended = property_runner.searched([tool.tool("exec sleep 600\n")], 5)
+        ended = property_runner.searched([tool.tool("exec sleep 600\n")], 5, output)
     assert (ended, slept) == (None, [session.TICK])
 
 
