@@ -41,7 +41,7 @@ import string
 import subprocess
 import tempfile
 
-from belt import findings, inputs, stele_derive
+from belt import findings, inputs, stele_derive, workflow_command
 
 
 def header_line(body: str) -> None:
@@ -175,11 +175,12 @@ def main(argv: list[str]) -> int:
     number = inputs.required("PR_NUMBER")
     title = inputs.stated("PR_TITLE")
     message = compose(title, os.environ.get("PR_BODY", ""), number)
-    with tempfile.NamedTemporaryFile("w") as handle:
-        handle.write(message)
+    with tempfile.NamedTemporaryFile() as handle:
+        # Byte for byte, as the environment holds them.
+        handle.write(os.fsencode(message))
         handle.flush()
         path = pathlib.Path(handle.name)
         check(path, number)
         uncut(path)
-    print("squash-message: title and body mint a conforming commit")
+    workflow_command.say("squash-message: title and body mint a conforming commit")
     return 0

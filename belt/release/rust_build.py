@@ -337,7 +337,7 @@ def program(message: dict[str, object]) -> tuple[tuple[str, str], Path] | None:
         decoded.as_str(message.get("package_id"), "package_id"),
         decoded.as_str(target.get("name"), "target.name"),
     )
-    return named, Path(decoded.as_str(executable, "executable"))
+    return named, decoded.as_path(executable, "executable")
 
 
 def programs(said: bytes) -> dict[tuple[str, str], Path]:
@@ -354,7 +354,7 @@ def programs(said: bytes) -> dict[tuple[str, str], Path]:
             the reader's reason.
 
     """
-    lines = [line for line in said.splitlines() if line.startswith(b"{")]
+    lines = [line for line in decoded.lines(said) if line.startswith(b"{")]
     try:
         found = [
             program(
@@ -381,7 +381,8 @@ def stage(
         How many were staged.
 
     Raises:
-        findings.RefusedError: nothing to ship, or a binary was not produced.
+        findings.RefusedError: nothing to ship, a binary was not produced,
+            or two are one file, the second built over the first.
 
     """
     wanted = [(p.id, b) for p in covered for b in p.bins]
@@ -389,16 +390,23 @@ def stage(
         raise findings.RefusedError(
             "no bin targets in scope — nothing to ship", annotate=True
         )
-    stage_dir.mkdir(parents=True, exist_ok=True)
+    files: dict[str, Path] = {}
     for each in wanted:
         if each not in built:
             raise findings.RefusedError(
                 f"expected binary {each[1]} was not produced", annotate=True
             )
-        staged = stage_dir / built[each].name
-        shutil.copyfile(built[each], staged)
-        staged.chmod(0o755)
-    return len(wanted)
+        file = built[each]
+        if file.name in files:
+            raise findings.RefusedError(
+                f"two packages both build a binary named {each[1]}", annotate=True
+            )
+        files[file.name] = file
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    for name, file in files.items():
+        shutil.copyfile(file, stage_dir / name)
+        (stage_dir / name).chmod(0o755)
+    return len(files)
 
 
 def inventory(environ: dict[str, str]) -> Inventory | None:

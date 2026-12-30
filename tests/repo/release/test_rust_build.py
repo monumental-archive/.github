@@ -6,7 +6,6 @@ a program is staged from what the real cargo reports. The command's own
 decisions are tests/unit/release/test_rust_build.py's rows.
 """
 
-import shutil
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -38,7 +37,6 @@ def test_each_caller_starts_the_command(workflow: str) -> None:
     assert any(START in r for r in runs)
 
 
-@pytest.mark.skipif(not shutil.which("cargo"), reason="cargo says where a program is")
 @pytest.mark.usefixtures("machine_pins")
 def test_a_program_is_staged_from_the_real_cargo_s_message(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -62,7 +60,6 @@ def test_a_program_is_staged_from_the_real_cargo_s_message(
     assert (program.stem, ran.stdout) == ("probe", "it runs\n")
 
 
-@pytest.mark.skipif(not shutil.which("cargo"), reason="the toolchain ships the notices")
 @pytest.mark.usefixtures("machine_pins")
 def test_the_real_toolchain_answers_for_a_shipped_crate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: support.Track

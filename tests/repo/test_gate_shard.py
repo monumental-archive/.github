@@ -26,7 +26,7 @@ def test_the_workflow_runs_the_plan() -> None:
     """ci.yml's gate matrix is the plan job's output, nothing else."""
     text = CI.read_text()
     assert "      matrix: ${{ fromJSON(needs.plan.outputs.legs) }}\n" in text
-    assert 'CANON_PATH:?}" gate-shard plan >> "${GITHUB_OUTPUT}"' in text
+    assert 'CANON_PATH:?}" gate-shard plan\n' in text
 
 
 def test_the_union_is_handed_every_row() -> None:
@@ -54,7 +54,7 @@ def test_every_plan_is_handed_the_callers_counts(
     """Each plan's step has the caller's variable in its environment (#3245)."""
     document = workflow_yaml.document(WORKFLOWS / workflow)
     handed = {
-        str(step["run"]).split(" gate-shard ")[1].split(" >> ")[0]: step.get("env")
+        str(step["run"]).split(" gate-shard ")[1]: step.get("env")
         for job in workflow_yaml.jobs(document).values()
         for step in workflow_yaml.steps(job)
         if " gate-shard plan" in str(step.get("run"))
@@ -122,12 +122,12 @@ def test_renovate_reads_every_image_of_the_delivered_table() -> None:
         gate_table.TABLE.read_text()
     )
     read = [(m["depName"], m["currentValue"]) for m in found]
-    assert read == [
-        ("ubuntu", "26.04"),
-        ("ubuntu", "26.04-arm"),
-        ("macos", "15-intel"),
-        ("macos", "26"),
-        ("windows", "2025"),
+    assert [name for name, _ in read] == [
+        "ubuntu",
+        "ubuntu",
+        "macos",
+        "macos",
+        "windows",
     ]
     assert [f"{name}-{value}" for name, value in read] == [
         *gate_table.images().values()

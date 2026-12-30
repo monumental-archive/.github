@@ -125,7 +125,7 @@ jobs:
         run: |
           python -I "${CANON_PATH:?}" matrix pgrx-extension \
             "${CANON_PATH}/docker/pgrx-base-images.toml" -- \
-            "${UNTRUSTED_MAJORS}" >> "${GITHUB_OUTPUT}"
+            "${UNTRUSTED_MAJORS}"
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       expected: ${{ steps.plan.outputs.expected }}
@@ -181,7 +181,7 @@ jobs:
         run: |
           python -I "${CANON_PATH:?}" caller-pins install \
             --input-of "the pgrx-extension class" \
-            rust cargo-auditable >> "${GITHUB_OUTPUT}"
+            rust cargo-auditable
       - name: Install mise and the caller's pinned rust and cargo-auditable
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
@@ -251,7 +251,7 @@ jobs:
         run: |
           python -I "${CANON_PATH:?}" caller-pins env \
             --input-of "the pgrx-extension class" \
-            RUST_VERSION=rust PGRX_VERSION=cargo:cargo-pgrx >> "${GITHUB_ENV}"
+            RUST_VERSION=rust PGRX_VERSION=cargo:cargo-pgrx
       - name: Refuse a tag whose version disagrees with the manifests
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
@@ -302,10 +302,13 @@ jobs:
         run: '"${CANON_PATH}/release/pgrx/build-in-container.sh"'
       - name: Assert the glibc floor
         # readelf over the packaged library, against the mapping's floor
-        # (release/pgrx/glibc-floor.sh).
+        # (belt/release/pgrx/glibc_floor.py). On the runner, by the
+        # runner's own readelf; one that cannot read the library is red
+        # in its own words (#3636).
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
-        run: '"${CANON_PATH}/release/pgrx/glibc-floor.sh" /tmp/out/pkgroot "${GLIBC_FLOOR}"'
+        run: |
+          python -I "${CANON_PATH:?}" glibc-floor /tmp/out/pkgroot "${GLIBC_FLOOR}"
       - name: Smoke the package on both distros
         # CREATE EXTENSION on a fresh cluster, then the caller's smoke
         # script (release/pgrx/smoke.sh), on bookworm and trixie. The
@@ -451,10 +454,8 @@ jobs:
             --class pgrx-extension --expected /dev/stdin --dir dist \
             --subjects-out "${RUNNER_TEMP}/subjects" --leg-subjects-out "${RUNNER_TEMP}/legs" \
             <<< "${EXPECTED}"
-          {
-            echo "subjects<<SUBJECTS_EOF" && cat "${RUNNER_TEMP}/subjects" && echo "SUBJECTS_EOF"
-            echo "leg-subjects<<LEGS_EOF" && cat "${RUNNER_TEMP}/legs" && echo "LEGS_EOF"
-          } >> "${GITHUB_OUTPUT}"
+          python -I "${CANON_PATH:?}" step-output text subjects < "${RUNNER_TEMP}/subjects"
+          python -I "${CANON_PATH:?}" step-output text leg-subjects < "${RUNNER_TEMP}/legs"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !inputs.repro }}
         with:

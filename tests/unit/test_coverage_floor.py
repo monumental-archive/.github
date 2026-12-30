@@ -19,9 +19,7 @@ law, #650).
 Run through the gate as `mise run test`, which `ci` collects.
 """
 
-import io
 import json
-import sys
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -32,7 +30,6 @@ import pytest
 from belt import coverage_floor as cf
 from belt import findings, launcher, pgrx_postgres
 from belt.skipped import Skip
-from tests.support import shared as support
 from tests.support.coverage_floor import (
     NO_OWNER,
     REMEDY,
@@ -1703,7 +1700,7 @@ def test_the_plan_decodes_its_majors_as_json(
     floor_file: Path,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """`--majors-json` is the plan's matrix, or red (#1880, #3463).
+    """The majors are the plan's matrix, or red (#1880, #3463).
 
     Every refusal names the value as given: a value the helper
     cannot read plans nothing.
@@ -1734,23 +1731,6 @@ def test_the_plan_decodes_its_majors_as_json(
 def test_one_owner_per_leg_family(name: str, job: str) -> None:
     """`pgrx-pgNN` strictly is the pgrx job; every other leg the gate's."""
     assert job == cf.owner(name)
-
-
-def test_the_command_line_reads_the_trees_own_floor(
-    floor_file: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """As ci.yml starts it: the majors given, the working tree's floor read."""
-    floor_file.write_text(owned_record("rust pgrx-pg15"))
-    status = launcher.ended(
-        lambda: cf.main(["planned", "--majors-json", plan_of("16.16.0")])
-    )
-    assert (status, *capfd.readouterr()) == (
-        1,
-        "",
-        f"{TASK}: the floor records pgrx-pg15, measured by the pgrx:15 job, and"
-        " this run plans none (planned majors: 16)\n"
-        + NO_OWNER.format(leg="pgrx-pg15"),
-    )
 
 
 MARKER = "fuzz-parse-marker"
@@ -1816,30 +1796,6 @@ def test_a_fuzz_figure_in_a_measurement_is_no_leg_apart() -> None:
     assert not cf.apart(MARKER)
 
 
-# The command line's own contract: what it refuses.
-@pytest.mark.parametrize(
-    ("argv", "refusal"),
-    [
-        ([], "the following arguments are required: command"),
-        (["planned"], "the following arguments are required: --majors-json"),
-        (["read"], "argument command: invalid choice: 'read'"),
-    ],
-)
-def test_a_command_line_short_of_its_arguments_is_refused(
-    argv: list[str],
-    refusal: str,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """A usage error, status 2, before any floor is read."""
-    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
-    with pytest.raises(SystemExit) as stopped:
-        cf.main(argv)
-    err = capfd.readouterr().err
-    assert stopped.value.code == support.USAGE
-    assert f"error: {refusal}" in err
-
-
 def test_every_job_named_is_the_callers(capfd: pytest.CaptureFixture[str]) -> None:
     """Two jobs: the gate's legs and the major's are both judged."""
     with Tree(owned_record("rust pgrx-pg15")) as tree:
@@ -1868,3 +1824,14 @@ def test_a_new_leg_before_a_fallen_one_is_still_judged(
         err = capfd.readouterr().err
     assert status == 1
     assert "python: measured 81.0% is below its floor 83.4%" in err
+
+
+@pytest.mark.parametrize("figure", ["160", "-1", "nan", "84%"])
+def test_an_audits_figure_that_is_no_percentage_is_none(figure: str) -> None:
+    """Refused as every other leg's figure is, never held (#3662)."""
+    with pytest.raises(findings.RefusedError) as refused:
+        cf.audited("go-branches", Decimal(80), lambda: [f"go-branches {figure}"])
+    assert str(refused.value) == (
+        "the measurement printed no go-branches figure — a check that reads"
+        " nothing must not pass"
+    )

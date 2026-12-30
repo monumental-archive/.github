@@ -38,8 +38,10 @@ already states which projects run on Node, in each `tsconfig.json`'s
 `compilerOptions.types`, so the belt reads it there: every tracked
 tsconfig is resolved by belt/tsconfig.py (`tsc --showConfig`, refused
 by name when tsc cannot parse it, #2133), and a project whose resolved
-`types` names `node` is a Node project. Its files are the ones tsc
-lists in the resolved document's `files`, not the tsconfig's directory:
+`types` names `node` is a Node project. Where there is one, tsc is asked
+for every project's own files (#3674), the other projects' because a
+file they list keeps the rule; where there is none, for no project's. A
+project's files are the ones tsc lists, not the tsconfig's directory:
 directories nest and file lists do not (#2490). The rule goes off for
 a file only when every project that lists it is Node, in one
 `overrides` entry naming each such file literally; a file no project
@@ -67,7 +69,7 @@ import posixpath
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import biome_domains, findings, tsconfig
+from belt import biome_domains, findings, tracked, tsconfig, workflow_command
 from belt.decoded import (
     UndecodableError,
     as_array,
@@ -78,7 +80,6 @@ from belt.decoded import (
     load_json,
 )
 from belt.selections import NOT_LOCK_TREES, VENDOR
-from belt.tracked import tracked
 from belt.tree import MISE
 
 if TYPE_CHECKING:
@@ -128,6 +129,17 @@ class Args(argparse.Namespace):
 
     out: Path
     declaration: Path = Path("biome.json")
+
+
+class UnreadableProjectError(findings.RefusedError):
+    """A document of tsc's is not the shape the belt reads."""
+
+    def __init__(self, bad: UndecodableError) -> None:
+        """Hold the tsconfig and the fault `bad` names, and the remedy."""
+        super().__init__(
+            "a resolved tsconfig.json is not the shape the belt reads",
+            [str(bad), "it is tsc --showConfig's own output; re-run the task"],
+        )
 
 
 class NodeFiles(NamedTuple):
@@ -228,7 +240,7 @@ def declared_packages(manifests: list[Path]) -> dict[str, list[str]]:
     for manifest in manifests:
         try:
             document = json_file(manifest)
-        except OSError, UndecodableError:
+        except UndecodableError:
             continue
         if not is_object(document):
             continue
@@ -299,8 +311,8 @@ def silence_nursery(
 def is_node_project(document: Mapping[str, object], name: str) -> bool:
     """Say whether one resolved tsconfig declares Node's types.
 
-    `document` is `tsc -p <config> --showConfig`'s output, so `extends`
-    is already followed and the text already parsed by TypeScript.
+    `document` is `tsc --showConfig`'s output, so `extends` is already
+    followed and the text already parsed by TypeScript.
 
     Returns:
         True when its `compilerOptions.types` holds "node".
@@ -337,8 +349,8 @@ def listed_files(document: Mapping[str, object], name: str) -> set[str]:
 def node_files(resolved: Mapping[str, object]) -> NodeFiles:
     """Find the files every project that lists them calls Node.
 
-    `resolved` maps each tracked tsconfig's path to its resolved
-    document. A file a Node project and a browser project both list
+    `resolved` maps each tracked tsconfig's path to its own document,
+    as `listings` gives it. A file a Node project and a browser project both list
     keeps the rule, and so does a file no project lists.
 
     Returns:
@@ -435,6 +447,33 @@ def read_resolved(shown: Mapping[str, bytes]) -> dict[str, object]:
     return resolved
 
 
+def listings(projects: list[str]) -> dict[str, bytes]:
+    """Ask tsc which files each project holds, where any project is Node.
+
+    A file a Node project lists keeps the rule when another project
+    lists it too, so one Node project needs every project's list, and
+    none needs none. A project tsc refuses is tsconfig's refusal.
+
+    Returns:
+        Each tsconfig mapped to its own `tsc --showConfig` output; empty
+        when no project is Node.
+
+    Raises:
+        UnreadableProjectError: a resolved tsconfig is not the shape the
+            belt reads.
+
+    """
+    try:
+        resolved = read_resolved({cfg: tsconfig.resolve(cfg) for cfg in projects})
+        node = any(
+            is_node_project(as_object(document, cfg), cfg)
+            for cfg, document in resolved.items()
+        )
+    except UndecodableError as bad:
+        raise UnreadableProjectError(bad) from bad
+    return {cfg: tsconfig.listing(cfg) for cfg in projects} if node else {}
+
+
 def read_claims(path: Path, identity: dict[str, list[str]]) -> set[str]:
     """Read the domains a repository's declaration at `path` claims.
 
@@ -472,13 +511,15 @@ def run(
 ) -> None:
     """Validate the declaration and write the generated config.
 
-    `shown` maps each tracked tsconfig to its `tsc --showConfig` output.
+    `shown` is `listings`' answer: each tracked tsconfig's own
+    `tsc --showConfig` output, or nothing where no project is Node.
     A malformed table or declaration is its reader's refusal.
 
     Raises:
         findings.RefusedError: a domain the repository has is not
-            claimed, or a resolved tsconfig or the org's config is not
-            the shape the belt reads; `args.out` is not written.
+            claimed, or the org's config is not the shape the belt
+            reads; `args.out` is not written.
+        UnreadableProjectError: a project's document is not either.
 
     """
     domains = read_domains(MISE / "biome-domains.tsv")
@@ -502,10 +543,7 @@ def run(
         resolved = read_resolved(shown or {})
         node = node_files(resolved)
     except UndecodableError as bad:
-        raise findings.RefusedError(
-            "a resolved tsconfig.json is not the shape the belt reads",
-            [str(bad), "it is tsc --showConfig's own output; re-run the task"],
-        ) from bad
+        raise UnreadableProjectError(bad) from bad
     delivered = MISE / "biome-org.json"
     try:
         org = as_object(
@@ -521,11 +559,10 @@ def run(
         ) from bad
     args.out.write_text(json.dumps(config, indent=2) + "\n")
     named = ", ".join(sorted(claimed)) if claimed else "none"
-    print(
+    workflow_command.say(
         f"{NAME}: domains claimed: {named}; {silenced} nursery rule(s) off; "
         f"noNodejsModules off for {len(node.files)} file(s) "
-        f"in {node.projects} Node project(s)",
-        flush=True,
+        f"in {node.projects} Node project(s)"
     )
 
 
@@ -535,11 +572,8 @@ def write_config(args: Args) -> None:
     What it cannot read is its reader's refusal, tsc missing or a
     tsconfig it refuses included.
     """
-    manifests = [Path(path) for path in tracked(*MANIFESTS)]
-    shown: dict[str, bytes] = {}
+    manifests = [Path(path) for path in tracked.files(*MANIFESTS)]
     projects = tsconfig.projects()
     if projects:
         tsconfig.require()
-        for cfg in projects:
-            shown[cfg] = tsconfig.resolve(cfg)
-    run(args, manifests, shown)
+    run(args, manifests, listings(projects))

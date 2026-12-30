@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Protocol
 import pytest
 
 from belt import launcher, yaml_fix, yaml_lint
-from tests.support import mise_npm
+from tests.support import mise_npm, trees
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -195,4 +195,29 @@ def test_fix_takes_no_argument(capfd: pytest.CaptureFixture[str]) -> None:
     assert ended.value.code == 2
     assert capfd.readouterr().err == (
         "usage: belt yaml-fix [-h]\nbelt yaml-fix: error: unrecognized arguments: x\n"
+    )
+
+
+@pytest.mark.parametrize("command", [yaml_fix, yaml_lint])
+def test_what_is_no_file_in_the_tree_is_passed_over(
+    command: launcher.Command, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A YAML file deleted and not staged, and a submodule (#3704)."""
+    with trees.standing(
+        {"a.yml": None, "b.yml": START_FIRST, PYPI: ""}, submodules=["sub.yml"]
+    ):
+        assert launcher.ended(lambda: command.main([])) == 0
+    assert capfd.readouterr() == ("", "")
+
+
+def test_only_a_deleted_file_is_the_fixer_s_skip(
+    as_task: Callable[[str], None], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Nothing is there to fix, and nothing is wrong (#3704)."""
+    as_task("fix:yaml")
+    with trees.standing({"a.yml": None}):
+        assert yaml_fix.main([]) == 0
+    assert capfd.readouterr() == (
+        "fix:yaml: no hand-written YAML tracked, skipped\n",
+        "",
     )

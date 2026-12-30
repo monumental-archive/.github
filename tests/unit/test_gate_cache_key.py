@@ -16,7 +16,6 @@ import hashlib
 import json
 import os
 import platform
-import re
 import subprocess
 import sys
 import time
@@ -26,9 +25,10 @@ from typing import TYPE_CHECKING, override
 
 import pytest
 
-from belt import findings, gate_cache_key, launcher, pinned
+from belt import findings, gate_cache_key, launcher
 from tests.support import shared as support
 from tests.support import standins
+from tests.support.workflow_command import read_back
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -56,7 +56,7 @@ def facts(version: str = "2026.11.6", now: float = WHEN) -> gate_cache_key.Facts
         The facts.
 
     """
-    return gate_cache_key.Facts(version, "linux-x64", now, HASH, DATA)
+    return gate_cache_key.Facts(version, "linux-x64", now, HASH, Path(DATA))
 
 
 # The key has the action's parts, in its order.
@@ -129,7 +129,7 @@ def test_the_data_directory_is_the_one_mise_reports(
     monkeypatch.setenv("PATH", str(tmp_path))
     answer = json.dumps({"version": VERSION, "dirs": {"data": data}})
     doctor(store, tmp_path, answer, status=status)
-    assert gate_cache_key.reported() == ("2026.11.6", data)
+    assert gate_cache_key.reported() == ("2026.11.6", Path(data))
 
 
 @pytest.mark.parametrize(
@@ -139,6 +139,7 @@ def test_the_data_directory_is_the_one_mise_reports(
         ("[]", "the answer is not an object"),
         ("{}", "dirs is not an object"),
         ('{"dirs": {}}', "dirs.data is not a string"),
+        (r'{"dirs": {"data": "a\u0000b"}}', "dirs.data is not a path"),
         ('{"dirs": {"data": "/d"}}', "version is not a string"),
         (
             '{"dirs": {"data": "/d"}, "version": "mise 2026.11.6 x"}',
@@ -150,6 +151,7 @@ def test_the_data_directory_is_the_one_mise_reports(
         "a list",
         "no directories",
         "no data directory",
+        "a data directory that is no path",
         "no version",
         "a version that is none",
     ],
@@ -299,22 +301,13 @@ def runner(
 
 
 def outputs(written: str) -> dict[str, str]:
-    """Read what a step wrote to GITHUB_OUTPUT, the last line of a name winning.
+    """Read what a step wrote to GITHUB_OUTPUT, the last of a name winning.
 
     Returns:
-        Each `name=value` line, and each value between delimiters, by name.
+        Each output's value, by name.
 
     """
-    out: dict[str, str] = {}
-    lines = iter(written.splitlines())
-    for line in lines:
-        if line.endswith(f"<<{gate_cache_key.NAME}"):
-            held = iter(lines.__next__, gate_cache_key.NAME)
-            out[line.partition("<<")[0]] = "\n".join(held)
-            continue
-        name, _, value = line.partition("=")
-        out[name] = value
-    return out
+    return dict(read_back(written))
 
 
 # The workflow reads three outputs.
@@ -340,7 +333,7 @@ def data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "data"
 
     def reported() -> gate_cache_key.Mise:
-        return gate_cache_key.Mise("2026.11.6", str(path))
+        return gate_cache_key.Mise("2026.11.6", path)
 
     monkeypatch.setattr(gate_cache_key, "reported", reported)
     return path
@@ -374,6 +367,121 @@ def test_a_row_says_whether_it_built_a_tool(
     assert launcher.ended(lambda: gate_cache_key.main(["built"])) == 0
     assert outputs(runner.read_text()) == {"built": said}
     assert capfd.readouterr() == (f"gate-cache-key: {SAID[said]}\n", "")
+
+
+# Where mise keeps what a config includes, held before it is saved (#3594).
+FETCHED = ("config-includes", "remote-git-tasks-cache")
+KEEPS = {"true": "a copy to keep", "false": "nothing fetched, no entry"}
+
+
+def cached_in(store: standins.Store, where: Path, said: str) -> None:
+    """Stand in for a mise whose `cache path` runs the shell line `said`."""
+    store.plant(
+        where / "mise", f'#!/bin/sh\n[ "$*" = "cache path" ] || exit 9\n{said}\n'
+    )
+
+
+@pytest.mark.parametrize(
+    ("fetched", "kept"),
+    [(FETCHED, "true"), (FETCHED[:1], "true"), ((), "false")],
+    ids=["both directories", "one", "neither"],
+)
+def test_a_row_says_whether_mise_keeps_a_copy_of_the_canon(
+    fetched: tuple[str, ...],
+    kept: str,
+    runner: Path,
+    copy: Path,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The directories are mise's, by whichever name of theirs they are given."""
+    for name in fetched:
+        (copy / name).mkdir(parents=True)
+    link = copy.with_name("short")
+    link.symlink_to(copy)
+    paths = f"{link}/{FETCHED[0]}\n{copy}/{FETCHED[1]}"
+    assert launcher.ended(lambda: gate_cache_key.main(["includes", paths])) == 0
+    assert outputs(runner.read_text()) == {"kept": kept}
+    assert capfd.readouterr() == (f"gate-cache-key: {KEEPS[kept]}\n", "")
+
+
+@pytest.fixture
+def copy(runner: Path, tmp_path: Path, store: standins.Store) -> Path:
+    """Stand in a mise that says where it caches, on the runner's PATH.
+
+    Returns:
+        That directory, not yet made.
+
+    """
+    assert runner.exists()
+    path = tmp_path / "cache" / "mise"
+    path.parent.mkdir()
+    cached_in(store, tmp_path / "git", f"echo '{path}'")
+    return path
+
+
+def test_a_directory_mise_does_not_cache_in_is_red(
+    runner: Path,
+    copy: Path,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Both are named, and the action to mend, though a copy is there (#3594)."""
+    as_task("gate")
+    (copy / FETCHED[0]).mkdir(parents=True)
+    paths = f"{copy}/{FETCHED[0]}\n/elsewhere/{FETCHED[1]}"
+    assert launcher.ended(lambda: gate_cache_key.main(["includes", paths])) == 1
+    out, err = capfd.readouterr()
+    assert (out, runner.read_text()) == ("", "")
+    assert err == (
+        f"gate: mise caches in {copy}, and the gate keeps /elsewhere/{FETCHED[1]}\n"
+        "  .github/actions/mise-includes names the directory for each system\n"
+    )
+
+
+def test_a_mise_that_names_no_cache_is_refused(
+    tmp_path: Path, store: standins.Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its status and its words; or the system's, where there is no mise."""
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(findings.RefusedError, match=r".") as missing:
+        gate_cache_key.cache_directory()
+    assert str(missing.value) == (
+        "`mise cache path` could not run: [Errno 2] No such file or directory: 'mise'"
+    )
+    cached_in(store, tmp_path, "echo 'mise: no home' >&2; exit 3")
+    with pytest.raises(findings.RefusedError, match=r".") as failed:
+        gate_cache_key.cache_directory()
+    assert str(failed.value) == "`mise cache path` exited 3"
+    assert failed.value.detail == ("mise: no home",)
+
+
+@pytest.mark.parametrize(
+    ("printed", "said"),
+    [
+        (
+            b"a\xff\n",
+            (
+                "`mise cache path` printed text that is not UTF-8: byte 1 cannot"
+                " be decoded"
+            ),
+        ),
+        (b"a\0b\n", "what `mise cache path` printed is not a path"),
+        (b"\n", "`mise cache path` printed no directory"),
+    ],
+    ids=["no text", "no path", "nothing"],
+)
+def test_a_cache_directory_that_is_none_is_refused(
+    printed: bytes, said: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What mise printed names no directory: said, never a traceback."""
+
+    def run(argv: tuple[str, ...], **_: object) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.CompletedProcess(argv, 0, printed, b"")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(findings.RefusedError) as refused:
+        gate_cache_key.cache_directory()
+    assert str(refused.value) == said
 
 
 def test_the_key_names_the_mise_on_the_machine(
@@ -983,13 +1091,12 @@ def test_an_untracked_manifest_changes_nothing(
     assert before == cargo.written()
 
 
-def test_no_output_file_is_refused(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_no_output_file_is_refused(monkeypatch: pytest.MonkeyPatch, data: Path) -> None:
     """The step's outputs have nowhere to go: refused by name."""
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     with pytest.raises(findings.RefusedError, match=r"^GITHUB_OUTPUT must be set$"):
-        gate_cache_key.write_outputs({"key": "k"})
+        gate_cache_key.main(["built"])
+    assert not data.exists()
 
 
 def test_the_inputs_are_their_documented_digest(
@@ -1153,6 +1260,32 @@ def test_a_clang_that_cannot_report_is_red(
     assert "clang --version exited 3" in err
 
 
+@pytest.mark.parametrize(
+    ("name", "said"),
+    [
+        ("rustc", "rustc -vV"),
+        ("cc", "cc --version"),
+        ("xcrun", "xcrun --find clang"),
+        ("ldd", "ldd --version"),
+    ],
+)
+def test_a_tool_that_prints_no_text_is_red_by_name(
+    toolchain: Cargo,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    name: str,
+    said: str,
+) -> None:
+    """Bytes that are not UTF-8: refused by the command, never a traceback."""
+    system_is(monkeypatch, "Darwin")
+    toolchain.stub(name, r"printf 'a\377\n'")
+    status = launcher.ended(lambda: gate_cache_key.main(CARGO))
+    _out, err = capfd.readouterr()
+    assert status == 1
+    assert not toolchain.out.read_text()
+    assert f"`{said}` printed text that is not UTF-8: byte 1 cannot be decoded" in err
+
+
 # Each toolchain entry, read where the step reads it (#2066).
 def test_a_compiler_is_its_real_path_and_its_version(toolchain: Cargo) -> None:
     """A `cc` that is a link names the file it resolves to, then `--version`."""
@@ -1239,95 +1372,9 @@ def test_on_darwin_without_xcrun_there_is_no_clang(
     assert gate_cache_key.clang_driver({}) is None
 
 
-# Every coverage directory names its compiler (#1877).
-@pytest.fixture
-def coverage_step(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Run as a coverage script runs `digest`: its task, no other variable."""
-    for name in list(os.environ):
-        monkeypatch.delenv(name)
-    monkeypatch.setenv("MISE_TASK_NAME", "coverage:check")
-
-
-@pytest.mark.usefixtures("coverage_step")
-def test_the_same_rustc_gives_the_same_sixteen_hex(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-    store: standins.Store,
-) -> None:
-    """One `rustc -vV`, one directory: the cache key's digest, cut to 16."""
-    monkeypatch.setenv("PATH", rustc_on_path(store, tmp_path, f"printf '%s' '{RUSTC}'"))
-    first = launcher.ended(lambda: gate_cache_key.main(["digest"]))
-    once = capfd.readouterr()
-    second = launcher.ended(lambda: gate_cache_key.main(["digest"]))
-    again = capfd.readouterr()
+def test_a_directory_is_named_by_sixteen_hex_of_its_compiler() -> None:
+    """The cache key's digest cut to 16, another for another release (#1877)."""
     whole = hashlib.sha256(RUSTC.encode()).hexdigest()
-    assert (first, second) == (0, 0)
-    assert (once.out, once.err) == (f"{whole[:16]}\n", "")
-    assert once == again
-
-
-@pytest.mark.usefixtures("coverage_step")
-def test_a_different_release_gives_a_different_directory(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-    store: standins.Store,
-) -> None:
-    """1.97.1 and 1.100.0 differ only in `release:`: two directories."""
+    assert gate_cache_key.directory_digest(RUSTC) == whole[:16]
     bumped = RUSTC.replace("release: 1.97.1", "release: 1.100.0")
-    monkeypatch.setenv("PATH", rustc_on_path(store, tmp_path, f"printf '%s' '{RUSTC}'"))
-    first = launcher.ended(lambda: gate_cache_key.main(["digest"]))
-    old = capfd.readouterr().out
-    pinned.toolchain.cache_clear()
-    monkeypatch.setenv(
-        "PATH", rustc_on_path(store, tmp_path / "b", f"printf '%s' '{bumped}'")
-    )
-    second = launcher.ended(lambda: gate_cache_key.main(["digest"]))
-    new = capfd.readouterr().out
-    assert (first, second) == (0, 0)
-    assert re.search(r"^[0-9a-f]{16}\n$", new)
-    assert old != new
-
-
-@pytest.mark.usefixtures("coverage_step")
-def test_directory_no_rustc_is_red(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """No compiler: red by name, and no directory printed."""
-    monkeypatch.setenv("PATH", str(tmp_path))
-    status = launcher.ended(lambda: gate_cache_key.main(["digest"]))
-    out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
-    assert err == f"coverage:check: {standins.unasked('rustc')}\n"
-
-
-@pytest.mark.usefixtures("coverage_step")
-def test_directory_a_failing_rustc_is_red(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-    store: standins.Store,
-) -> None:
-    """A rustup proxy with no toolchain: red by its message."""
-    script = "echo 'toolchain nightly-2026-07-20 is not installed' >&2; exit 1"
-    monkeypatch.setenv("PATH", rustc_on_path(store, tmp_path, script))
-    status = launcher.ended(lambda: gate_cache_key.main(["digest"]))
-    out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
-    assert "-vV exited 1: toolchain nightly-2026-07-20 is not installed" in err
-
-
-@pytest.mark.usefixtures("coverage_step")
-def test_no_release_line_is_red(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-    store: standins.Store,
-) -> None:
-    """Output naming no compiler names no directory."""
-    monkeypatch.setenv("PATH", rustc_on_path(store, tmp_path, "echo 'binary: rustc'"))
-    status = launcher.ended(lambda: gate_cache_key.main(["digest"]))
-    out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
-    assert "printed no release line" in err
+    assert gate_cache_key.directory_digest(bumped) != whole[:16]

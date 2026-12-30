@@ -67,11 +67,13 @@ import subprocess
 from belt import (
     cargo_workspace,
     crates_index,
+    decoded,
     findings,
     pgrx_env,
     rust_api,
     rust_task,
     selections,
+    workflow_command,
 )
 from belt.skipped import Skip, skipped
 
@@ -83,7 +85,7 @@ ABSENT = "404"
 
 def say(line: str) -> None:
     """Print one of the task's lines, before any command's own output."""
-    print(f"{LABEL}: {line}", flush=True)
+    workflow_command.say(f"{LABEL}: {line}")
 
 
 def index_status(crate: str) -> str:
@@ -111,9 +113,8 @@ def index_status(crate: str) -> str:
             crates_index.index_url(crate),
         ],
         stdout=subprocess.PIPE,
-        text=True,
     )
-    return done.stdout or "000"
+    return decoded.load_text(done.stdout) or "000"
 
 
 class Postgres:

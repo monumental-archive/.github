@@ -31,7 +31,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, selections
+from belt import decoded, findings, selections, workflow_command
 from belt.run_values import FOLDED, LITERAL, Run, linted, place, script
 from belt.shell import DISABLE, SHFMT, disables
 from belt.skipped import skipped
@@ -46,18 +46,24 @@ def shfmt(source: str) -> str | None:
     Returns:
         The formatted script, or None when shfmt cannot parse it.
 
+    Raises:
+        UndecodableError: what shfmt wrote is not UTF-8.
+
     """
     r = subprocess.run(
         [*SHFMT, "-"],
         # Any line ahead keeps a value's own shebang off line 1, so shfmt
         # parses bash, its default, as GitHub runs it.
-        input="#!/usr/bin/env bash\n" + source,  # pragma: no mutate -- any line does
+        input=f"#!/usr/bin/env bash\n{source}".encode(),  # pragma: no mutate -- any line does
         capture_output=True,
-        text=True,
     )
     if r.returncode != 0:
         return None
-    return r.stdout.partition("\n")[2]  # drop the shebang we added
+    try:
+        written = decoded.load_text(r.stdout)
+    except decoded.UndecodableError as err:
+        raise decoded.UndecodableError(f"what shfmt wrote is {err}") from None
+    return written.partition("\n")[2]  # drop the shebang we added
 
 
 def rewrite(path: Path) -> int:
@@ -73,11 +79,18 @@ def rewrite(path: Path) -> int:
     Returns:
         The number of blocks rewritten.
 
+    Raises:
+        UndecodableError: what shfmt wrote of a block is not UTF-8; the
+            subject is the file.
+
     """
     # The values first: `linted` refuses a file that does not read, by name.
     found = list(linted(path))
     lines = decoded.text_file(path).split("\n")
-    changed, lines = rewritten(lines, found, shfmt)
+    try:
+        changed, lines = rewritten(lines, found, shfmt)
+    except decoded.UndecodableError as err:
+        raise decoded.UndecodableError(str(err), subject=str(path)) from None
     if changed:
         path.write_text("\n".join(lines))
     return changed
@@ -104,7 +117,7 @@ def rewritten(
         formatted = formatter(run.source)
         if formatted is None or formatted == run.source:
             continue
-        text = run.source.split("\n")[:-1]
+        text = decoded.lines(run.source)
         start, stop = run.line, run.line + len(text)
         first = next(i for i, x in enumerate(text) if x.strip())
         held = lines[start + first]
@@ -112,7 +125,7 @@ def rewritten(
             continue  # not where the parser says: leave it to the lint
         pad = len(held) - len(text[first])
         lines[start:stop] = [
-            (" " * pad + x) if x.strip() else "" for x in formatted.split("\n")[:-1]
+            (" " * pad + x) if x.strip() else "" for x in decoded.lines(formatted)
         ]
         changed += 1
     return changed, lines
@@ -178,7 +191,7 @@ def rewrite_all(files: list[str]) -> int:
 
     """
     total = sum(rewrite(Path(f)) for f in files)
-    print(f"embedded-shell: reformatted {total} run: block(s)")
+    workflow_command.say(f"embedded-shell: reformatted {total} run: block(s)")
     return 0
 
 
@@ -207,7 +220,7 @@ def lint_all(files: list[str]) -> int:
             "the same bar the belt applies to standalone scripts",
         )
         return 1
-    print("embedded-shell: every run: value is shfmt-clean")
+    workflow_command.say("embedded-shell: every run: value is shfmt-clean")
     return 0
 
 

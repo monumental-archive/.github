@@ -28,7 +28,7 @@ error.
 import argparse
 from pathlib import Path
 
-from belt import canon_pins, findings, identity, inputs, mise_config
+from belt import canon_pins, findings, identity, inputs, mise_config, workflow_command
 from belt.tracked import tracked
 
 BELT_TASKS = "mise/tasks"
@@ -66,7 +66,9 @@ def main(argv: list[str]) -> int:
     ref = args.ref
     canon = identity.repository()
     if inputs.required("GITHUB_REPOSITORY") == canon:
-        print("include-pin: the canon includes the belt from its own tree")
+        workflow_command.say(
+            "include-pin: the canon includes the belt from its own tree"
+        )
         return 0
     configs = tracked(*canon_pins.MISE)
     entries = [
@@ -109,5 +111,7 @@ def main(argv: list[str]) -> int:
             ],
             annotate=True,
         )
-    print(f"include-pin: {len(entries)} entries at {ref}, the gate stub's commit")
+    workflow_command.say(
+        f"include-pin: {len(entries)} entries at {ref}, the gate stub's commit"
+    )
     return 0

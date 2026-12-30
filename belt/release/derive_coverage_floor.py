@@ -30,7 +30,9 @@ judged the tree that lands, and kept the leg lines coverage:check held
 to the floor as `coverage-figures-<sha>`. This reads that artifact
 through `gh api` with GH_TOKEN when every fact about it is this
 commit's (belt/release/coverage_figures.py decides each one) and names
-the run it read; otherwise it says why, and measures the way the gate
+the run it read. The push run of the merged commit keeps one of the same
+name, and may still be going, so each is tried until one is read (#3640).
+Where none is, it says why for each, and measures the way the gate
 does, through `mise run coverage:check`. A pgrx extension's
 `pgrx-pgNN` legs (#1656) are kept by the gate's pgrx jobs, one artifact
 per major (#1692): every major the `pgrx` selector measures is read,
@@ -57,6 +59,7 @@ from belt import (
     inputs,
     pinned,
     tracked,
+    workflow_command,
 )
 from belt.release import coverage_figures as figures
 from belt.skipped import skipped
@@ -77,7 +80,6 @@ def forge(path: str) -> bytes:
         findings.RefusedError: gh failed, so the answer is not the forge's.
 
     """
-    sys.stderr.flush()
     done = subprocess.run(
         [pinned.tool("gh"), "api", path],
         stdout=subprocess.PIPE,
@@ -87,17 +89,25 @@ def forge(path: str) -> bytes:
     return done.stdout
 
 
+def say_unread(why: object) -> None:
+    """Say in the step's log why figures the gate may have kept were not read."""
+    workflow_command.say(
+        f"{LABEL}: not reading the gate's figures: {why}", stream=sys.stderr
+    )
+
+
 def read(sha: str, leg: str = "") -> str:
-    """Read one artifact's figures: the gate job's, or one pgrx job's.
+    """Read one job's figures: the gate job's, or one pgrx job's.
 
     Returns:
-        Its leg lines; empty, after saying why, when anything about the
-        artifact is refused, so the caller measures.
+        The leg lines of the first artifact nothing about which is
+        refused; empty where there is none, so the caller measures. Each
+        refusal is said.
 
     """
     repo = os.environ.get("GITHUB_REPOSITORY")
     if not os.environ.get("GH_TOKEN") or not repo:
-        print(f"{LABEL}: not reading the gate's figures: {NO_FORGE}", file=sys.stderr)
+        say_unread(NO_FORGE)
         return ""
     # Out of the `try`: no `gh` of the belt's is red, never a reason to measure.
     pinned.tool("gh")
@@ -105,15 +115,22 @@ def read(sha: str, leg: str = "") -> str:
     api = f"repos/{repo}/actions"
     try:
         listing = figures.parse(forge(f"{api}/artifacts?name={name}&per_page=100"))
-        choice = figures.choose(listing, sha, leg)
-        where = figures.judge(figures.parse(forge(f"{api}/runs/{choice.run}")), sha)
-        zipped = forge(f"{api}/artifacts/{choice.artifact}/zip")
-        legs = figures.figures(figures.unpack(zipped), leg)
+        candidates = figures.choose(listing, sha, leg)
     except findings.RefusedError as refused:
-        print(f"{LABEL}: not reading the gate's figures: {refused}", file=sys.stderr)
+        say_unread(refused)
         return ""
-    print(f"{LABEL}: read {name} from {where}", file=sys.stderr)
-    return legs
+    for candidate in candidates:
+        try:
+            run = figures.parse(forge(f"{api}/runs/{candidate.run}"))
+            where = figures.judge(run, sha)
+            zipped = forge(f"{api}/artifacts/{candidate.artifact}/zip")
+            legs = figures.figures(figures.unpack(zipped), leg)
+        except findings.RefusedError as refused:
+            say_unread(refused)
+            continue
+        workflow_command.say(f"{LABEL}: read {name} from {where}", stream=sys.stderr)
+        return legs
+    return ""
 
 
 def measured(sha: str) -> str:
@@ -131,8 +148,7 @@ def measured(sha: str) -> str:
         findings.RefusedError: coverage:check failed.
 
     """
-    print(f"{LABEL}: measuring {sha}", file=sys.stderr)
-    sys.stderr.flush()
+    workflow_command.say(f"{LABEL}: measuring {sha}", stream=sys.stderr)
     with tempfile.TemporaryDirectory() as reports:
         done = subprocess.run(
             ["mise", "run", "coverage:check"],
@@ -160,10 +176,10 @@ def extension(sha: str) -> str:
     unread = [f"pg{major}" for major, got in read_legs if not got]
     if not unread:
         return "".join(got for _, got in read_legs)
-    print(
+    workflow_command.say(
         f"{LABEL}: no figure read for the extension at {' '.join(unread)};"
         " measuring every major",
-        file=sys.stderr,
+        stream=sys.stderr,
     )
     return "\n".join(coverage_measure.lines(LABEL, "pgrx"))
 
@@ -172,8 +188,7 @@ def emit(files: str) -> None:
     """State the files the release commit carries, where a step reads it."""
     outputs = os.environ.get("GITHUB_OUTPUT")
     if outputs:
-        with Path(outputs).open("a") as out:
-            out.write(f"files={files}\n")
+        workflow_command.assign(Path(outputs), {"files": files})
 
 
 def derive(version: str) -> int:

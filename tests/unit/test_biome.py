@@ -22,17 +22,18 @@ GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 import json
 import re
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import biome, biome_suppressions, launcher
-from tests.support import mise_npm
+from belt.decoded import UndecodableError
+from tests.support import mise_npm, trees
 from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
     from tests.support import standins
 
@@ -77,6 +78,21 @@ SHAPE = [
     ),
     "  silently counting zero. Re-read the reporter output and update the task.",
 ]
+
+
+# What the pinned biome wrote (testdata/SOURCE.md).
+RECORDED = Path(__file__).parents[1] / "testdata" / "biome-2.6.11"
+
+
+def summary(**counts: object) -> str:
+    """Write a report of one file read and clean, but for these counts.
+
+    Returns:
+        The document.
+
+    """
+    clean = {"errors": 0, "warnings": 0, "infos": 0, "skipped": 0, "changed": 0}
+    return json.dumps({"summary": {**clean, "unchanged": 1, **counts}})
 
 
 class Tree:
@@ -258,7 +274,7 @@ def test_fix_does_not_judge_suppressions(
 def test_a_tsconfig_tsc_refuses_ends_the_run_by_name(
     mode: str, tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A tracked tsconfig gone from the tree: TS5058, the compiler's own."""
+    """A tracked tsconfig gone from the tree: TS5083, the compiler's own."""
     tree.plant({"a.ts": SOURCE, "apps/a/tsconfig.json": "{}\n"})
     (tree.root / "apps" / "a" / "tsconfig.json").unlink()
     status = tree.run(mode)
@@ -266,7 +282,7 @@ def test_a_tsconfig_tsc_refuses_ends_the_run_by_name(
     lines = err.splitlines()
     assert (status, out) == (1, "")
     assert lines[0] == f"{mode}:biome: apps/a/tsconfig.json does not resolve"
-    assert lines[1].startswith("  error TS5058:"), err
+    assert lines[1].startswith("  error TS5083:"), err
 
 
 def test_tsc_missing_ends_the_run_where_a_project_is_tracked(
@@ -312,6 +328,19 @@ def test_lint_clean_says_how_many_files(
     assert status == 0, out
     assert out.splitlines()[-1] == "lint:biome: clean across 2 files"
     assert out.splitlines()[0].startswith("biome-config: domains claimed: none;")
+
+
+def test_lint_passes_over_a_submodule_named_for_a_source(
+    as_task: Callable[[str], None], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`three.js` is another repository's tree, never a file of this one (#3704)."""
+    as_task("lint:biome")
+    with trees.standing({"a.ts": SOURCE}, submodules=["three.js"]):
+        status = launcher.ended(lambda: biome.main(["lint"]))
+    out, err = capfd.readouterr()
+    assert "three.js" not in err
+    assert status == 0
+    assert out.splitlines()[-1] == "lint:biome: clean across 1 files"
 
 
 # A repository's own package.json, as biome formats one.
@@ -407,7 +436,7 @@ def test_only_lint_before_an_install_skips_the_rules_that_read_packages(
     """Both biome runs of a red, the counting one and the human one (#3610)."""
     tree.plant({"a.ts": SOURCE} | files)
     installed(tree)
-    runs = tree.stub('{"summary": {"errors": 1, "warnings": 0, "infos": 0}}', 1)
+    runs = tree.stub(summary(errors=1), 1)
     assert tree.run(mode) == 1, capfd.readouterr().err
     started = [line.split() for line in runs.read_text().splitlines()]
     assert [[a for a in argv if a.startswith("--skip")] for argv in started] == [
@@ -518,7 +547,7 @@ def test_lint_red_counts_every_severity_and_shows_the_report(
 
 # A summary of each severity on its own, through a stand-in biome.
 @pytest.mark.parametrize(
-    ("summary", "said"),
+    ("counts", "said"),
     [
         pytest.param({"errors": 0, "warnings": 2, "infos": 0}, "0 error(s), 2", id="w"),
         pytest.param({"errors": 0, "warnings": 0, "infos": 3}, "0 error(s), 0", id="i"),
@@ -526,15 +555,14 @@ def test_lint_red_counts_every_severity_and_shows_the_report(
     ],
 )
 def test_a_warning_or_an_info_alone_fails(
-    summary: dict[str, int],
+    counts: dict[str, int],
     said: str,
     tree: Tree,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Every severity fails; the second, human, run is biome's."""
     tree.plant({"a.ts": SOURCE})
-    report: dict[str, object] = {"summary": summary}
-    tree.stub(json.dumps(report), 0)
+    tree.stub(summary(**counts), 0)
     status = tree.run("lint")
     out, err = capfd.readouterr()
     assert status == 1
@@ -550,19 +578,14 @@ def test_a_warning_or_an_info_alone_fails(
         pytest.param("", id="no report written"),
         pytest.param("[]", id="not an object"),
         pytest.param('{"summary": []}', id="a summary not an object"),
-        pytest.param('{"summary": {"errors": 0, "warnings": 0}}', id="a count missing"),
         pytest.param(
-            '{"summary": {"errors": null, "warnings": 0, "infos": 0}}', id="a null"
+            '{"summary": {"errors": 0, "warnings": 0, "infos": 0}}',
+            id="a count missing",
         ),
-        pytest.param(
-            '{"summary": {"errors": -1, "warnings": 0, "infos": 0}}', id="negative"
-        ),
-        pytest.param(
-            '{"summary": {"errors": true, "warnings": 0, "infos": 0}}', id="a boolean"
-        ),
-        pytest.param(
-            '{"summary": {"errors": 1.5, "warnings": 0, "infos": 0}}', id="a fraction"
-        ),
+        pytest.param(summary(errors=None), id="a null"),
+        pytest.param(summary(errors=-1), id="negative"),
+        pytest.param(summary(errors=True), id="a boolean"),
+        pytest.param(summary(errors=1.5), id="a fraction"),
     ],
 )
 def test_a_summary_not_of_the_shape_read_fails_rather_than_counting_zero(
@@ -616,10 +639,142 @@ def test_a_report_the_loader_refuses_leaves_fix_biome_s_status(
     assert not capfd.readouterr().err
 
 
+@pytest.mark.parametrize("mode", ["lint", "types"])
+@pytest.mark.parametrize("report", ["unread.json", "unread-beside.json"])
+def test_a_file_biome_could_not_read_is_red_by_name(
+    mode: str, report: str, tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Alone, or beside a good one, where biome itself ends 0 (#3665)."""
+    tree.plant({"a.ts": SOURCE, "bad.ts": SOURCE, "package.json": PACKAGE})
+    installed(tree)
+    runs = tree.stub((RECORDED / report).read_text(), 0)
+    status = tree.run(mode)
+    _out, err = capfd.readouterr()
+    assert status == 1
+    assert err.splitlines() == [
+        f"{biome.TASKS[mode]}: biome could not read 1 file(s), so nothing judged them",
+        "  bad.ts",
+    ]
+    assert len(runs.read_text().splitlines()) == len(("counted", "shown"))
+
+
+def test_a_file_biome_could_not_read_is_what_a_fix_leaves(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The lint's to report (#2496)."""
+    tree.plant({"a.ts": SOURCE, "bad.ts": SOURCE})
+    tree.stub((RECORDED / "check-unread-beside.json").read_text(), 0)
+    assert tree.run("fix") == 0
+    out, err = capfd.readouterr()
+    assert biome.NOTHING not in out
+    assert not err
+
+
+@pytest.mark.parametrize(
+    ("mode", "report"), [("lint", "none.json"), ("fix", "check-none.json")]
+)
+def test_a_run_that_read_no_file_is_the_skip(
+    mode: str, report: str, tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Biome ends 1 on a lockfile alone, which it leaves as it is (#3665)."""
+    tree.plant({"package-lock.json": "{}\n"})
+    tree.stub((RECORDED / report).read_text(), 1)
+    status = tree.run(mode)
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, "")
+    assert out.splitlines()[-1] == (
+        f"{mode}:biome: nothing biome parses is tracked, skipped"
+    )
+
+
+def test_a_finding_and_an_unread_file_are_both_said(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Neither hides the other, and the finding's file is not called unread."""
+    tree.plant({"a.ts": SOURCE, "bad.ts": SOURCE, "lint.ts": SOURCE})
+    tree.stub((RECORDED / "unread-and-findings.json").read_text(), 1)
+    assert tree.run("lint") == 1
+    assert capfd.readouterr().err.splitlines() == [
+        "lint:biome: 3 error(s), 0 warning(s), 0 info(s) — every severity fails",
+        "  run fix:biome for what biome can write; the rest is by hand",
+        "lint:biome: biome could not read 1 file(s), so nothing judged them",
+        "  bad.ts",
+    ]
+
+
+def test_every_file_not_read_is_named_past_a_finding() -> None:
+    """A finding between them is passed over, and ends nothing."""
+    read: dict[str, object] = {"path": "a.ts"}
+    listed: list[object] = [
+        {"category": "fs/io", "location": {"path": "b.ts"}},
+        {"category": "format", "location": read},
+        {"category": "fs/io", "location": {"path": "c.ts"}},
+    ]
+    assert biome.unread({"diagnostics": listed}) == ["b.ts", "c.ts"]
+
+
+@pytest.mark.parametrize(
+    ("diagnostics", "why"),
+    [
+        pytest.param({}, "diagnostics is not a list", id="diagnostics"),
+        pytest.param([1], "diagnostics[0] is not an object", id="one"),
+        pytest.param(
+            [{"category": "format"}, {"category": "fs/io"}],
+            "diagnostics[1]: location is not an object",
+            id="location",
+        ),
+        pytest.param(
+            [{"category": "fs/io", "location": {}}],
+            "diagnostics[0]: location.path is not a string",
+            id="path",
+        ),
+    ],
+)
+def test_a_diagnostic_of_another_shape_is_refused_by_name(
+    diagnostics: object, why: str
+) -> None:
+    """The reporter is experimental: what is not the shape read is named."""
+    with pytest.raises(UndecodableError) as refused:
+        biome.unread({"diagnostics": diagnostics})
+    assert str(refused.value) == why
+
+
+def test_the_pinned_biome_counts_what_it_could_not_read(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The recorded reports are what it writes: one run of `types`.
+
+    The bytes that are no text are named; the file with a finding is not.
+    """
+    tree.plant({
+        "a.ts": SOURCE,
+        "bad.ts": SOURCE,
+        "lint.ts": DEBUGGER,
+        "package.json": PACKAGE,
+    })
+    installed(tree)
+    (tree.root / "bad.ts").write_bytes(b"\xff\n")
+    assert tree.run("types") == 1
+    assert capfd.readouterr().err.endswith(
+        "biome could not read 1 file(s), so nothing judged them\n  bad.ts\n"
+    )
+
+
+def test_a_file_changed_is_a_file_read(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Biome counts the two apart, and the count said is both."""
+    tree.plant({"a.ts": SOURCE})
+    tree.stub(summary(changed=2), 0)
+    assert tree.run("lint") == 0
+    said = "lint:biome: clean across 3 files"
+    assert capfd.readouterr().out.splitlines()[-1] == said
+
+
 def test_a_zero_summary_is_clean(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
     """Zero of each, and biome's own status is not read."""
     tree.plant({"a.ts": SOURCE})
-    tree.stub('{"summary": {"errors": 0, "warnings": 0, "infos": 0}}', 1)
+    tree.stub(summary(), 1)
     status = tree.run("lint")
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
@@ -714,22 +869,21 @@ def test_a_config_biome_refuses_is_red(
 
 # Counts that cancel under a sign flipped still fail (#1872).
 @pytest.mark.parametrize(
-    ("summary", "said"),
+    ("counts", "said"),
     [
         pytest.param({"errors": 1, "warnings": 0, "infos": 1}, "1 error(s), 0", id="+"),
         pytest.param({"errors": 0, "warnings": 1, "infos": 1}, "0 error(s), 1", id="-"),
     ],
 )
 def test_every_severity_adds_to_the_red(
-    summary: dict[str, int],
+    counts: dict[str, int],
     said: str,
     tree: Tree,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """The three counts are summed; none is taken from another."""
     tree.plant({"a.ts": SOURCE})
-    report: dict[str, object] = {"summary": summary}
-    tree.stub(json.dumps(report), 0)
+    tree.stub(summary(**counts), 0)
     status = tree.run("lint")
     _out, err = capfd.readouterr()
     assert status == 1
@@ -747,12 +901,20 @@ def test_the_run_starts_the_biome_path_holds(
     assert "stub biome:" in out, out
 
 
-def test_with_no_biome_on_the_path_the_start_fails(tree: Tree) -> None:
-    """The start fails by biome's own name."""
+@pytest.mark.parametrize("mode", ["lint", "fix"])
+def test_no_biome_on_the_path_is_refused_by_name(
+    mode: str, tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The belt's one answer to a tool that cannot start, for either command."""
     tree.plant({"a.ts": SOURCE})
     tree.narrow()
-    with pytest.raises(FileNotFoundError, match="'biome'"):
-        tree.run("lint")
+    status = tree.run(mode)
+    _out, err = capfd.readouterr()
+    assert status == support.NOT_FOUND
+    assert err == (
+        f"{mode}:biome: biome: No such file or directory\n"
+        f"  {support.lacks('typescript')}\n"
+    )
 
 
 @pytest.mark.parametrize(

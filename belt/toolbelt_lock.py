@@ -45,8 +45,16 @@ import pathlib
 import subprocess
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import findings, mise_config, own_config
-from belt.decoded import as_array, as_object, is_object, toml_file
+from belt import findings, mise_config, own_config, tool_run, workflow_command
+from belt.decoded import (
+    as_array,
+    as_object,
+    as_path,
+    is_object,
+    lines,
+    shown_text,
+    toml_file,
+)
 from belt.lock_platforms import readable
 from belt.selections import LOCK_TREES
 from belt.skipped import skipped
@@ -57,20 +65,22 @@ if TYPE_CHECKING:
 
 NAME = "lint:toolbelt-lock"
 
-type Entry = dict[str, object]
+# The files of the dependency tree of each entry of one tool, from the lock's
+# directory; none for an entry that names no tree.
+type Trees = list[list[pathlib.Path]]
 
 
-class Tree(NamedTuple):
-    """How `mise lock` keeps one backend's dependency trees."""
+class Layout(NamedTuple):
+    """How `mise lock` keeps the dependency trees of one backend's tools."""
 
     key: str  # what an entry names its tree by
     files: tuple[str, str]  # what is in each, both under the lock's digest
 
 
-UV = Tree("uv", ("uv.lock", "pyproject.toml"))
+UV = Layout("uv", ("uv.lock", "pyproject.toml"))
 # Each backend that installs a tree of packages and locks it.
-TREES = {
-    "npm:": Tree("aube", ("aube-lock.yaml", "package.json")),
+LAYOUTS = {
+    "npm:": Layout("aube", ("aube-lock.yaml", "package.json")),
     "pipx:": UV,
     "pypi:": UV,
 }
@@ -81,7 +91,7 @@ class Pair(NamedTuple):
 
     lock: pathlib.Path
     pinned: list[str]  # the tools the config pins, in order
-    locked: dict[str, list[Entry]]
+    trees: dict[str, Trees]
 
 
 def environments(configs: list[str]) -> str:
@@ -107,16 +117,21 @@ def asked(why: str, named: str, *args: str) -> None:
 
     Raises:
         findings.RefusedError: it exited with any status but 0: `why`, and
-            its own words.
+            its own words. One that cannot be started is
+            `tool_run.unstarted`'s.
 
     """
     # The lock judged is the repository's, so the mise asked reads its config,
     # in the gate too, where the mise that started this reads another (#3550).
     env = own_config.own(os.environ) | {"MISE_COLOR": "0", "MISE_ENV": named}
-    done = subprocess.run(["mise", *args], env=env, capture_output=True, text=True)
+    command = ["mise", *args]
+    try:
+        done = subprocess.run(command, env=env, capture_output=True)
+    except OSError as err:
+        tool_run.unstarted(err, "mise")
     if done.returncode:
         raise findings.RefusedError(
-            f"`mise {' '.join(args)}` {why}", done.stderr.splitlines()
+            f"`mise {' '.join(args)}` {why}", lines(shown_text(done.stderr))
         )
 
 
@@ -137,22 +152,58 @@ def check(configs: list[str]) -> None:
     asked("refuses the locks", named, "lock", "--check")
 
 
-def entries_of(path: pathlib.Path) -> dict[str, list[Entry]]:
-    """Read each tool's entries from a mise lock.
+def layout_of(tool: str, entry: dict[str, object]) -> Layout | None:
+    """Say how a lock entry's dependency tree is kept, by its backend.
 
     Returns:
-        tool -> its `[[tools.<tool>]]` tables, one for each version. A
-        document of another shape is refused by `decoded`.
+        The layout of its backend, or of the tool's own name where it names
+        none; None for a backend that locks no tree.
 
     """
-    doc = toml_file(path)
-    return {
-        tool: [
-            as_object(entry, f"tools.{tool}[{n}]")
-            for n, entry in enumerate(as_array(listed, f"tools.{tool}"))
-        ]
-        for tool, listed in as_object(doc.get("tools", {}), "tools").items()
-    }
+    backend = str(entry.get("backend", tool))
+    return next(
+        (layout for prefix, layout in LAYOUTS.items() if backend.startswith(prefix)),
+        None,
+    )
+
+
+def files_of(
+    entry: dict[str, object], layout: Layout, where: str
+) -> list[pathlib.Path]:
+    """Name the files of a lock entry's dependency tree.
+
+    A string no path can hold is `decoded`'s refusal, naming `where`.
+
+    Returns:
+        Each path, from the lock's directory; none where the entry names no
+        tree.
+
+    """
+    graph = entry.get(layout.key)
+    path = graph.get("path") if is_object(graph) else None
+    if not isinstance(path, str):
+        return []
+    tree = as_path(path, f"{where}.{layout.key}.path")
+    return [tree / name for name in layout.files]
+
+
+def trees_of(path: pathlib.Path) -> dict[str, Trees]:
+    """Read what a mise lock's entries keep of their dependency trees.
+
+    Returns:
+        tool -> one for each of its `[[tools.<tool>]]` tables whose backend
+        locks a tree. A document of another shape is refused by `decoded`.
+
+    """
+    trees: dict[str, Trees] = {}
+    for tool, listed in as_object(toml_file(path).get("tools", {}), "tools").items():
+        trees[tool] = []
+        for n, raw in enumerate(as_array(listed, f"tools.{tool}")):
+            where = f"tools.{tool}[{n}]"
+            entry = as_object(raw, where)
+            if (layout := layout_of(tool, entry)) is not None:
+                trees[tool].append(files_of(entry, layout, where))
+    return trees
 
 
 def attempted[T](
@@ -191,38 +242,11 @@ def read_pairs(configs: list[str]) -> list[Pair]:
     for name in configs:
         config, lock = pathlib.Path(name), pathlib.Path(mise_config.lock_of(name))
         pinned = attempted(config, mise_config.tools, unread)
-        locked = attempted(lock, entries_of, unread) if lock.is_file() else {}
-        read.append(Pair(lock, list(pinned or {}), locked or {}))
+        trees = attempted(lock, trees_of, unread) if lock.is_file() else {}
+        read.append(Pair(lock, list(pinned or {}), trees or {}))
     if unread:
         raise ExceptionGroup("a config or a lock cannot be read", unread)
     return read
-
-
-def tree_of(tool: str, entry: Entry) -> Tree | None:
-    """Say how a lock entry's tree is kept, by its backend.
-
-    Returns:
-        That of its backend, or of the tool's own name where it names none;
-        None for a backend that locks no tree.
-
-    """
-    backend = str(entry.get("backend", tool))
-    return next(
-        (tree for prefix, tree in TREES.items() if backend.startswith(prefix)), None
-    )
-
-
-def files_of(entry: Entry, tree: Tree) -> list[str]:
-    """Name the files of a lock entry's dependency tree.
-
-    Returns:
-        Each path, from the lock's directory; none where the entry names no
-        tree.
-
-    """
-    graph = entry.get(tree.key)
-    path = graph.get("path") if is_object(graph) else None
-    return [f"{path}/{name}" for name in tree.files] if isinstance(path, str) else []
 
 
 def upgrade(lock: str) -> str:
@@ -246,15 +270,8 @@ def judged(pair: Pair) -> bool:
         finding.
 
     """
-    trees = {
-        tool: [
-            files_of(entry, tree)
-            for entry in pair.locked.get(tool, [])
-            if (tree := tree_of(tool, entry)) is not None
-        ]
-        for tool in pair.pinned
-    }
-    unhashed = [tool for tool, held in trees.items() if [] in held]
+    trees = {tool: pair.trees.get(tool, []) for tool in pair.pinned}
+    unhashed = [tool for tool, held in trees.items() if not all(held)]
     if unhashed:
         findings.finding(
             "",
@@ -326,5 +343,5 @@ def main(argv: list[str]) -> int:
     if red:
         return 1
     for pair in pinning:
-        print(f"{NAME}: {len(pair.pinned)} tools locked in {pair.lock}")
+        workflow_command.say(f"{NAME}: {len(pair.pinned)} tools locked in {pair.lock}")
     return 0

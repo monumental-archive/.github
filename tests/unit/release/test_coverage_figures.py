@@ -100,22 +100,49 @@ def zipped(text: str | bytes | None, member: str = figures.FILE) -> bytes:
     return buffer.getvalue()
 
 
-# Which artifact is this commit's.
-def test_the_commits_own_artifact_is_chosen() -> None:
+# Which artifacts are this commit's.
+def test_the_commits_own_artifact_is_named() -> None:
     """Named for the commit, kept by a run of the commit."""
     got = figures.choose(listing(artifact(SHA, SHA)), SHA)
-    assert figures.Choice(14582536594, 44631546473) == got
+    assert got == [figures.Candidate(44631546473, 14582536594)]
 
 
-def test_the_newest_of_two_is_chosen() -> None:
-    """A re-run kept a second one: the newest artifact wins."""
+# monumental-archive/edtf's commit 4b38f429, read 2026-12-29 (#3640): the
+# ids its merge-group run and its push run gave each major's artifact.
+MERGE_GROUP = 52418244802
+PUSH = 52419564318
+
+
+@pytest.mark.parametrize(
+    ("leg", "queued", "pushed"),
+    [
+        ("pgrx-pg15", 18101033052, 18103050602),
+        ("pgrx-pg16", 18101372058, 18100899003),
+        ("pgrx-pg17", 18102670243, 18100429982),
+        ("pgrx-pg18", 18100972951, 18101469592),
+        ("pgrx-pg19", 18100203898, 18102503217),
+    ],
+)
+def test_both_runs_artifacts_are_named(leg: str, queued: int, pushed: int) -> None:
+    """The queue's and the push's, by run id, whichever artifact id is higher."""
+    named = {"name": figures.name(SHA, leg)}
+    push = artifact(SHA, SHA, ident=pushed, run=PUSH) | named
+    queue = artifact(SHA, SHA, ident=queued, run=MERGE_GROUP) | named
+    assert figures.choose(listing(push, queue), SHA, leg) == [
+        figures.Candidate(MERGE_GROUP, queued),
+        figures.Candidate(PUSH, pushed),
+    ]
+
+
+def test_another_commits_artifact_beside_the_commits_own_is_left_out() -> None:
+    """Only what a run of this commit kept is named."""
     got = figures.choose(
         listing(
-            artifact(SHA, SHA, ident=1, run=10), artifact(SHA, SHA, ident=2, run=20)
+            artifact(SHA, OTHER, ident=1, run=10), artifact(SHA, SHA, ident=2, run=20)
         ),
         SHA,
     )
-    assert figures.Choice(2, 20) == got
+    assert got == [figures.Candidate(20, 2)]
 
 
 def kept(sha: str, head: object, **fields: object) -> dict[str, object]:
@@ -218,7 +245,7 @@ def test_refusals_say_why(given: object, said: str) -> None:
 def test_a_stray_entry_before_the_commits_own_is_passed_over(stray: object) -> None:
     """An entry not in GitHub's shape is no artifact; the next is read."""
     got = figures.choose({"artifacts": [stray, artifact(SHA, SHA)]}, SHA)
-    assert figures.Choice(14582536594, 44631546473) == got
+    assert got == [figures.Candidate(44631546473, 14582536594)]
 
 
 # The run that kept the artifact judged the tree that lands.
@@ -323,6 +350,57 @@ def test_figures_refusals_say_why(data: bytes, said: str) -> None:
     assert said in str(raised.value)
 
 
+def damaged(packing: int, offset: int, value: int) -> bytes:
+    """Zip a figures file, then change one byte of it.
+
+    `offset` counts from the member's data, or back from its directory
+    entry's end where it is negative.
+
+    Returns:
+        The archive's bytes.
+
+    """
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", packing) as archive:
+        archive.writestr(figures.FILE, LEGS)
+    data = bytearray(buffer.getvalue())
+    entry = data.index(b"PK\x01\x02")
+    at = 30 + len(figures.FILE) + offset if offset >= 0 else entry - offset
+    data[at] = value
+    return bytes(data)
+
+
+# Where a directory entry holds the member's flags, and the version of the
+# format it needs.
+FLAGS, NEEDS = -8, -6
+ENCRYPTED, LATER = 1, 250
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        pytest.param((zipfile.ZIP_DEFLATED, 0, 0xFF), id="deflate"),
+        pytest.param((zipfile.ZIP_BZIP2, 0, 0xFF), id="bzip2"),
+        pytest.param((zipfile.ZIP_LZMA, 4, 0xFF), id="lzma"),
+        pytest.param((zipfile.ZIP_ZSTANDARD, 0, 0xFF), id="zstandard"),
+        pytest.param((zipfile.ZIP_STORED, FLAGS, ENCRYPTED), id="encrypted"),
+        pytest.param((zipfile.ZIP_STORED, NEEDS, LATER), id="a later format"),
+    ],
+)
+def test_a_zip_whose_file_does_not_read_is_refused(data: tuple[int, int, int]) -> None:
+    """The caller measures on a refusal, and never meets a codec's error (#3651)."""
+    with pytest.raises(findings.RefusedError, match="holds no readable"):
+        figures.unpack(damaged(*data))
+
+
+def test_a_directory_that_points_outside_the_file_is_refused() -> None:
+    """The end record's offset, too large: `zipfile` seeks below zero."""
+    data = bytearray(zipped(LEGS))
+    data[-3] = 0xFF
+    with pytest.raises(findings.RefusedError, match="holds no readable"):
+        figures.unpack(bytes(data))
+
+
 # A pgrx job's figure: its own name, and exactly its leg (#1692).
 def test_the_name_carries_the_leg() -> None:
     """`coverage-figures-pgrx-pg17-<sha>` beside the gate's own."""
@@ -338,7 +416,7 @@ def test_choose_reads_the_legs_name_only() -> None:
         "name": figures.name(SHA, "pgrx-pg17"),
     }
     got = figures.choose(listing(gate, pg17), SHA, "pgrx-pg17")
-    assert figures.Choice(2, 20) == got
+    assert got == [figures.Candidate(20, 2)]
     with pytest.raises(findings.RefusedError) as raised:
         figures.choose(listing(gate), SHA, "pgrx-pg17")
     assert f"no unexpired gate artifact coverage-figures-pgrx-pg17-{SHA}" in str(

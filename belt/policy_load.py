@@ -20,7 +20,7 @@ from __future__ import annotations
 import argparse
 import subprocess
 
-from belt import findings, pinned, stele_findings, tracked
+from belt import findings, pinned, stele_findings, tracked, workflow_command
 from belt.skipped import skipped
 
 EXIT_RED = 1
@@ -51,7 +51,9 @@ def main(argv: list[str]) -> int:
         policy,
     ]).returncode
     if code == 0:
-        print(f"lint:policy-load: {policy} loads against the pinned stele")
+        workflow_command.say(
+            f"lint:policy-load: {policy} loads against the pinned stele"
+        )
         return 0
     if code == EXIT_REFUSED:
         findings.finding(

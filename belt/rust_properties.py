@@ -21,11 +21,15 @@ it, with the repository's own case counts: a larger PROPTEST_CASES
 aborts a correct test on proptest's fixed reject limit (measured on
 edtf, docs/tooling-verdicts.md). A failure leaves proptest's minimal
 failing input in the log; `ORG_PROPERTY_SEED=<n> mise run test`
-reproduces it and writes proptest's line into the
-*.proptest-regressions file beside the test, which is committed with
-the fix and replayed first by every later run of that task, the gate's
-included. A Rust mutation run replays none (belt/mutants_rust.py, #3374).
-The scheduled run never pushes.
+reproduces it and writes proptest's line where the test's place puts
+it: `<file>.proptest-regressions` beside a test under `tests/`,
+`proptest-regressions/<the test's path under src>.txt` at the crate's
+root for a test under `src/`. The line is committed with the fix. It is
+a seed, not the input: every later run of that task, the gate's
+included, replays it first while the test keeps its path and its
+strategy, so an input that has to keep holding is a test of its own. A
+Rust mutation run replays none (belt/mutants_rust.py, #3374). The
+scheduled run never pushes.
 
 The lock files read are every tracked `Cargo.lock` outside a vendor/
 directory, with tomllib (through `decoded`): a `[[package]]` named
@@ -47,7 +51,7 @@ import re
 import subprocess
 from pathlib import Path, PurePosixPath
 
-from belt import decoded, findings, mise_tasks, selections
+from belt import decoded, findings, mise_tasks, selections, workflow_command
 from belt.skipped import Skip, skipped
 
 EXIT_USAGE = 2
@@ -56,8 +60,11 @@ NAME = "proptest"
 # src/test_runner/config.rs at v1.4.0, v1.5.0 and v1.6.0, present at
 # v1.7.0 (read at each release tag, 2026-11-21).
 MINIMUM = (1, 7, 0)
-VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$")
-SEED = re.compile(r"^[0-9]+$")
+# A number of either is a u64 to the tool that reads it, 20 digits at most.
+VERSION = re.compile(
+    r"([0-9]{1,20})\.([0-9]{1,20})\.([0-9]{1,20})(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?"
+)
+SEED = re.compile(r"0*([0-9]{1,20})")
 SEED_BITS = 64
 
 
@@ -103,10 +110,10 @@ def locked(root: Path, files: list[str]) -> tuple[list[tuple[str, str]], list[st
     for name in files:
         try:
             pins += [(name, v) for v in versions(root / name)]
+        except decoded.UnreadableError as err:
+            unreadable.append(str(err))
         except decoded.UndecodableError as err:
             unreadable.append(f"{name}: {err}")
-        except OSError as err:
-            unreadable.append(str(err))
     return pins, unreadable
 
 
@@ -137,7 +144,7 @@ def below_minimum(version: str) -> bool:
         True when it is below 1.7.0.
 
     """
-    match = VERSION.match(version)
+    match = VERSION.fullmatch(version)
     if match is None:
         return True
     core = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
@@ -154,9 +161,11 @@ def seed(given: str | None) -> int | None:
     """
     if not given:
         return random.getrandbits(SEED_BITS)
-    if not SEED.match(given) or int(given) >= 1 << SEED_BITS:
+    match = SEED.fullmatch(given)
+    if match is None:
         return None
-    return int(given)
+    chosen = int(match.group(1))
+    return chosen if chosen < 1 << SEED_BITS else None
 
 
 LABELS = {"lint": "lint:rust-properties", "audit": "audit:rust-properties"}
@@ -181,7 +190,9 @@ def lint(label: str, pins: list[tuple[str, str]]) -> int:
     if low:
         raise findings.RefusedError(SLOW, [*low, UPDATE])
     for name, version in pins:
-        print(f"{label}: {name}: {NAME} {version}, reads the belt's seed")
+        workflow_command.say(
+            f"{label}: {name}: {NAME} {version}, reads the belt's seed"
+        )
     return 0
 
 
@@ -235,7 +246,9 @@ def audit(label: str, pins: list[tuple[str, str]]) -> int:
         return EXIT_USAGE
     if not runnable:
         return 1
-    print(f"{label}: seed {chosen} (reproduce: ORG_PROPERTY_SEED={chosen})", flush=True)
+    workflow_command.say(
+        f"{label}: seed {chosen} (reproduce: ORG_PROPERTY_SEED={chosen})"
+    )
     status = subprocess.run(
         ["mise", "run", "test"],
         env=os.environ | {"ORG_PROPERTY_SEED": str(chosen)},
@@ -247,12 +260,20 @@ def audit(label: str, pins: list[tuple[str, str]]) -> int:
             " reproduces it and",
             [
                 (
-                    "writes proptest's line into the *.proptest-regressions file"
-                    " beside the test;"
+                    "writes proptest's line into <file>.proptest-regressions"
+                    " beside a test under tests/,"
                 ),
                 (
-                    "commit that line with the fix, and every `test` run, the"
-                    " gate's included, replays it first"
+                    "or proptest-regressions/<the test's path under src>.txt at"
+                    " the crate's root for a test under src/;"
+                ),
+                (
+                    "commit that line with the fix: it is a seed, and every"
+                    " `test` run, the gate's included, replays it first"
+                ),
+                (
+                    "while the test keeps its path and its strategy; an input"
+                    " that has to keep holding is a test of its own"
                 ),
             ],
         )

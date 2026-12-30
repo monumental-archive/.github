@@ -26,11 +26,18 @@ from __future__ import annotations
 import argparse
 import os
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
-from belt import citation, decoded, findings, publish_stub, selections, tracked
+from belt import (
+    citation,
+    decoded,
+    findings,
+    publish_stub,
+    selections,
+    tracked,
+    workflow_command,
+)
 from belt.skipped import skipped
 
 EXIT_ERROR = 2
@@ -84,7 +91,6 @@ def compare() -> int:
     with os.fdopen(handle, "w") as out:
         out.write(render.text)
     try:
-        sys.stdout.flush()
         if subprocess.run(["diff", "-u", "CITATION.cff", name]).returncode:
             raise findings.RefusedError(
                 "CITATION.cff drifted from its sources — edit REUSE.toml (or the"
@@ -92,7 +98,7 @@ def compare() -> int:
             )
     finally:
         Path(name).unlink()
-    print("lint:citation: CITATION.cff agrees with REUSE.toml")
+    workflow_command.say("lint:citation: CITATION.cff agrees with REUSE.toml")
     return 0
 
 

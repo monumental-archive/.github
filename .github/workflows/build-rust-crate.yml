@@ -90,7 +90,7 @@ jobs:
         run: |
           python -I "${CANON_PATH:?}" caller-pins install \
             --input-of "the rust-crate class" \
-            rust >> "${GITHUB_OUTPUT}"
+            rust
       - name: Install mise and the pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
@@ -115,7 +115,7 @@ jobs:
         # the workspace: belt/release/exclude_flags.py (#2966).
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
-        run: python -I "${CANON_PATH:?}" exclude-flags >> "${GITHUB_ENV}"
+        run: python -I "${CANON_PATH:?}" exclude-flags
       - name: Refuse a tag whose version disagrees with the manifest
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
@@ -141,6 +141,8 @@ jobs:
         run: python -I "${CANON_PATH:?}" package-crates
       - name: Compute the subject manifest
         id: hash
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
         run: |
           set -euo pipefail
           cd target/package
@@ -149,14 +151,8 @@ jobs:
           # name for what this class builds, not a platform parsed out
           # of anything.
           legs="crate ${manifest//$'\n'/$'\n'crate }"
-          {
-            echo "subjects<<SUBJECTS_EOF"
-            printf '%s\n' "${manifest}"
-            echo "SUBJECTS_EOF"
-            echo "leg-subjects<<LEGS_EOF"
-            printf '%s\n' "${legs}"
-            echo "LEGS_EOF"
-          } >> "${GITHUB_OUTPUT}"
+          python -I "${CANON_PATH:?}" step-output text subjects <<< "${manifest}"
+          python -I "${CANON_PATH:?}" step-output text leg-subjects <<< "${legs}"
           printf '%s\n' "${manifest}"
       - name: Emit the inventory plan (which packages these crates ship)
         # The artifact-to-package mapping exists with certainty exactly

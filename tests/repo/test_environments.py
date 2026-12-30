@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import collections
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -33,6 +34,7 @@ from tests.support import shared as support
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
+    from tests.support import standins
 INCLUDE = repo_support.MISE / "include"
 BASE = "base"
 # An environment that is the repository's alone: what an extension builds and
@@ -315,6 +317,52 @@ def test_a_task_installs_its_own_environments_tools(
     assert scratch.installed_by(task) == {BASE, *envs}
 
 
+# What `cargo install <crate> --locked --root <directory>` leaves.
+CARGO = """#!/bin/sh
+while [ "$1" != --root ]; do shift; done
+mkdir -p "$2/bin"
+echo '#!/bin/sh' > "$2/bin/cargo-fuzz"
+chmod +x "$2/bin/cargo-fuzz"
+"""
+
+
+def test_a_fuzz_lint_finds_its_tool_on_a_clean_store(
+    scratch: Scratch, track: support.Track, store: standins.Store
+) -> None:
+    """Beside a lint that installs a tool of its own, from an empty store (#3611).
+
+    The `fuzz` environment is the belt's own file, whose tool a stand-in cargo
+    builds. The lint has the tool first, and next refuses a harness with a
+    lockfile of its own, so that refusal says the tool was found.
+    """
+    belt = scratch.tmp / "belt"
+    config = repo_support.delivered(belt=belt)
+    # The stand-ins' tools, and the belt's own tasks.
+    config = config.replace(f"{belt}/tasks", f"{repo_support.MISE}/tasks")
+    (scratch.repo / "mise.toml").write_text(config)
+    fuzz = json.dumps(str(INCLUDE / "fuzz.toml"))
+    (scratch.repo / "mise.fuzz.toml").write_text(f"include = [{fuzz}]\n")
+    (scratch.repo / "fuzz").mkdir()
+    for name in ("Cargo.toml", "Cargo.lock"):
+        (scratch.repo / "fuzz" / name).touch()
+    track(scratch.repo)
+    bins = scratch.tmp / "bin"
+    store.plant(bins / "cargo", CARGO)
+    path = f"{bins}{os.pathsep}{repo_support.path_without('cargo-fuzz')}"
+    done = subprocess.run(
+        ["mise", "run", "lint:fuzz-build", ":::", "lint:go-tidy"],
+        cwd=scratch.repo,
+        env=scratch.env | {"PATH": path},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    installs = scratch.tmp / "data" / "installs"
+    assert (installs / "http-held-go").is_dir(), done.stderr
+    assert "lint:fuzz-build: fuzz/Cargo.lock is committed" in done.stderr
+    assert list(installs.glob("cargo-cargo-fuzz/*/bin/cargo-fuzz"))
+
+
 # A repository that takes the belt: a file for each of the two lints to judge.
 JUDGED = {
     "a.yml": "---\na: 1\n...\n",
@@ -384,6 +432,33 @@ def test_a_tree_without_the_pypi_file_is_red_naming_it(
     track(tree)
     status, said = ran(task)
     assert status == 0, said
+
+
+@pytest.mark.parametrize(
+    ("task", "ending"),
+    [
+        ("lint:biome", "clean across 1 files"),
+        ("lint:tsconfig-dials", "no tsconfig.json tracked, skipped"),
+        ("lint:types", "no TypeScript tracked, skipped"),
+        ("lint:typescript-properties", "no fast-check in a tracked lockfile, skipped"),
+    ],
+)
+def test_a_tree_without_typescript_needs_no_typescript_file(
+    task: str,
+    ending: str,
+    tmp_path: Path,
+    track: support.Track,
+    ran: Callable[[str], tuple[int, str]],
+) -> None:
+    """JSON and no project: the lint asks for no tsc, and there is none (#3676)."""
+    tree = tmp_path / "repo"
+    tree.mkdir()
+    (tree / "a.json").write_text('{ "a": 1 }\n')
+    (tree / "mise.toml").write_text(repo_support.delivered())
+    track(tree)
+    status, said = ran(task)
+    assert status == 0, said
+    assert f"{task}: {ending}\n" in said
 
 
 # What `mise lock` writes for the belt's reuse in a lock of format 5, as

@@ -102,8 +102,16 @@ when.
 - When the owner says an item is a brief, file it as one. Do not seal
   it, fold it, or argue it into a work order. This holds for issues in
   scope and for anything on the noticed list.
-- A brief is never your choice. Everything you find is settled as below
-  unless the owner says "brief".
+- A brief is never your choice, and none is filed without the owner's
+  word. In one case you ask him for it, in the discussion: the fact
+  that decides the issue does not exist yet. The question, "file this
+  as a brief?", names the event that will produce the fact (a named
+  release of an outside project, or a named run with its date), shows
+  that everything measurable today has been measured, and says what
+  each outcome decides. A call that can be made today is made and not
+  asked: "it needs a trial" names no event.
+- Everything else you find is settled as below unless the owner says
+  "brief".
 - A `kind: for-triage` issue was filed by a session, measured and not
   decided. Its measurements stand until you re-measure them; its
   "Orchestrator's read" (options, a recommendation) is input only: use
@@ -122,8 +130,9 @@ when.
   questions in the read, then file the sealed work orders it produces
   (one per buildable design). Close the brief linking them, or narrow it
   to the questions still open, and say why they stayed open.
-- A `red-check` issue (titled `red: <job> (<workflow>)`, filed by the
-  scheduled run) is the work itself. It is never rebuilt, relabelled or
+- A `red-check` issue (filed by a scheduled run: titled `red: <job>
+  (<workflow>)` for a red job, or for what a green one found) is the
+  work itself. It is never rebuilt, relabelled or
   given a second issue beside it: it keeps the labels the machine gave
   it, and a session pointed at it fixes it, to the Code standard.
 - A `kind: standing` issue is a watch or a recurring sweep: it stays
@@ -297,6 +306,19 @@ each with the reason recorded.
 - An issue whose body has been overruled by its own comments is rebuilt,
   body and title, so the body is the whole truth; a session never has to
   read a thread to find the design.
+- A work order's body is the spec and not a log, because a lane builds
+  from the body alone. It holds the defect, with the one measurement
+  that shows it and the one that shows its cost, each with its command;
+  the decision; and a line for each alternative rejected. It holds no
+  commit id, no date of a re-check, and no account of who found or
+  corrected what: the failing test in the pull request is the proof.
+  Nothing a lane needs is in a comment.
+- An issue that waits on a result that does not exist yet (an outside
+  project's release, a run still to come) is the other way round. Its
+  body is the question, the result that decides it each way, and when
+  that result exists. What is measured after it is filed is a dated
+  comment. No other brief is touched by this: a brief keeps the shape
+  "Briefs" gives it, with what is true today measured in its body.
 - A brief is never rebuilt into its answer. Its body stays the question
   record, and the work orders cite it.
 - Defect: says what it costs if left, measured, and names its cause.
@@ -352,12 +374,15 @@ each with the reason recorded.
 - Owner steps (release merges, settings writes, web forms) are listed
   apart from the session's work, each with its exact command or click,
   so a cold session does not stall on a refusal.
-- Sequencing: a hard block is stated as "blocked by X: do not merge
-  before it". A blocked issue is still built: its lane starts with the
-  batch and builds on the blocker's branch (the orchestrator brief,
-  "Lanes") and, where the blocker is in the same repository, opens its
-  pull request there as a layer of one stack. Each block is recorded
-  on the issue as a blocked-by link (`gh issue edit <n>
+- Sequencing: a block is one of three, and says which in the
+  orchestrator brief's words ("Blocks"). `Builds on X`: X is open work
+  in the same repository that the issue needs or whose files it meets;
+  its lane starts with the batch, branches from X's branch, and is
+  stacked on it while X is open. `Starts after X`: said of a batch
+  alone, which is not pasted until X is on main. `Holds for X`: X is
+  outside the batch's reach, and the lane starts, prepares and holds.
+  "Blocked by X" with none of the three says nothing. Each block is
+  recorded on the issue as a blocked-by link (`gh issue edit <n>
   --add-blocked-by <m>`), across repositories as within one. An issue
   blocked on a project outside the org wears `kind: upstream` as its
   only `kind:` label. No title prefix and no other label says either.
@@ -403,9 +428,21 @@ what. A batch that is already running gets no block.
 - One batch is one goal: a sentence saying what is true when it is done,
   and how that is measured. An issue that does not serve the goal is in
   another batch, however ready it is.
-- Keep a batch small enough that one orchestrator can read every diff in
-  it. Say which batches can run at the same time (they share no file)
-  and which must follow another.
+- A batch has six lanes at most, so that one orchestrator can read
+  every diff in it; what an orchestrator meets past six is the next
+  batch's.
+- Before the batches are cut, name every shared piece: a helper, a
+  generator, a reader or a fixture that more than one issue would
+  build or use. Each is a sub-issue of its own, with its own lane, and
+  is built first: in a batch that lands before the batches that use
+  it, or, where one batch holds them all, as the lane the others build
+  on. A shared piece found by the lanes, mid-batch, is the sign that
+  this step was skipped.
+- Two batches run at the same time only where they share no file, the
+  shared pieces included. One that shares a file with another, or uses
+  a piece another builds, `starts after` it: its heading line says so,
+  and it is pasted when that work is on main. Orchestrators do not
+  message each other, so nothing else keeps two of them apart.
 - Lanes: one lane per issue. A list issue's lanes are its sub-issues,
   one lane each, and its end-state Done when is the batch's Goal. A list
   issue that still carries checkboxes is cut into slices, one lane a
@@ -413,18 +450,36 @@ what. A batch that is already running gets no block.
   slice.
 - Every lane of the batch is listed, because every lane starts on the
   orchestrator's first turn. Per lane: an effort level only where it
-  warrants more than the default, with the reason; what it builds on
-  (another lane's branch, the two stacked) or holds for (a blocker
-  outside the batch);
-  which regions of a shared file it is in; and each owner click it waits
+  warrants more than the default, with the reason; its files, as
+  literal paths, a path in exactly one lane; each shared piece it
+  builds or uses; its block, `builds on main`, `builds on` another
+  lane's branch or `holds for` what is outside the batch; which
+  regions of a shared file it is in; and each owner click it waits
   on. The session queues its own pull request where a merge queue
   exists.
+- A batch that takes over pull requests already open names each lane's
+  pull request and branch, and says which of them, and which layers
+  above them, are armed or queued: its orchestrator takes those arms
+  off before anything else. Whoever closes the sessions that armed
+  them takes the arms off first.
 - List what is deliberately in no batch, with the reason.
 - Every block names you: its Lanes section says forks go to the triage
   session and gives your session id, the one the app reports for this
   session and an orchestrator messages. The id in a transcript's path
   is not it. A block from a session that will not stay open says that
   no triage session is open, and names none.
+- An orchestrator messages you for two things alone (the orchestrator
+  brief, "Messages"): a fork that stops a lane, and a filed defect that
+  cannot wait for the next pass. You answer by amending the issue, and
+  send back one line that names it. No thanks, no status, and nothing
+  passed on to another orchestrator. A correction that changes no
+  decision is neither sent nor written.
+- To the owner you report what needs him and what you filed, a line
+  each. A fork you settled is not reported.
+- A second fork from the cause of the first means the design is wrong:
+  rebuild the part the two share, with its lane parked, and do not
+  patch it again. A second fork that is an unrelated fact is amended as
+  the first was, and on a list issue a fork belongs to its sub-issue.
 
 ## The bar for each rebuilt issue
 

@@ -11,7 +11,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, mise_config, task_shell
+from belt import decoded, mise_config, shell_tree, task_shell
+from tests.support import trees
+from tests.support.ended import ended
 from tests.support.shell_lints import OPENING, Planted
 
 if TYPE_CHECKING:
@@ -342,6 +344,7 @@ def test_an_undeclared_task_file_is_a_task_of_its_own(
             "#!/usr/bin/env bash\necho 1\nset -euo pipefail\n", 2, id="set not leading"
         ),
         pytest.param(OPENING + "set -euo pipefail\n", 1, id="a second set"),
+        pytest.param(OPENING + "echo 'a\u2028b\fc'\n", 1, id="a newline alone ends"),
     ],
 )
 def test_the_leading_set_line_is_not_counted(source: str, weight: int) -> None:
@@ -401,6 +404,14 @@ def test_a_task_file_with_no_shebang_is_red_by_name(
             " unanswered or sets a variable it loses there\n"
         ),
     )
+
+
+def test_an_empty_task_file_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A file of no line has no shebang: named, never a crash (#3566)."""
+    assert opened(planted, "") == 1
+    assert f"lint:task-shell: mise-tasks/lint/x{UNOPENED}" in capfd.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -594,7 +605,8 @@ def nested(body: str) -> list[str]:
         cfg.write_text('[tasks."lint:probe"]\nfile = "mise-tasks/lint/probe"\n')
         tasks, _ = mise_config.task_files([str(cfg)])
         bodies, _ = task_shell.task_bodies(tasks)
-        return [f.removeprefix(f"{path}") for f in task_shell.nested(bodies)]
+        scripts, _ = task_shell.parsed(bodies)
+        return [f.removeprefix(f"{path}") for f in task_shell.nested(scripts)]
 
 
 def test_a_planted_invocation_reds_naming_the_task_and_line() -> None:
@@ -659,11 +671,10 @@ def test_a_command_substitution_is_a_command() -> None:
     assert len(nested("missing=$(mise run lint:probe 2>&1)\n")) == 1
 
 
-def test_scrub_preserves_offsets() -> None:
-    """Findings name lines, so the scrub may not move a character."""
-    source = "echo \"a#b\" 'c'  # tail\nmise run x\n"
-    assert len(task_shell.scrub(source)) == len(source)
-    assert task_shell.scrub(source).count("\n") == source.count("\n")
+def test_a_mise_run_in_a_quoted_substitution_is_seen() -> None:
+    """Bash runs a `$(…)` between double quotes, as it does outside them."""
+    [found] = nested('out="$(mise run x)"\n')
+    assert found.startswith(":3: lint:probe: the task executes `mise run`")
 
 
 def test_a_marker_above_the_line_excuses_it() -> None:
@@ -804,96 +815,97 @@ def test_the_task_holds_a_nested_mise_run(
         assert status == 0, err
 
 
-SCRUB_ROWS = [
-    pytest.param("# x\nab", "   \nab", id="a comment opening the text"),
-    pytest.param("a#b", "a#b", id="a hash inside a word"),
-    pytest.param(" #b", "   ", id="a hash after a space"),
-    pytest.param("x;#y", "x;  ", id="a hash after an operator"),
-    pytest.param("'x'#y", "   #y", id="a hash after a quote"),
-    pytest.param("ab\n", "ab\n", id="plain text"),
-    pytest.param("'a\\' b", "     b", id="a backslash in single quotes"),
-    pytest.param('"a\\"b" c', "       c", id="an escaped quote in double quotes"),
-    pytest.param('"\\"a"', "     ", id="an escape opening double quotes"),
-    pytest.param('"a\\', "   ", id="a last backslash in double quotes"),
-    pytest.param("\\'x", "  x", id="an escaped quote"),
-    pytest.param("\\x", "  ", id="an escape opening the text"),
-    pytest.param("a\\'b", "a  b", id="an escape after one character"),
-    pytest.param("a\\", "a\\", id="a last backslash"),
-    pytest.param("a\\\nb", "a  b", id="an escaped newline"),
-    pytest.param('"a\\\nb"', "      ", id="an escaped newline in double quotes"),
-    pytest.param('"a\\\n', "    ", id="an escaped last newline in double quotes"),
-    pytest.param('"a\nb"', "  \n  ", id="a newline in double quotes"),
-]
+def runs(source: str) -> list[task_shell.MiseRun]:
+    """Find what a script executes of mise.
 
+    Returns:
+        Each `mise run`.
 
-@pytest.mark.parametrize(("source", "scrubbed"), SCRUB_ROWS)
-def test_scrub_blanks_quotes_escapes_and_comments(source: str, scrubbed: str) -> None:
-    """Each character blanked or kept as bash reads it, offsets kept."""
-    assert task_shell.scrub(source) == scrubbed
+    """
+    return list(task_shell.mise_runs(shell_tree.read(source.encode(), "probe")))
 
 
 @pytest.mark.parametrize(
-    ("source", "lines"),
+    ("source", "found"),
     [
-        pytest.param("mise run x", [0], id="a run opening the text"),
+        pytest.param("mise run x", [(1, 1, False, [])], id="a run opening the text"),
         pytest.param("x mise run y", [], id="an argument"),
-        pytest.param("\nmise run x", [1], id="a run after a blank line"),
-        pytest.param("a; mise run x\n(mise run y)", [0, 1], id="after operators"),
+        pytest.param("mise install run", [], id="another subcommand"),
+        pytest.param("mise", [], id="mise alone"),
+        pytest.param("miser run x", [], id="another command"),
+        pytest.param("mise run", [(1, 1, False, [])], id="no task"),
+        pytest.param("mise run belt -- x", [(1, 1, True, [])], id="the belt"),
+        pytest.param("\nmise run x", [(2, 2, False, [])], id="after a blank line"),
+        pytest.param(
+            "a; mise run x\n(mise run y)",
+            [(1, 1, False, []), (2, 2, False, [])],
+            id="after operators",
+        ),
+        pytest.param("! time mise run x", [(1, 1, False, [])], id="shell keywords"),
+        pytest.param("exec mise run x", [(1, 1, False, [])], id="exec"),
+        pytest.param("command mise run x", [(1, 1, False, [])], id="command"),
+        pytest.param("nohup mise run x", [(1, 1, False, [])], id="nohup"),
+        pytest.param(
+            'A=1 exec env B=2=3 "C=x y" \\\n mise \\\n run x',
+            [(2, 1, False, ["A", "B", "C"])],
+            id="assigned and by env, continued",
+        ),
     ],
 )
-def test_a_run_is_found_by_its_position(source: str, lines: list[int]) -> None:
-    """A run in command position, on the line it is written on."""
-    assert list(task_shell.nested_runs(source)) == lines
+def test_a_run_is_found_by_its_position(
+    source: str, found: list[tuple[int, int, bool, list[str]]]
+) -> None:
+    """A run in command position: its lines, if it is the belt's, what is set."""
+    assert runs(source) == found
 
 
 MARKED = "# nested-mise: why"
 
 
 @pytest.mark.parametrize(
-    ("lines", "index", "excused"),
+    ("lines", "excused"),
     [
-        pytest.param([MARKED, "mise run x"], 1, True, id="marker on line one"),
-        pytest.param(["mise run x", MARKED], 0, False, id="marker below"),
-        pytest.param([MARKED, "# more", "mise run x"], 2, True, id="comment block"),
-        pytest.param(["# a comment", "mise run x"], 1, False, id="no marker"),
-        pytest.param(["  " + MARKED, "mise run x"], 1, True, id="indented marker"),
-        pytest.param([MARKED, "", "mise run x"], 2, False, id="blank line"),
-        pytest.param([f"mise run x  {MARKED}"], 0, True, id="trailing marker"),
-        pytest.param([MARKED, "A=1 \\", "mise run x"], 2, True, id="continued"),
-        pytest.param([MARKED, "A=1 \\", "  B=2 \\", "mise run x"], 3, True, id="twice"),
+        pytest.param([MARKED, "mise run x"], True, id="marker on line one"),
+        pytest.param(["mise run x", MARKED], False, id="marker below"),
+        pytest.param([MARKED, "# more", "mise run x"], True, id="comment block"),
+        pytest.param([MARKED, "#", "mise run x"], True, id="an empty comment"),
+        pytest.param(["# a comment", "mise run x"], False, id="no marker"),
+        pytest.param(["  " + MARKED, "mise run x"], True, id="indented marker"),
+        pytest.param([MARKED, "", "mise run x"], False, id="blank line"),
+        pytest.param([f"mise run x  {MARKED}"], True, id="trailing marker"),
+        pytest.param(["mise run x  # nested-mise:"], False, id="no reason"),
+        pytest.param(["A=1 \\", f"mise run x  {MARKED}"], True, id="on its own line"),
+        pytest.param([MARKED, "A=1 \\", "mise run x"], True, id="continued"),
+        pytest.param([MARKED, "A=1 \\", "  B=2 \\", "mise run x"], True, id="twice"),
+        pytest.param([MARKED, "echo", "A=1 \\", "mise run x"], False, id="code above"),
+        pytest.param([f"{MARKED} \\", "mise run x"], True, id="a comment's \\"),
+        pytest.param([f"x {MARKED}", "mise run x"], False, id="code on line one"),
         pytest.param(
-            [MARKED, "echo", "A=1 \\", "mise run x"], 3, False, id="code above"
+            ["true", f"x {MARKED}", "mise run x"], False, id="code before a marker"
         ),
-        pytest.param([f"{MARKED} \\", "mise run x"], 1, True, id="a comment's \\"),
-        pytest.param([f"x {MARKED}", "mise run x"], 1, False, id="code on line one"),
+        # The rows #1872 found: an escaped space and an escaped backslash
+        # continue nothing, and a quoted marker is no comment.
+        pytest.param([MARKED, "echo a \\ ", "mise run x"], False, id="escaped space"),
         pytest.param(
-            ["true", f"x {MARKED}", "mise run x"], 2, False, id="code before a marker"
-        ),
-        # The rows #1872 found: the old walk read `\ `, `\\` and a quoted
-        # marker as scan does not.
-        pytest.param(
-            [MARKED, "echo a \\ ", "mise run x"], 2, False, id="escaped space"
-        ),
-        pytest.param(
-            [MARKED, "echo \\\\", "mise run x"], 2, False, id="escaped backslash"
-        ),
-        pytest.param(
-            ['echo "# nested-mise: x"; mise run x'], 0, False, id="quoted marker"
+            [MARKED, "echo \\\\", "mise run x"], False, id="escaped backslash"
         ),
         pytest.param(
-            ["x='", MARKED, "'", "mise run x"], 3, False, id="marker in quotes"
+            ['echo "# nested-mise: x"; mise run x'], False, id="quoted marker"
         ),
+        pytest.param(["x='", MARKED, "'", "mise run x"], False, id="marker in quotes"),
     ],
 )
 def test_a_marker_answers_from_the_comments_above_the_command(
-    *, lines: list[str], index: int, excused: bool
+    *, lines: list[str], excused: bool
 ) -> None:
     """The comment block directly above the command's first line."""
-    assert task_shell.excused("\n".join(lines) + "\n", index) is excused
+    script = shell_tree.read("\n".join(lines).encode(), "probe")
+    [run] = task_shell.mise_runs(script)
+    assert task_shell.excused(run, script.comments) is excused
 
 
 # Through the check a caller runs: each is red, and was green before
-# #1872 read continuations and markers as scan does.
+# #1872 read continuations and markers as bash does.
 @pytest.mark.parametrize(
     ("body", "line"),
     [
@@ -911,12 +923,6 @@ def test_an_excused_run_does_not_excuse_the_next() -> None:
     """Each run answers for itself."""
     found = nested(f"{MARKED}\nmise run a\nmise run b\n")
     assert [f.split(" ", 1)[0] for f in found] == [":5:"]
-
-
-def test_a_marker_may_end_the_body() -> None:
-    """A last line with no line break still carries its marker."""
-    assert task_shell.excused(f"mise run x  {MARKED}", 0) is True
-    assert task_shell.excused("mise run x  # nested-mise:", 0) is False
 
 
 # A variable a task sets and loses at its `mise run` (#3609): the task mise
@@ -955,6 +961,8 @@ X_IN_HEADER = '#MISE env={ X = "1" }\n'
         pytest.param("", f"X=${{A:-${{B}}}} {START}", id="in front, an expansion"),
         pytest.param("", f"X=$(cat a) {START}", id="in front, a substitution"),
         pytest.param("", f"A=$(X=1 {START.strip()})\n", id="in a substitution"),
+        pytest.param("", f'A="$(X=1 {START.strip()})"\n', id="in a quoted one"),
+        pytest.param("", f'export "X=1"\n{START}', id="export, quoted"),
     ],
 )
 def test_a_variable_a_task_sets_and_loses_is_red(
@@ -1075,3 +1083,67 @@ def test_an_env_that_is_no_table_is_refused_beside_the_rest(
     assert refusal.startswith("lint:task-shell: a/mise.toml: env is not ")
     assert finding.startswith("lint:task-shell: scripts/x: x: the task sets X and")
     assert tally.startswith("lint:task-shell: 2 finding(s) — ")
+
+
+def test_a_variable_an_included_file_sets_is_lost_too(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Mise merges an included `[env]`: the belt's, and one of the tree's own."""
+    planted.write("own.toml", '[env]\nX = "0"\n_.file = "a"\n')
+    include = (
+        'include = ["git::https://github.com/monumental-archive/.github.git'
+        '//mise/include/base.toml?ref=0", "own.toml"]\n'
+    )
+    header = '#MISE env={ PROPTEST_TIMEOUT = "9", X = "1", _.file = "b" }\n'
+    assert setting(planted, header, START, include + SETS_X) == 1
+    err = capfd.readouterr().err
+    assert [line.split(", so the")[0] for line in err.splitlines()[:-1]] == [
+        (
+            f"lint:task-shell: mise-tasks/test: test: the task sets {name} and starts"
+            f" `mise run`, which gives its task the {name} of [env] in {files}"
+        )
+        for name, files in (
+            ("PROPTEST_TIMEOUT", "mise/include/base.toml (included by mise.toml)"),
+            ("X", "mise.toml, own.toml (included by mise.toml)"),
+        )
+    ]
+
+
+def test_an_include_that_does_not_read_is_refused_beside_the_rest(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The config is named once, and another's `[env]` is still read."""
+    planted.write("a/mise.toml", 'include = ["oci::x"]\n')
+    assert setting(planted, X_IN_HEADER, START, SETS_X) == 1
+    refusal, finding, tally = capfd.readouterr().err.splitlines()
+    assert refusal == (
+        "lint:task-shell: a/mise.toml: includes oci::x, which is no file of the belt's"
+    )
+    assert finding.startswith("lint:task-shell: mise-tasks/test: test: the task sets X")
+    assert tally.startswith("lint:task-shell: 2 finding(s) — ")
+
+
+def test_a_task_file_shfmt_cannot_parse_is_red_by_name(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Said once in shfmt's words, however many tasks run it; the rest is read."""
+    planted.write("scripts/x", OPENING + "if\n")
+    stanzas = "".join(f'[tasks."{n}"]\nfile = "scripts/x"\n' for n in ("x", "y"))
+    planted.write("mise.toml", stanzas)
+    planted.write("mise-tasks/z", OPENING + "mise run x\n")
+    assert planted.task("lint:task-shell") == 1
+    refusal, finding, tally = capfd.readouterr().err.splitlines()
+    assert refusal == (
+        "lint:task-shell: scripts/x: 3:1: `if` must be followed by a statement list"
+    )
+    assert finding.startswith("lint:task-shell: mise-tasks/z:3: z: the task executes")
+    assert tally.startswith("lint:task-shell: 2 finding(s) — ")
+
+
+def test_a_task_file_that_is_no_file_is_passed_over() -> None:
+    """Deleted and not staged, and a submodule (#3704)."""
+    with trees.standing(
+        {"mise-tasks/a": None, "mise.toml": ""}, submodules=["mise-tasks/b"]
+    ):
+        said = ended("lint:task-shell", lambda: task_shell.main([]))
+    assert said == (0, "task-shell: every task body fits 15 lines\n", "")

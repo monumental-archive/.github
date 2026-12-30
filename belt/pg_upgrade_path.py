@@ -105,12 +105,12 @@ class Graph:
                 not `<name>--<from>--<to>.sql`.
 
         """
-        pattern = re.compile(r"^" + re.escape(name) + r"--(.+?)--(.+)\.sql$")
+        pattern = re.compile(re.escape(name) + r"--(.+?)--(.+)\.sql")
         self.edges: dict[str, list[str]] = collections.defaultdict(list[str])
         self.released: set[str] = set()
         self.targets: set[str] = set()
         for path in paths:
-            match = pattern.match(Path(path).name)
+            match = pattern.fullmatch(Path(path).name)
             if not match:
                 raise ExceptionGroup(
                     TASK,
@@ -161,13 +161,13 @@ def read_record(path: str) -> dict[str, Installable] | None:
     """
     try:
         text = decoded.text_file(Path(path))
-    except FileNotFoundError:
+    except decoded.AbsentError:
         return None
     # The `# key: value` comments; the derivation is two of them.
     keyed: dict[str, str] = {}
     by_extension: dict[str, set[str]] = {}
     problems: list[str] = []
-    for lineno, line in enumerate(text.splitlines(), 1):
+    for lineno, line in enumerate(decoded.lines(text), 1):
         stripped = line.strip()
         if stripped.startswith("#"):
             key, sep, value = stripped.removeprefix("#").partition(":")
@@ -283,7 +283,7 @@ def judge(name: str, version: str, sql_dir: str, paths: list[str]) -> None:
     # has asked the forge about these versions.
     installable = None if record is None else record.get(name)
     for line in notes(name, version, graph, installable):
-        print(line)
+        workflow_command.say(line)
     lost = stranded(name, version, graph, installable)
     if lost:
         raise ExceptionGroup(
@@ -306,7 +306,7 @@ def judge(name: str, version: str, sql_dir: str, paths: list[str]) -> None:
         workflow_command.notice(f"every installable {name} version reaches {version}")
         workflow_command.notice(f"installable set recorded {installable.provenance}")
     for path in sorted(paths):
-        print(f"ok  {Path(path).name}")
+        workflow_command.say(f"ok  {Path(path).name}")
 
 
 def crate_version(crate_dir: str) -> str:
@@ -314,6 +314,7 @@ def crate_version(crate_dir: str) -> str:
 
     Returns:
         The version `cargo pkgid` names, or "" when cargo cannot say.
+        An answer that is not UTF-8 is `load_text`'s refusal.
 
     """
     done = subprocess.run(
@@ -324,13 +325,12 @@ def crate_version(crate_dir: str) -> str:
             f"{crate_dir}/Cargo.toml",
         ],
         stdout=subprocess.PIPE,
-        text=True,
     )
     if done.returncode != 0:
         return ""
     # `path+file:///…/crate#1.2.3` or `…#name@1.2.3`: the version is
     # after the last `#` or `@`.
-    return re.sub(r".*[@#]", "", done.stdout.strip())
+    return re.sub(r".*[@#]", "", decoded.load_text(done.stdout).strip())
 
 
 def check() -> None:
@@ -343,7 +343,7 @@ def check() -> None:
     """
     controls = tracked.tracked("*.control")
     if not controls:
-        print(f"{TASK}: no extension control files tracked")
+        workflow_command.say(f"{TASK}: no extension control files tracked")
         return
     checked = 0
     for control in controls:
@@ -352,7 +352,7 @@ def check() -> None:
         sql_dir = f"{crate_dir}/sql"
         scripts = tracked.tracked(f"{sql_dir}/{name}--*--*.sql")
         if not scripts:
-            print(
+            workflow_command.say(
                 f"{TASK}: {name} has no upgrade scripts;"
                 " first publish has no predecessor to strand"
             )
@@ -368,7 +368,7 @@ def check() -> None:
             )
         judge(name, version, sql_dir, scripts)
         checked += 1
-    print(f"{TASK}: {checked} extension(s) checked")
+    workflow_command.say(f"{TASK}: {checked} extension(s) checked")
 
 
 def main(argv: list[str]) -> int:

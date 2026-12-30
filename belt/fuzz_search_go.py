@@ -8,7 +8,8 @@ Run from the repository root. A tree with no go.mod tracked is skipped,
 `audit:go-fuzz: no go.mod tracked, skipped`, unless FUZZ_TARGET names a
 target, which is red, naming it (#2706). FUZZ_SECONDS is each target's whole
 budget, the belt's and no repository's (#1899): 1800 by default, and Go
-gives half to its plain pass and half to its race pass. Each pass runs an
+gives half to its plain pass and half to its race pass, and one that
+leaves a pass no second is refused, since Go reads 0 as no limit. Each pass runs an
 input at most 100 times to shrink it: Go's default, 60 seconds an input,
 spends most of a large-seed target's budget there (#3378). FUZZ_TARGET,
 where set, names the one target to search, as repo-deep-tests.yml's
@@ -50,6 +51,7 @@ from belt import (
     pinned,
     selections,
     tracked,
+    workflow_command,
 )
 from belt.skipped import skipped
 
@@ -69,9 +71,10 @@ def _lines(argv: list[str], cwd: str) -> list[str]:
         cwd=cwd,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
-        text=True,
     )
-    return [] if done.returncode != 0 else [s for s in done.stdout.splitlines() if s]
+    if done.returncode != 0:
+        return []
+    return [line for line in decoded.lines(decoded.load_text(done.stdout)) if line]
 
 
 class Target:
@@ -98,7 +101,9 @@ class Target:
         """
         race_flag = ["-race"] if race else []
         mode = "race detector on" if race else "plain"
-        print(f"{TASK}: {self.name} in {self.package} for {half}s, {mode}", flush=True)
+        workflow_command.say(
+            f"{TASK}: {self.name} in {self.package} for {half}s, {mode}"
+        )
         env = os.environ | {"CGO_ENABLED": "1"} if race else None
         status = fuzz_search.teed(
             [
@@ -130,7 +135,7 @@ class Search:
         self.stage = stage
         self.work = work
         self.cache = cache
-        self.half = fuzz_search.budget() // 2
+        self.half = fuzz_search.budget(passes=2)
         self.failed = unplaced
         self.crashed = False
         self.ran = 0
@@ -186,7 +191,7 @@ class Search:
             candidates = fuzz_search.in_turn(
                 [seeds / name for name in old],
                 self.cached(target),
-                self.work / target.leg,
+                self.work / str(self.ran),
             )
             for name in old:
                 (seeds / name).unlink()
@@ -199,6 +204,13 @@ class Search:
                 lambda f: fuzz_search.stage(f, self.stage, f"{target.seeds}/{f.name}"),
                 candidates,
             )
+            plain_says, race_says = (
+                fuzz_search.timing(
+                    fuzz_search.last_new_go(decoded.text_file(log)),
+                    self.half,
+                )
+                for log in (logs["plain"], logs["race"])
+            )
         except findings.RefusedError as refused:
             refused.write()
             self.failed.append(f"{target.where}(measure)")
@@ -207,13 +219,6 @@ class Search:
             # Go's own words are above; the closing finding names it.
             self.failed.append(f"{target.where}(measure)")
             return
-        plain_says, race_says = (
-            fuzz_search.timing(
-                fuzz_search.last_new_go(decoded.text_file(log)),
-                self.half,
-            )
-            for log in (logs["plain"], logs["race"])
-        )
         fuzz_search.summary(
             f"- `{target.name}` in {target.package} ({target.leg}): corpus {start}%"
             f" to {end}%, {n} input(s) kept, {crashes} crash(es);"
@@ -285,7 +290,7 @@ class Search:
             )
         if self.crashed:
             return 1
-        print(
+        workflow_command.say(
             f"{TASK}: {self.ran} target(s) ran {self.half}s plain and"
             f" {self.half}s raced, clean"
         )
@@ -329,7 +334,8 @@ def targets(modules: list[str], root: Path) -> tuple[list[Target], list[str]]:
     Returns:
         The targets, in module and package order, and each
         `<package>.<target>(list)` whose package directory go could not
-        name.
+        name, or named outside the module, where its seeds cannot be
+        measured.
 
     """
     one = os.environ.get("FUZZ_TARGET")
@@ -348,17 +354,19 @@ def targets(modules: list[str], root: Path) -> tuple[list[Target], list[str]]:
                     [pinned.toolchain("go"), "list", "-f", "{{.Dir}}", package],
                     cwd=module,
                     stdout=subprocess.PIPE,
-                    text=True,
                 )
+                place = f"{package}.{name}(list)"
                 if listed.returncode != 0:
-                    failed.append(f"{package}.{name}(list)")
+                    failed.append(place)
                     continue
-                directory = listed.stdout.strip()
-                rel = (
-                    "."
-                    if directory == str(root)
-                    else directory.removeprefix(f"{root}/")
+                directory = decoded.as_path(
+                    decoded.load_text(listed.stdout).strip(),
+                    f"go list's directory of {package}",
                 )
+                if not directory.is_relative_to(root / module):
+                    failed.append(place)
+                    continue
+                rel = str(directory.relative_to(root))
                 if not package_dir or rel == package_dir:
                     found.append(Target(module, package, name, rel))
     return found, failed

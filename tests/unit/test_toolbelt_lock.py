@@ -58,7 +58,7 @@ COSIGN = '[tools]\n"aqua:sigstore/cosign" = "3.1.7"\n'
 REFUSED = f"{TASK}: `mise lock --check` refuses the locks"
 # What `mise lock` wrote for a small `pipx:` tool (tests/testdata/SOURCE.md),
 # each file by its own name.
-PIPX = Path(__file__).parents[1] / "testdata" / "mise-2026.12.20-pipx-yamllint-1.38.0"
+PIPX = Path(__file__).parents[1] / "testdata" / "mise-2026.12.22-pipx-yamllint-1.38.0"
 PIPX_TOOL = "pipx:yamllint"
 PIPX_CONFIG = f'[tools]\n"{PIPX_TOOL}" = "1.38.0"\n'
 PIPX_TREE = ".mise/locks/pipx-yamllint/1.38.0"
@@ -194,6 +194,33 @@ def test_a_lock_that_is_not_there_reds(
     status, out, err = lint(capfd)
     assert (status, out, err[0]) == (1, [], REFUSED)
     assert problems(err) == ["the lockfile does not exist"]
+
+
+def test_a_tree_no_path_can_hold_is_a_lock_that_cannot_be_read(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Refused by the lock and the entry, before mise is asked."""
+    lock = '[[tools."npm:x"]]\n[tools."npm:x".aube]\npath = "a\\u0000b"\n'
+    tree.plant({"mise.toml": '[tools]\n"npm:x" = "1"\n', "mise.lock": lock})
+    said = "tools.npm:x[0].aube.path is not a path"
+    assert lint(capfd) == (
+        2,
+        [],
+        [f"{TASK}: mise.lock: cannot be read — {said}", UNREADABLE],
+    )
+
+
+def test_no_mise_reds_by_name(
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path_factory: pytest.TempPathFactory,
+) -> None:
+    """The system's reason, never a traceback."""
+    tree.plant({"mise.toml": CONFIG, "mise.lock": LOCK})
+    bare = tmp_path_factory.mktemp("bare")
+    monkeypatch.setenv("PATH", support.git_only(bare))
+    assert lint(capfd) == (1, [], [f"{TASK}: mise: No such file or directory"])
 
 
 def test_a_lock_git_does_not_track_reds_by_file(

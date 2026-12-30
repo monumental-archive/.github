@@ -35,17 +35,15 @@ import pytest
 from belt import decoded, launcher, release_preview, version_mirrors
 from belt.release import prepare_release, tag_release
 from belt.release.notes import GROUPS, ORDER
-from tests.support import shared as support
 from tests.unit.release import stubs
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from tests.support import shared as support
     from tests.support import standins
 
 COMMAND = "prepare-release"
-CARGO = support.optional_tool("cargo")
-STELE = support.optional_tool("stele")
 URL = "https://github.com/monumental-archive/under-test"
 
 PREAMBLE = "# Changelog\n\nWritten by the release path.\n"
@@ -222,26 +220,15 @@ def tree(
     capfd: pytest.CaptureFixture[str],
     store: standins.Store,
 ) -> Tree:
-    """Give a row its repository, stele stood in or not needed.
+    """Give a row its repository, whose plan the real stele derives.
+
+    A row about the plan's reader stands stele in with `stele_writes`.
 
     Returns:
         The repository, empty.
 
     """
     return Tree(tmp_path, monkeypatch, capfd, store)
-
-
-@pytest.fixture
-def derived(tree: Tree) -> Tree:
-    """Give a row its repository, the real stele deriving its plan.
-
-    Returns:
-        The repository, empty.
-
-    """
-    if not STELE:
-        pytest.skip("stele is the belt's release engine and derives the plan")
-    return tree
 
 
 # The step's inputs are the runner's, in the order they are read.
@@ -350,14 +337,14 @@ def test_a_record_of_burned_tags_is_declared_with_none_to_add(tree: Tree) -> Non
     assert argv[argv.index("--also") + 1] == ".burned-tags"
 
 
-def test_a_missing_changelog_refuses_and_names_the_file(derived: Tree) -> None:
+def test_a_missing_changelog_refuses_and_names_the_file(tree: Tree) -> None:
     """#742's first data point: edtf carried no root CHANGELOG.md."""
-    derived.write("notes.txt", "x\n")
+    tree.write("notes.txt", "x\n")
     commit("feat: initial")
-    status, _, err = derived.prepare()
+    status, _, err = tree.prepare()
     assert status == 1
     assert "CHANGELOG.md" in err
-    assert not derived.outputs.exists()
+    assert not tree.outputs.exists()
 
 
 @pytest.mark.parametrize(
@@ -368,18 +355,18 @@ def test_a_missing_changelog_refuses_and_names_the_file(derived: Tree) -> None:
     ],
 )
 def test_a_version_inside_any_h2_is_that_versions_section(
-    derived: Tree, changelog: str
+    tree: Tree, changelog: str
 ) -> None:
     """#742's second data point: one rule, and stele's status is the step's."""
-    derived.crate(changelog)
-    status, _, err = derived.prepare()
+    tree.crate(changelog)
+    status, _, err = tree.prepare()
     assert status == 1
     assert "CHANGELOG.md already carries a section for 1.3.0" in err
-    assert not derived.outputs.exists()
+    assert not tree.outputs.exists()
 
 
 # What it does with the plan's answer.
-def test_a_release_is_written_and_stated(derived: Tree) -> None:
+def test_a_release_is_written_and_stated(tree: Tree) -> None:
     """The section is spliced, and the outputs join the step's earlier ones.
 
     The commit's contents are one list with one author, the plan's, the
@@ -388,39 +375,39 @@ def test_a_release_is_written_and_stated(derived: Tree) -> None:
     branch is the one emitted, or the open and close legs would maintain
     different branches (#1260).
     """
-    derived.crate()
-    derived.outputs.write_text("earlier=kept\n")
-    status, out, err = derived.prepare()
+    tree.crate()
+    tree.outputs.write_text("earlier=kept\n")
+    status, out, err = tree.prepare()
     assert (status, err) == (0, "")
     assert out.endswith(
         "current: 1.2.3\n"
         "next:    1.3.0\n"
         "prepared 1.3.0 (CHANGELOG.md Cargo.lock Cargo.toml)\n"
     )
-    assert derived.outputs.read_text() == (
+    assert tree.outputs.read_text() == (
         "earlier=kept\n"
         "branch=release/next\n"
         "release=true\n"
         "version=1.3.0\n"
         "current=1.2.3\n"
-        f"plan={derived.plan}\n"
+        f"plan={tree.plan}\n"
     )
-    written = (derived.root / "CHANGELOG.md").read_text()
+    written = (tree.root / "CHANGELOG.md").read_text()
     assert written.startswith(
         f"{PREAMBLE}\n## [1.3.0]({URL}/compare/v1.2.3...v1.3.0) - "
     )
     assert written.endswith(f"### Added\n\n- add a helper ([#12]({URL}/pull/12))\n")
-    plan = decoded.as_object(decoded.load_json(derived.plan.read_bytes()), "the plan")
+    plan = decoded.as_object(decoded.load_json(tree.plan.read_bytes()), "the plan")
     branch = decoded.as_object(plan["branch"], "the plan's branch")
     assert branch["name"] == "release/next"
 
 
-def test_notes_print_only_what_can_release(derived: Tree) -> None:
+def test_notes_print_only_what_can_release(tree: Tree) -> None:
     """A type that releases nothing has no heading, `docs` aside (#3213).
 
     A `fix(deps)` is a dependency refreshed, never a bug fixed.
     """
-    derived.write("CHANGELOG.md", PREAMBLE)
+    tree.write("CHANGELOG.md", PREAMBLE)
     commit("feat: initial")
     git("tag", "-a", "v1.2.3", "-m", "v1.2.3")
     for subject in (
@@ -431,11 +418,11 @@ def test_notes_print_only_what_can_release(derived: Tree) -> None:
         "chore(deps): update node",
         "docs: describe the reader",
     ):
-        derived.write("log.txt", subject)
+        tree.write("log.txt", subject)
         commit(subject)
-    status, _, err = derived.prepare()
+    status, _, err = tree.prepare()
     assert (status, err) == (0, "")
-    _, section = (derived.root / "CHANGELOG.md").read_text().split("\n### ", 1)
+    _, section = (tree.root / "CHANGELOG.md").read_text().split("\n### ", 1)
     assert section == (
         "Added\n\n- **core:** add a reader\n\n"
         "### Documentation\n\n- describe the reader\n\n"
@@ -443,17 +430,17 @@ def test_notes_print_only_what_can_release(derived: Tree) -> None:
     )
 
 
-def test_a_canon_bump_is_a_dependency(derived: Tree) -> None:
+def test_a_canon_bump_is_a_dependency(tree: Tree) -> None:
     """A `fix(canon)` is a pin refreshed, never a bug fixed (#3292)."""
-    derived.write("CHANGELOG.md", PREAMBLE)
+    tree.write("CHANGELOG.md", PREAMBLE)
     commit("feat: initial")
     git("tag", "-a", "v1.2.3", "-m", "v1.2.3")
     for subject in ("fix(canon): update a thing to 1", "fix(lint): refuse a thing"):
-        derived.write("log.txt", subject)
+        tree.write("log.txt", subject)
         commit(subject)
-    status, _, err = derived.prepare()
+    status, _, err = tree.prepare()
     assert (status, err) == (0, "")
-    _, section = (derived.root / "CHANGELOG.md").read_text().split("\n### ", 1)
+    _, section = (tree.root / "CHANGELOG.md").read_text().split("\n### ", 1)
     assert section == (
         "Fixed\n\n- **lint:** refuse a thing\n\n"
         "### Dependencies\n\n- update a thing to 1\n"
@@ -461,24 +448,24 @@ def test_a_canon_bump_is_a_dependency(derived: Tree) -> None:
 
 
 def test_a_first_release_names_no_tag_and_refreshes_no_lockfile(
-    derived: Tree,
+    tree: Tree,
 ) -> None:
     """No tag yet: nothing is current. No lockfile: cargo is never called."""
-    derived.write("CHANGELOG.md", PREAMBLE)
+    tree.write("CHANGELOG.md", PREAMBLE)
     commit("feat: initial")
-    status, out, err = derived.prepare()
+    status, out, err = tree.prepare()
     assert (status, err) == (0, "")
     assert out.endswith(
         "current: <no tag yet>\nnext:    0.1.0\nprepared 0.1.0 (CHANGELOG.md)\n"
     )
-    assert derived.outputs.read_text() == (
+    assert tree.outputs.read_text() == (
         "branch=release/next\n"
         "release=true\n"
         "version=0.1.0\n"
         "current=\n"
-        f"plan={derived.plan}\n"
+        f"plan={tree.plan}\n"
     )
-    assert not derived.cargo_log.exists()
+    assert not tree.cargo_log.exists()
 
 
 @pytest.mark.parametrize(
@@ -486,7 +473,7 @@ def test_a_first_release_names_no_tag_and_refreshes_no_lockfile(
     [pytest.param(None, id="unset"), pytest.param("", id="empty")],
 )
 def test_a_silent_range_releases_nothing_and_says_so(
-    derived: Tree, burned: str | None
+    tree: Tree, burned: str | None
 ) -> None:
     """chore/ci/docs/style/test release nothing; the step is not a failure.
 
@@ -494,23 +481,23 @@ def test_a_silent_range_releases_nothing_and_says_so(
     Release PR reads it from here (#1260).
     """
     if burned is None:
-        derived.monkeypatch.delenv("BURNED_TAGS", raising=False)
+        tree.monkeypatch.delenv("BURNED_TAGS", raising=False)
     else:
-        derived.monkeypatch.setenv("BURNED_TAGS", burned)
-    derived.crate()
+        tree.monkeypatch.setenv("BURNED_TAGS", burned)
+    tree.crate()
     git("tag", "-a", "v1.3.0", "-m", "v1.3.0")
-    derived.write("docs/notes.md", "notes\n")
+    tree.write("docs/notes.md", "notes\n")
     commit("docs: write some notes")
-    status, out, err = derived.prepare()
+    status, out, err = tree.prepare()
     assert (status, err) == (0, "")
     assert out.endswith("nothing to release\n")
-    assert derived.outputs.read_text() == "branch=release/next\nrelease=false\n"
-    assert not derived.cargo_log.exists()
-    assert not (derived.root / ".burned-tags").exists()
+    assert tree.outputs.read_text() == "branch=release/next\nrelease=false\n"
+    assert not tree.cargo_log.exists()
+    assert not (tree.root / ".burned-tags").exists()
 
 
 @pytest.fixture
-def after_a_burn(derived: Tree) -> Tree:
+def after_a_burn(tree: Tree) -> Tree:
     """Give a row a crate tagged v1.2.0, then v1.10.0, then a silent commit.
 
     The tree already records that v1.2.0 never published.
@@ -519,19 +506,19 @@ def after_a_burn(derived: Tree) -> Tree:
         The repository.
 
     """
-    derived.write("CHANGELOG.md", PREAMBLE)
-    derived.write("Cargo.toml", MANIFEST.replace("1.2.3", "1.10.0"))
-    derived.write("Cargo.lock", LOCK.replace("1.2.3", "1.10.0"))
-    derived.write(".github/workflows/release.yml", "x: 1\n")
-    derived.write(".burned-tags", "v1.2.0\n")
+    tree.write("CHANGELOG.md", PREAMBLE)
+    tree.write("Cargo.toml", MANIFEST.replace("1.2.3", "1.10.0"))
+    tree.write("Cargo.lock", LOCK.replace("1.2.3", "1.10.0"))
+    tree.write(".github/workflows/release.yml", "x: 1\n")
+    tree.write(".burned-tags", "v1.2.0\n")
     commit("feat: initial")
     git("tag", "-a", "v1.2.0", "-m", "v1.2.0")
-    derived.write("src/main.rs", "fn main() {}\n")
+    tree.write("src/main.rs", "fn main() {}\n")
     commit("feat: a program")
     git("tag", "-a", "v1.10.0", "-m", "v1.10.0")
-    derived.write("ci.txt", "x\n")
+    tree.write("ci.txt", "x\n")
     commit("chore(canon): update canon")
-    return derived
+    return tree
 
 
 def test_a_silent_range_after_a_burned_tag_is_a_patch(after_a_burn: Tree) -> None:
@@ -603,15 +590,14 @@ OFFLINE = "update --workspace --offline\n"
 ONLINE = "update --workspace\n"
 
 
-@pytest.mark.skipif(not CARGO, reason="cargo refreshes the lockfile the plan declares")
-def test_cargo_writes_the_released_version_into_the_lockfile(derived: Tree) -> None:
+def test_cargo_writes_the_released_version_into_the_lockfile(tree: Tree) -> None:
     """The real cargo: the lockfile names the version the manifest now does."""
-    (derived.stubs / "cargo").unlink()
-    derived.crate()
-    status, _, err = derived.prepare()
+    (tree.stubs / "cargo").unlink()
+    tree.crate()
+    status, _, err = tree.prepare()
     assert status == 0, err
     released = 'name = "demo"\nversion = "1.3.0"\n'
-    assert released in (derived.root / "Cargo.lock").read_text()
+    assert released in (tree.root / "Cargo.lock").read_text()
 
 
 @pytest.mark.parametrize(
@@ -622,30 +608,30 @@ def test_cargo_writes_the_released_version_into_the_lockfile(derived: Tree) -> N
     ],
 )
 def test_an_offline_refresh_that_fails_is_retried_online(
-    derived: Tree, offline: int, calls: str
+    tree: Tree, offline: int, calls: str
 ) -> None:
     """One that works is not repeated; one that fails is not heard."""
-    derived.crate()
-    derived.cargo_answers(offline=offline)
-    status, _, err = derived.prepare()
+    tree.crate()
+    tree.cargo_answers(offline=offline)
+    status, _, err = tree.prepare()
     assert (status, err) == (0, "")
-    assert derived.cargo_log.read_text() == calls
-    assert "release=true\n" in derived.outputs.read_text()
+    assert tree.cargo_log.read_text() == calls
+    assert "release=true\n" in tree.outputs.read_text()
 
 
-def test_an_online_refresh_that_fails_fails_the_step(derived: Tree) -> None:
+def test_an_online_refresh_that_fails_fails_the_step(tree: Tree) -> None:
     """Cargo's status is the step's, and nothing is stated as released."""
-    derived.crate()
-    derived.cargo_answers(offline=101, online=ONLINE_FAILS)
-    status, _, _ = derived.prepare()
+    tree.crate()
+    tree.cargo_answers(offline=101, online=ONLINE_FAILS)
+    status, _, _ = tree.prepare()
     assert status == ONLINE_FAILS
-    assert derived.cargo_log.read_text() == OFFLINE + ONLINE
-    assert derived.outputs.read_text() == "branch=release/next\n"
+    assert tree.cargo_log.read_text() == OFFLINE + ONLINE
+    assert tree.outputs.read_text() == "branch=release/next\n"
 
 
 # The one refusal the command owns.
 def test_a_leftover_next_sql_stub_refuses_with_the_remedy(
-    derived: Tree, flushed: Callable[[], support.Flushed]
+    tree: Tree, flushed: Callable[[], support.Flushed]
 ) -> None:
     """Derived state written by hand is a refusal, never a rename (#132).
 
@@ -653,25 +639,25 @@ def test_a_leftover_next_sql_stub_refuses_with_the_remedy(
     ahead of the refusal, and the release is not stated: a refusal here
     spends no version.
     """
-    derived.write("CHANGELOG.md", PREAMBLE)
-    derived.write("sql/demo--next.sql", "-- hand-authored\n")
-    derived.write("sql/addon--next.sql", "-- hand-authored\n")
+    tree.write("CHANGELOG.md", PREAMBLE)
+    tree.write("sql/demo--next.sql", "-- hand-authored\n")
+    tree.write("sql/addon--next.sql", "-- hand-authored\n")
     commit("feat: leave two stubs behind")
     out = flushed()
-    status, _, err = derived.prepare()
+    status, _, err = tree.prepare()
     assert (status, err) == (1, STUB_REFUSAL)
-    assert out.at == ["current: <no tag yet>\nnext:    0.1.0\n"]
-    assert derived.outputs.read_text() == "branch=release/next\n"
+    assert out.at[-1] == "current: <no tag yet>\nnext:    0.1.0\n"
+    assert tree.outputs.read_text() == "branch=release/next\n"
 
 
-def test_an_untracked_next_sql_stub_is_not_a_refusal(derived: Tree) -> None:
+def test_an_untracked_next_sql_stub_is_not_a_refusal(tree: Tree) -> None:
     """A scratch file in a working copy must not be able to refuse a release."""
-    derived.write("CHANGELOG.md", PREAMBLE)
+    tree.write("CHANGELOG.md", PREAMBLE)
     commit("feat: initial")
-    derived.write("sql/demo--next.sql", "-- never staged\n")
-    status, _, err = derived.prepare()
+    tree.write("sql/demo--next.sql", "-- never staged\n")
+    status, _, err = tree.prepare()
     assert (status, err) == (0, "")
-    assert "release=true\n" in derived.outputs.read_text()
+    assert "release=true\n" in tree.outputs.read_text()
 
 
 # A plan stele could not have written is refused by the reader that

@@ -19,8 +19,9 @@ bare, is a finding here, and the code is typed instead.
 
 Comments are read with `tokenize` and names with `ast`, so a marker
 inside a string is not a finding. A file that is not UTF-8 is named
-with decoded.py's reason; one that cannot be read, tokenized or parsed
-is named as unreadable, and mypy names its syntax.
+with decoded.py's reason; one that cannot be read, tokenized or parsed,
+or that nests deeper than Python's parser holds (python_runs.UNPARSED), is
+named as unreadable, and mypy names its syntax.
 belt python-types names each as `path:line: reason`, in one finding.
 """
 
@@ -30,7 +31,7 @@ import re
 import tokenize
 from typing import TYPE_CHECKING
 
-from belt import decoded
+from belt import decoded, python_runs
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -93,7 +94,9 @@ def findings(path: Path) -> list[tuple[int, str]]:
     try:
         text = decoded.text_file(path)
         return sorted(comment_findings(text) + name_findings(text))
+    except decoded.UnreadableError as e:
+        return [(0, f"cannot be read: {type(e.why).__name__}")]
     except decoded.UndecodableError as e:
         return [(0, str(e))]
-    except (OSError, SyntaxError, tokenize.TokenError) as e:
+    except (*python_runs.UNPARSED, tokenize.TokenError) as e:
         return [(0, f"cannot be read: {type(e).__name__}")]

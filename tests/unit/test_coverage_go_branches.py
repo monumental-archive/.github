@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 TASK = "audit:coverage-go-branches"
 SKIP = f"{TASK}: no go-branches line in .coverage-floor, skipped\n"
 REMEDY = "    MISE_ENV=go mise install go:github.com/rillig/gobco\n"
+REBUILD = "    MISE_ENV=go mise install --force go:github.com/rillig/gobco\n"
 
 
 # A go-branches line held at 0.0, measured 2.0: any figure holds it.
@@ -197,8 +198,7 @@ def test_a_shim_naming_no_binary_is_refused(run: Run) -> None:
     """A shim whose `mise which` names nothing is red, unrun."""
     done = run(gobco="shim", real_gobco=False)
     want = (
-        f"{TASK}: gobco resolves to a mise shim and `mise which gobco` names"
-        f" no binary\n{REMEDY}"
+        f"{TASK}: gobco missing — the belt pins it lazy; install it by name:\n{REMEDY}"
     )
     assert (done["status"], done["out"], done["err"], done["calls"]) == (
         1,
@@ -240,7 +240,7 @@ def test_a_build_go_older_than_the_running_go_is_refused(run: Run, built: str) -
     want = (
         f"{TASK}: {done['tmp']}/stubs/gobco was built with {built}, older"
         " than the go1.27.4 it runs under —\n"
-        "  rebuild it with the repository's go:\n" + REMEDY
+        "  rebuild it with the repository's go:\n" + REBUILD
     )
     assert (done["status"], done["out"], done["err"], done["calls"]) == (
         1,
@@ -254,8 +254,8 @@ def test_a_build_with_no_readable_go_is_refused(run: Run) -> None:
     """A `GoVersion` that is no Go release is no build information, unrun."""
     done = run(built="")
     want = (
-        f"{TASK}: {done['tmp']}/stubs/gobco carries no Go build information —"
-        " rebuild it with the repository's go:\n" + REMEDY
+        f"{TASK}: {done['tmp']}/stubs/gobco carries no Go build information —\n"
+        "  rebuild it with the repository's go:\n" + REBUILD
     )
     assert (done["status"], done["out"], done["err"], done["calls"]) == (
         1,
@@ -305,11 +305,15 @@ def test_a_report_without_one_count_is_refused(run: Run, report: str) -> None:
     )
 
 
-@pytest.mark.parametrize(("counts", "pkgs"), [("a=x/8", "a"), ("a=5/", "a")])
+@pytest.mark.parametrize(
+    ("counts", "pkgs"),
+    [("a=x/8", "a"), ("a=5/", "a"), (f"a=5/{'8' * 4301}", "a")],
+    ids=["no number", "no total", "more digits than a number has"],
+)
 def test_a_count_that_is_not_two_numbers_is_refused(
     run: Run, counts: str, pkgs: str
 ) -> None:
-    """`x/8` or `5/` is no count."""
+    """`x/8` or `5/` is no count, nor is one no counter prints (#3662)."""
     done = run(counts=counts, pkgs=pkgs)
     assert (done["status"], done["out"]) == (1, "")
     assert f"{TASK}: gobco printed no condition count in a — a\n" in done["err"]

@@ -2,8 +2,8 @@
 
 Each `typed` row runs `belt python-types` in this process from a
 planted tree, with the belt's pinned mypy, for what the delivered
-`mise/mypy.ini` makes mypy refuse; it runs where that mypy is installed
-and skips where it is not.
+`mise/mypy.ini` makes mypy refuse; with that mypy missing, or another
+one on PATH, each is red by name (#3633).
 
 The last rows run the real mypy and ruff, under the delivered
 `mise/mypy.ini` and `mise/ruff.toml`, on a test file as its libraries
@@ -16,6 +16,7 @@ rule's name. The command's own rows, with a stand-in mypy, the seams
 and the roots are tests/unit/test_python_types.py's.
 """
 
+import os
 import subprocess
 import sys
 from typing import TYPE_CHECKING, Protocol
@@ -31,17 +32,17 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+    from tests.support import standins
+
 
 @pytest.fixture(scope="session")
 def _real_mypy() -> None:
-    """Skip the row where the belt's pinned mypy is not installed.
+    """Hold the mypy on PATH to the belt's pin, once per session.
 
-    Looked up once per session: the mypy on PATH must name the pin.
+    The command's own guard, so another mypy, or none, is red by name
+    before a row reads what it printed.
     """
-    if support.optional_tool(
-        "mypy"
-    ) is None or python_types.running() != python_types.pinned(repo_support.MISE):
-        pytest.skip("the belt's pinned mypy is not installed here")
+    python_types.pinned_mypy(repo_support.MISE)
 
 
 class Typed(Protocol):
@@ -83,6 +84,36 @@ def typed(
         )
 
     return call
+
+
+# A row that asks for the fixture, in a session of its own.
+ASKS = """\
+import pytest
+
+from tests.repo.test_python_types import _real_mypy
+
+
+@pytest.mark.usefixtures("_real_mypy")
+def test_asks() -> None:
+    pass
+"""
+
+
+def test_a_mypy_that_is_not_the_pin_is_red(
+    pytester: pytest.Pytester,
+    monkeypatch: pytest.MonkeyPatch,
+    store: standins.Store,
+    track: support.Track,
+) -> None:
+    """Another version on PATH fails the row, naming it and the pin (#3633)."""
+    other = store.plant(pytester.path / "bin" / "mypy", "#!/bin/sh\necho mypy 0.1.0\n")
+    monkeypatch.setenv("PATH", str(other.parent), prepend=os.pathsep)
+    pytester.makepyfile(ASKS)
+    track(pytester.path)
+    result = pytester.runpytest_inprocess()
+    result.assert_outcomes(errors=1)
+    pin = python_types.pinned(repo_support.MISE)
+    result.stdout.fnmatch_lines([f"*mypy 0.1.0 is running but the belt pins '{pin}'"])
 
 
 CLEAN = {"a.py": "X: int = 1\n"}

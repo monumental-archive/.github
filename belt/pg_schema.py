@@ -20,7 +20,8 @@ ONE MAJOR, THE HIGHEST DECLARED, `lint:pg-clippy`'s choice and reason:
 the surface is one set of `#[pg_extern]`s, not one per major, and
 `test:pgrx` compiles every major anyway. Each extension's `cargo pgrx
 schema` runs with its own major's ICU headers and Postgres
-(belt/rust_task.py's `at_major`, #1774, #1940), its raw output under
+(belt/rust_task.py's `at_major`, #1774, #1940), and makes no request
+where the run is offline (belt/offline.py), its raw output under
 `<target>/pg-schema/`, which cargo already ignores, so a reader can
 open it after a red.
 
@@ -56,10 +57,19 @@ import difflib
 import os
 import re
 import shutil
-import sys
 from pathlib import Path
 
-from belt import decoded, findings, pg_snapshots, pinned, rust_task, selections, tracked
+from belt import (
+    decoded,
+    findings,
+    offline,
+    pg_snapshots,
+    pinned,
+    rust_task,
+    selections,
+    tracked,
+    workflow_command,
+)
 from belt.skipped import skipped
 
 LINT = "lint:pg-schema"
@@ -100,7 +110,7 @@ def surface(raw: str) -> str:
     """
     try:
         text = decoded.text_file(Path(raw))
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise findings.RefusedError(
             f"cannot read the generated schema: {err}", subject=raw
         ) from err
@@ -130,7 +140,7 @@ def recorded(snapshot: str) -> str:
         )
     try:
         return decoded.text_file(Path(snapshot))
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise findings.RefusedError(f"cannot be read: {err}", subject=snapshot) from err
 
 
@@ -159,14 +169,13 @@ def check(raw: str, snapshot: str) -> list[findings.RefusedError]:
     want, generated = read
     if want == generated:
         return []
-    sys.stdout.writelines(
-        difflib.unified_diff(
-            want.splitlines(keepends=True),
-            generated.splitlines(keepends=True),
-            fromfile=snapshot,
-            tofile="generated",
-        ),
-    )
+    for line in difflib.unified_diff(
+        decoded.ended_lines(want),
+        decoded.ended_lines(generated),
+        fromfile=snapshot,
+        tofile="generated",
+    ):
+        workflow_command.say(line.removesuffix("\n"))
     return [
         findings.RefusedError(
             f"the SQL surface differs from {snapshot}",
@@ -194,7 +203,7 @@ def write(raw: str, snapshot: str) -> list[findings.RefusedError]:
         return [refused]
     except OSError as err:
         return [findings.RefusedError(f"cannot write {snapshot}: {err}")]
-    print(f"{FIX}: wrote {snapshot}")
+    workflow_command.say(f"{FIX}: wrote {snapshot}")
     return []
 
 
@@ -290,9 +299,11 @@ def generated(
     if red is not None:
         return red
     if mode == "check":
-        print(f"{LINT}: SQL surface matches the snapshot:{done}")
+        workflow_command.say(f"{LINT}: SQL surface matches the snapshot:{done}")
     else:
-        print(f"{FIX}: snapshot written — read the diff before committing it:{done}")
+        workflow_command.say(
+            f"{FIX}: snapshot written — read the diff before committing it:{done}"
+        )
     return 0
 
 
@@ -324,4 +335,5 @@ def main(argv: list[str]) -> int:
         if stray is not None:
             raise stray
         return skipped("no Cargo.toml tracked")
+    os.environ.update(offline.given(offline.CARGO))
     return body(args.mode)

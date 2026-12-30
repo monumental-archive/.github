@@ -31,7 +31,7 @@ import argparse
 import re
 from typing import NamedTuple
 
-from belt import decoded, findings, selections, workflow_yaml
+from belt import decoded, findings, selections, workflow_command, workflow_yaml
 from belt.skipped import skipped
 
 EXIT_RED = 1
@@ -140,5 +140,5 @@ def main(argv: list[str]) -> int:
             ) from err
     status = judge(found)
     if status == 0:
-        print("lint:installer-pinned: ok")
+        workflow_command.say("lint:installer-pinned: ok")
     return status

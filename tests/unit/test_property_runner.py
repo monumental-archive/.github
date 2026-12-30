@@ -13,15 +13,18 @@ import json
 import os
 import random
 import sys
+import time
 import types
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 import pytest
 
-from belt import decoded, findings, launcher, pytest_run, shard
+from belt import decoded, findings, launcher, pytest_run, session, shard, shard_times
 from belt.testing import property_runner
 from belt.tree import ROOT
+from tests.support import sessions
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -30,6 +33,8 @@ if TYPE_CHECKING:
 
 GATE_LABEL = property_runner.LABELS["gate"]
 AUDIT_LABEL = property_runner.LABELS["audit"]
+# More digits than Python reads as a number.
+LONG = "1" * 4301
 
 
 @pytest.fixture
@@ -105,14 +110,103 @@ def labelled(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
     return label
 
 
+class Alone:
+    """A stand-in for a file's own pytest process: each call, and its answer."""
+
+    def __init__(self) -> None:
+        """Answer every file as one that held and printed nothing."""
+        self.answers: dict[str, tuple[int, str]] = {}
+        self.calls: list[list[str]] = []
+
+    def __call__(self, argv: list[str]) -> tuple[int, str]:
+        """Record one call, and write the report it names, if any.
+
+        Returns:
+            The status and output told for its file.
+
+        """
+        self.calls.append(argv)
+        *_, file = argv
+        status, said = self.answers.get(file, (0, ""))
+        if status == 0 and "--junitxml" in argv:
+            report = Path(argv[argv.index("--junitxml") + 1])
+            report.write_text(
+                f'<testsuites><testsuite><testcase file="{file}" time="2.5"/>'
+                "</testsuite></testsuites>"
+            )
+        return status, said
+
+
+@pytest.fixture
+def alone(monkeypatch: pytest.MonkeyPatch) -> Alone:
+    """Put a stand-in under each file's process.
+
+    Returns:
+        The stand-in.
+
+    """
+    stand_in = Alone()
+    monkeypatch.setattr(property_runner, "alone", stand_in)
+    return stand_in
+
+
+class Search:
+    """A stand-in for the guided pass's search: each call, and one answer."""
+
+    def __init__(self, alone: Alone) -> None:
+        """Answer as a search its budget ended, which reached the tests.
+
+        `alone` is the random run before it.
+        """
+        self.alone = alone
+        self.answer: int | None = None
+        self.reached = True
+        self.calls: list[tuple[list[str], int]] = []
+
+    def __call__(self, argv: list[str], seconds: int) -> int | None:
+        """Record one call.
+
+        Returns:
+            The answer told.
+
+        """
+        self.calls.append((argv, seconds))
+        if self.reached:
+            (Path(os.environ[property_runner.STORAGE]) / "examples").mkdir()
+        return self.answer
+
+
+@pytest.fixture
+def search(monkeypatch: pytest.MonkeyPatch, alone: Alone) -> Search:
+    """Put a stand-in under both of the audit's passes, the guided's budget 9 s.
+
+    Returns:
+        The stand-in.
+
+    """
+    stand_in = Search(alone)
+    monkeypatch.setattr(property_runner, "searched", stand_in)
+    monkeypatch.setenv("FUZZ_SECONDS", "9")
+    return stand_in
+
+
+# What a guided pass that found nothing prints, over one file.
+GUIDED = (
+    f"{AUDIT_LABEL}: guided pass, 9s over 1 file(s)\n"
+    f"{AUDIT_LABEL}: replaying what the guided pass saved\n"
+    f"{AUDIT_LABEL}: guided pass ran its 9s, no failing input saved\n"
+)
+
+
 # The runner over a stand-in pytest: collect, then run.
 def test_a_held_run_collects_then_runs(
     labelled: Callable[[str], None],
     capfd: pytest.CaptureFixture[str],
     handed: list[str],
+    alone: Alone,
 ) -> None:
     """Collected with no refusal, run, held: exit 0 and the count."""
-    stub = Pytest((0, []), (0, []))
+    stub = Pytest((0, []))
     labelled("gate")
     status = property_runner.run(
         "gate", [Path("a/prop_x.py")], {"ORG_TEST_WORKERS": "1"}, pytest_main=stub
@@ -120,10 +214,8 @@ def test_a_held_run_collects_then_runs(
     out, err = capfd.readouterr()
     assert (status, out, err) == (0, f"{GATE_LABEL}: 1 file(s) held\n", "")
     gate = [*handed, "--hypothesis-profile=gate", "-q"]
-    assert stub.calls == [
-        [*gate, "a/prop_x.py", "--collect-only", "-q"],
-        [*gate, "-n", "1", "a/prop_x.py"],
-    ]
+    assert stub.calls == [[*gate, "a/prop_x.py", "--collect-only", "-q"]]
+    assert alone.calls == [[*gate, "a/prop_x.py"]]
     storage = Path(os.environ[property_runner.STORAGE])
     assert storage.is_dir()
     assert storage.name.startswith("org-hypothesis-")
@@ -161,17 +253,52 @@ def test_a_collection_that_failed_is_red_by_its_status(
     assert err == f"{GATE_LABEL}: pytest could not collect the files (exit 2)\n"
 
 
-def test_a_failed_gate_run_is_red(
-    labelled: Callable[[str], None], capfd: pytest.CaptureFixture[str]
+def test_each_file_that_failed_is_named_and_the_rest_run(
+    labelled: Callable[[str], None], capfd: pytest.CaptureFixture[str], alone: Alone
 ) -> None:
-    """A property failed: exit 1, pytest's status named."""
+    """Two of three failed: exit 1, each named, every output in file order."""
     labelled("gate")
-    status = property_runner.run(
-        "gate", [Path("prop_x.py")], {}, pytest_main=Pytest((0, []), (1, []))
-    )
+    alone.answers = {
+        "prop_a.py": (1, "a failed\n"),
+        "prop_b.py": (0, "b held\n"),
+        "prop_c.py": (-9, "c was killed\n"),
+    }
+    files = [Path(name) for name in alone.answers]
+    status = property_runner.run("gate", files, {}, pytest_main=Pytest((0, [])))
     out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
-    assert err == f"{GATE_LABEL}: pytest exited 1; failures above\n"
+    assert (status, out) == (1, "a failed\nb held\nc was killed\n")
+    assert err == (
+        f"{GATE_LABEL}: prop_a.py: pytest exited 1; its output is above\n"
+        f"{GATE_LABEL}: prop_c.py: pytest exited -9; its output is above\n"
+    )
+
+
+def test_a_file_s_process_reports_its_status_and_all_it_printed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Pytest run as the runner is, isolated: both streams as they came.
+
+    The belt's tree is on its path, so the plugin loads, though no variable
+    says so; it reads no input, and writes no bytecode beside the file.
+    """
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "prop_x.py").write_text(
+        "import os, sys\n\n\n"
+        "def test_x():\n"
+        "    os.write(1, b'\\xff one\\rout ')\n"
+        "    os.write(2, b'err ')\n"
+        "    assert sys.stdin.read() == ''\n"
+        "    assert 'PYTHONPATH' not in os.environ\n"
+        "    sys.exit(3)\n"
+    )
+    argv = property_runner.arguments(
+        "gate", [Path("prop_x.py")], seed=None, count=None, report=None
+    )
+    status, said = property_runner.alone([*argv, "-s"])
+    assert (status, [p.name for p in tmp_path.iterdir()]) == (1, ["prop_x.py"]), said
+    assert "\\xff one\rout err " in said
+    assert "SystemExit: 3" in said
+    assert "Warning" not in said
 
 
 def test_the_runner_prints_the_audit_seed_and_honours_a_given_one(
@@ -179,12 +306,15 @@ def test_the_runner_prints_the_audit_seed_and_honours_a_given_one(
     capfd: pytest.CaptureFixture[str],
     flushed: Callable[[], support.Flushed],
     handed: list[str],
+    search: Search,
 ) -> None:
     """ORG_PROPERTY_SEED reproduces a run; the seed is out before pytest starts.
 
-    Flushed, so a run its job's timeout ends still printed its seed.
+    Flushed, so a run its job's timeout ends still printed its seed. The
+    guided pass runs after a red one too, and the run stays red.
     """
-    stub = Pytest((0, []), (1, []))
+    stub = Pytest((0, []), (0, []))
+    search.alone.answers = {"prop_x.py": (1, "x failed\n")}
     labelled("audit")
     out = flushed()
     status = property_runner.run(
@@ -195,106 +325,333 @@ def test_the_runner_prints_the_audit_seed_and_honours_a_given_one(
     )
     said = f"{AUDIT_LABEL}: seed 7 (reproduce: ORG_PROPERTY_SEED=7)\n"
     assert status == 1
-    assert (out.getvalue(), out.at) == (said, [said])
+    failed = f"{said}x failed\n"
+    assert (out.getvalue(), out.at[:2]) == (failed + GUIDED, [said, failed])
     assert capfd.readouterr().err == (
+        f"{AUDIT_LABEL}: prop_x.py: pytest exited 1; its output is above\n"
         f"{AUDIT_LABEL}: seed 7 — commit each falsifying example above as an"
         " @example row with its fix\n"
     )
     audit = [*handed, "--hypothesis-profile=audit", "-q"]
     assert stub.calls == [
         [*audit, "prop_x.py", "--collect-only", "-q"],
-        [*audit, "--hypothesis-seed=7", "--durations=10", "-n", "1", "prop_x.py"],
+        [*handed, "--hypothesis-profile=replay", "-q", "-n", "1", "prop_x.py"],
+    ]
+    assert search.alone.calls == [
+        [*audit, "--hypothesis-seed=7", "--durations=10", "prop_x.py"]
+    ]
+    assert search.calls == [(property_runner.fuzzer([Path("prop_x.py")]), 9)]
+
+
+def test_a_failing_input_the_guided_pass_saved_is_red(
+    labelled: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+    search: Search,
+) -> None:
+    """The random run held and the replay failed: exit 1, what to do named.
+
+    Said once, whether or not the search ran its budget: HypoFuzz ends when
+    every test has a failing input.
+    """
+    search.answer = 1
+    labelled("audit")
+    status = property_runner.run(
+        "audit",
+        [Path("prop_x.py")],
+        {"ORG_PROPERTY_SEED": "7"},
+        pytest_main=Pytest((0, []), (1, [])),
+    )
+    assert status == 1
+    assert capfd.readouterr().err == (
+        f"{AUDIT_LABEL}: the guided pass's replay exited 1 — commit each"
+        " falsifying example above as an @example row with its fix\n"
+    )
+
+
+@pytest.mark.parametrize("ended", [0, 1])
+def test_a_search_that_ended_early_is_red_though_nothing_replays(
+    ended: int,
+    labelled: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+    search: Search,
+) -> None:
+    """The fuzzer stopped by itself, whatever its status, and saved nothing."""
+    search.answer = ended
+    labelled("audit")
+    status = property_runner.run(
+        "audit",
+        [Path("prop_x.py")],
+        {"ORG_PROPERTY_SEED": "7"},
+        pytest_main=Pytest((0, []), (0, [])),
+    )
+    assert status == 1
+    assert capfd.readouterr().err == (
+        f"{AUDIT_LABEL}: the guided pass ended before its 9s (exit {ended}),"
+        " and no failing input it saved says why; its output is above\n"
+    )
+
+
+def test_a_search_that_reached_no_test_is_red(
+    labelled: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+    search: Search,
+) -> None:
+    """Its budget went on starting: nothing was searched, so nothing held."""
+    search.reached = False
+    labelled("audit")
+    status = property_runner.run(
+        "audit",
+        [Path("prop_x.py")],
+        {"ORG_PROPERTY_SEED": "7"},
+        pytest_main=Pytest((0, []), (0, [])),
+    )
+    assert status == 1
+    assert capfd.readouterr().err == (
+        f"{AUDIT_LABEL}: the guided pass reached no test in its 9s;"
+        " its output is above\n"
+    )
+
+
+def test_the_gate_starts_no_guided_pass(
+    labelled: Callable[[str], None], search: Search
+) -> None:
+    """The gate's run is the collection and the run, and no search."""
+    stub = Pytest((0, []))
+    labelled("gate")
+    assert property_runner.run("gate", [Path("prop_x.py")], {}, pytest_main=stub) == 0
+    assert (search.calls, stub.answers) == ([], [])
+
+
+# The search itself: the command, and how it is ended.
+@pytest.mark.parametrize(("cores", "count"), [(6, "6"), (None, "1")])
+def test_the_fuzzer_runs_the_files_on_every_core(
+    cores: int | None, count: str, handed: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The environment's own `hypothesis fuzz`, no dashboard, pytest's words."""
+    monkeypatch.setattr(os, "cpu_count", lambda: cores)
+    monkeypatch.setattr(sys, "executable", "/env/bin/python")
+    files = [Path("prop_a.py"), Path("b/prop_b.py")]
+    assert property_runner.fuzzer(files) == [
+        *("/env/bin/hypothesis", "fuzz", "--no-dashboard", "-n", count, "--"),
+        *handed,
+        *("--hypothesis-profile=fuzz", "-q", "prop_a.py", "b/prop_b.py"),
     ]
 
 
-def test_more_workers_than_one_spread_the_files(
-    labelled: Callable[[str], None], capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Two workers asked for, two files: `-n 2` on the run, none to collect."""
-    stub = Pytest((0, []), (0, []))
-    labelled("gate")
-    files = [Path("prop_a.py"), Path("prop_b.py")]
-    status = property_runner.run(
-        "gate", files, {property_runner.WORKERS: "2"}, pytest_main=stub
-    )
-    assert (status, capfd.readouterr().out) == (0, f"{GATE_LABEL}: 2 file(s) held\n")
-    collect, run_ = stub.calls
-    assert "-n" not in collect
-    assert run_[run_.index("-n") + 1] == "2"
+NEVER_ENDS = """
+printf '%s\\n' "${PYTHONPATH}" "${HYPOTHESIS_STORAGE_DIRECTORY}" \
+  "${ORG_FINDINGS-unset}" > "${TREE_PIDS}.env"
+sleep 600 & note "$!"
+mkdir "${HYPOTHESIS_STORAGE_DIRECTORY}/examples"
+exec sleep 600
+"""
 
 
-def test_one_worker_is_a_worker_process(
-    labelled: Callable[[str], None], capfd: pytest.CaptureFixture[str]
-) -> None:
-    """One worker asked for: `-n 1` on the run, none to collect (#2621).
+@pytest.fixture
+def tool(session_tree: sessions.Tree, monkeypatch: pytest.MonkeyPatch) -> sessions.Tree:
+    """Plant a stand-in fuzzer's tree in this process's own environment.
 
-    A test run in the runner's own process counts its findings against
-    the run, so one worker is one worker process, never this one.
+    Returns:
+        The tree, its tools started bare.
+
     """
+    sessions.bare(monkeypatch)
+    for name, value in session_tree.env.items():
+        monkeypatch.setenv(name, value)
+    return session_tree
+
+
+@pytest.mark.usefixtures("alone")
+def test_a_fuzzer_that_never_ends_is_ended_and_what_it_saved_replayed(
+    tool: sessions.Tree,
+    labelled: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+    flushed: Callable[[], support.Flushed],
+) -> None:
+    """At its budget nothing it started is left, and the replay runs.
+
+    It was given the tree on its path and this run's storage directory, and
+    none of the belt's own variables. What this process had printed is out
+    before the fuzzer writes. The clock reaches the budget once the tool has
+    written all it writes, so no machine is too slow for the row.
+    """
+
+    def clock() -> float:
+        storage = Path(os.environ[property_runner.STORAGE])
+        return 9.0 if (storage / "examples").is_dir() else 0.0
+
+    waiting = types.SimpleNamespace(monotonic=clock, sleep=time.sleep)
+    monkeypatch.setattr(property_runner, "time", waiting)
+    monkeypatch.setattr(property_runner, "fuzzer", lambda _: [tool.tool(NEVER_ENDS)])
+    monkeypatch.setenv("FUZZ_SECONDS", "9")
+    monkeypatch.setenv("ORG_FINDINGS", str(tool.folder / "findings"))
     stub = Pytest((0, []), (0, []))
-    labelled("gate")
-    files = [Path("prop_a.py"), Path("prop_b.py")]
-    status = property_runner.run(
-        "gate", files, {property_runner.WORKERS: "1"}, pytest_main=stub
+    labelled("audit")
+    out = flushed()
+    status = property_runner.run("audit", [Path("prop_x.py")], {}, pytest_main=stub)
+    assert (status, tool.left(), stub.answers) == (0, [], [])
+    assert any(
+        seen.endswith(f"{AUDIT_LABEL}: guided pass, 9s over 1 file(s)\n")
+        for seen in out.at
     )
-    assert (status, capfd.readouterr().out) == (0, f"{GATE_LABEL}: 2 file(s) held\n")
-    collect, run_ = stub.calls
-    assert "-n" not in collect
-    assert run_[run_.index("-n") + 1] == "1"
+    assert Path(f"{tool.pids}.env").read_text().splitlines() == [
+        str(ROOT),
+        os.environ[property_runner.STORAGE],
+        "unset",
+    ]
 
 
-def test_a_shard_runs_on_one_worker(
+def test_a_fuzzer_that_ends_by_itself_gives_its_status(tool: sessions.Tree) -> None:
+    """Well inside its budget: the search returns at once, with the status."""
+    assert property_runner.searched([tool.tool("exit 3\n")], 600) == 3
+
+
+def test_the_search_stops_when_its_budget_is_spent(
+    tool: sessions.Tree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At the budget's last second and not a look after it."""
+    clock = iter([100.0, 101.0, 105.0])
+    slept: list[float] = []
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            property_runner,
+            "time",
+            types.SimpleNamespace(monotonic=lambda: next(clock), sleep=slept.append),
+        )
+        ended = property_runner.searched([tool.tool("exec sleep 600\n")], 5)
+    assert (ended, slept) == (None, [session.TICK])
+
+
+class Pool(ThreadPoolExecutor):
+    """The executor, recording the workers each was made with."""
+
+    made: ClassVar[list[int]] = []
+
+    def __init__(self, max_workers: int) -> None:
+        """Record the count and take it."""
+        self.made.append(max_workers)
+        super().__init__(max_workers)
+
+
+@pytest.fixture
+def pools(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Count the workers of each pool the runner makes.
+
+    Returns:
+        The counts, in the order made.
+
+    """
+    monkeypatch.setattr(Pool, "made", [])
+    monkeypatch.setattr(property_runner, "ThreadPoolExecutor", Pool)
+    return Pool.made
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_each_file_is_a_process_and_the_workers_run_at_once(
+    count: int,
     labelled: Callable[[str], None],
     capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
+    alone: Alone,
+    pools: list[int],
 ) -> None:
-    """ORG_SHARD=1/2 with workers to spare: `-n 1` on its run, none to collect."""
-    stub = Pytest((0, []), (0, []))
+    """ORG_TEST_WORKERS of the files at once, never two in one process.
+
+    No test runs in the runner's own process either: a finding one writes
+    would count against the run (#2621).
+    """
+    stub = Pytest((0, []))
+    labelled("gate")
+    files = [Path("prop_a.py"), Path("prop_b.py")]
+    status = property_runner.run(
+        "gate", files, {property_runner.WORKERS: str(count)}, pytest_main=stub
+    )
+    assert (status, capfd.readouterr().out) == (0, f"{GATE_LABEL}: 2 file(s) held\n")
+    assert pools == [count]
+    assert stub.calls[0][-4:] == ["prop_a.py", "prop_b.py", "--collect-only", "-q"]
+    assert sorted(argv[-1] for argv in alone.calls) == ["prop_a.py", "prop_b.py"]
+    assert not any("-n" in argv for argv in [*stub.calls, *alone.calls])
+
+
+@pytest.fixture
+def shard_one(
+    labelled: Callable[[str], None], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Path:
+    """Make `main` run shard 1/2 of the gate over a stand-in collection.
+
+    Returns:
+        The directory the shard records in.
+
+    """
     labelled("gate")
     monkeypatch.setattr(
         property_runner,
         "run",
-        functools.partial(property_runner.run, pytest_main=stub),
+        functools.partial(property_runner.run, pytest_main=Pytest((0, []))),
     )
     monkeypatch.setenv(shard.VARIABLE, "1/2")
+    monkeypatch.setenv(shard.TASK, GATE_LABEL)
+    monkeypatch.setenv(shard.REPORTS, str(tmp_path / "reports"))
+    return tmp_path / "reports"
+
+
+@pytest.mark.usefixtures("shard_one")
+def test_a_shard_runs_on_one_worker(
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    alone: Alone,
+    pools: list[int],
+) -> None:
+    """ORG_SHARD=1/2 with workers to spare: its two files in turn, unrecorded."""
     monkeypatch.setenv(shard.REPORTS, "")
     monkeypatch.setenv(property_runner.WORKERS, "8")
     assert property_runner.main(["gate", "prop_a.py", "prop_b.py", "prop_c.py"]) == 0
     assert capfd.readouterr().out == (
         f"{GATE_LABEL}: shard 1/2, 2 of 3 file(s)\n{GATE_LABEL}: 2 file(s) held\n"
     )
-    collect, run_ = stub.calls
-    assert "-n" not in collect
-    assert run_[run_.index("-n") + 1] == "1"
-    assert "--junitxml" not in run_
-    assert run_[-2:] == ["prop_a.py", "prop_c.py"]
+    assert pools == [1]
+    assert [argv[-1] for argv in alone.calls] == ["prop_a.py", "prop_c.py"]
+    assert not any("--junitxml" in argv for argv in alone.calls)
 
 
-def test_a_recording_shard_s_run_writes_its_junit_report(
-    labelled: Callable[[str], None],
-    monkeypatch: pytest.MonkeyPatch,
+def test_the_report_a_shard_keeps_is_a_testcase_a_file_and_no_more(
     tmp_path: Path,
-    handed: list[str],
 ) -> None:
-    """ORG_SHARD_REPORTS named: the run, not the collection, writes xunit1."""
-    stub = Pytest((0, []), (0, []))
-    labelled("gate")
-    monkeypatch.setattr(
-        property_runner,
-        "run",
-        functools.partial(property_runner.run, pytest_main=stub),
+    """The whole document, its names escaped."""
+    reports = [tmp_path / "0.xml", tmp_path / "1.xml"]
+    for report, file in zip(reports, ("a.py", "b&amp;.py"), strict=True):
+        report.write_text(
+            f'<testsuites><testcase file="{file}" time="2"/></testsuites>'
+        )
+    property_runner.join(reports, tmp_path / "joined.xml")
+    assert (tmp_path / "joined.xml").read_text() == (
+        '<testsuites><testcase file="a.py" time="2.0"/>'
+        '<testcase file="b&amp;.py" time="2.0"/></testsuites>'
     )
-    monkeypatch.setenv(shard.VARIABLE, "1/2")
-    monkeypatch.setenv(shard.REPORTS, str(tmp_path))
-    monkeypatch.setenv(shard.TASK, GATE_LABEL)
-    assert property_runner.main(["gate", "prop_a.py", "prop_b.py"]) == 0
-    junit = shard.recording(property_runner.REPORTED, ".pytest.xml")
-    gate = [*handed, "--hypothesis-profile=gate", "-q"]
-    recorded = ["--junitxml", str(junit), "-o", "junit_family=xunit1"]
-    assert stub.calls == [
-        [*gate, "prop_a.py", "--collect-only", "-q"],
-        [*gate, "-n", "1", *recorded, "prop_a.py"],
+
+
+def test_a_recording_shard_times_each_file_its_processes_reported(
+    shard_one: Path, alone: Alone, handed: list[str]
+) -> None:
+    """Each process writes xunit1 of its own, and the shard keeps them as one.
+
+    The file whose process died wrote none: it has no time, and the others
+    keep theirs.
+    """
+    alone.answers = {"prop_c.py": (-9, "")}
+    files = [f"prop_{x}.py" for x in "abcde"]
+    assert property_runner.main(["gate", *files]) == 1
+    written = [argv[argv.index("--junitxml") + 1] for argv in alone.calls]
+    assert len(set(written)) == len(written)
+    assert alone.calls == [
+        [
+            *(*handed, "--hypothesis-profile=gate", "-q"),
+            *("--junitxml", report, "-o", "junit_family=xunit1", file),
+        ]
+        for report, file in zip(written, files[::2], strict=True)
     ]
+    assert shard_times.collect(shard_one) == {
+        GATE_LABEL: {"prop_a.py": 2.5, "prop_e.py": 2.5}
+    }
 
 
 def test_a_run_never_names_no_worker() -> None:
@@ -316,6 +673,7 @@ def test_a_run_never_names_no_worker() -> None:
         ("1", 16, 1),
         ("3", 16, 3),
         ("12", 2, 12),
+        pytest.param(LONG, 16, 8, id="long"),
     ],
 )
 def test_workers_are_the_named_count_else_the_cores_at_most_eight(
@@ -324,7 +682,7 @@ def test_workers_are_the_named_count_else_the_cores_at_most_eight(
     """A positive ORG_TEST_WORKERS is the count; else the cores, capped.
 
     Unset, zero or not a number is the cores, one where they are
-    unknown. `²` is a digit `int()` refuses (#2422).
+    unknown. `²` is a digit `int()` refuses (#2422), as it does LONG.
     """
     monkeypatch.setattr(os, "cpu_count", lambda: cores)
     environ = {property_runner.WORKERS: named} if named else {}
@@ -341,16 +699,21 @@ def widest(bits: int) -> int:
     return (1 << bits) - 1
 
 
-@pytest.mark.parametrize("environ", [{}, {"ORG_PROPERTY_SEED": "²"}])
+@pytest.mark.parametrize(
+    "environ",
+    [{}, {"ORG_PROPERTY_SEED": "²"}, {"ORG_PROPERTY_SEED": LONG}],
+    ids=["none", "no digit", "long"],
+)
 def test_an_audit_with_no_seed_draws_64_bits_and_prints_them(
     environ: dict[str, str],
     labelled: Callable[[str], None],
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
+    search: Search,
 ) -> None:
     """No seed, or one that is no number: 64 bits drawn, printed, handed on.
 
-    `²` is a digit `int()` refuses (#2422).
+    `²` is a digit `int()` refuses (#2422), as it does LONG.
     """
     monkeypatch.setattr(random, "getrandbits", widest)
     stub = Pytest((0, []), (0, []))
@@ -361,8 +724,9 @@ def test_an_audit_with_no_seed_draws_64_bits_and_prints_them(
     seed = (1 << 64) - 1
     said = f"{AUDIT_LABEL}: seed {seed} (reproduce: ORG_PROPERTY_SEED={seed})\n"
     held = f"{AUDIT_LABEL}: 1 file(s) held\n"
-    assert (status, capfd.readouterr().out) == (0, said + held)
-    assert f"--hypothesis-seed={seed}" in stub.calls[1]
+    assert (status, capfd.readouterr().out) == (0, said + held + GUIDED)
+    assert len(search.calls) == 1
+    assert f"--hypothesis-seed={seed}" in search.alone.calls[0]
 
 
 class Ran:

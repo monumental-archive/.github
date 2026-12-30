@@ -64,7 +64,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, locked, pinned
+from belt import decoded, findings, locked, pinned, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping
@@ -95,9 +95,9 @@ def live(run: str) -> bool:
 
     Returns:
         False when no run is named, when the directory is gone, or when
-        it is `org-coverage-<pid>` and no process holds that pid; True
-        otherwise. A pid another user holds is live, as `ps -p` reads
-        it in the sweep.
+        it is `org-coverage-<pid>` and no process holds that pid, as none
+        holds one past the system's type; True otherwise. A pid another
+        user holds is live, as `ps -p` reads it in the sweep.
 
     """
     path = Path(run)
@@ -108,7 +108,7 @@ def live(run: str) -> bool:
         return True
     try:
         os.kill(int(named.group(1)), 0)
-    except ProcessLookupError:
+    except ProcessLookupError, OverflowError:
         return False
     except PermissionError:
         return True
@@ -153,7 +153,7 @@ def claim(target: Path, run: str) -> None:
     """
     try:
         held = _take(target, run)
-    except OSError as err:
+    except (OSError, decoded.UnreadableError) as err:
         raise findings.RefusedError(f"could not claim {target}: {err}") from err
     if held is not None:
         raise findings.RefusedError(
@@ -209,12 +209,12 @@ def clean(target: Path, env: Mapping[str, str]) -> None:
             )
     except OSError as err:
         raise findings.RefusedError(f"could not clean {target}: {err}") from err
-    sys.stderr.write(done.stderr)
+    workflow_command.say_lines(done.stderr, stream=sys.stderr)
     if done.returncode != 0:
         raise findings.RefusedError(
             f"{pinned.spelled(asked)} exited {done.returncode}", status=done.returncode
         )
-    if any(line.startswith(FAILED) for line in done.stderr.splitlines()):
+    if any(line.startswith(FAILED) for line in decoded.lines(done.stderr)):
         raise findings.RefusedError(
             f"the workspace clean of {target} did not"
             " happen — its old executables would join the figure with zero"

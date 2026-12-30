@@ -45,7 +45,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import canon_lag, decoded, findings, identity, pinned, roster, version_order
+from belt import (
+    canon_lag,
+    decoded,
+    findings,
+    identity,
+    pinned,
+    roster,
+    version_order,
+    workflow_command,
+)
 from belt.skipped import skipped
 
 if TYPE_CHECKING:
@@ -57,11 +66,14 @@ TASK = "audit:org-pins"
 def authenticated(token: str) -> dict[str, str]:
     """Give git the token as a github.com extraheader, in the environment only.
 
+    The token is the environment's, so its bytes are what the environment
+    holds, UTF-8 or not.
+
     Returns:
         The process's environment with the header added.
 
     """
-    basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    basic = base64.b64encode(os.fsencode(f"x-access-token:{token}")).decode()
     return {
         **os.environ,
         "GIT_CONFIG_COUNT": "1",
@@ -141,13 +153,15 @@ class Walk:
         if not past and not unmeasured:
             oldest = max(measured.oldest for measured in each.values())
             stale = "".join(f" {where}:{v}" for where, v in self.stale)
-            print(
+            workflow_command.say(
                 f"{TASK}: post-release window — canon at {self.latest}, {self.total}"
                 f" references across {repos} repos, stale for"
                 f" {oldest // canon_lag.HOUR}h:{stale}"
             )
-            print("  hosted Renovate polls roughly hourly; the bump lands in one bot")
-            print("  cycle (#227, #310). Red only past the 24h grace.")
+            workflow_command.say(
+                "  hosted Renovate polls roughly hourly; the bump lands in one bot"
+            )
+            workflow_command.say("  cycle (#227, #310). Red only past the 24h grace.")
             return
         if past:
             behind = "".join(f" {where}:{v}" for where, v in self.stale if v in past)
@@ -208,7 +222,7 @@ class Walk:
         if self.stale:
             self.graced(repos)
         elif findings.written() == before:
-            print(
+            workflow_command.say(
                 f"{TASK}: {self.total} canon references across {repos} repos,"
                 f" all at {self.latest}"
             )

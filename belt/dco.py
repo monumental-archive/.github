@@ -30,7 +30,7 @@ Exit 0 with one line, 1 with the finding naming each unsigned commit.
 import argparse
 import os
 
-from belt import findings, queue_head, tracked
+from belt import findings, queue_head, tracked, workflow_command
 from belt.skipped import skipped
 
 BASE = "origin/main"
@@ -101,5 +101,5 @@ def main(argv: list[str]) -> int:
             ["fix with: git commit -s   (or: git rebase --signoff origin/main)"],
         )
         return 1
-    print(f"{NAME}: {len(shas)} commits signed off")
+    workflow_command.say(f"{NAME}: {len(shas)} commits signed off")
     return 0

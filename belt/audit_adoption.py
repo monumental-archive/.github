@@ -38,6 +38,7 @@ from belt import (
     pinned,
     stele_findings,
     tracked,
+    workflow_command,
 )
 from belt.skipped import skipped
 
@@ -55,7 +56,8 @@ def workflows(owner: str, repo: str) -> set[str] | None:
     """List one repository's `.github/workflows`, asked of GitHub.
 
     Returns:
-        The file names there, or None when GitHub would not say.
+        The file names there, or None when GitHub would not say. An
+        answer that is not UTF-8 is `decoded`'s refusal.
 
     """
     done = subprocess.run(
@@ -67,11 +69,10 @@ def workflows(owner: str, repo: str) -> set[str] | None:
             ".[].name",
         ],
         capture_output=True,
-        text=True,
     )
     if done.returncode != 0:
         return None
-    return set(done.stdout.splitlines())
+    return set(decoded.lines(decoded.load_text(done.stdout)))
 
 
 def excused(rows: list[str], repo: str, artifact: str) -> bool:
@@ -266,7 +267,7 @@ def report(pop: adoption_population.Population, walk: Walk) -> int:
         )
     if findings.written() > before:
         return 1
-    print(
+    workflow_command.say(
         f"{TASK}: {len(pop.members)} roster repo(s), {walk.checked} derived"
         " obligations, no silent gaps"
     )
@@ -291,7 +292,7 @@ def main(argv: list[str]) -> int:
     owner = preconditions()
     pop = derive(owner)
     canon = identity.field("repo")
-    rows = decoded.text_file(Path(OPTOUT)).splitlines() if tracked.has(OPTOUT) else []
+    rows = decoded.lines(decoded.text_file(Path(OPTOUT))) if tracked.has(OPTOUT) else []
     walk = Walk()
     seen: dict[str, set[str]] = {}
     for member in pop.members:

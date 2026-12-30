@@ -1,22 +1,24 @@
-"""The plugin every property run loads: its refusals, in this process (#1332).
+"""The plugin every property run loads, in this process (#1332).
 
 Each row plants property files and runs the gate over them, its pytest
 a real in-process one that loads the belt's plugin, so the plugin's
-hook judges what that pytest collected. The runner's own rows, over a
-stand-in pytest, are test_property_runner.py's.
+hook judges what that pytest collected. The last rows run a property
+under the profiles that keep an example database (#3671). The runner's own
+rows, over a stand-in pytest, are test_property_runner.py's.
 """
 
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
+
+import pytest
 
 from belt.testing import property_runner
 
 if TYPE_CHECKING:
     import types
-
-    import pytest
 
 GATE_LABEL = property_runner.LABELS["gate"]
 HOLDS = """\
@@ -68,7 +70,10 @@ class Kept:
 
     The row's pytest imports the belt's plugin itself and drops it from
     `sys.modules` when it returns, as every in-process run does; this
-    holds the module it collected with, for the runner to read.
+    holds the module it collected with, for the runner to read. The
+    Hypothesis it imported goes with it, still holding the interpreter's one
+    tracing slot, so the next row's own Hypothesis would warn it cannot
+    trace: each gives the slot up as its pytest ends.
     """
 
     def __init__(self) -> None:
@@ -78,6 +83,11 @@ class Kept:
     def pytest_collection_finish(self) -> None:
         """Keep the plugin module the collection ran."""
         self.module = sys.modules.get(property_runner.PLUGIN)
+
+    @staticmethod
+    def pytest_unconfigure() -> None:
+        """Give up the tracing slot the run's Hypothesis took."""
+        sys.modules["hypothesis.internal.branches"].uninstall()
 
 
 def collected_by_the_plugin(
@@ -113,13 +123,19 @@ def collected_by_the_plugin(
     return property_runner.run("gate", paths, environ, pytest_main=inprocess)
 
 
+@pytest.mark.parametrize("name", ["prop_holds.py", "prop_x_test.py"])
 def test_the_plugin_lets_a_property_file_run(
+    name: str,
     pytester: pytest.Pytester,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """A file whose one test is a property, under the profile's bounds, holds."""
-    status = collected_by_the_plugin(pytester, monkeypatch, {"prop_holds.py": HOLDS})
+    """A file whose one test is a property, under the profile's bounds, holds.
+
+    Whatever its name: the runner names the file, so the config's
+    `python_files` leaves out none (#3771).
+    """
+    status = collected_by_the_plugin(pytester, monkeypatch, {name: HOLDS})
     out, err = capfd.readouterr()
     assert (status, err) == (0, ""), out
     assert out.endswith(f"{GATE_LABEL}: 1 file(s) held\n")
@@ -170,6 +186,53 @@ def test_the_plugin_refuses_a_bare_file_and_a_test_with_its_own_bounds(
     )
 
 
+# A name only a type checker resolves, inside a container: on Python 3.15
+# the signature prints it with its owner's address (#3780).
+CONTAINED = """\
+from typing import TYPE_CHECKING
+
+from hypothesis import given, strategies as st
+
+if TYPE_CHECKING:
+    from decimal import Decimal
+
+type Named = dict[str, Decimal]
+
+
+@given(st.just({}), st.integers())
+def test_contained(table: dict[str, Decimal], n: int) -> None:
+    assert not table
+"""
+
+
+def test_a_signature_that_prints_an_address_is_refused(
+    pytester: pytest.Pytester,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Its seed would differ in every process: named, with the remedy."""
+    files = {"prop_seed.py": CONTAINED}
+    status = collected_by_the_plugin(pytester, monkeypatch, files)
+    assert status == 1
+    assert capfd.readouterr().err == (
+        f"{GATE_LABEL}: prop_seed.py::test_contained draws other inputs in every"
+        " process: its signature prints a memory address (table), which its seed"
+        " is made from; name the annotation with a `type` alias\n"
+    )
+
+
+def test_a_type_alias_of_the_same_annotation_is_not_refused(
+    pytester: pytest.Pytester,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The alias prints its own name, so the seed is the test's alone."""
+    text = CONTAINED.replace("table: dict[str, Decimal]", "table: Named")
+    status = collected_by_the_plugin(pytester, monkeypatch, {"prop_seed.py": text})
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, ""), out
+
+
 def test_a_class_of_plain_tests_is_refused_by_its_file(
     pytester: pytest.Pytester,
     monkeypatch: pytest.MonkeyPatch,
@@ -196,3 +259,78 @@ def test_an_item_with_no_function_is_no_property(
     assert capfd.readouterr().err == (
         f"{GATE_LABEL}: prop_lines.yaml: holds no Hypothesis test (no @given)\n"
     )
+
+
+PROPERTY = Path("prop_x.py")
+FAILS = HOLDS.replace("2 * n % 2 == 0", "n < 10")
+
+
+class Replay:
+    """A property run under one of the belt's profiles, over one storage directory."""
+
+    def __init__(
+        self, pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Name a storage directory nothing has written yet."""
+        self.pytester = pytester
+        self.monkeypatch = monkeypatch
+        self.storage = pytester.path / "storage"
+        monkeypatch.setenv(property_runner.STORAGE, str(self.storage))
+        monkeypatch.setattr(sys, "dont_write_bytecode", sys.dont_write_bytecode)
+        monkeypatch.chdir(pytester.path)
+
+    def run(self, profile: str, text: str) -> pytest.RunResult:
+        """Run a property file under a profile, the plugin imported afresh.
+
+        Returns:
+            The run's result.
+
+        """
+        PROPERTY.write_text(text)
+        self.monkeypatch.delitem(sys.modules, property_runner.PLUGIN, raising=False)
+        return self.pytester.runpytest_inprocess(
+            *property_runner.arguments(
+                profile, [PROPERTY], seed=None, count=None, report=None
+            ),
+            plugins=[Kept()],
+        )
+
+
+@pytest.fixture
+def replay(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> Replay:
+    """Give a row its runs over one storage directory.
+
+    Returns:
+        The runs.
+
+    """
+    return Replay(pytester, monkeypatch)
+
+
+def test_a_saved_failing_input_is_red_when_replayed(replay: Replay) -> None:
+    """The fuzz profile saves the input, and the replay fails with it."""
+    replay.run("fuzz", FAILS).assert_outcomes(failed=1)
+    done = replay.run("replay", FAILS)
+    done.assert_outcomes(failed=1)
+    done.stdout.re_match_lines([r"E\s+Failing test case: test_holds\($", r"E\s+n=10,$"])
+
+
+def test_a_replay_with_nothing_saved_tries_no_input(replay: Replay) -> None:
+    """A property that fails, and an empty database: green, no input drawn."""
+    done = replay.run("replay", FAILS)
+    assert done.ret == 0
+    done.assert_outcomes(skipped=1)
+    done.stdout.fnmatch_lines(["*Hypothesis has been told to run no test cases*"])
+
+
+@pytest.mark.parametrize(
+    ("profile", "kept"), [("gate", False), ("audit", False), ("fuzz", True)]
+)
+def test_only_the_guided_pass_keeps_a_failing_input(
+    profile: str, replay: Replay, *, kept: bool
+) -> None:
+    """Each fails for an input it drew, and the fuzz profile alone saves it."""
+    done = replay.run(profile, FAILS)
+    done.assert_outcomes(failed=1)
+    done.stdout.re_match_lines([r"E\s+n=10,$"])
+    assert (replay.storage / "examples").exists() is kept

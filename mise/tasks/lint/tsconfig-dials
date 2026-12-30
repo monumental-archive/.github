@@ -33,11 +33,12 @@
 # enforce. This task makes that true rather than advisory.
 #
 # THE COMPARISON IS DERIVED FROM tsc-flags.txt AND NOWHERE ELSE — the
-# same file `lint:types` passes to the compiler and `lint:tsc-flags`
-# holds against `tsc --all`. A bare flag means the key must be `true`;
-# `--flag false` means it must be `false`. Absent FAILS, because absent
-# is the defect. Stricter is never inspected: a repo may name dials the
-# org does not, and the hazard is one-directional.
+# same file `lint:types` passes to the compiler and the canon's own
+# tests/repo/test_tsc_flags.py holds against `tsc --all`. A bare flag
+# means the key must be `true`; `--flag false` means it must be `false`.
+# Absent FAILS, because absent is the defect. Stricter is never
+# inspected: a repo may name dials the org does not, and the hazard is
+# one-directional.
 #
 # The config being judged is what `tsc --showConfig` RESOLVES, not the
 # file's text. That is TypeScript's own parser, so JSONC comments,
@@ -48,11 +49,8 @@
 # never mentions, which is the only reason "absent" is detectable.
 #
 # The resolving is belt/tsconfig.py's, shared with `lint:biome`
-# (#2133): `--showConfig` exits 0 on a tsconfig it cannot parse and
-# prints the keys it could read, so a config with every dial beside one
-# unknown option used to pass here. The resolver asks tsc a second time
-# whether the config parses, and a config it refuses is a finding with
-# the compiler's message, never "every dial absent".
+# (#2133): a config tsc refuses is a finding with the compiler's
+# message, never "every dial absent".
 #
 # Same config enumeration as `lint:types`, because it is the same
 # function: belt/tsconfig.py's `projects` (#2133). A config one task checks and

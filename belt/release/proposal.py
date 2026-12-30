@@ -59,8 +59,9 @@ import os
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+from urllib.parse import quote
 
-from belt import decoded, findings, inputs
+from belt import decoded, findings, inputs, workflow_command
 from belt.release import forge
 from belt.release.release_pr import run
 
@@ -132,6 +133,16 @@ def entry_refusal(entry: Path, path: str, refusal: Callable[[str], str]) -> str:
     return refusal(path)
 
 
+def make_absent(candidates: Path) -> None:
+    """Make the artifact's directory where the download made none.
+
+    A download whose pattern matched nothing makes no directory. Whatever
+    else is at the path, a file or a link, is `check`'s to refuse.
+    """
+    if not os.path.lexists(candidates):
+        candidates.mkdir(parents=True)
+
+
 def check(candidates: Path, refusal: Callable[[str], str]) -> dict[str, bytes]:
     """Hold every entry of the artifact to the caller's path rule.
 
@@ -142,7 +153,8 @@ def check(candidates: Path, refusal: Callable[[str], str]) -> dict[str, bytes]:
     Raises:
         findings.RefusedError: the directory is not one, does not list,
             or holds an entry that is not a regular file at a path
-            `refusal` accepts, every such entry named.
+            `refusal` accepts, or that cannot be read, every such entry
+            named.
 
     """
     if not candidates.is_dir() or candidates.is_symlink():
@@ -162,21 +174,37 @@ def check(candidates: Path, refusal: Callable[[str], str]) -> dict[str, bytes]:
         why = entry_refusal(entry, path, refusal)
         if why:
             refusals.append(f"refused {path}: {why}")
-        else:
+            continue
+        try:
             files[path] = entry.read_bytes()
+        except OSError:
+            refusals.append(f"refused {path}: a file that cannot be read")
     if refusals:
         msg = "the artifact is refused whole; nothing is committed"
         raise findings.RefusedError(msg, refusals)
     return files
 
 
-def write_outputs(outputs: Path, **said: bool) -> None:
-    """Append step outputs, each `<name>=true|false`.
+def handed_text(file: Path, what: str) -> str:
+    """Read a text file handed over with an artifact, never through a link.
 
-    Step outputs, never job ones: a matrix job's are last-writer-wins.
+    `what` is what the file is, as a refusal names it.
+
+    Returns:
+        Its text.
+
+    Raises:
+        findings.RefusedError: it is no regular file, or cannot be read.
+
     """
-    with outputs.open("a") as output:
-        output.writelines(f"{name}={str(yes).lower()}\n" for name, yes in said.items())
+    if file.is_symlink() or not file.is_file():
+        msg = f"{file} is not {what}; nothing is committed"
+        raise findings.RefusedError(msg)
+    try:
+        return decoded.text_file(file)
+    except decoded.UnreadableError:
+        msg = f"{file} cannot be read; nothing is committed"
+        raise findings.RefusedError(msg) from None
 
 
 def blobs(repo: str, commit: str) -> dict[str, str]:
@@ -211,11 +239,18 @@ def blob(repo: str, path: str, oid: str) -> bytes:
     Returns:
         The blob `oid`, which `path` names in what a refusal says.
 
+    Raises:
+        findings.RefusedError: the forge's answer is not base64.
+
     """
     said = forge.api(
         f"read {path}, blob {oid}", f"repos/{repo}/git/blobs/{oid}", "--jq", ".content"
     )
-    return base64.b64decode(said)
+    try:
+        return base64.b64decode("".join(said.split()), validate=True)
+    except ValueError:
+        msg = f"the forge's answer for {path}, blob {oid}, is not base64"
+        raise findings.RefusedError(msg) from None
 
 
 def blob_id(text: bytes) -> str:
@@ -298,16 +333,18 @@ def open_pull(repo: str, default: str, branch: str) -> str:
     """Find the pull request open from the repository's own branch to `default`.
 
     Asked by `<owner>:<branch>`: a fork's branch of the same name is
-    another's pull request, never this proposal's.
+    another's pull request, never this proposal's. A `repo` that is not
+    `owner/name` is the reader's refusal.
 
     Returns:
         Its number, or the empty string when none is open.
 
     """
-    owner, _ = repo.split("/")
+    owner = inputs.repository(repo).owner
     return forge.api(
         f"list the pull requests open from {branch}",
-        f"repos/{repo}/pulls?state=open&base={default}&head={owner}:{branch}",
+        f"repos/{repo}/pulls?state=open&base={quote(default)}"
+        f"&head={owner}:{quote(branch)}",
         "--jq",
         ".[].number",
     )
@@ -363,12 +400,14 @@ def add(repo: str, slug: str, addition: Addition) -> None:
     except forge.RefusedError as refused:
         if not refused.says(STALE):
             raise
-        print(
+        workflow_command.say(
             f"{addition.branch} has moved from {addition.head}: nothing is"
             " written; the run of its new head writes what that needs"
         )
         return
-    print(f"{addition.branch} is {addition.head} plus {oid}, signature verified")
+    workflow_command.say(
+        f"{addition.branch} is {addition.head} plus {oid}, signature verified"
+    )
 
 
 def rebuild(at: Job, base: str, proposal: Proposal, files: Mapping[str, bytes]) -> None:
@@ -393,22 +432,22 @@ def rebuild(at: Job, base: str, proposal: Proposal, files: Mapping[str, bytes]) 
     )
     forge.place_branch(at.repo, branch, oid)
     forge.delete_branch(at.repo, following)
-    print(f"{branch} is {base} plus {oid}, signature verified")
+    workflow_command.say(f"{branch} is {base} plus {oid}, signature verified")
 
 
 def withdraw(at: Job, branch: str) -> None:
     """End a proposal with nothing left to add: close its PR, delete its branch."""
     if not forge.head(at.repo, branch):
-        print(f"nothing to propose, and there is no branch {branch}")
+        workflow_command.say(f"nothing to propose, and there is no branch {branch}")
         return
     existing = open_pull(at.repo, at.default, branch)
     if existing:
         why = f"{at.default} needs nothing this proposed any more"
         words = ("--comment", f"{why}; closed by {at.run_url}")
         run("pr", "close", existing, "--repo", at.repo, *words)
-        print(f"closed PR #{existing}")
+        workflow_command.say(f"closed PR #{existing}")
     forge.delete_branch(at.repo, branch)
-    print(f"deleted {branch}: nothing is left to propose")
+    workflow_command.say(f"deleted {branch}: nothing is left to propose")
 
 
 def propose(at: Job, proposal: Proposal) -> None:
@@ -424,13 +463,15 @@ def propose(at: Job, proposal: Proposal) -> None:
         withdraw(at, proposal.branch)
         return
     rebuild(at, base, proposal, files)
-    words = ("--title", proposal.title, "--body", proposal.body)
+    words = ("--title", decoded.markdown_text(proposal.title), "--body-file", "-")
+    body = decoded.markdown_text(proposal.body).encode()
     existing = open_pull(at.repo, at.default, proposal.branch)
     # No checkout here, so no git remote for gh to read the repository
     # from: every pull-request call names it.
     if existing:
-        run("pr", "edit", existing, "--repo", at.repo, *words)
-        print(f"updated PR #{existing}")
+        run("pr", "edit", existing, "--repo", at.repo, *words, stdin=body)
+        workflow_command.say(f"updated PR #{existing}")
     else:
         where = ("--head", proposal.branch, "--base", at.default)
-        print(f"opened {run('pr', 'create', '--repo', at.repo, *where, *words)}")
+        opened = run("pr", "create", "--repo", at.repo, *where, *words, stdin=body)
+        workflow_command.say(f"opened {opened}")

@@ -18,9 +18,8 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import findings, yaml_lint
+from belt import findings, tracked, workflow_command, yaml_lint
 from belt.skipped import skipped
-from belt.tracked import tracked
 
 # The comment and blank lines a file opens with, and the document start
 # under them.
@@ -37,12 +36,14 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt yaml-fix", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    files = tracked(*yaml_lint.YAML)
+    files = tracked.files(*yaml_lint.YAML)
     if not files:
         return skipped("no hand-written YAML tracked")
     for path in map(Path, files):
         fixed, moved = HEADER.subn(rb"\2\1", path.read_bytes())
         if moved:
             path.write_bytes(fixed)
-            print(f"{findings.task_name()}: moved the header below `---` in {path}")
+            workflow_command.say(
+                f"{findings.task_name()}: moved the header below `---` in {path}"
+            )
     return 0

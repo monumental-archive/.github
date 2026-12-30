@@ -77,8 +77,6 @@ def _task(as_task: Callable[[str], None]) -> None:
 
 pytestmark = pytest.mark.usefixtures("_task")
 
-CARGO = support.optional_tool("cargo")
-
 # The graph the defect was measured on. 1.3.1 is the target nothing was
 # derived from; 1.2.2 and 1.2.3 are `from` halves and always owe a path.
 PLANTED = [("1.2.2", "1.2.3"), ("1.2.3", "1.3.1"), ("1.2.3", "1.3.2")]
@@ -200,16 +198,8 @@ class Tree:
         return status, out + err
 
 
-# Rows the guard answers by resolving the crate version with cargo.
-@pytest.fixture
-def _set_up_test_needs_cargo() -> None:
-    """Skip the row where cargo is not on PATH."""
-    if not CARGO:
-        pytest.skip("cargo resolves the crate version the guard reads")
-
-
 # A target-only version: burned dead end, or stranded installation.
-@pytest.mark.usefixtures("_set_up_test_needs_cargo", "machine_pins")
+@pytest.mark.usefixtures("machine_pins")
 def test_a_recorded_installable_target_only_version_reds(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -230,7 +220,7 @@ def test_a_recorded_installable_target_only_version_reds(
     assert "--<from>--<to>.sql to connect them" in out
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_cargo", "machine_pins")
+@pytest.mark.usefixtures("machine_pins")
 def test_a_target_only_version_absent_from_the_record_passes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -249,7 +239,7 @@ def test_a_target_only_version_absent_from_the_record_passes(
     assert "every installable demo_pg version reaches 1.3.2" in out
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_cargo", "machine_pins")
+@pytest.mark.usefixtures("machine_pins")
 def test_neither_outcome_asserts_what_the_record_does_not_hold(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -276,7 +266,7 @@ def test_neither_outcome_asserts_what_the_record_does_not_hold(
     assert "v1.3.2, observed 2026-08-24" in passing
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_cargo", "machine_pins")
+@pytest.mark.usefixtures("machine_pins")
 def test_the_record_may_accuse_but_never_excuse(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -296,7 +286,7 @@ def test_the_record_may_accuse_but_never_excuse(
 
 
 # No record: the question is open and the guard has to say so.
-@pytest.mark.usefixtures("_set_up_test_needs_cargo", "machine_pins")
+@pytest.mark.usefixtures("machine_pins")
 def test_no_record_states_the_question_instead_of_closing_it(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -310,7 +300,7 @@ def test_no_record_states_the_question_instead_of_closing_it(
     assert "burned" not in out
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_cargo", "machine_pins")
+@pytest.mark.usefixtures("machine_pins")
 def test_no_record_does_not_claim_every_published_version_reaches(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -323,7 +313,7 @@ def test_no_record_does_not_claim_every_published_version_reaches(
     assert "was not checked" in out
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_cargo", "machine_pins")
+@pytest.mark.usefixtures("machine_pins")
 def test_a_record_naming_another_extension_is_the_interim_path(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -339,7 +329,7 @@ def test_a_record_naming_another_extension_is_the_interim_path(
 
 
 # A record that cannot be trusted reds; it is never quietly repaired.
-@pytest.mark.usefixtures("_set_up_test_needs_cargo", "machine_pins")
+@pytest.mark.usefixtures("machine_pins")
 def test_a_record_without_provenance_is_refused(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -354,7 +344,7 @@ def test_a_record_without_provenance_is_refused(
     assert "carries no" in out
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_cargo", "machine_pins")
+@pytest.mark.usefixtures("machine_pins")
 def test_a_record_naming_an_extension_twice_is_refused(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -373,7 +363,7 @@ def test_a_record_naming_an_extension_twice_is_refused(
 
 
 # The behaviour #825 must not have cost, in both directions.
-@pytest.mark.usefixtures("_set_up_test_needs_cargo", "machine_pins")
+@pytest.mark.usefixtures("machine_pins")
 def test_a_repo_with_no_control_file_skips_clean(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -388,7 +378,7 @@ def test_a_repo_with_no_control_file_skips_clean(
     assert "no extension control files tracked" in out
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_cargo", "machine_pins")
+@pytest.mark.usefixtures("machine_pins")
 def test_an_empty_graph_is_a_first_publish_and_skips_clean(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -402,7 +392,7 @@ def test_an_empty_graph_is_a_first_publish_and_skips_clean(
     assert "first publish has no predecessor" in out
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_cargo", "machine_pins")
+@pytest.mark.usefixtures("machine_pins")
 def test_a_release_that_derived_no_script_still_reds(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -426,7 +416,7 @@ def test_a_release_that_derived_no_script_still_reds(
     assert "no ALTER EXTENSION UPDATE path to 1.4.0" in out
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_cargo", "machine_pins")
+@pytest.mark.usefixtures("machine_pins")
 def test_only_the_record_sourced_accusation_is_explained(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -820,6 +810,16 @@ def test_a_failed_cargo_resolves_no_version(
     """A manifest cargo refuses is no version, never cargo's error text."""
     cargo_saying("echo 'x#9.9.9'\nexit 101")
     assert not pg_upgrade_path.crate_version("crate")
+
+
+def test_a_version_that_is_not_utf_8_is_refused(
+    cargo_saying: Callable[[str], None],
+) -> None:
+    """In the reader's words, never a UnicodeDecodeError (#3656)."""
+    cargo_saying("printf 'x#\\377'")
+    with pytest.raises(decoded.UndecodableError) as refused:
+        pg_upgrade_path.crate_version("crate")
+    assert str(refused.value) == "not UTF-8: byte 2 cannot be decoded"
 
 
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:

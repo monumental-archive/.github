@@ -660,6 +660,21 @@ def test_a_lost_line_is_named_whole(base: str, lost: str, planted: Planted) -> N
     ), done.stdout
 
 
+def test_a_record_of_lone_carriage_returns_is_read_as_stele_reads_it(
+    planted: Planted,
+) -> None:
+    """Each one ends a line: the one line lost is named, and no other."""
+    record = "core.snapshot.jsonl"
+    planted.crates(
+        [], [], base_files={record: "a\rb\rc\r"}, head_files={record: "c\ra\r"}
+    )
+    done, _ = planted.run_check()
+    assert (done.returncode, done.stderr) == (
+        1,
+        f"{LABEL}: {record}: lost b\n{REMEDY}\n",
+    ), done.stdout
+
+
 def test_a_new_record_is_named(planted: Planted) -> None:
     """A record the base does not hold breaks nothing, and the next is read."""
     planted.crates(
@@ -964,7 +979,15 @@ def test_a_line_is_flushed_as_it_is_said(
     assert out.at == [f"{LABEL}: measuring core against HEAD^1\n"]
 
 
-def member(name: str, features: object = None, *, member_id: str = "") -> object:
+def test_a_name_cannot_begin_a_workflow_command(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A record's name holding a newline and a command is one line (#3700)."""
+    break_check.say("x: a\n::error::planted")
+    assert capfd.readouterr().out == f"{LABEL}: x: a\\n::error::planted\n"
+
+
+def member(name: str, features: object = None, *, member_id: object = "") -> object:
     """Write one package record of a metadata document.
 
     Returns:
@@ -1014,6 +1037,14 @@ def member(name: str, features: object = None, *, member_id: str = "") -> object
             },
             ["a", "b"],
             id="each member of the name, as jq lists them",
+        ),
+        pytest.param(
+            {
+                "packages": [member("core", {"a": []}, member_id=["core"])],
+                "workspace_members": [{}, "core"],
+            },
+            [],
+            id="an id that is a list",
         ),
     ],
 )

@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+#MISE env={ PROBE = "task" }
+set -euo pipefail
+# a comment that says mise run inner
+out="$(A=1 mise run belt -- measured go test)"
+plain=$(mise run two)
+tick=`mise run three`
+echo "mise run is only text here"
+echo 'and mise run here'
+export B=2
+C=3 mise run four
+cat <<'TXT'
+mise run in a heredoc is text
+TXT
+f() {
+  D=4 mise \
+    run five # belt: nested-run excused
+}
+if mise run six | grep -q x; then :; fi

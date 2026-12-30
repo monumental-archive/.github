@@ -41,7 +41,15 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from belt import canon_pins, findings, identity, selections, tracked
+from belt import (
+    canon_pins,
+    decoded,
+    findings,
+    identity,
+    selections,
+    tracked,
+    workflow_command,
+)
 from belt.skipped import skipped
 
 EXIT_RED = 1
@@ -97,7 +105,7 @@ def first_tag(*args: str) -> str | None:
 
     """
     command = ["tag", *args, "--list", "v[0-9]*"]
-    listed = tracked.answer("list the release tags", command).decode().splitlines()
+    listed = decoded.lines(tracked.answer("list the release tags", command).decode())
     return listed[0] if listed else None
 
 
@@ -170,9 +178,10 @@ def main(argv: list[str]) -> int:
             ],
         )
         return EXIT_RED
-    print(
+    # One SHA is pinned, or none: a second is a violation above.
+    release = names[0] if names else "none"
+    workflow_command.say(
         f"lint:template-pins: {len(shas)} pins at one ancestor SHA, scorecard calls"
-        " no reusable, released as",
-        *names,
+        f" no reusable, released as {release}"
     )
     return 0

@@ -168,11 +168,12 @@ from belt import (
     pytest_run,
     session,
     shard,
+    tracked,
     typed_std,
+    workflow_command,
 )
 from belt.mutation_diff import label
 from belt.skipped import Skip, skipped
-from belt.tracked import has, tracked
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -236,7 +237,7 @@ class Progress:
         self.draw(first)
         for line in lines:
             # A return and a newline together leave the status standing.
-            print(self.text or self.status, flush=True)
+            workflow_command.say(self.text or self.status)
             self.text = self.status = self.written = ""
             self.draw(line)
         if self.clock() >= self.due:
@@ -257,7 +258,7 @@ class Progress:
     def write(self) -> None:
         """Write the latest status, unless it was the last thing written."""
         if self.status != self.written:
-            print(self.status, flush=True)
+            workflow_command.say(self.status)
             self.written = self.status
             self.due = self.clock() + MINUTE
 
@@ -301,16 +302,17 @@ def configuration() -> dict[str, str] | Skip:
 
     """
     parser = configparser.ConfigParser()
-    if has(SETUP):
+    if tracked.has(SETUP):
         try:
             parser.read_string(decoded.text_file(Path(SETUP)))
-        except (OSError, configparser.Error) as bad:
+            # A value is interpolated as it is read, and can refuse it.
+            if parser.has_section("mutmut"):
+                return dict(parser.items("mutmut"))
+        except (decoded.UnreadableError, configparser.Error) as bad:
             raise findings.RefusedError(
                 f"does not parse: {bad}", subject=SETUP
             ) from bad
-    if not parser.has_section("mutmut"):
-        return Skip(f"no mutmut configuration tracked ({SETUP} [mutmut])")
-    return dict(parser.items("mutmut"))
+    return Skip(f"no mutmut configuration tracked ({SETUP} [mutmut])")
 
 
 def source_paths(keys: dict[str, str]) -> list[str]:
@@ -324,7 +326,7 @@ def source_paths(keys: dict[str, str]) -> list[str]:
         Each source path.
 
     """
-    return [line for line in keys.get("source_paths", "").split("\n") if line]
+    return [line for line in decoded.lines(keys.get("source_paths", "")) if line]
 
 
 def module_of(path: str) -> str:
@@ -344,8 +346,9 @@ def pattern(unit: str) -> str:
     """Name a unit's mutants as mutmut matches them.
 
     A mutant is `<module>.x<mangled function>__mutmut_<n>`, so a
-    module's pattern reaches its functions and none of a submodule's,
-    and a function's reaches that function alone.
+    module's pattern reaches its functions, and a submodule's only where
+    that is named with a leading `x`; `results` keeps the module's own. A
+    function's reaches that function alone.
 
     Returns:
         The pattern.
@@ -392,7 +395,7 @@ def listed(text: str) -> dict[str, str]:
 
     """
     out: dict[str, str] = {}
-    for line in text.splitlines():
+    for line in decoded.lines(text):
         found = RESULT.fullmatch(line)
         if found:
             out[typed_std.required(found, 1)] = typed_std.required(found, 2).strip()
@@ -462,8 +465,17 @@ def environment() -> dict[str, str]:
     Returns:
         The environment mutmut is started in.
 
+    Raises:
+        findings.RefusedError: the caller's `PYTEST_ADDOPTS` is no list of
+            words.
+
     """
-    given = shlex.split(os.environ.get("PYTEST_ADDOPTS", ""))
+    try:
+        given = shlex.split(os.environ.get("PYTEST_ADDOPTS", ""))
+    except ValueError as bad:
+        raise findings.RefusedError(
+            f"PYTEST_ADDOPTS does not parse: {bad}", subject=LANGUAGE
+        ) from bad
     added = shlex.join([*given, "-c", str(pytest_run.CONFIG)])
     return os.environ | {"PYTEST_ADDOPTS": added}
 
@@ -515,9 +527,18 @@ def listing(venv: str, tree: Path) -> str:
     Returns:
         What `mutmut results --all true` prints.
 
+    Raises:
+        findings.RefusedError: it is not text.
+
     """
     argv = mutmut(venv, "results", "--all", "true")
-    return subprocess.run(argv, capture_output=True, text=True, cwd=tree).stdout
+    done = subprocess.run(argv, capture_output=True, cwd=tree)
+    try:
+        return decoded.load_text(done.stdout)
+    except decoded.UndecodableError as bad:
+        raise findings.RefusedError(
+            f"mutmut's list does not read: {bad}", subject=LANGUAGE
+        ) from bad
 
 
 def show(venv: str, name: str) -> None:
@@ -544,10 +565,8 @@ def tests_ran(venv: str, name: str) -> None:
 
     """
     argv = mutmut(venv, "tests-for-mutant", name)
-    done = subprocess.run(
-        argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
-    )
-    said = done.stdout.splitlines()
+    done = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    said = decoded.lines(decoded.shown_text(done.stdout))
     if done.returncode != 0:
         raise findings.RefusedError(
             f"mutmut tests-for-mutant {name} exited {done.returncode}:",
@@ -555,7 +574,7 @@ def tests_ran(venv: str, name: str) -> None:
             subject=LANGUAGE,
         )
     for test in said or ["none recorded"]:
-        print(f"    tests ran: {test}", file=sys.stderr)
+        workflow_command.say(f"    tests ran: {test}", stream=sys.stderr)
 
 
 def survivor(venv: str, name: str) -> None:
@@ -631,7 +650,7 @@ def at_cap(judged: dict[str, str], paths: dict[str, str]) -> dict[str, str]:
     read = functools.cache(codes)
     told = dict(judged)
     for name, status in judged.items():
-        with suppress(OSError, decoded.UndecodableError):
+        with suppress(decoded.UndecodableError):
             if (
                 status == "segfault"
                 and read(kept_for(name, paths)).get(name) == -signal.SIGKILL
@@ -656,7 +675,7 @@ def endings(names: list[str], paths: dict[str, str]) -> list[str]:
         meta = kept_for(name, paths)
         try:
             lines.append(f"{name}: {ending(name, read(meta))}")
-        except (OSError, decoded.UndecodableError) as bad:
+        except decoded.UndecodableError as bad:
             findings.finding(str(meta), f"the ending of {name} does not read: {bad}")
             lines.append(name)
     return lines
@@ -760,7 +779,7 @@ def generated(venv: str, dropped: list[Pragma]) -> Counter[tuple[str, str]]:
             raise findings.RefusedError(
                 f"mutmut run exited {status} before it had generated the mutants"
                 f" a pragma may hide{limits.blame(limits.noted(cap.capped))}:",
-                said.splitlines(),
+                decoded.lines(said),
                 subject=LANGUAGE,
             )
         return counted(listed(listing(venv, copy)))
@@ -812,7 +831,8 @@ def adoption() -> list[str] | Skip:
         raise findings.RefusedError(
             f"{SETUP} [mutmut] names no source_paths", subject=LANGUAGE
         )
-    return tracked(*(str(Path(s) / "*.py") for s in sources))
+    where = f"a line of {SETUP} [mutmut] source_paths"
+    return tracked.files(*(str(decoded.as_path(s, where) / "*.py") for s in sources))
 
 
 def prepare() -> list[str] | Skip:
@@ -844,7 +864,7 @@ def prepare() -> list[str] | Skip:
                     "a pragma above is refused; nothing was mutated", subject=LANGUAGE
                 )
             )
-        if tracked(f"{COPY}/"):
+        if tracked.tracked(f"{COPY}/"):
             refused.append(
                 findings.RefusedError(
                     f"{COPY}/ is tracked; mutmut writes its copy there",
@@ -887,7 +907,7 @@ def judge(venv: str, mine: list[str], where: str, files: list[str]) -> int:
     every = listed(listing(venv, tree))
     judged = results(every, mine)
     if every and not judged:
-        print(
+        workflow_command.say(
             f"{label(LANGUAGE)}: shard {where} holds none of the {len(every)} mutant(s)"
         )
         summary(where, "0\t0\t0\t0\tshard")
@@ -906,7 +926,7 @@ def judge(venv: str, mine: list[str], where: str, files: list[str]) -> int:
     killed = sum(counts[status] for status in KILLED)
     summary(where, f"{len(judged)}\t{killed}\t{len(judged) - killed}\t0\tshard")
     red = report(venv, judged, paths)
-    print(
+    workflow_command.say(
         f"{label(LANGUAGE)}: {len(judged)} mutant(s), {killed} killed"
         f" ({counts[CAPPED]} by the memory cap), shard {where}"
     )
@@ -966,14 +986,16 @@ def run(k: int, n: int, *, gating: bool) -> int:
         every = sorted({module_of(f) for f in files})
     mine = every[k - 1 :: n]
     if not mine:
-        print(f"{label(LANGUAGE)}: shard {where} holds none of the {len(every)} {kind}")
+        workflow_command.say(
+            f"{label(LANGUAGE)}: shard {where} holds none of the {len(every)} {kind}"
+        )
         summary(where, "0\t0\t0\t0\tshard")
         return 0
     if gating:
         share = f"{len(mine)} of {len(every)} {kind}"
-        print(f"{label(LANGUAGE)}: shard {where} judges {share}:")
+        workflow_command.say(f"{label(LANGUAGE)}: shard {where} judges {share}:")
         for unit in mine:
-            print(f"  {unit}")
+            workflow_command.say(f"  {unit}")
     venv = pytest_env.python(subject=LANGUAGE)
     status = judge(venv, mine, where, files)
     if not gating and stale(venv, [f for f in files if module_of(f) in mine]):

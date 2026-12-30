@@ -105,7 +105,8 @@ def badges_findings(source: str) -> list[str]:
 
     """
     body = task_shell.TaskBody("mise/tasks/lint/badges", "lint:badges", BADGES, source)
-    return task_shell.nested([body])
+    scripts, _ = task_shell.parsed([body])
+    return task_shell.nested(scripts)
 
 
 def test_the_belt_as_it_is_runs_the_derivation_directly() -> None:

@@ -12,9 +12,13 @@ the exit status and the signals are the command's.
 A VALUE FOR THE COMMAND IS ON THE COMMAND (#3609): `measured env
 CGO_ENABLED=1 go test ./...`. `mise run belt` is a mise of its own, which
 gives its task the repository's `[env]` afresh, so a variable the calling
-task set is lost wherever `[env]` sets it too. The command behind `env`
-is read, dealt, measured and put on its toolchain as it would be alone,
-and `env` stays in front of what is run.
+task set is lost wherever `[env]` sets it too. The values are set in this
+process's environment before anything reads it, and the command goes on
+alone (#3620). So there is one environment, wherever a value was written:
+the shard, the measurement, the toolchain and every helper see what the
+command will, a value is merged or refused as one already set there is,
+and none is applied after the merge. An `env` with an option decides more
+than values, and is refused by name.
 
 A SHARD FIRST (#2160): with ORG_SHARD naming one other than 1/1, the
 command's runner is handed this shard's share in its own terms (vitest
@@ -133,6 +137,7 @@ from belt import (
     findings,
     inputs,
     once,
+    pinned,
     shard,
     shard_runner,
     tool_run,
@@ -234,7 +239,7 @@ def toplevel() -> str:
 
     """
     named = tracked.answer("name the tree", ["rev-parse", "--show-toplevel"])
-    return os.fsdecode(named).strip()
+    return os.fsdecode(named).removesuffix("\n")
 
 
 def words(command: list[str]) -> list[str]:
@@ -293,12 +298,14 @@ def measure_python(command: list[str], run: Path, root: str) -> list[str]:
 def check_cover_flag(where: str, word: str) -> None:
     """Refuse a measuring flag, in either of go's spellings.
 
+    A word with no dash is no flag: a package, or another flag's value.
+
     Raises:
-        GoRefusedError: the word is one of GO_MEASURING.
+        GoRefusedError: the word is one of GO_MEASURING, one dash or two.
 
     """
-    name = "-" + word.removeprefix("-").removeprefix("-")
-    if name.partition("=")[0] in GO_MEASURING:
+    name = word.partition("=")[0]
+    if name in GO_MEASURING or name.removeprefix("-") in GO_MEASURING:
         raise GoRefusedError(word, where)
 
 
@@ -340,7 +347,7 @@ def measure_go(command: list[str], env: dict[str, str], run: Path) -> None:
     in_test, after_go = False, False
     for word in words(command):
         if in_test:
-            check_cover_flag("on its go test", word)
+            check_cover_flag("on its go test", word.removesuffix(";"))
         starts = word == "test" and after_go
         ends = word in GO_SPAN_ENDS or word.endswith(";")
         in_test = (in_test or starts) and not ends
@@ -533,6 +540,34 @@ def measuring(env: dict[str, str]) -> tuple[Path, str] | None:
     return run, root
 
 
+def alone(command: list[str]) -> list[str]:
+    """Set the values a command is written behind, in this process (#3620).
+
+    `env` is read by its name, whatever path it is written with.
+
+    Returns:
+        The command, no `env` in front of it. An `env` with no command
+        starts nothing, and is the command itself.
+
+    Raises:
+        findings.RefusedError: its `env` has an option.
+
+    """
+    if Path(command[0]).name != "env":
+        return command
+    for at, word in enumerate(command[1:], 1):
+        if word.startswith("-"):
+            msg = f"{word} is an option of the test command's env"
+            raise findings.RefusedError(
+                msg, ["`measured env` takes NAME=value words alone, then the command"]
+            )
+        name, given, value = word.partition("=")
+        if not given:
+            return alone(command[at:])
+        os.environ[name] = value
+    return command
+
+
 def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path | None]:
     """Read the command, in order: Rust, shard, measurement, pytest's environment.
 
@@ -609,11 +644,10 @@ def main(argv: list[str]) -> NoReturn:
     ).command
     if not command:
         parser.error("no command")
+    command = alone(command)
     env = os.environ | NO_DEBUG | INCREMENTAL
     command, times = prepared(command, env)
-    command = shard_runner.pinned_command(command)
+    command = pinned.resolved(command)
     if times is not None:
-        # Out before the reader is, so it is handed go's lines alone.
-        sys.stdout.flush()
         follow_go(times)
     tool_run.become(command, env)

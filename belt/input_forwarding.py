@@ -49,7 +49,7 @@ import argparse
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings, selections, workflow_yaml
+from belt import decoded, findings, selections, workflow_command, workflow_yaml
 from belt.skipped import skipped
 
 TASK = "lint:input-forwarding"
@@ -253,5 +253,7 @@ def main(argv: list[str]) -> int:
         raise ExceptionGroup(TASK, refused)
     if not any(workflow.calls for workflow in held):
         return skipped("no local reusable-workflow callers")
-    print(f"{TASK}: every universal input is forwarded at every local call site")
+    workflow_command.say(
+        f"{TASK}: every universal input is forwarded at every local call site"
+    )
     return 0

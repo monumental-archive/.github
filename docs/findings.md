@@ -44,8 +44,9 @@ Nothing reads a finding back out of a log.
    its own issue and its job is green. Never both. The signer-identity
    watch takes the first form: its `gaining` job is red when a run did
    not gain on the log, with one finding, and keeps no issue of its
-   own. A security release takes the second: it files its own issue
-   and its job is green.
+   own. A security release takes the second, and so does a certificate
+   the signer-identity watch could not reconcile: each files its own
+   issue, labelled `red-check`, and its job is green (#3563).
 5. **A finding is red** (#2280). `belt/findings.py` counts the
    findings its process writes, and the launcher's `ended`
    (`belt/launcher.py`) turns a command's 0 into 1 when that count

@@ -30,8 +30,8 @@
 # A Go repository gets its `go-branches` line the same way (#1546):
 # gobco's condition coverage, measured here and held by
 # audit:coverage-go-branches. Go needs no second toolchain, so the line
-# is measured whenever go.mod is; a missing gobco is refused with its
-# install line, never skipped.
+# is measured whenever go.mod is; a gobco that cannot be had is refused
+# with its install line, never skipped.
 #
 # A workspace with a pgrx extension gets one `pgrx-pgNN` line per
 # declared major (#1656), measured by test:pgrx's own run (the `pgrx`

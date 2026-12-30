@@ -45,7 +45,15 @@ import re
 import subprocess
 from pathlib import Path
 
-from belt import findings, inputs, pinned, typed_std, workflow_command
+from belt import (
+    decoded,
+    findings,
+    inputs,
+    pinned,
+    typed_std,
+    version_order,
+    workflow_command,
+)
 
 NEED = "11.5.1"
 LOG_TAIL = 300
@@ -57,20 +65,23 @@ TOKEN_SHAPED = re.compile(r"[A-Za-z0-9_-]{32,}")
 
 def say(line: str) -> None:
     """Print one job-log line at once, in order with npm's own."""
-    print(line, flush=True)
+    workflow_command.say(line)
 
 
-def version_key(version: str) -> tuple[int, ...]:
+def version_key(version: str) -> tuple[tuple[int, str], ...]:
     """Order versions as `sort -V` orders these: numerically, part by part.
 
     Returns:
-        The version's numeric parts.
+        The version's numeric parts, as `version_order.number` reads each.
 
     """
-    return tuple(int(typed_std.required(m)) for m in re.finditer(r"\d+", version))
+    return tuple(
+        version_order.number(typed_std.required(m))
+        for m in re.finditer(r"[0-9]+", version)
+    )
 
 
-def npm(*args: str) -> subprocess.CompletedProcess[str]:
+def npm(*args: str) -> subprocess.CompletedProcess[bytes]:
     """Run the npm of the pin the step hands over, in the job's directory.
 
     Returns:
@@ -80,7 +91,6 @@ def npm(*args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [pinned.toolchain("npm", inputs.required("PIN")), *args],
         capture_output=args[0] in {"--version", "view", "config"},
-        text=True,
     )
 
 
@@ -93,7 +103,7 @@ def masked(log: str) -> list[str]:
     """
     kept = [
         TOKEN_SHAPED.sub("<redacted>", line)
-        for line in log.splitlines()
+        for line in decoded.lines(log)
         if not CREDENTIAL_LINE.search(line)
     ]
     return kept[-LOG_TAIL:]
@@ -101,7 +111,9 @@ def masked(log: str) -> list[str]:
 
 def show_debug_log() -> None:
     """Print npm's latest debug log, masked, or say there is none."""
-    asked = npm("config", "get", "logs-dir").stdout.strip()
+    # Shown, not read: npm's failure is what the step ends with, so a name
+    # that is not UTF-8 is a directory not found, never a refusal.
+    asked = decoded.shown_text(npm("config", "get", "logs-dir").stdout).strip()
     logdir = Path(asked) if asked else None
     if logdir is None or not logdir.is_dir():
         logdir = Path.home() / ".npm" / "_logs"
@@ -110,7 +122,7 @@ def show_debug_log() -> None:
         workflow_command.warning(f"npm left no debug log under {logdir}")
         return
     workflow_command.group(f"npm debug log (masked) — {logs[-1]}")
-    for line in masked(Path(logs[-1]).read_text(errors="replace")):
+    for line in masked(decoded.shown_text(Path(logs[-1]).read_bytes())):
         say(line)
     workflow_command.endgroup()
 
@@ -128,7 +140,7 @@ def run(package: str) -> int:
             endpoint, or dist/ does not hold exactly one tarball.
 
     """
-    have = npm("--version").stdout.strip()
+    have = decoded.load_text(npm("--version").stdout).strip()
     if version_key(have) < version_key(NEED):
         raise findings.RefusedError(
             f"npm {have} < {NEED}; trusted publishing needs {NEED}+"

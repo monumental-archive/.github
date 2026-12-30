@@ -11,6 +11,7 @@ and a guard that skips when it should run looks like success. The
 reader of the values is tests/unit/test_run_values.py's.
 """
 
+import os
 import tempfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from tests.support import shared as support
+    from tests.support import standins
 
 
 # The task that runs the helper, whose name its findings carry (#1934).
@@ -257,6 +259,42 @@ def test_a_single_line_format_finding_carries_shfmt_text(parser: Parser) -> None
     assert path.read_text() == text
 
 
+# What the lint says of an alias of `echo  a` that it judges.
+ALIASED = (
+    "run: value is not shfmt-formatted, and only a literal block is rewritten"
+    " — shfmt writes it as: echo a"
+)
+
+
+@pytest.mark.parametrize(
+    ("steps", "before", "after"),
+    [
+        pytest.param(
+            '- shell: pwsh\n  run: &x "echo  a\\n"\n'
+            "- shell: sh\n  run: |\n    echo  a\n"
+            "- shell: sh\n  run: *x\n",
+            [f"10: {UNFORMATTED}"],
+            [f"12: {ALIASED}"],
+            id="the block it repeats is written",
+        ),
+        pytest.param(
+            "- shell: bash\n  run: &x |\n    echo  a\n- shell: sh\n  run: *x\n",
+            [f"8: {UNFORMATTED}", f"10: {ALIASED}"],
+            NOTHING,
+            id="the block it names is written",
+        ),
+    ],
+)
+def test_a_block_written_moves_what_is_said_of_an_alias(
+    parser: Parser, steps: str, before: list[str], after: list[str]
+) -> None:
+    """Judged where it repeats nothing above it, and fixed with its block (#3795)."""
+    path, found = parser.check("w.yml", workflow(steps))
+    assert found == [f"{path}:{one}" for one in before]
+    assert es.rewrite(path) == 1
+    assert es.check(path) == [f"{path}:{one}" for one in after]
+
+
 def test_a_file_yq_cannot_parse_is_refused_by_name(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -285,6 +323,27 @@ def test_an_unparsed_workflow_does_not_hide_the_rest_from_the_lint(
     assert refusal.startswith(f"{TASK}: .github/workflows/gone.yml: ")
     assert finding == f"{TASK}: x/action.yml:8: {UNFORMATTED}"
     assert tally.startswith(f"{TASK}: 2 finding(s) in `run:` values")
+
+
+def test_an_answer_of_shfmts_that_is_not_utf8_is_refused(
+    planted: Planted,
+    capfd: pytest.CaptureFixture[str],
+    store: standins.Store,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refused in words by both halves, and nothing is written (#3655)."""
+    planted.write(W, workflow("- run: |\n    echo a\n"))
+    bins = tmp_path_factory.mktemp("bins")
+    store.plant(bins / "shfmt", "#!/bin/sh\nprintf '\\377'\n")
+    monkeypatch.setenv("PATH", str(bins), prepend=os.pathsep)
+    said = "not UTF-8: byte 0 cannot be decoded"
+    assert planted.task("lint:shell-embedded") == 1
+    first = capfd.readouterr().err.splitlines()[0]
+    assert first == f"lint:shell-embedded: {W}: {said}"
+    assert planted.task("fix:shell-embedded") == 1
+    refusal = f"fix:shell-embedded: {W}: what shfmt wrote is {said}\n"
+    assert capfd.readouterr() == ("", refusal)
 
 
 def test_fix_mode_rewrites_a_literal_block_byte_for_byte() -> None:

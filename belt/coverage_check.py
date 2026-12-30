@@ -16,7 +16,7 @@ the floor's to judge and are not printed.
 import argparse
 from pathlib import Path
 
-from belt import coverage_floor, coverage_measure
+from belt import coverage_floor, coverage_measure, workflow_command
 from belt.skipped import skipped
 
 TASK = "coverage:check"
@@ -46,5 +46,5 @@ def main(argv: list[str]) -> int:
             "\n".join(measured),
             frozenset({coverage_floor.GATE_JOB}),
         )
-    print(sent)
+    workflow_command.say(sent)
     return 0

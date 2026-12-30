@@ -34,16 +34,23 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import coverage_floor, findings, go_toolchain, tracked
+from belt import (
+    coverage_floor,
+    decoded,
+    findings,
+    go_toolchain,
+    tracked,
+    workflow_command,
+)
 from belt.go_toolchain import run_tool
 from belt.skipped import Skip, skipped
 
 if TYPE_CHECKING:
     from decimal import Decimal
 
-GOBCO = "go:github.com/rillig/gobco"
-# The third word of gobco's `Condition coverage:` line.
-COUNT = re.compile(r"([0-9]+)/([0-9]+)")
+# The third word of gobco's `Condition coverage:` line, each count at most
+# what a 64-bit counter prints.
+COUNT = re.compile(r"([0-9]{1,20})/([0-9]{1,20})")
 LEG = "go-branches"
 NOTHING_READ = "measurement that reads nothing must not become a floor"
 
@@ -62,9 +69,10 @@ def toolchain() -> go_toolchain.Toolchain:
     gobco parses the source with the go/parser it was built with, so one
     built with an older Go than the toolchain it runs under may not read
     this toolchain's syntax. The belt builds it with the repository's
-    own go; a stale local binary or a cache restored across a Go bump is
-    refused by name, as gomu's is (#1356), and so is a gobco carrying no
-    readable build information: belt/go_toolchain.py is the one reader
+    own go; a stale one, from a cache restored across a Go bump say, is
+    built again (#3611) and refused by name where that does not mend it,
+    as gomu's is (#1356), and so is a gobco carrying no readable build
+    information: belt/go_toolchain.py is the one reader
     of both (#2332).
 
     Returns:
@@ -72,7 +80,7 @@ def toolchain() -> go_toolchain.Toolchain:
         is given.
 
     """
-    return go_toolchain.toolchain("gobco", GOBCO)
+    return go_toolchain.toolchain("gobco")
 
 
 def count(where: str, report: str) -> tuple[int, int]:
@@ -87,7 +95,7 @@ def count(where: str, report: str) -> tuple[int, int]:
     """
     read = [
         words[2:]
-        for words in map(str.split, report.splitlines())
+        for words in map(str.split, decoded.lines(report))
         if words[:2] == ["Condition", "coverage:"]
     ]
     found = COUNT.fullmatch(read[0][0]) if len(read) == 1 and read[0] else None
@@ -127,10 +135,10 @@ def measure() -> str:
         raise findings.RefusedError(f"go list exited {listed.returncode}")
     here = f"{Path.cwd()}/"
     covered = total = 0
-    for directory in listed.stdout.splitlines():
+    for directory in decoded.lines(listed.stdout):
         where = directory.removeprefix(here)
         done = run_tool([gobco], env, Path(directory))
-        sys.stderr.write(done.stdout)
+        workflow_command.say_lines(done.stdout, stream=sys.stderr)
         if done.returncode:
             raise findings.RefusedError(
                 f"gobco failed in {where} — a suite that does not pass",

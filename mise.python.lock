@@ -53,7 +53,7 @@ url_api = "https://api.github.com/repos/cue-lang/cue/releases/assets/890751517"
 version = "2.5.0"
 backend = "pipx:mypy"
 specifiers = ["2.5.0"]
-uv = { path = ".mise/locks/mise.python/pipx-mypy/2.5.0", digest = "sha256:c598f7ab6e3c23e3b1b4bc50898bdb21713461f56b915df36922f1acf01bc956" }
+uv = { path = ".mise/locks/mise.python/pipx-mypy/2.5.0", digest = "sha256:16895a38ba0df65337ec6808dadca6958a3d8a1285584ef17ba01f5141774a82" }
 
 [[tools.ruff]]
 version = "0.17.8"

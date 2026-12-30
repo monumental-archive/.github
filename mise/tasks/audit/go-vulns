@@ -12,8 +12,8 @@
 # triage wants as input. govulncheck is a repo-side build input (the
 # cargo-fuzz pattern — it has no binary releases and no aqua package,
 # so the go: backend builds it from a pinned source version with the
-# repo's own pinned toolchain); asserted with the remedy, never
-# installed mid-run.
+# repo's own pinned toolchain); had where it is
+# not there yet, after the skip (belt/lazy_tools.py, #3611).
 #
 # THE EXIT IS A WRITTEN DECISION, NEVER AN OVERRIDE (#615) — the Rust
 # leg's contract, now this leg's too. A reachable advisory with no fixed

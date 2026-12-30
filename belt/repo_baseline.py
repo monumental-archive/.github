@@ -49,20 +49,26 @@ from __future__ import annotations
 
 import argparse
 import base64
-import binascii
 import difflib
 import enum
 import functools
 import json
 import os
 import subprocess
-import sys
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
-from belt import commit_scopes, decoded, findings, pinned, roster, workflow_yaml
+from belt import (
+    commit_scopes,
+    decoded,
+    findings,
+    pinned,
+    roster,
+    workflow_command,
+    workflow_yaml,
+)
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -122,20 +128,21 @@ def gh(
 ) -> Answer:
     """Run one `gh` call, the token replaced when `token` is given.
 
-    What was printed so far is flushed first, so a long run is read as
-    it goes, in order with the findings on stderr.
-
     Returns:
         Its status, its standard output as gh wrote it, and the first
-        line of its standard error.
+        line of its standard error. A call that holds a NUL, as a name GitHub
+        answered with may, starts no process: a failure, with Python's words
+        in gh's place.
 
     """
     env = None if token is None else {**os.environ, "GH_TOKEN": token}
-    sys.stdout.flush()
-    done = subprocess.run(
-        [pinned.tool("gh"), *args], input=stdin, capture_output=True, env=env
-    )
-    complaint = done.stderr.decode().splitlines()
+    try:
+        done = subprocess.run(
+            [pinned.tool("gh"), *args], input=stdin, capture_output=True, env=env
+        )
+    except ValueError as err:
+        return Answer(1, b"", str(err))
+    complaint = decoded.lines(decoded.shown_text(done.stderr))
     return Answer(done.returncode, done.stdout, complaint[0] if complaint else "")
 
 
@@ -177,12 +184,14 @@ def pretty(value: object) -> list[str]:
         Its lines: keys sorted, two-space indent.
 
     """
-    return json.dumps(
-        value,
-        sort_keys=True,
-        indent=2,
-        ensure_ascii=False,  # pragma: no mutate -- None is as false
-    ).splitlines()
+    return decoded.lines(
+        json.dumps(
+            value,
+            sort_keys=True,
+            indent=2,
+            ensure_ascii=False,  # pragma: no mutate -- None is as false
+        )
+    )
 
 
 def differences(want: list[str], have: list[str]) -> list[str]:
@@ -393,7 +402,7 @@ def file_bytes(repo: str, path: str) -> tuple[Read, bytes | None]:
         return read, None
     try:
         return read, base64.b64decode("".join(encoded.split()), validate=True)
-    except binascii.Error as err:
+    except ValueError as err:
         findings.finding(
             "", f"cannot read {what}: {name} did not decode", [f"base64 said: {err}"]
         )
@@ -614,11 +623,13 @@ class Baseline:
         }
         self.labels = [
             decoded.as_object(label, "a baseline label")
-            for label in decoded.as_array(baseline["labels"], "labels")
+            for label in decoded.as_array(baseline.get("labels"), "labels")
         ]
         self.retired = [
             decoded.as_str(name, "a retired label")
-            for name in decoded.as_array(baseline["retired_labels"], "retired_labels")
+            for name in decoded.as_array(
+                baseline.get("retired_labels"), "retired_labels"
+            )
         ]
         # Each environment's policies, as GitHub takes them, by the ref
         # each admits.
@@ -633,7 +644,9 @@ class Baseline:
             for name, rows in load(ENVIRONMENTS).items()
         }
         self.queue = load(QUEUE)
-        self.queue_name = decoded.as_str(self.queue["name"], "merge-queue.json: name")
+        self.queue_name = decoded.as_str(
+            self.queue.get("name"), "merge-queue.json: name"
+        )
 
     def labels_for(self, repo: str) -> list[dict[str, object]] | None:
         """List the labels a repository carries, one per name.
@@ -650,7 +663,9 @@ class Baseline:
         if scopes is None:
             return None
         if not scopes:
-            print(f"{repo} declares no commit scopes: the shared areas only")
+            workflow_command.say(
+                f"{repo} declares no commit scopes: the shared areas only"
+            )
         labels = {raw(label.get("name")): label for label in self.labels}
         for scope in scopes:
             name = f"{AREA}{scope}"
@@ -824,7 +839,9 @@ def retire_labels(repo: str, stale: dict[str, str]) -> None:
             continue
         if worn:
             numbers = ", ".join(f"#{number}" for number in worn)
-            print(f"left: {repo}'s {sort} {name} label, worn by {numbers}")
+            workflow_command.say(
+                f"left: {repo}'s {sort} {name} label, worn by {numbers}"
+            )
             continue
         write(
             f"{repo}: delete the {sort} {name} label",
@@ -857,7 +874,9 @@ class Apply(Baseline):
         # an unreadable publish.yml does below.
         labels = self.labels_for(repo)
         if labels is None:
-            print(f"applied: {repo} (settings only — commit scopes unreadable)")
+            workflow_command.say(
+                f"applied: {repo} (settings only — commit scopes unreadable)"
+            )
             return
         apply_labels(repo, labels)
         retire_labels(repo, self.stale_labels(repo, labels))
@@ -887,7 +906,9 @@ class Apply(Baseline):
         # repository rather than guessing either way.
         entry = publish_entry(repo)
         if entry is Read.UNREAD:
-            print(f"applied: {repo} (settings and OIDC only — publish.yml unreadable)")
+            workflow_command.say(
+                f"applied: {repo} (settings and OIDC only — publish.yml unreadable)"
+            )
             return
         live = environments(repo)
         if live is None or not all(
@@ -895,9 +916,11 @@ class Apply(Baseline):
             for name in self.environments
             if name in live or (name == PUBLISHING and entry is Read.FOUND)
         ):
-            print(f"applied: {repo} (settings and OIDC only — environments unreadable)")
+            workflow_command.say(
+                f"applied: {repo} (settings and OIDC only — environments unreadable)"
+            )
             return
-        print(self.apply_queue(repo))
+        workflow_command.say(self.apply_queue(repo))
 
     def apply_environment(self, repo: str, name: str) -> bool:
         """Create an environment, or have the one there admit the baseline's refs.
@@ -1222,7 +1245,8 @@ def check_labels(repo: str, labels: list[dict[str, object]]) -> None:
             findings.finding(
                 "", f"{repo}'s {name} label is not the baseline's", [f"— {APPLY}"]
             )
-            print("\n".join(differences(want, pretty(have))))
+            for line in differences(want, pretty(have)):
+                workflow_command.say(line)
 
 
 class Check(Baseline):
@@ -1401,7 +1425,8 @@ class Check(Baseline):
                 f"{repo}'s {self.queue_name} ruleset is not the baseline's",
                 [f"(settings/merge-queue.json) — {APPLY}"],
             )
-            print("\n".join(differences(want, pretty(have))))
+            for line in differences(want, pretty(have)):
+                workflow_command.say(line)
 
 
 def reconcile(names: list[str]) -> int:
@@ -1485,5 +1510,5 @@ def main(argv: list[str]) -> int:
     check_packages()
     if findings.written() > before:
         return 1
-    print(covered(baseline, len(names)))
+    workflow_command.say(covered(baseline, len(names)))
     return 0

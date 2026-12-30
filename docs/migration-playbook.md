@@ -275,10 +275,9 @@ a task's correctness depend on the literal, or merely on its scope?
   never a quieter walk.
 - **Literals under test** — the canon's own coordinates, the trusted
   signer workflow ref, the shield endpoints — live in one canon-owned
-  declaration, `security/identity.toml`, read through the one reader
-  `belt identity` (belt/identity.py) in the tree the belt's package
-  sits in. An adopter states their facts there instead of grepping the
-  tasks.
+  declaration, `security/identity.toml`, read through the one reader,
+  belt/identity.py, in the tree the belt's package sits in. An adopter
+  states their facts there instead of grepping the tasks.
 
 The claim is measured, not asserted:
 `grep -c monumental-archive mise/include/base.toml` is **1**, and every

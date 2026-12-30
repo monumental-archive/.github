@@ -4,7 +4,7 @@ ci.yml's gate job is a matrix of rows, one runner each. The canon
 supplies the means to split and shard a leg; the repository decides how
 its own work is split and sharded (#2160, decided with the owner):
 
-    belt gate-shard plan                         the gate's matrix, for GITHUB_OUTPUT
+    belt gate-shard plan                         the gate's matrix, to GITHUB_OUTPUT
     belt gate-shard plan mutants|deep-tests      one count per language, likewise;
                                                  on a pull request, mutants' as the
                                                  change needs (#3059)
@@ -14,7 +14,7 @@ its own work is split and sharded (#2160, decided with the owner):
                                                  run this row, or the rest of it
     belt gate-shard union <dir>                  every shard's share is its whole task
     belt gate-shard deal <n>                     print every lint shard's lints
-    belt gate-shard deal <n> <k>                 name lint shard k's build caches, for
+    belt gate-shard deal <n> <k>                 name lint shard k's build caches, to
                                                  GITHUB_OUTPUT
 
 SPLITTING IS THE REPOSITORY'S TASKS. The plan reads the task graph from
@@ -199,7 +199,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -211,6 +210,7 @@ from belt import (
     decoded,
     findings,
     gate_table,
+    inputs,
     lock_platforms,
     mise_config,
     mise_tasks,
@@ -225,6 +225,7 @@ from belt import (
     shard,
     shard_times,
     typescript_properties,
+    workflow_command,
 )
 from belt.skipped import Skip
 from belt.tracked import has, tracked
@@ -387,7 +388,7 @@ def read_platforms(files: list[str], root: Path, images: dict[str, str]) -> list
         return []
     try:
         doc = decoded.toml_file(root / FILE)
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise findings.RefusedError(str(err), subject=FILE) from err
     red = [
         f"{FILE}: {key}: not a key the file holds (platforms); a shard count is"
@@ -856,7 +857,7 @@ def hands(lints: dict[str, Task], of: int) -> list[list[str]]:
     return shard.deal([*lints], of, shard.times(shard_times.LINTS), building)
 
 
-def cache_slots(at: int, of: int) -> list[str]:
+def cache_slots(at: int, of: int) -> dict[str, str]:
     """Name a lint shard's caches: one for each of BUILDERS, and its tools (#3465).
 
     Each is the shard's slot and the sha256 of the names of lints it was
@@ -864,8 +865,8 @@ def cache_slots(at: int, of: int) -> list[str]:
     tools every one that builds.
 
     Returns:
-        `<language>=<slot>-<digest>` for each, then `tools=<slot>-<digest>`,
-        for GITHUB_OUTPUT.
+        `<slot>-<digest>` for each language, then for `tools`: the step's
+        outputs.
 
     """
     lints = lint_tasks()
@@ -877,11 +878,10 @@ def cache_slots(at: int, of: int) -> list[str]:
     # tool when a task that starts it runs, so two hands of the same
     # environments leave different tools.
     kept["tools"] = [n for n in hand if builds(named[n])]
-    said: list[str] = []
-    for cache, names in kept.items():
-        digest = hashlib.sha256("\n".join(names).encode()).hexdigest()
-        said.append(f"{cache}={own}-{digest}")
-    return said
+    return {
+        cache: f"{own}-{hashlib.sha256('\n'.join(names).encode()).hexdigest()}"
+        for cache, names in kept.items()
+    }
 
 
 def defined(leg: str, tasks: dict[str, Task]) -> list[str]:
@@ -1006,7 +1006,7 @@ def conda_programs(env: Mapping[str, str]) -> list[str]:
             if name.startswith("conda:")
             for install in decoded.as_array(installs, name)
         ]
-        homes = [Path(decoded.as_str(path, "install_path")) for path in paths]
+        homes = [decoded.as_path(path, "install_path") for path in paths]
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
             f"`{' '.join(CURRENT)}` printed no listing of tools: {err}"
@@ -1044,7 +1044,6 @@ def run_tasks(
         mise's exit status.
 
     """
-    sys.stdout.flush()
     flags = [] if report is None else ["--report-file", str(report)]
     return subprocess.run(run_args(tasks, *flags), env=started_in(env)).returncode
 
@@ -1090,7 +1089,9 @@ def run_hand(whose: str, names: list[str], at: int, of: int) -> int:
         mise's exit status; 0 where there is none to run.
 
     """
-    print(f"gate_shard: lint {at}/{of}, {whose}: {len(names)}: {' '.join(names)}")
+    workflow_command.say(
+        f"gate_shard: lint {at}/{of}, {whose}: {len(names)}: {' '.join(names)}"
+    )
     if not names:
         return 0
     where = os.environ.get(shard.REPORTS)
@@ -1136,11 +1137,32 @@ def run_side_by_side(groups: list[list[list[str]]], env: dict[str, str]) -> int:
         0 when every run passed, else the first non-zero status.
 
     """
-    sys.stdout.flush()
     handed = started_in(env)
     procs = [subprocess.Popen(run_args(g), env=handed) for g in groups]
     codes = [p.wait() for p in procs]
     return next((c for c in codes if c), 0)
+
+
+def variables(answer: object) -> dict[str, str]:
+    """Read the environment `mise env --json` gives, a variable a key.
+
+    Returns:
+        Each that is text, by its name.
+
+    Raises:
+        UndecodableError: it is no object, or has a variable no
+            environment can hold: a name that is empty or has a `=`, or a
+            NUL in the name or the value.
+
+    """
+    named = decoded.as_object(answer, "the answer")
+    given = {name: value for name, value in named.items() if isinstance(value, str)}
+    for name, value in given.items():
+        if not name or "=" in name or "\0" in f"{name}{value}":
+            raise decoded.UndecodableError(
+                f"{name!r} is no variable an environment can hold"
+            )
+    return given
 
 
 def rust_export(task: str) -> int:
@@ -1158,6 +1180,9 @@ def rust_export(task: str) -> int:
     Returns:
         0, or the export's status.
 
+    Raises:
+        findings.RefusedError: what mise printed is no environment.
+
     """
     if (
         not os.environ.get("ORG_COVERAGE_RUN")
@@ -1171,8 +1196,12 @@ def rust_export(task: str) -> int:
     )
     if done.returncode != 0:
         return done.returncode
-    answer = decoded.as_object(decoded.load_json(done.stdout), "mise env --json")
-    given = {k: v for k, v in answer.items() if isinstance(v, str)}
+    try:
+        given = variables(decoded.load_json(done.stdout))
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(
+            f"`mise env --json` printed no environment: {err}"
+        ) from err
     with coverage_run.overriding(given | rust):
         return coverage_measure.main([task, "rust-export"])
 
@@ -1193,7 +1222,7 @@ def run(leg: str, task: str, at: int, of: int, *, first: bool) -> int:
     return run_row(leg, task, at, of, first=first)
 
 
-def language_lines(leg: str, text: str) -> list[str]:
+def language_outputs(leg: str, text: str) -> dict[str, str]:
     """Lay out one per-language workflow's outputs, on the variable's text.
 
     Every leg names a shard from 1, as belt/shard.py reads it (#2199).
@@ -1208,24 +1237,24 @@ def language_lines(leg: str, text: str) -> list[str]:
     if leg == "mutants" and os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
         base = queue_head.base()
         counts = {name: RUNNERS[name](base, n) for name, n in counts.items()}
-    said: list[str] = []
+    said: dict[str, str] = {}
     for name, n in counts.items():
-        said += [f"{name}-shards={shard.numbers(n)}", f"{name}-of={n}"]
+        said |= {f"{name}-shards": f"{shard.numbers(n)}", f"{name}-of": f"{n}"}
     if leg == "mutants":
-        said.append(test_slot(plan(load(), text, tracked(), Path())))
+        said["test-slot"] = test_slot(plan(load(), text, tracked(), Path()))
     return said
 
 
 def test_slot(rows: list[dict[str, object]]) -> str:
-    """Lay out the name of the test leg's first build caches (#3158).
+    """Name the test leg's first build caches (#3158).
 
     Go's mutation jobs restore the entry that row saves.
 
     Returns:
-        The `test-slot` output.
+        The first test row's slot.
 
     """
-    return f"test-slot={next(r['slot'] for r in rows if r['leg'] == 'test')}"
+    return f"{next(r['slot'] for r in rows if r['leg'] == 'test')}"
 
 
 def matrix(rows: list[dict[str, object]]) -> str:
@@ -1261,7 +1290,7 @@ def platform_calls(rows: list[dict[str, object]]) -> list[dict[str, object]]:
     ]
 
 
-def matrix_lines(text: str) -> list[str]:
+def matrix_outputs(text: str) -> dict[str, str]:
     """Lay out the gate's matrix outputs, on the variable's text.
 
     Returns:
@@ -1279,58 +1308,76 @@ def matrix_lines(text: str) -> list[str]:
         if r["leg"] in STARTS and r["task"] != f"ci:{r['leg']}"
     }
     calls = platform_calls(rows)
-    return [
-        f"legs={matrix([r for r in rows if r['job'] not in JOBS])}",
-        f"platforms={matrix(calls)}",
-        f"packed={json.dumps(bool(calls))}",
-        f"rows={matrix([r for r in rows if r['job'] != 'builds'])}",
-        f"split={json.dumps(bool(split))}",
-        f"test-split={json.dumps('test' in split)}",
-        test_slot(rows),
-    ]
+    return {
+        "legs": matrix([r for r in rows if r["job"] not in JOBS]),
+        "platforms": matrix(calls),
+        "packed": json.dumps(bool(calls)),
+        "rows": matrix([r for r in rows if r["job"] != "builds"]),
+        "split": json.dumps(bool(split)),
+        "test-split": json.dumps("test" in split),
+        "test-slot": test_slot(rows),
+    }
 
 
-def print_plan(leg: str | None) -> int:
-    """Print a plan for GITHUB_OUTPUT: a per-language leg's, else the matrix.
+def write_plan(leg: str | None) -> int:
+    """Write a plan to GITHUB_OUTPUT: a per-language leg's, else the matrix.
 
     Returns:
         0.
 
     """
     text = os.environ.get(COUNTS, "")
-    said = language_lines(leg, text) if leg else matrix_lines(text)
-    for line in said:
-        print(line)
+    file = Path(inputs.required("GITHUB_OUTPUT"))
+    outputs = language_outputs(leg, text) if leg else matrix_outputs(text)
+    workflow_command.assign(file, outputs)
     return 0
 
 
-def print_deal(of: int, at: int | None) -> int:
-    """Print every lint shard's lints, or one's cache slots.
+def deal(of: int, at: int | None) -> int:
+    """Print every lint shard's lints, or write one's cache slots.
 
     Returns:
         0.
 
     """
     if at is None:
-        said = [
-            f"lint {k}/{of}: {' '.join(hand)}"
-            for k, hand in enumerate(hands(lint_tasks(), of), 1)
-        ]
+        for k, hand in enumerate(hands(lint_tasks(), of), 1):
+            workflow_command.say(f"lint {k}/{of}: {' '.join(hand)}")
     else:
-        said = cache_slots(at, of)
-    for line in said:
-        print(line)
+        file = Path(inputs.required("GITHUB_OUTPUT"))
+        workflow_command.assign(file, cache_slots(at, of))
     return 0
 
 
-def planned() -> list[dict[str, object]]:
+def planned_row(entry: object) -> tuple[str, str, str, int]:
+    """Read what the union needs of one row of the plan's.
+
+    Returns:
+        Its leg, its platform, its task and the task's shards.
+
+    Raises:
+        UndecodableError: one of them is missing, or is not of its kind.
+
+    """
+    row = decoded.as_object(entry, "a row")
+    leg = decoded.as_str(row.get("leg"), "a row's leg")
+    platform = decoded.as_str(row.get("platform"), "a row's platform")
+    task = decoded.as_str(row.get("task"), "a row's task")
+    of = decoded.as_int(row.get("of"), "a row's of")
+    if of < 1:
+        raise decoded.UndecodableError(f"a row's of is {of}, no count of shards")
+    return leg, platform, task, of
+
+
+def planned() -> dict[str, dict[str, int]]:
     """Read the rows the plan job laid out, as the coverage job is handed them.
 
     Returns:
-        The rows `plan` printed in its `rows` output.
+        Each platform's tasks that run units, each with its shards.
 
     Raises:
-        findings.RefusedError: nothing was handed, or no such output.
+        findings.RefusedError: nothing was handed, or no `rows` output of
+            `plan`'s.
 
     """
     handed = os.environ.get(ROWS)
@@ -1338,12 +1385,15 @@ def planned() -> list[dict[str, object]]:
         raise findings.RefusedError(f"{ROWS} is not set: the plan job's rows output")
     try:
         document = decoded.load_json(handed.encode())
-        rows = decoded.as_object(document, "the matrix").get("include")
-        return [
-            decoded.as_object(row, "a row") for row in decoded.as_array(rows, "include")
-        ]
+        listed = decoded.as_object(document, "the matrix").get("include")
+        rows = [planned_row(entry) for entry in decoded.as_array(listed, "include")]
     except decoded.UndecodableError as err:
         raise findings.RefusedError(str(err), subject=ROWS) from err
+    shards: dict[str, dict[str, int]] = {}
+    for leg, platform, task, of in rows:
+        if leg != "lint":
+            shards.setdefault(platform, {})[task] = of
+    return shards
 
 
 def untimed(directory: Path) -> list[str]:
@@ -1388,18 +1438,12 @@ def union(directory: str) -> int:
             report and each union that is not whole, naming its platform.
 
     """
-    shards: dict[str, dict[str, int]] = {}
-    for row in planned():
-        if row["leg"] != "lint":
-            counts = shards.setdefault(str(row["platform"]), {})
-            counts[str(row["task"])] = int(str(row["of"]))
     red: list[str] = []
-    for platform, counts in shards.items():
+    for platform, counts in planned().items():
         reports = Path(directory) / platform
         red += [f"{platform}: {line}" for line in untimed(reports)]
-        shares = [f"{task}={n}" for task, n in sorted(counts.items())]
         try:
-            shard.main(["union", str(reports), *shares])
+            shard.hold(reports, counts)
         except ExceptionGroup as group:
             red += [f"{platform}: {refusal}" for refusal in group.exceptions]
     if red:
@@ -1438,7 +1482,7 @@ def main(argv: list[str]) -> int:
     )
     modes = parser.add_subparsers(dest="mode", required=True)
     languages: list[str] = [*LANGUAGES]
-    modes.add_parser("plan", help="print the plan for GITHUB_OUTPUT").add_argument(
+    modes.add_parser("plan", help="write the plan to GITHUB_OUTPUT").add_argument(
         "language",
         nargs="?",
         choices=languages,
@@ -1464,7 +1508,7 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
     if args.mode == "plan":
-        return print_plan(args.language)
+        return write_plan(args.language)
     if args.mode == "union":
         return union(args.reports)
     if args.mode == "run" and not args.task:
@@ -1472,6 +1516,10 @@ def main(argv: list[str]) -> int:
     asked = args.named if args.mode == "deal" else args.at
     if asked is not None and asked > args.of:
         parser.error(f"shard {asked} is past {args.of}")
+    # The lint leg's rows: a shard of the lints, and clippy alone.
+    lint = args.mode == "run" and args.leg == "lint" and args.task != "ci:lint"
+    if lint and (args.task, args.of) != (CLIPPY, 1):
+        parser.error(f"{args.task} of {args.of} is no row of the lint leg")
     if shutil.which("mise") is None:
         raise findings.RefusedError("mise is not on PATH")
     if args.mode == "belt-lints":
@@ -1479,4 +1527,4 @@ def main(argv: list[str]) -> int:
     if args.mode == "run":
         first = args.first == "true"
         return run(args.leg, args.task, args.at, args.of, first=first)
-    return print_deal(args.of, args.named)
+    return deal(args.of, args.named)

@@ -41,6 +41,8 @@ And these are asked for by name, in both suites:
   runs the real one in a tree of its own (#3568);
 - `as_task`: the task a helper runs under, named for the finding
   writer, with nothing recorded;
+- `record`: `tool_run.over` recorded, no tool started, for a row that
+  holds what a command hands its tool (#2706);
 - `flushed`: a `support.Flushed` stood in for standard output, so a row
   can hold a line to being flushed as it is printed (#1872);
 - `mutants_leg` and `mutants_gate`: the Python mutation leg's two
@@ -73,12 +75,13 @@ import pytest
 # its values only when registered here, first.
 pytest.register_assert_rewrite("tests.support")
 
-from belt import pinned, session
+from belt import pinned, session, tool_run
 from tests.support import sessions, standins
 from tests.support import shared as support
+from tests.support.workflow_command import Runner, runner_in
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterator
+    from collections.abc import Callable, Generator, Iterator, Mapping
 
 # The fixture tests run pytest on planted trees (tests/unit/test_conftest.py,
 # tests/unit/test_pytest_config.py).
@@ -255,6 +258,36 @@ def as_task(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
 
 
 @pytest.fixture
+def record(monkeypatch: pytest.MonkeyPatch) -> support.Record:
+    """Give a row the stand-in for the tool: `tool_run.over`, recorded.
+
+    A pinned tool is looked up as its bare name; belt/pinned.py's own rows
+    hold the lookup.
+
+    Returns:
+        The recorder: the statuses each call ends with, in turn, in; each
+        call's command and files, as they are made, out.
+
+    """
+
+    def recorded(*statuses: int) -> support.Calls:
+        calls = []
+
+        def over(
+            command: list[str], files: list[str], env: Mapping[str, str] = os.environ
+        ) -> int:
+            assert env is os.environ
+            calls.append((command, files))
+            return statuses[len(calls) - 1]
+
+        monkeypatch.setattr(tool_run, "over", over)
+        monkeypatch.setattr(pinned, "tool", lambda name, _environment: name)
+        return calls
+
+    return recorded
+
+
+@pytest.fixture
 def mutants_leg(
     as_task: Callable[[str], None], monkeypatch: pytest.MonkeyPatch
 ) -> support.Enter:
@@ -301,6 +334,19 @@ def mutants_gate(
             subprocess.run(["git", *args], env=support.environment(), check=True)
 
     return enter
+
+
+@pytest.fixture
+def runner(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> Runner:
+    """Name the files a step's outputs and a job's variables go to (#3708).
+
+    Returns:
+        Both files, empty.
+
+    """
+    return runner_in(tmp_path_factory.mktemp("runner"), monkeypatch)
 
 
 @pytest.fixture

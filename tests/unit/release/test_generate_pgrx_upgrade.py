@@ -50,7 +50,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tarfile
 import textwrap
 from dataclasses import dataclass
 from pathlib import Path
@@ -68,6 +67,7 @@ from belt import (
 from belt.release.pgrx import generate_pgrx_upgrade as generate
 from belt.release.pgrx import previous_release
 from belt.tree import MISE, RELEASE
+from tests.support import archives
 from tests.support import shared as support
 from tests.unit.release import stubs
 
@@ -86,7 +86,6 @@ TESTDATA = Path(__file__).resolve().parents[2] / "testdata" / "release"
 # The real git, which the stub git of the failed-listing row hands every
 # other call to.
 GIT = support.tool("git")
-JQ = support.optional_tool("jq")
 
 DOCKER_STUB = """#!/usr/bin/env bash
 echo "docker stub: refusing '$*' (the test stops here by design)" >&2
@@ -277,6 +276,11 @@ class Repo:
         self.home.mkdir()
         self.root = rig.root / "repo"
         self.root.mkdir()
+        # First on the run's PATH: the row's stand-ins, and the jq the stub
+        # gh answers with.
+        self.stubs = rig.root / "stubbin"
+        self.stubs.mkdir()
+        (self.stubs / "jq").symlink_to(support.tool("jq"))
         self.name = name
         crate_dir = self.root / "crates" / crate
         (crate_dir / "sql").mkdir(parents=True)
@@ -320,14 +324,13 @@ class Repo:
 
         """
         forge = forge or Forge()
-        bindir = self.root.parent / "stubbin"
         for stub, body in (("gh", stubs.GH_LISTING), ("docker", forge.docker)):
-            self.rig.store.plant(bindir / stub, body)
+            self.rig.store.plant(self.stubs / stub, body)
         mp = self.rig.monkeypatch
         gh_log = self.root.parent / "gh.log"
         environ = hermetic_env(
             self.home,
-            PATH=f"{bindir}:{os.environ['PATH']}",
+            PATH=f"{self.stubs}:{os.environ['PATH']}",
             GH_LOG=str(gh_log),
             STUB_LISTING=str(TESTDATA / fixture),
             STUB_TARBALL=str(forge.prev_tarball or ""),
@@ -383,14 +386,6 @@ def releases(name: str) -> list[Release]:
     return out
 
 
-# Rows that drive the gh stub, which jq answers; no rows of its own.
-@pytest.fixture
-def _set_up_test_needs_jq() -> None:
-    """Skip the row where jq is missing."""
-    if not JQ:
-        pytest.skip("jq is a belt tool and drives the gh stub")
-
-
 # A list that holds nothing: assets, args.
 NOTHING: list[str] = []
 # The eleven published edtf versions, plus the burned 1.3.0 the failed
@@ -411,7 +406,6 @@ EDTF_EDGES = [
 
 
 # The three cases the old code collapsed into one.
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_burned_head_falls_back_to_the_newest_installable(rig: Rig) -> None:
     """Select 1.2.3: #816 itself, where only the graph head is burned."""
     repo = Repo(EDTF, "1.3.1", EDTF_EDGES, rig=rig)
@@ -426,7 +420,6 @@ def test_burned_head_falls_back_to_the_newest_installable(rig: Rig) -> None:
     )
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_the_fixture_really_carries_the_shape_that_caused_it() -> None:
     """Guard the guard: the capture still says what the bug needed.
 
@@ -444,7 +437,6 @@ def test_the_fixture_really_carries_the_shape_that_caused_it() -> None:
     )
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_mid_life_adoption_has_no_predecessor(rig: Rig) -> None:
     """Real releases, no extension tarballs: first publish is correct."""
     repo = Repo(DEMO, "1.1.0", [("1.0.0", "1.0.1")], rig=rig)
@@ -459,7 +451,6 @@ def test_mid_life_adoption_has_no_predecessor(rig: Rig) -> None:
     )
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_true_first_publish_never_asks_the_forge(rig: Rig) -> None:
     """An empty graph is decided before any release call is made."""
     repo = Repo(DEMO, "1.0.0", [], rig=rig)
@@ -475,7 +466,6 @@ def test_true_first_publish_never_asks_the_forge(rig: Rig) -> None:
     assert not result.gh
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_a_graph_that_already_reaches_the_version_derives_nothing(
     rig: Rig,
 ) -> None:
@@ -553,7 +543,6 @@ def test_a_failed_listing_is_not_read_as_not_applicable(rig: Rig) -> None:
 
 
 RECORD = ".pgrx-installable"
-CARGO = support.optional_tool("cargo")
 ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -597,7 +586,6 @@ def entries(written: str) -> list[str]:
 # end from a stranded installation and cannot ask, being deterministic
 # and offline. So the answer for EVERY version in the graph is written
 # down here, as derived state, and rides the release commit.
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_it_names_the_versions_the_forge_carries_newest_first(rig: Rig) -> None:
     """The real edtf listing carries three of its eleven graph versions."""
     repo = Repo(EDTF, "1.3.1", EDTF_EDGES, rig=rig)
@@ -606,7 +594,6 @@ def test_it_names_the_versions_the_forge_carries_newest_first(rig: Rig) -> None:
     assert entries(written) == ["edtf_postgres 1.2.3 1.1.2 1.1.0"]
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_the_burned_head_is_absent_and_that_is_the_whole_point(
     rig: Rig,
 ) -> None:
@@ -621,7 +608,6 @@ def test_the_burned_head_is_absent_and_that_is_the_whole_point(
     assert "1.3.0" not in written
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_it_carries_its_own_derivation(rig: Rig) -> None:
     """Derived state states how it was derived, like `.coverage-floor`."""
     repo = Repo(EDTF, "1.3.1", EDTF_EDGES, rig=rig)
@@ -636,7 +622,6 @@ def test_it_carries_its_own_derivation(rig: Rig) -> None:
     assert re.search(ISO_DATE, observed)
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_an_extension_the_forge_carries_nothing_for_is_recorded_empty(
     rig: Rig,
 ) -> None:
@@ -647,7 +632,6 @@ def test_an_extension_the_forge_carries_nothing_for_is_recorded_empty(
     assert entries(written) == ["demo_pg"]
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_it_rides_the_release_commit(rig: Rig) -> None:
     """A record the Release PR does not carry never reaches the gate.
 
@@ -663,7 +647,7 @@ def test_it_rides_the_release_commit(rig: Rig) -> None:
     assert f"files={RECORD}\n" == emitted
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq", "machine_pins")
+@pytest.mark.usefixtures("machine_pins")
 def test_the_lint_reads_exactly_what_this_wrote(rig: Rig) -> None:
     """End to end, across the two commands that must agree on the name.
 
@@ -672,14 +656,12 @@ def test_the_lint_reads_exactly_what_this_wrote(rig: Rig) -> None:
     notice a rename on one side: the lint would simply find no
     record and take its interim path, in green, forever.
     """
-    if not CARGO:
-        pytest.skip("the lint resolves the crate version with cargo")
     edges = [("1.1.0", "1.1.2"), ("1.1.2", "1.2.3")]
     # Read before the run, which redirects HOME in this process.
     homes = {
         "CARGO_HOME": os.environ.get("CARGO_HOME", str(Path.home() / ".cargo")),
         "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(Path.home() / ".rustup")),
-        "MISE_DATA_DIR": gate_cache_key.reported().data,
+        "MISE_DATA_DIR": str(gate_cache_key.reported().data),
     }
     repo = Repo(EDTF, "1.2.3", edges, rig=rig)
     written = repo.derive("1.2.3", "1.1.2", "edtf-releases.json")
@@ -733,7 +715,6 @@ def test_the_lint_reads_exactly_what_this_wrote(rig: Rig) -> None:
 # path — so the assertion is the FETCH it goes on to attempt, which the
 # stub refuses by name on stderr. That is the decision itself rather
 # than a proxy for it: a wrong tag would be a wrong download.
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_always_released_as_v_star(rig: Rig) -> None:
     """release-lab: predecessor tarballs live on a plain `v*` tag."""
     repo = Repo(LAB, "0.29.0", [("0.27.0", "0.28.1")], rig=rig)
@@ -743,7 +724,6 @@ def test_always_released_as_v_star(rig: Rig) -> None:
     assert "first publish" not in result.stdout
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_imported_previous_release_under_another_scheme(rig: Rig) -> None:
     """edtf: the same bytes sit on `edtf-postgres-v1.2.3` (#762).
 
@@ -758,7 +738,6 @@ def test_imported_previous_release_under_another_scheme(rig: Rig) -> None:
     assert "first publish" not in result.stdout
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_no_releases_at_all(rig: Rig) -> None:
     """signer: the listing is empty, so nothing is installable.
 
@@ -775,7 +754,6 @@ def test_no_releases_at_all(rig: Rig) -> None:
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_the_new_fixtures_carry_the_shapes_they_are_named_for() -> None:
     """Guard the guards: a refreshed capture must not go tautological.
 
@@ -823,7 +801,6 @@ def captured_edges(tag: str) -> list[tuple[str, str]]:
 # same on main by construction; what it holds is that the derivation,
 # its record and the guards' rows in test_pgrx_build.py now read one
 # function over the same captures.
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_the_next_release_derives_from_the_newest_installable(rig: Rig) -> None:
     """Release 1.3.6 derives from 1.3.5 on `v1.3.5`, and records it."""
     edges = captured_edges("v1.3.5")
@@ -836,7 +813,6 @@ def test_the_next_release_derives_from_the_newest_installable(rig: Rig) -> None:
     assert entries(written) == ["edtf_postgres 1.3.5 1.3.4 1.2.3 1.1.2 1.1.0"]
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_the_captures_carry_the_shapes_they_are_named_for() -> None:
     """Guard the guard: v1.3.5 carries tarballs, its burned drafts none."""
     by_tag = {r.tag: r for r in releases("edtf-releases-v1.3.5.json")}
@@ -854,7 +830,6 @@ def test_the_captures_carry_the_shapes_they_are_named_for() -> None:
 # The listing is authored, in the REST shape the captures have: no
 # real repository has released on an older line yet, and the row is
 # about the rule, not a history.
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_the_derivation_starts_below_the_version(rig: Rig) -> None:
     """1.2.4 on v1.2.4, and no NOTE calls 1.3.0 uninstallable."""
     tarball = "lab_pg-{}-pg18-linux-amd64.tar.gz"
@@ -880,20 +855,12 @@ def previous_archive(
     `texts` gives a file its content; every other file is empty.
 
     Returns:
-        The archive's path. Packed the way the release packs (a staging
-        directory archived by its top-level name), so the layout is the
-        only thing a row varies.
+        The archive's path.
 
     """
-    stage = dest / "stage"
-    for rel in files:
-        path = stage / top / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text((texts or {}).get(rel, ""))
     archive = dest / "prev.tar.gz"
-    # Never the machine's tar: macOS's adds a `._` file beside each entry.
-    with tarfile.open(archive, "w:gz") as tar:
-        tar.add(stage / top, arcname=top)
+    members = {f"{top}/{rel}": (texts or {}).get(rel, "").encode() for rel in files}
+    archive.write_bytes(archives.packed(members))
     return archive
 
 
@@ -928,7 +895,6 @@ def run_with(top: str, files: list[str], *, rig: Rig) -> Derived:
     return repo.derive("0.29.0", "0.28.1", fixture, Forge(prev_tarball=archive))
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_pkgroot_and_nothing_else(rig: Rig) -> None:
     """The #1274 tarball: `pkgroot/` is the archive's only top level."""
     result = run_with("pkgroot", PREV_FILES, rig=rig)
@@ -938,7 +904,6 @@ def test_pkgroot_and_nothing_else(rig: Rig) -> None:
     assert "generate-pgrx-upgrade: " not in result.stderr
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_an_imported_archive_packed_from_root(rig: Rig) -> None:
     """An imported repository's tarball carries `./usr/...` directly."""
     result = run_with(".", PREV_FILES, rig=rig)
@@ -946,7 +911,6 @@ def test_an_imported_archive_packed_from_root(rig: Rig) -> None:
     assert "generate-pgrx-upgrade: " not in result.stderr
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_neither_layout_is_refused_by_name(rig: Rig) -> None:
     """A root holding neither shape stops before any container."""
     result = run_with("cnpgroot", ["lib/lab_pg.so"], rig=rig)
@@ -959,7 +923,6 @@ def test_neither_layout_is_refused_by_name(rig: Rig) -> None:
     assert result.returncode == 1
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_no_previous_schema_is_refused_by_name(rig: Rig) -> None:
     """A package root without the previous schema stops before a build."""
     result = run_with("pkgroot", PREV_FILES[:2], rig=rig)
@@ -971,7 +934,6 @@ def test_no_previous_schema_is_refused_by_name(rig: Rig) -> None:
     assert result.returncode == 1
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_an_unreadable_archive_is_refused_by_name(rig: Rig) -> None:
     """Bytes that are no archive stop the run before any container."""
     archive = rig.root / "prev.tar.gz"
@@ -1063,7 +1025,6 @@ def played(
     )
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_a_proven_script_is_placed_and_rides_the_commit(rig: Rig) -> None:
     """Derived, proven, copied into sql/, and named in `files`."""
     run = played(rig)
@@ -1080,7 +1041,6 @@ def test_a_proven_script_is_placed_and_rides_the_commit(rig: Rig) -> None:
     assert f"files={RECORD} {DERIVED}\n" == run.output
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_each_container_gets_its_cell_and_ownership_comes_back(rig: Rig) -> None:
     """Build, proof, then the chown that hands the work tree back."""
     run = played(rig)
@@ -1140,7 +1100,6 @@ def test_each_container_gets_its_cell_and_ownership_comes_back(rig: Rig) -> None
     ]
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_a_chown_that_fails_ends_the_run_with_its_status(rig: Rig) -> None:
     """The work tree not handed back is the run's failure, by its status."""
     run = played(rig, chown=str(CHOWN_FAILED))
@@ -1148,7 +1107,6 @@ def test_a_chown_that_fails_ends_the_run_with_its_status(rig: Rig) -> None:
     assert not run.output
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_the_data_fragment_is_folded_in_and_leaves_the_tree(rig: Rig) -> None:
     """sql/next-data.sql rides inside the script and leaves with the commit."""
     run = played(rig, fragment="UPDATE t SET x = 1;\n")
@@ -1160,7 +1118,6 @@ def test_the_data_fragment_is_folded_in_and_leaves_the_tree(rig: Rig) -> None:
     assert f"files={RECORD} {DERIVED} {fragment}\n" == run.output
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_a_failed_proof_places_nothing(rig: Rig) -> None:
     """The proof's own status ends the run before anything is copied."""
     run = played(rig, proof="3")
@@ -1169,7 +1126,6 @@ def test_a_failed_proof_places_nothing(rig: Rig) -> None:
     assert not run.output
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_no_candidate_schema_is_refused_by_name(rig: Rig) -> None:
     """A build that wrote no schema stops before the generator."""
     run = played(rig, new_schema=None)
@@ -1181,7 +1137,6 @@ def test_no_candidate_schema_is_refused_by_name(rig: Rig) -> None:
     assert len(run.calls) == 1
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_a_refused_derivation_stops_before_the_proof(rig: Rig) -> None:
     """The generator's refusal is the run's, naming the upgrade; no proof runs."""
     run = played(
@@ -1232,7 +1187,6 @@ def test_a_failed_release_listing_ends_with_its_status(rig: Rig) -> None:
     assert not recorded
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_a_manifest_the_graph_disagrees_with_is_noted(rig: Rig) -> None:
     """The pre-bump manifest is cross-checked, and only noted."""
     repo = Repo(DEMO, "1.1.0", [("1.0.0", "1.0.1")], rig=rig)
@@ -1243,7 +1197,6 @@ def test_a_manifest_the_graph_disagrees_with_is_noted(rig: Rig) -> None:
     assert result.returncode == 0, result.stderr
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_a_manifest_with_no_graph_version_below_is_noted(rig: Rig) -> None:
     """A graph with nothing below the version reaches no head to compare."""
     repo = Repo(DEMO, "1.0.0", [("1.0.0", "1.0.1")], rig=rig)
@@ -1257,7 +1210,6 @@ def test_a_manifest_with_no_graph_version_below_is_noted(rig: Rig) -> None:
     )
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_an_extension_with_no_predecessor_leaves_the_next_to_derive(
     rig: Rig,
 ) -> None:
@@ -1289,7 +1241,6 @@ def test_an_extension_with_no_predecessor_leaves_the_next_to_derive(
     )
 
 
-@pytest.mark.usefixtures("_set_up_test_needs_jq")
 def test_a_release_with_no_mapped_major_is_refused_by_name(rig: Rig) -> None:
     """Tarballs only for a major the mapping does not carry: refused."""
     listing: list[dict[str, object]] = [
@@ -1509,34 +1460,53 @@ def fill(template: str, num: int, xy: str) -> str:
     return template
 
 
-def postgres_bindir() -> Path | None:
-    """Find the gate's own Postgres: `PG_BINDIR`, else the Debian layout.
+# Where Debian's packages, and so the runner's image, install PostgreSQL,
+# the service disabled: these rows start a server of their own on a
+# private socket.
+DEBIAN = Path("/usr/lib/postgresql")
+LINUX = pytest.mark.skipif(
+    sys.platform != "linux", reason="Debian's layout of Postgres is Linux's"
+)
 
-    The runner image carries PostgreSQL under /usr/lib/postgresql/<N>/bin
-    (installed, service disabled), which is all these rows need: a server
-    they start themselves on a private socket.
+
+def postgres_bindir(installed: Path) -> Path:
+    """Find the newest Postgres under Debian's `<major>/bin` layout.
 
     Returns:
-        The newest major's bin directory, or None where there is none.
+        The newest major's bin directory.
+
+    Raises:
+        MissingToolError: no major under `installed` has a server.
 
     """
-    if override := os.environ.get("PG_BINDIR"):
-        return Path(override)
 
     def major(initdb: Path) -> int:
         return int(initdb.parent.parent.name)
 
-    found = sorted(Path("/usr/lib/postgresql").glob("*/bin/initdb"), key=major)
-    return found[-1].parent if found else None
+    newest = max(installed.glob("*/bin/initdb"), key=major, default=None)
+    if newest is None:
+        raise support.MissingToolError(f"no Postgres: no {installed}/*/bin/initdb")
+    return newest.parent
+
+
+def test_the_newest_major_is_the_one_started(tmp_path: Path) -> None:
+    """By number, so 18 is newer than 9; a major with no server is not one."""
+    for major in ("9", "18", "17"):
+        (tmp_path / major / "bin").mkdir(parents=True)
+        (tmp_path / major / "bin" / "initdb").touch()
+    (tmp_path / "19" / "bin").mkdir(parents=True)
+    assert postgres_bindir(tmp_path) == tmp_path / "18" / "bin"
+
+
+def test_a_machine_with_no_postgres_is_red_by_name(tmp_path: Path) -> None:
+    """The refusal says what was looked for, and where (#3633)."""
+    with pytest.raises(support.MissingToolError) as raised:
+        postgres_bindir(tmp_path)
+    assert str(raised.value) == f"no Postgres: no {tmp_path}/*/bin/initdb"
 
 
 FLOOR_EXT = "demo_ext"
 FLOOR_VERSION = "9.8.7"
-PG_BIN = postgres_bindir()
-# The gate's runner carries a Postgres, so there a missing one is a
-# defect, never a skip that reads like a pass (#364). A machine without
-# one skips by name.
-ON_RUNNER = os.environ.get("GITHUB_ACTIONS") == "true"
 
 
 # The template carries every field the build fills, and its tag.
@@ -1596,43 +1566,33 @@ def psql(bindir: Path, sock: Path, *args: str) -> subprocess.CompletedProcess[st
 def live_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[PgServer]:
     """Start a throwaway server on a private socket, no TCP; stop it after.
 
-    One per module, as its rows share it; a machine with no Postgres
-    skips every row by name.
+    One per module, as its rows share it.
 
     Yields:
         The running server.
 
-    Raises:
-        AssertionError: on the gate's runner with no Postgres found,
-            where a skip would read like a pass.
-
     """
-    if PG_BIN is None:
-        if ON_RUNNER:
-            raise AssertionError(
-                "the gate's runner carries no /usr/lib/postgresql/*/bin"
-            )
-        pytest.skip("no Postgres on this machine")
+    bindir = postgres_bindir(DEBIAN)
     tmp = tmp_path_factory.mktemp("pg")
     data = tmp / "data"
-    run = [str(PG_BIN / "initdb"), "-D", str(data), "-A", "trust"]
+    run = [str(bindir / "initdb"), "-D", str(data), "-A", "trust"]
     subprocess.run([*run, "-U", "postgres", "-N"], check=True, capture_output=True)
     opts = f"-c listen_addresses= -k {tmp}"
     subprocess.run(
         [
-            *(str(PG_BIN / "pg_ctl"), "-D", str(data), "-o", opts),
+            *(str(bindir / "pg_ctl"), "-D", str(data), "-o", opts),
             *("-w", "-l", str(tmp / "log"), "start"),
         ],
         check=True,
         capture_output=True,
     )
     try:
-        num = int(psql(PG_BIN, tmp, "-c", "SHOW server_version_num").stdout.strip())
-        version = psql(PG_BIN, tmp, "-c", "SHOW server_version").stdout.strip()
-        yield PgServer(PG_BIN, tmp, num, version)
+        num = int(psql(bindir, tmp, "-c", "SHOW server_version_num").stdout.strip())
+        version = psql(bindir, tmp, "-c", "SHOW server_version").stdout.strip()
+        yield PgServer(bindir, tmp, num, version)
     finally:
         subprocess.run(
-            [str(PG_BIN / "pg_ctl"), "-D", str(data), "-m", "immediate", "stop"],
+            [str(bindir / "pg_ctl"), "-D", str(data), "-m", "immediate", "stop"],
             capture_output=True,
         )
 
@@ -1656,6 +1616,7 @@ def block(num: int) -> str:
     return fill(floor_template(), num, xy)
 
 
+@LINUX
 def test_below_the_floor_warns_with_the_sentence(live_server: PgServer) -> None:
     """A server one minor older than the build's warns, exactly."""
     floor = live_server.num + 1
@@ -1669,12 +1630,14 @@ def test_below_the_floor_warns_with_the_sentence(live_server: PgServer) -> None:
     ) == result.stderr
 
 
+@LINUX
 def test_at_the_floor_is_silent(live_server: PgServer) -> None:
     """The build's own server prints nothing."""
     result = live_server.psql(block(live_server.num))
     assert (result.returncode, result.stderr) == (0, "")
 
 
+@LINUX
 def test_above_the_floor_is_silent(live_server: PgServer) -> None:
     """A newer server than the build's prints nothing."""
     result = live_server.psql(block(live_server.num - 1))
@@ -1689,6 +1652,7 @@ def test_above_the_floor_is_silent(live_server: PgServer) -> None:
 # two empty files.
 
 
+@LINUX
 def test_plpgsql_members_are_read(live_server: PgServer) -> None:
     """The query exits 0 and returns the extension's member rows."""
     result = live_server.psql("", "-v", "ext=plpgsql", "-f", str(SNAPSHOT))
@@ -1959,6 +1923,16 @@ def test_an_image_that_is_not_a_string_is_refused_by_name(tmp_path: Path) -> Non
     with pytest.raises(decoded.UndecodableError) as refused:
         generate.build_images(mapping)
     assert str(refused.value) == f"pg18 in {mapping} is not a string"
+
+
+@pytest.mark.parametrize("key", ["latest", "17.2", "018"])
+def test_a_row_that_names_no_major_is_refused_by_name(tmp_path: Path, key: str) -> None:
+    """The refusal quotes the key, on the mapping's file (#3656)."""
+    mapping = table(tmp_path, f'[build]\n"{key}" = "pg:18"\n')
+    with pytest.raises(findings.RefusedError) as refused:
+        generate.build_images(mapping)
+    assert str(refused.value) == f"{key!r} is not a Postgres major"
+    assert refused.value.subject == str(mapping)
 
 
 @pytest.mark.parametrize(

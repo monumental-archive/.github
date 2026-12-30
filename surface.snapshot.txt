@@ -165,7 +165,6 @@ task lint:toml
 task lint:toolbelt-lock
 task lint:tracks
 task lint:trivy
-task lint:tsc-flags
 task lint:tsconfig-dials
 task lint:types
 task lint:typescript-properties
@@ -378,7 +377,7 @@ workflow repro-check.yml input extension-crate-dir
 workflow repro-check.yml input go-target
 workflow repro-check.yml input pg-major
 workflow repro-check.yml input target
-workflow repro-check.yml permissions contents:read issues:write
+workflow repro-check.yml permissions actions:read checks:read contents:read issues:write
 workflow repro-check.yml requires
 workflow security-release.yml permissions actions:read attestations:read checks:read contents:read issues:write pull-requests:read
 workflow security-release.yml requires release-app-private-key

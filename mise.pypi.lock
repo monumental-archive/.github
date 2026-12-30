@@ -6,7 +6,7 @@ lockfile_version = 5
 version = "6.3.0"
 backend = "pipx:reuse"
 specifiers = ["6.3.0"]
-uv = { path = ".mise/locks/mise.pypi/pipx-reuse/6.3.0~068c1fb0", digest = "sha256:4860593db73411c2e28efd64aef4610563f5d41b4d0b817407160993b141afa2" }
+uv = { path = ".mise/locks/mise.pypi/pipx-reuse/6.3.0~068c1fb0", digest = "sha256:5e4d9b6c9ee7e72c878cb9caa05d3c003709ee7499db119c449c4b60f063fb40" }
 
 [tools."pipx:reuse".options]
 extras = "charset-normalizer"
@@ -15,4 +15,4 @@ extras = "charset-normalizer"
 version = "1.38.0"
 backend = "pipx:yamllint"
 specifiers = ["1.38.0"]
-uv = { path = ".mise/locks/mise.pypi/pipx-yamllint/1.38.0", digest = "sha256:14172b0cbb569da3072fb61b9aa79d8290820de1b795725c4dcefd956cc34726" }
+uv = { path = ".mise/locks/mise.pypi/pipx-yamllint/1.38.0", digest = "sha256:b4068bbad725e1d1578a3a76e75674cbc5097451fbea1814121eea44757dfaf6" }

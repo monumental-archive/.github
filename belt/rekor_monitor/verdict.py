@@ -32,7 +32,7 @@ import argparse
 from dataclasses import dataclass
 from pathlib import Path
 
-from belt import decoded, findings
+from belt import decoded, findings, workflow_command
 
 TARGET = "assert signer-certificates"
 EXIT_RED = 1
@@ -177,5 +177,5 @@ def main(argv: list[str]) -> int:
     if red:
         findings.finding("", why, annotate=True)
         return EXIT_RED
-    print(f"verdict: green: {why}")
+    workflow_command.say(f"verdict: green: {why}")
     return 0

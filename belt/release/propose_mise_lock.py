@@ -27,7 +27,7 @@ unless every entry is a regular file at
 
 or either below directories of its own, with every segment
 `[A-Za-z0-9._-]+` and none `.` or `..`, and the summary is a regular
-file. A refused artifact commits nothing.
+file of UTF-8 text. A refused artifact commits nothing.
 
 `plan` holds the artifact to that shape, and says as the step output
 `writes` whether `propose` has a commit to make or a proposal to end. It
@@ -75,10 +75,19 @@ request's branch and the commit `belt lock-follow` ran on.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 from pathlib import Path
 
-from belt import decoded, findings, inputs, lock_follow, lock_idempotent
+from belt import (
+    decoded,
+    findings,
+    inputs,
+    lock_follow,
+    lock_idempotent,
+    standing_issue,
+    workflow_command,
+)
 from belt.release import forge, proposal
 
 BRANCH = "mise-lock"
@@ -130,40 +139,38 @@ def artifact() -> Path:
     )
 
 
-def check(candidates: Path) -> dict[str, bytes]:
-    """Hold the artifact's locks to their shape and its summary to a file.
+def check(candidates: Path) -> tuple[dict[str, bytes], str] | None:
+    """Hold the artifact's locks to their shape and read its summary.
+
+    An entry that is no lock at a lock's path is proposal.check's refusal.
+    Where locks were handed over, a summary beside them that is no regular
+    file, or cannot be read, is proposal.handed_text's.
 
     Returns:
         The artifact's locks, their bytes by repository path, in path
-        order; none when none was handed over.
-
-    Raises:
-        findings.RefusedError: an entry is no lock at a lock's path, or
-            locks were handed over and the summary beside them is no
-            regular file.
+        order, and the audit's words for them; None when no lock was
+        handed over.
 
     """
     files = proposal.check(candidates, lock_path_refusal)
+    if not files:
+        return None
     summary = lock_idempotent.summary(candidates)
-    if files and (summary.is_symlink() or not summary.is_file()):
-        raise findings.RefusedError(
-            f"{summary} is not the lock audit's summary; nothing is committed"
-        )
-    return files
+    return files, proposal.handed_text(summary, "the lock audit's summary")
 
 
-def body(summary: Path) -> str:
+def body(said: str) -> str:
     """Write the pull request's body: the audit's finding for each lock.
 
     Returns:
         The body.
 
     """
-    said = decoded.text_file(summary).rstrip("\n")
+    words = standing_issue.fenced(said.rstrip("\n"))
     return (
         "`audit:lock-idempotent` regenerated these locks under the belt's\n"
         "settings, and each is not what is committed (#2728):\n\n"
-        f"```text\n{said}\n```\n\n"
+        f"{words}\n\n"
         "This pull request's own gate installs every tool from the proposed\n"
         "lock under `locked_verify_provenance`, which is the proof that the\n"
         "newly resolved entries install and verify (#904). Nothing merges it\n"
@@ -178,8 +185,9 @@ def deleted(candidates: Path) -> list[str]:
         The paths, in the order listed; none when there is no list.
 
     Raises:
-        findings.RefusedError: the list is no regular file, or a path in
-            it is no lock's, every such path named.
+        findings.RefusedError: a path in the list is no lock's, every such
+            path named. A list that is no regular file, or cannot be read,
+            is proposal.handed_text's refusal.
 
     """
     listed = lock_follow.deletions(candidates)
@@ -188,11 +196,7 @@ def deleted(candidates: Path) -> list[str]:
     )
     if not handed:
         return []
-    if listed.is_symlink() or not listed.is_file():
-        raise findings.RefusedError(
-            f"{listed} is not lock-follow's list; nothing is committed"
-        )
-    paths = decoded.text_file(listed).splitlines()
+    paths = decoded.lines(proposal.handed_text(listed, "lock-follow's list"))
     refusals = [
         f"refused {path}: {why}" for path in paths if (why := lock_path_refusal(path))
     ]
@@ -210,8 +214,7 @@ def followed() -> tuple[dict[str, bytes], list[str]]:
 
     """
     candidates = artifact()
-    # A download whose pattern matched nothing makes no directory.
-    candidates.mkdir(parents=True, exist_ok=True)
+    proposal.make_absent(candidates)
     return proposal.check(candidates, lock_path_refusal), deleted(candidates)
 
 
@@ -226,13 +229,13 @@ def plan_follow_mode() -> int:
     keyed = inputs.required("KEY_PASSED", KEY_WHY) == "true"
     files, gone = followed()
     moved = len(files) + len(gone)
-    proposal.write_outputs(outputs, writes=bool(moved) and keyed)
+    workflow_command.assign(outputs, {"writes": json.dumps(bool(moved) and keyed)})
     if not moved:
-        print("nothing to add: every lock is what this head's pins need")
+        workflow_command.say("nothing to add: every lock is what this head's pins need")
     elif not keyed:
-        print(NO_KEY)
+        workflow_command.say(NO_KEY)
     else:
-        print(f"{moved} lock file(s) to add, every one at a lock's path")
+        workflow_command.say(f"{moved} lock file(s) to add, every one at a lock's path")
     return 0
 
 
@@ -269,23 +272,29 @@ def plan_mode() -> int:
     inputs.required("GH_TOKEN", "the job's own token")
     repo = inputs.required("GITHUB_REPOSITORY")
     default = inputs.required("DEFAULT_BRANCH")
-    # A download whose pattern matched nothing makes no directory.
-    candidates.mkdir(parents=True, exist_ok=True)
-    locks = check(candidates)
-    if not locks and audit != "success":
-        print("the audit handed over no lock and did not pass: no proposal is touched")
-        proposal.write_outputs(outputs, writes=False)
+    proposal.make_absent(candidates)
+    handed = check(candidates)
+    if handed is None and audit != "success":
+        workflow_command.say(
+            "the audit handed over no lock and did not pass: no proposal is touched"
+        )
+        workflow_command.assign(outputs, {"writes": "false"})
         return 0
+    locks = {} if handed is None else handed[0]
     head = forge.head(repo, default)
     files = proposal.unheld(locks, proposal.blobs(repo, head))
     writes = proposal.writes(repo, BRANCH, files)
-    proposal.write_outputs(outputs, writes=writes and keyed == "true")
+    workflow_command.assign(outputs, {"writes": json.dumps(writes and keyed == "true")})
     if not writes:
-        print("nothing to propose: every lock is what `mise lock` writes today")
+        workflow_command.say(
+            "nothing to propose: every lock is what `mise lock` writes today"
+        )
     elif keyed != "true":
-        print(NO_KEY)
+        workflow_command.say(NO_KEY)
     else:
-        print(f"{len(files)} lock(s) to propose, every one at a lock's path")
+        workflow_command.say(
+            f"{len(files)} lock(s) to propose, every one at a lock's path"
+        )
     return 0
 
 
@@ -300,12 +309,12 @@ def propose_mode() -> int:
     """
     candidates = artifact()
     at = proposal.job()
-    files = check(candidates)
-    if files:
-        words = body(lock_idempotent.summary(candidates))
-        proposal.propose(at, proposal.Proposal(BRANCH, TITLE, words, files))
-    else:
+    handed = check(candidates)
+    if handed is None:
         proposal.withdraw(at, BRANCH)
+    else:
+        files, said = handed
+        proposal.propose(at, proposal.Proposal(BRANCH, TITLE, body(said), files))
     return 0
 
 

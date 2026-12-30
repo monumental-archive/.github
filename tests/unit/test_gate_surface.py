@@ -196,6 +196,14 @@ def test_only_the_majors_declared_are_returned() -> None:
     ) == [17, 18]
 
 
+def test_a_number_no_major_can_be_is_refused() -> None:
+    """More digits than int() takes: named, never a ValueError (#3666)."""
+    feature = "pg" + "9" * 4301
+    with pytest.raises(decoded.UndecodableError) as refused:
+        majors_of(member("ext", features={feature: []}, pgrx=True))
+    assert str(refused.value) == f"{feature!r} names no Postgres major"
+
+
 def test_the_majors_come_back_ascending() -> None:
     """Declaration order in a manifest is not a promise."""
     assert majors_of(
@@ -232,6 +240,15 @@ def test_a_member_outside_the_root_resolves_to_nothing() -> None:
     odd = member("ext")
     odd["manifest_path"] = "/somewhere/else/Cargo.toml"
     assert not directory_of(odd, ROOT)
+
+
+def test_a_manifest_path_that_is_no_path_is_refused() -> None:
+    """A NUL in it: refused by name, never read as no path reported."""
+    odd = member("ext")
+    odd["manifest_path"] = f"{ROOT}/crates/e\0xt/Cargo.toml"
+    with pytest.raises(decoded.UndecodableError) as caught:
+        directory_of(odd, ROOT)
+    assert str(caught.value) == "a package's manifest_path is not a path"
 
 
 def test_no_workspace_root_locates_nothing() -> None:
@@ -685,6 +702,18 @@ def test_fields_of_the_wrong_type_read_as_absent() -> None:
         "dependencies": {},
         "manifest_path": 2,
     }) == gate_surface.Package("", "", "", (), (), "", harness=False)
+
+
+def test_a_mapping_that_cannot_be_read_is_no_reason_to_drop_a_feature(
+    tmp_path: Path,
+) -> None:
+    """The line says the file could not be read, and nothing of the crate."""
+    mapping = tmp_path / "images.toml"
+    crate = gate_surface.Crate("ext", "ext@1.3.1", (17,), "")
+    said = f"[Errno 2] No such file or directory: '{mapping}'"
+    assert gate_surface.served(crate, "17", mapping) == [
+        f"{mapping}: cannot be read ({said})"
+    ]
 
 
 def test_a_mapping_that_does_not_decode_is_named_by_its_file(tmp_path: Path) -> None:

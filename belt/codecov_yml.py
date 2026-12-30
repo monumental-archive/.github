@@ -16,7 +16,7 @@ each tracked one.
 
 import argparse
 
-from belt import findings
+from belt import findings, workflow_command
 from belt.tracked import tracked
 
 NAME = "lint:codecov-yml"
@@ -52,5 +52,7 @@ def main(argv: list[str]) -> int:
                 "remove the file; docs/runbook.md's Codecov entry holds the rule",
             ],
         )
-    print(f"{NAME}: no Codecov config tracked; the org's Global YAML applies")
+    workflow_command.say(
+        f"{NAME}: no Codecov config tracked; the org's Global YAML applies"
+    )
     return 0

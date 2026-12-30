@@ -41,17 +41,25 @@ The questions, in order; the first "no" ends the run:
 
 Questions 4 and 5 failing is the one case that needs a human (the
 supported release is affected and main does not fix it), so it is said
-in an issue, once, rather than in a log nobody opens.
+in an issue, once, rather than in a log nobody opens: labelled
+`red-check`, opened by the belt's one way to open an issue
+(belt/standing_issue.py, #3563). A run that would release, or finds the
+supported release unaffected, closes it. A "no" to question 1 or 2 comes
+before question 3, so where the issue is open the run asks question 3
+for it alone, and the "no" stands. A scan that cannot judge closes
+nothing.
 
 INPUTS, from the environment: `PLAN` (the release plan `belt
-prepare-release` wrote), `GITHUB_REPOSITORY`, `GH_TOKEN` (read access
+prepare-release` wrote, blank where it found nothing to release),
+`GITHUB_REPOSITORY`, `GH_TOKEN` (read access
 to this repository; issues: write when `FILE_ISSUE` is true),
-`FILE_ISSUE` ("true" to open the needs-a-human issue: the workflow sets
-it, a local run leaves it unset). The canon tree whose policy and VEX
-decisions are read is this package's own (belt/tree.py). OUTPUTS, to
-`GITHUB_OUTPUT` when it is set: `merge` (true only when all five
-questions pass), `pr` (the Release PR number, when merge is true) and
-`reason` (one sentence: why, or why not).
+`FILE_ISSUE` ("true" to open and close the needs-a-human issue: the
+workflow sets it, a local run leaves it unset), and, where an issue is
+closed, `GITHUB_SERVER_URL` and `GITHUB_RUN_ID`, which name the run. The
+canon tree whose policy and VEX decisions are read is this package's own
+(belt/tree.py). OUTPUTS, to `GITHUB_OUTPUT` when it is set: `merge` (true
+only when all five questions pass), `pr` (the Release PR number, when
+merge is true) and `reason` (one sentence: why, or why not).
 """
 
 from __future__ import annotations
@@ -61,12 +69,21 @@ import json
 import os
 import re
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, NoReturn
 
-from belt import decoded, findings, inputs, pinned, stele_findings, tracked, typed_std
+from belt import (
+    decoded,
+    findings,
+    inputs,
+    pinned,
+    standing_issue,
+    stele_findings,
+    tracked,
+    typed_std,
+    workflow_command,
+)
 from belt.release import forge
 from belt.tree import ROOT
 
@@ -96,9 +113,7 @@ cut a new one:
 
 {why}
 
-```text
 {detail}
-```
 
 ## Decided build
 
@@ -126,16 +141,20 @@ class Package(NamedTuple):
 type Resolved = set[Package]
 
 
+NOTHING_TO_RELEASE = (
+    "nothing to release: main carries no releasable change since the last tag"
+)
+
+
 class DeclinedError(Exception):
     """The decision is "do not release", in the sentence that says why."""
 
 
-def emit(*lines: str) -> None:
-    """Append step outputs, where the run has a file for them."""
-    outputs = os.environ.get("GITHUB_OUTPUT")
-    if outputs:
-        with Path(outputs).open("a") as out:
-            out.writelines(f"{line}\n" for line in lines)
+def emit(outputs: dict[str, str]) -> None:
+    """State the decision, where the run has a file for a step's outputs."""
+    file = os.environ.get("GITHUB_OUTPUT")
+    if file:
+        workflow_command.assign(Path(file), outputs)
 
 
 def read_json(source: bytes, where: str) -> object:
@@ -165,9 +184,7 @@ def releasable(plan: dict[str, object]) -> tuple[str, str]:
 
     """
     if plan.get("release") is not True:
-        raise DeclinedError(
-            "nothing to release: main carries no releasable change since the last tag"
-        )
+        raise DeclinedError(NOTHING_TO_RELEASE)
     commit = decoded.as_object(plan.get("commit"), "the plan's commit")
     subject = decoded.as_str(commit.get("subject"), "the plan's commit subject")
     branch = decoded.as_object(plan.get("branch"), "the plan's branch")
@@ -255,7 +272,6 @@ def blast_radius(repo: str) -> dict[str, object]:
     with tempfile.TemporaryDirectory() as scratch:
         written = Path(scratch) / canonical.name
         written.write_text(json.dumps(policy))
-        sys.stdout.flush()
         done = subprocess.run(
             [
                 pinned.tool("stele"),
@@ -306,15 +322,14 @@ def of_this_repo(value: str, name: str) -> str | None:
     return next((w for w in value.split() if w.startswith(f"{name}@")), None)
 
 
-def affected(report: dict[str, object], name: str) -> str:
-    """Question 3: the supported release, as published, is affected.
+def supported_release(report: dict[str, object], name: str) -> str:
+    """Name the release question 3 is asked of.
 
     Returns:
         The supported release, `<name>@<tag>`.
 
     Raises:
-        DeclinedError: no supported release, or one carrying no
-            undecided advisory.
+        DeclinedError: no supported release.
 
     """
     supported = of_this_repo(fact(report, "supportedReleases"), name)
@@ -322,11 +337,17 @@ def affected(report: dict[str, object], name: str) -> str:
         withheld = fact(report, "supersessionWithheld")
         why = withheld or "the policy declares no support window"
         raise DeclinedError(f"no supported release could be named for {name}: {why}")
-    if of_this_repo(fact(report, "supportedReleasesAffected"), name) is None:
-        raise DeclinedError(
-            f"the supported release {supported} carries no undecided advisory"
-        )
     return supported
+
+
+def is_affected(report: dict[str, object], name: str) -> bool:
+    """Question 3: the supported release, as published, is affected.
+
+    Returns:
+        True when it carries an undecided advisory.
+
+    """
+    return of_this_repo(fact(report, "supportedReleasesAffected"), name) is not None
 
 
 def go(*args: str) -> str:
@@ -336,16 +357,16 @@ def go(*args: str) -> str:
         What it printed.
 
     Raises:
-        findings.RefusedError: it failed.
+        findings.RefusedError: it failed, or printed what is not text.
 
     """
-    sys.stdout.flush()
-    done = subprocess.run(
-        [pinned.toolchain("go"), *args], stdout=subprocess.PIPE, text=True
-    )
+    done = subprocess.run([pinned.toolchain("go"), *args], stdout=subprocess.PIPE)
     if done.returncode != 0:
         raise findings.RefusedError(f"go {args[0]} exited {done.returncode}")
-    return done.stdout
+    try:
+        return decoded.load_text(done.stdout)
+    except decoded.UndecodableError as exc:
+        raise findings.RefusedError(f"go {args[0]} is not readable: {exc}") from None
 
 
 def resolved_go() -> Resolved:
@@ -362,7 +383,7 @@ def resolved_go() -> Resolved:
         Each module, and the stdlib at the toolchain's version.
 
     """
-    modules = go("list", "-m", "-f", GO_MODULE, "all").splitlines()
+    modules = decoded.lines(go("list", "-m", "-f", GO_MODULE, "all"))
     toolchain = go("env", "GOVERSION").strip().removeprefix("go")
     stdlib = Package("Go", f"stdlib@v{toolchain}")
     return {Package("Go", m.lower()) for m in modules} | {stdlib}
@@ -431,6 +452,10 @@ def compare(
     Returns:
         The findings the tree remedies, and those it still resolves.
 
+    Raises:
+        decoded.UndecodableError: an assertion has no colon or a second,
+            or no version.
+
     """
     ecosystems = {each.ecosystem for each in resolves}
     remedied: list[str] = []
@@ -442,7 +467,12 @@ def compare(
         ecosystem = typed_std.required(match, 1)
         if ecosystem not in ecosystems:
             continue
-        _, package = assertion.split(":")
+        _, colon, package = assertion.partition(":")
+        if not colon or ":" in package or "@" not in package:
+            raise decoded.UndecodableError(
+                f"a finding's assertion is not <advisory>:<package>@<version>:"
+                f" {assertion}"
+            )
         if Package(ecosystem, package) in resolves:
             standing.append(assertion)
         else:
@@ -450,57 +480,96 @@ def compare(
     return remedied, standing
 
 
+def keeps_issue() -> bool:
+    """Say whether this run opens and closes the needs-a-human issue.
+
+    Returns:
+        True when `FILE_ISSUE` asks for it.
+
+    """
+    return os.environ.get("FILE_ISSUE") == "true"
+
+
 def needs_human(repo: str, supported: str, why: str, detail: str) -> NoReturn:
     """Decline in a way only a person can turn into a yes.
 
     When asked to (`FILE_ISSUE`), the issue is filed once: an open one
-    already says it.
+    already says it. Issues that cannot be read, or an issue that cannot
+    be opened, end the run as standing_issue's refusal, never as "no
+    issue yet".
 
     Raises:
         DeclinedError: always, with `why`.
-        findings.RefusedError: the issues could not be read or the issue not
-            opened. A failed read is never read as "no issue yet":
-            that files a duplicate on every run for as long as the
-            forge is degraded.
 
     """
-    if os.environ.get("FILE_ISSUE") == "true":
-        done = forge.gh(
-            "issue",
-            "list",
-            "--repo",
-            repo,
-            "--state",
-            "open",
-            "--search",
-            f'in:title "{ISSUE_TITLE}"',
-            "--json",
-            "number",
-        )
-        if done.returncode != 0:
-            raise findings.RefusedError("could not read this repository's issues")
-        listed = decoded.as_array(read_json(done.stdout, "gh issue list"), "issues")
-        if not listed:
-            body = ISSUE_BODY.format(supported=supported, why=why, detail=detail)
-            created = forge.gh(
-                "issue",
-                "create",
-                "--repo",
-                repo,
-                "--title",
-                ISSUE_TITLE,
-                "--body",
-                body,
+    if keeps_issue():
+        quoted = standing_issue.fenced(detail)
+        body = ISSUE_BODY.format(supported=supported, why=why, detail=quoted)
+        labels = (standing_issue.LABEL,)
+        if standing_issue.file_issue(repo, ISSUE_TITLE, body, labels) is None:
+            workflow_command.say(
+                "security-release: opened an issue — this one needs a maintainer"
             )
-            if created.returncode != 0:
-                raise findings.RefusedError(
-                    "could not open the needs-a-maintainer issue"
-                )
-            print("security-release: opened an issue — this one needs a maintainer")
     raise DeclinedError(why)
 
 
-def publish_checks() -> Iterator[tuple[str, subprocess.CompletedProcess[str]]]:
+def open_issues(repo: str) -> list[standing_issue.Issue]:
+    """List the open issues `needs_human` filed.
+
+    Returns:
+        Every open issue of its title; none, and nothing is asked, in a
+        run that keeps no issue.
+
+    """
+    if not keeps_issue():
+        return []
+    return [i for i in standing_issue.every_open(repo) if i.title == ISSUE_TITLE]
+
+
+def close(repo: str, issues: list[standing_issue.Issue], why: str) -> None:
+    """Close issues that no longer hold, saying `why` and naming the run."""
+    for issue in issues:
+        server = inputs.required("GITHUB_SERVER_URL")
+        run_id = inputs.required("GITHUB_RUN_ID")
+        run_url = f"{server}/{repo}/actions/runs/{run_id}"
+        said = f"No longer needed: {why}, by {run_url}."
+        standing_issue.close(repo, issue.number, said)
+        workflow_command.say(
+            f"security-release: closed #{issue.number} — nobody is needed"
+        )
+
+
+def unaffected(supported: str) -> str:
+    """Word question 3's "no".
+
+    Returns:
+        The sentence, for the decision and the issue it closes.
+
+    """
+    return f"the supported release {supported} carries no undecided advisory"
+
+
+def ask_for_the_issue(repo: str, name: str) -> None:
+    """Ask question 3 for an open issue, in a run that stopped before it.
+
+    With none open nothing is scanned. The issue is closed where the
+    supported release is not affected, and stands where it is or where
+    that cannot be judged.
+    """
+    issues = open_issues(repo)
+    if not issues:
+        return
+    try:
+        report = blast_radius(repo)
+        supported = supported_release(report, name)
+    except DeclinedError as unknown:
+        workflow_command.say(f"security-release: the open issue stands — {unknown}")
+        return
+    if not is_affected(report, name):
+        close(repo, issues, unaffected(supported))
+
+
+def publish_checks() -> Iterator[tuple[str, subprocess.CompletedProcess[bytes]]]:
     """Run the publish path's own advisory checks, in order, on this tree.
 
     Each task is named in its own call: the install laws read the tasks a
@@ -516,7 +585,6 @@ def publish_checks() -> Iterator[tuple[str, subprocess.CompletedProcess[str]]]:
             ["mise", "run", "audit:deny"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
         ),
     )
     yield (
@@ -525,24 +593,51 @@ def publish_checks() -> Iterator[tuple[str, subprocess.CompletedProcess[str]]]:
             ["mise", "run", "audit:go-vulns"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
         ),
     )
 
 
-def decide(plan_path: Path, repo: str) -> tuple[int, str]:
-    """Ask the five questions; the first "no" raises DeclinedError.
+def candidate(plan_path: str, repo: str) -> tuple[int, str]:
+    """Questions 1 and 2: the release that could be cut, if there is one.
+
+    Returns:
+        The Release PR's number and subject.
+
+    Raises:
+        DeclinedError: the first "no".
+
+    """
+    if not plan_path:
+        raise DeclinedError(NOTHING_TO_RELEASE)
+    plan = decoded.as_object(decoded.json_file(Path(plan_path)), "the plan")
+    subject, branch = releasable(plan)
+    return release_pr(repo, branch, subject), subject
+
+
+def decide(plan_path: str, repo: str) -> tuple[int, str]:
+    """Ask the five questions, in order.
+
+    A `repo` that is not `owner/name` is the reader's refusal.
 
     Returns:
         The Release PR's number and the reason to merge it.
 
+    Raises:
+        DeclinedError: the first "no".
+
     """
-    _, name = repo.split("/")
-    plan = decoded.as_object(decoded.json_file(plan_path), "the plan")
-    subject, branch = releasable(plan)
-    number = release_pr(repo, branch, subject)
+    name = inputs.repository(repo).name
+    try:
+        number, subject = candidate(plan_path, repo)
+    except DeclinedError:
+        ask_for_the_issue(repo, name)
+        raise
     report = blast_radius(repo)
-    supported = affected(report, name)
+    supported = supported_release(report, name)
+    if not is_affected(report, name):
+        why = unaffected(supported)
+        close(repo, open_issues(repo), why)
+        raise DeclinedError(why)
     remedied, standing = compare(supported_findings(report, supported), resolved())
     # Nothing comparable is not "nothing remedied". An image whose only
     # findings are in its OS layer is remedied by the rebuild a release
@@ -555,10 +650,11 @@ def decide(plan_path: Path, repo: str) -> tuple[int, str]:
         )
         needs_human(repo, supported, why, "\n".join(standing))
     if remedied:
-        print("security-release: releasing would remedy:")
-        print("\n".join(f"  {each}" for each in remedied))
+        workflow_command.say("security-release: releasing would remedy:")
+        for each in remedied:
+            workflow_command.say(f"  {each}")
     else:
-        print(
+        workflow_command.say(
             f"security-release: no finding of {supported} is in an ecosystem"
             " this tree resolves — a rebuild is the remedy"
         )
@@ -568,10 +664,15 @@ def decide(plan_path: Path, repo: str) -> tuple[int, str]:
                 f"main would refuse its own publish: {task} fails on the tree"
                 " being released"
             )
-            last = "\n".join(done.stdout.splitlines()[-TAIL:])
+            log = decoded.shown_text(done.stdout)
+            last = "\n".join(decoded.lines(log)[-TAIL:])
             needs_human(repo, supported, why, last)
-    print(f"security-release: yes — merge Release PR #{number} ({subject})")
-    return number, f"{supported} is affected and main remedies it"
+    reason = f"{supported} is affected and main remedies it"
+    close(repo, open_issues(repo), reason)
+    workflow_command.say(
+        f"security-release: yes — merge Release PR #{number} ({subject})"
+    )
+    return number, reason
 
 
 def main(argv: list[str]) -> int:
@@ -589,19 +690,19 @@ def main(argv: list[str]) -> int:
         prog="belt security-release",
         description="Decide whether to release to remedy an advisory",
     ).parse_args(argv)
-    plan = inputs.required("PLAN", "belt prepare-release writes it")
+    plan = inputs.stated("PLAN", "belt prepare-release writes it")
     repo = inputs.required("GITHUB_REPOSITORY")
     pinned.tool("gh")
     pinned.tool("stele")
     try:
-        number, reason = decide(Path(plan), repo)
+        number, reason = decide(plan, repo)
     except DeclinedError as no:
-        print(f"security-release: no — {no}")
-        emit("merge=false", f"reason={no}")
+        workflow_command.say(f"security-release: no — {no}")
+        emit({"merge": "false", "reason": f"{no}"})
         return 0
     except decoded.UndecodableError as shape:
         raise findings.RefusedError(
             f"cannot decide: {shape}", subject=shape.subject
         ) from shape
-    emit("merge=true", f"pr={number}", f"reason={reason}")
+    emit({"merge": "true", "pr": f"{number}", "reason": reason})
     return 0

@@ -7,25 +7,21 @@ and every line said: the skip with no shell tracked, the list
 delivered config, a tracked `.shellcheckrc` refused, a clean run
 counted, the fixer's rewrite, each shellcheck `disable=` directive
 refused by file and line (#2365), a script read in its own dialect,
-every check's finding said in one run (#2500), and a comment in
-shfmt's tree that is out of shape refused by name.
+and every check's finding said in one run (#2500).
 """
 
 from __future__ import annotations
 
-import json
-import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, shell
+from belt import launcher, shell
+from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
-
-    from tests.support import shared as support
 
 LINT = "lint:shell"
 FIX = "fix:shell"
@@ -328,49 +324,20 @@ def test_a_file_is_parsed_in_its_own_dialect(
     )
 
 
-# shfmt's tree with one node out of a comment's shape, and the refusal.
-NOT_A_COMMENT_ROWS = [
-    pytest.param(
-        {"Hash": None, "Text": "x"}, "a comment's Hash is not an object", id="hash"
-    ),
-    pytest.param(
-        {"Hash": {"Line": "1"}, "Text": "x"},
-        "a comment's Line is not an integer",
-        id="line",
-    ),
-    pytest.param(
-        {"Hash": {"Line": 1}, "Text": 1}, "a comment's Text is not a string", id="text"
-    ),
-]
-
-
-@pytest.mark.parametrize(("node", "message"), NOT_A_COMMENT_ROWS)
-def test_a_comment_out_of_shape_is_refused_by_name(
-    node: dict[str, object],
-    message: str,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A tree shfmt printed with a comment out of shape is never skipped."""
-    stub = tmp_path / "shfmt"
-    tree = json.dumps({"Type": "File", "Last": [node]})
-    stub.write_text(f"#!/bin/sh\ncat > /dev/null\nprintf '%s' '{tree}'\n")
-    stub.chmod(0o755)
-    monkeypatch.setenv("PATH", str(tmp_path))
-    with pytest.raises(decoded.UndecodableError) as caught:
-        shell.disables(b"# x\n", "x.sh")
-    assert str(caught.value) == message
-
-
 def test_a_tracked_file_shfmt_cannot_read_ends_the_task(
-    planted: Callable[[dict[str, str]], Path], as_task: Callable[[str], None]
+    planted: Callable[[dict[str, str]], Path],
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A tracked script gone from the tree is never read as no shell."""
     as_task(LINT)
     tree = planted({"gone.sh": CLEAN})
     (tree / "gone.sh").unlink()
-    with pytest.raises(subprocess.CalledProcessError):
-        shell.main(["lint"])
+    status = launcher.ended(lambda: shell.main(["lint"]))
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err.startswith(f"{LINT}: shfmt: could not name the shell files:\n")
+    assert "gone.sh" in err
 
 
 def test_a_mode_that_is_not_lint_or_fix_is_a_usage_error(
@@ -420,3 +387,59 @@ def test_every_check_reports_in_one_run(
     assert "In brace.sh line 3:" in out, out
     assert "SC2250" in out, out
     assert "formatted and linted" not in out, out
+
+
+def test_a_name_that_holds_a_newline_is_one_file(
+    planted: Callable[[dict[str, str]], Path],
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """It was read as two names, and neither is a file (#3658)."""
+    as_task(LINT)
+    planted({"a\nb.sh": CLEAN})
+    assert shell.main(["lint"]) == 0
+    assert capfd.readouterr() == (f"{LINT}: 1 script(s) formatted and linted\n", "")
+
+
+def test_a_find_that_fails_is_refused_in_its_words(
+    planted: Callable[[dict[str, str]], Path],
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Shfmt's own status, never a traceback (#3658)."""
+    as_task(LINT)
+    tree = planted({"ok.sh": CLEAN})
+    path = Path(support.git_only(tree.with_name(f"{tree.name}-bin")))
+    (path / "shfmt").write_text("#!/bin/sh\necho planted >&2\nexit 3\n")
+    (path / "shfmt").chmod(0o755)
+    monkeypatch.setenv("PATH", str(path))
+    status = launcher.ended(lambda: shell.main(["lint"]))
+    assert (status, *capfd.readouterr()) == (
+        3,
+        "",
+        f"{LINT}: shfmt: could not name the shell files:\n  planted\n",
+    )
+
+
+@pytest.mark.parametrize("missing", ["shfmt", "shellcheck"])
+def test_a_tool_that_is_missing_is_refused_by_name(
+    planted: Callable[[dict[str, str]], Path],
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    missing: str,
+) -> None:
+    """The shell's 127, never a traceback (#3658)."""
+    as_task(LINT)
+    tree = planted({"ok.sh": CLEAN})
+    path = support.git_only(tree.with_name(f"{tree.name}-bin"))
+    if missing == "shellcheck":
+        (Path(path) / "shfmt").symlink_to(support.tool("shfmt"))
+    monkeypatch.setenv("PATH", path)
+    status = launcher.ended(lambda: shell.main(["lint"]))
+    assert (status, *capfd.readouterr()) == (
+        127,
+        "",
+        f"{LINT}: {missing}: No such file or directory\n",
+    )

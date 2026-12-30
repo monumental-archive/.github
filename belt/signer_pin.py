@@ -34,7 +34,7 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import decoded, findings, identity, selections, tracked
+from belt import decoded, findings, identity, selections, tracked, workflow_command
 from belt.skipped import skipped
 
 EXIT_RED = 1
@@ -44,19 +44,6 @@ PIN_FILE = "security/signer.pin"
 SPACE = r"[ \t\r\f\v]"
 LITERAL = re.compile(rf"--signer-digest{SPACE}+[0-9a-f]{{40}}")
 READER = re.compile(r"^[^#]*security/signer\.pin")
-
-
-def lines_of(text: str) -> list[str]:
-    """Split a file into grep's lines: on newline, no empty last line.
-
-    Returns:
-        The lines, in order.
-
-    """
-    lines = text.split("\n")
-    if not lines[-1]:
-        lines.pop()
-    return lines
 
 
 def literals(texts: dict[str, list[str]]) -> list[str]:
@@ -178,7 +165,7 @@ def judge(canon: str, signer: str, texts: dict[str, list[str]]) -> int:
     if not pinned:
         return skipped("no signer references")
     _, digest = pinned[0].split("@")
-    print(f"lint:signer-pin: all signer references agree on {digest}")
+    workflow_command.say(f"lint:signer-pin: all signer references agree on {digest}")
     return 0
 
 
@@ -209,8 +196,8 @@ def main(argv: list[str]) -> int:
     unread: list[findings.RefusedError] = []
     for name in workflows:
         try:
-            texts[name] = lines_of(decoded.text_file(Path(name)))
-        except (OSError, decoded.UndecodableError) as err:
+            texts[name] = decoded.lines(decoded.text_file(Path(name)))
+        except decoded.UndecodableError as err:
             unread.append(
                 findings.RefusedError(str(err), subject=name, status=EXIT_ERROR)
             )

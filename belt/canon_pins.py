@@ -15,7 +15,7 @@ reference:
   `github.com/<canon>`: some line is `ref: v<digit>…`, a tag, never a
   branch;
   Renovate configs (`renovate.json`, `*/renovate.json`,
-  `.github/renovate.json`) naming `github><canon>`: the reference
+  `.github/renovate.json`) naming `github><canon>`: each reference
   carries `#v<digit>…`;
   every mise config read at the root (`mise.toml`, `mise.<env>.toml`,
   `.config/mise.toml` and the rest): each remote entry of its `include`
@@ -37,7 +37,7 @@ Usage:
 A YAML file is read through belt/workflow_yaml.py, which refuses one yq
 cannot parse; a lefthook or a Renovate config is read as bytes, as grep
 reads it. Exit 0 with one line, 1 with every offender named, 2 on a
-usage error or a file that cannot be read. Stdlib, and yq on PATH.
+usage error or a file that cannot be read or decoded. Stdlib, and yq on PATH.
 """
 
 from __future__ import annotations
@@ -53,6 +53,7 @@ from belt import (
     identity,
     mise_config,
     selections,
+    workflow_command,
     workflow_yaml,
 )
 from belt.skipped import skipped
@@ -166,7 +167,7 @@ class Lint:
         """Start with nothing counted, for one canon's `owner/repo`."""
         self.canon = canon
         literal = re.escape(canon)
-        self.preset = re.compile(rf"github>{literal}#v[0-9]")
+        self.untagged = re.compile(rf"github>{literal}(?!#v[0-9])")
         # The canon's shared gate, and the commits the tree's stubs pin.
         self.gate = re.compile(rf"{literal}/\.github/workflows/ci\.ya?ml@")
         self.gates: set[str] = set()
@@ -199,18 +200,30 @@ class Lint:
             )
 
     def renovate(self, name: str) -> None:
-        """Count a Renovate config naming the canon; name it when untagged."""
+        """Count a Renovate config naming the canon; name it when one is untagged."""
         text = read(Path(name))
         if f"github>{self.canon}" not in text:
             return
         self.found += 1
-        if not self.preset.search(text):
+        if self.untagged.search(text):
             self.bad.append(f"{name}(preset reference must carry #vX.Y.Z)")
 
     def mise(self, name: str) -> None:
-        """Count a mise config's canon entries; name what each remote one lacks."""
+        """Count a mise config's canon entries; name what each remote one lacks.
+
+        Raises:
+            findings.RefusedError: the config does not decode, named as its
+                subject, status EXIT_ERROR.
+
+        """
         text = read(Path(name))
-        for entry, path, ref in mise_config.remote_entries(Path(name), self.canon):
+        try:
+            entries = mise_config.remote_entries(Path(name), self.canon)
+        except decoded.UndecodableError as err:
+            raise findings.RefusedError(
+                str(err), subject=err.subject, status=EXIT_ERROR
+            ) from err
+        for entry, path, ref in entries:
             if not path:
                 self.bad.append(
                     f"{name}({entry} is a remote include, and not the canon's)"
@@ -257,7 +270,9 @@ class Lint:
             return EXIT_RED
         if not self.found:
             return skipped("no canon references")
-        print(f"lint:canon-pins: {self.found} canon references, all versioned")
+        workflow_command.say(
+            f"lint:canon-pins: {self.found} canon references, all versioned"
+        )
         return 0
 
 

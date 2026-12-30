@@ -99,11 +99,13 @@ and with nothing ended it was not judged.
 THE CONFIG'S `mutate` LIST is expanded, in order, against the tracked
 files: an entry adds what it matches and an entry starting with `!`
 subtracts, as StrykerJS reads the list. Matching is StrykerJS's
-minimatch, spelled for `PurePosixPath.full_match`: braces expanded, a
-wildcard never matching a name that starts with `.`, `\x` a literal `x`.
+minimatch, and the leg reads of it `*`, `**`, `?`, a plain comma list
+(`{ts,tsx}`) and `\x` for a literal `x`, a wildcard never matching a name
+that starts with `.`, spelled for `PurePosixPath.full_match`.
 Red by name: an entry with a mutation range (`file:1-5`), since the leg
-takes whole files; an extglob, which `full_match` cannot spell; and a
-list that matches no tracked file.
+takes whole files; an extglob, or any other brace or bracket, each of
+which the leg could read another way than minimatch (#3661); and a list
+that matches no tracked file.
 
 THE WEEKLY RUN, `audit:mutants`, judges every mutant, SHARDED BY MUTANT
 (#3121). The cost is in the mutants and not in the files: under a static
@@ -345,8 +347,9 @@ COMMENTS = "comments"
 NOTE = re.compile(rf"^\S+ \(\d+\) WARN {COMMENTS} (?P<note>.*)$", re.MULTILINE)
 # The repository's own vitest, asked for its test files.
 VITEST = ("node_modules/.bin/vitest", "list", "--filesOnly", "--json")
-# One gate runner's result, by its shard.
-RESULT = re.compile(r"typescript-(\d+)-of-(\d+)\.json")
+# One gate runner's result, by its shard: a matrix has 256 jobs at most, so
+# neither number has a fourth digit.
+RESULT = re.compile(r"typescript-(\d{1,3})-of-(\d{1,3})\.json")
 # The most added lines the gate judges; the weekly run judges the rest.
 CAP = 1000
 # What every disable comment holds, by StrykerJS's own expression for one
@@ -501,7 +504,7 @@ def check_config(path: str) -> None:
     """
     try:
         config = read_config(decoded.json_file(Path(path)))
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise findings.RefusedError(f"not readable JSON: {err}", subject=path) from err
     found = refused_settings(config)
     refused = refusals(f"{path} {line}" for line in found)
@@ -531,100 +534,59 @@ RANGE = re.compile(r"(.*?):((\d+)(?::(\d+))?-(\d+)(?::(\d+))?)$")
 EXTGLOB = re.compile(r"[?*+@!]\(")
 # One character of a pattern, or a backslash and the character it escapes.
 TOKEN = re.compile(r"\\.|.", re.DOTALL)
-# What `full_match` spells another way: an escape, and a class's `[^`.
-RESPELLED = re.compile(r"\\(.)|\[\^", re.DOTALL)
 
 
-def groups(pattern: str) -> list[tuple[int, int]]:
-    r"""Find every brace pair of a pattern, `\{` and `\}` never one.
+def braces(pattern: str) -> list[str] | None:
+    r"""Expand a pattern's plain comma lists, `{ts,tsx}`.
 
-    Returns:
-        Each pair's opening and closing index, by opening index.
-
-    """
-    opened: list[int] = []
-    pairs: list[tuple[int, int]] = []
-    for token in TOKEN.finditer(pattern):
-        if token[0] == "{":
-            opened.append(token.start())
-        elif token[0] == "}" and opened:
-            pairs.append((opened.pop(), token.start()))
-    return sorted(pairs)
-
-
-def braces(pattern: str) -> list[str]:
-    """Expand a pattern's braces as minimatch does.
-
-    A brace with a comma is a list, `{1..3}` and `{a..c}` are ranges,
-    and a brace with neither is literal, while the braces inside it
-    still expand.
+    Every other brace, and every bracket, is read by minimatch in ways of
+    its own, so a pattern that holds one is not expanded: a list inside a
+    list, a range, a brace after a `$`, one with no pair or no comma, a
+    class. `\{` and `\[` are the characters themselves.
 
     Returns:
-        Every pattern the braces spell, in order.
+        Every pattern the lists spell, in order, or None.
 
     """
-    for start, end in groups(pattern):
-        items = alternatives(pattern[start + 1 : end])
-        if items is not None:
-            head, tail = pattern[:start], pattern[end + 1 :]
-            return [x for item in items for x in braces(head + item + tail)]
-    return [pattern]
-
-
-def span(a: int, b: int) -> list[int]:
-    """Count from a to b, either way, both ends included.
-
-    Returns:
-        The values, in order from a.
-
-    """
-    return list(range(a, b + 1)) or list(range(a, b - 1, -1))
-
-
-def alternatives(body: str) -> list[str] | None:
-    """Split a brace's body into its alternatives.
-
-    Returns:
-        The alternatives, or None when the brace is literal.
-
-    """
-    numbers = re.fullmatch(r"(-?\d+)\.\.(-?\d+)", body)
-    if numbers:
-        return [str(x) for x in span(int(numbers[1]), int(numbers[2]))]
-    letters = re.fullmatch(r"([a-zA-Z])\.\.([a-zA-Z])", body)
-    if letters:
-        return [chr(x) for x in span(ord(letters[1]), ord(letters[2]))]
+    ways = [""]
+    # The items of the list being read, where one is open.
     items: list[str] = []
-    depth, start = 0, 0
-    for token in TOKEN.finditer(body):
-        if token[0] == "{":
-            depth += 1
-        elif token[0] == "}":
-            depth -= 1
-        elif token[0] == "," and depth == 0:
-            items.append(body[start : token.start()])
-            start = token.end()
-    return [*items, body[start:]] if items else None
+    for token in TOKEN.finditer(pattern):
+        part = typed_std.required(token)
+        after_dollar = pattern[: token.start()].endswith("$")
+        opens = part == "{" and not items and not after_dollar
+        closes = part == "}" and len(items) > 1
+        if opens:
+            items = [""]
+        elif closes:
+            ways = [way + item for way in ways for item in items]
+            items = []
+        elif part in {"{", "}", "[", "]"}:
+            return None
+        elif items and part == ",":
+            items.append("")
+        elif items:
+            items[-1] += part
+        else:
+            ways = [way + part for way in ways]
+    return None if items else ways
 
 
 def full_match_spelling(pattern: str) -> str:
-    r"""Spell a minimatch glob for `PurePosixPath.full_match`.
+    r"""Spell a pattern of no bare brace or bracket for `full_match`.
 
-    `\x` becomes `x`, bracketed where `x` is `*`, `?` or `[`, and a `[^`
-    class becomes `[!`.
+    `\x` becomes `x`, bracketed where `x` is `*`, `?` or `[`.
 
     Returns:
-        The pattern `full_match` reads the same way.
+        The pattern `PurePosixPath.full_match` reads the same way.
 
     """
 
     def spelled(found: re.Match[str]) -> str:
-        literal = found[1]
-        if literal is None:
-            return "[!"
+        literal = typed_std.required(found, 1)
         return f"[{literal}]" if literal in "*?[" else literal
 
-    return RESPELLED.sub(spelled, pattern)
+    return re.sub(r"\\(.)", spelled, pattern, flags=re.DOTALL)
 
 
 def matches(path: str, pattern: str) -> bool:
@@ -666,8 +628,9 @@ def expand(mutate: list[str], files: list[str], root: str) -> list[str]:
         The files to mutate, sorted.
 
     Raises:
-        findings.RefusedError: an entry has a range or an extglob, or
-            the list matches no file.
+        findings.RefusedError: an entry has a range, an extglob or a brace
+            or bracket that is no plain comma list, or the list matches no
+            file.
 
     """
     chosen: set[str] = set()
@@ -683,7 +646,14 @@ def expand(mutate: list[str], files: list[str], root: str) -> list[str]:
             raise findings.RefusedError(
                 f"`mutate` entry '{entry}' is an extglob, which the leg cannot expand"
             )
-        globs = [relative(x, root) for x in braces(glob)]
+        ways = braces(glob)
+        if ways is None:
+            raise findings.RefusedError(
+                f"`mutate` entry '{entry}' holds a brace or a bracket that is no"
+                " plain comma list ({a,b}), which the leg cannot expand; a literal"
+                " one takes a backslash"
+            )
+        globs = [relative(way, root) for way in ways]
         hit = {f for f in files if any(matches(f, g) for g in globs)}
         chosen = chosen - hit if negate else chosen | hit
     if not chosen:
@@ -773,7 +743,7 @@ def population(path: str, among: Container[str] | None = None) -> list[str]:
     mutate = settings(path).get("mutate")
     if not decoded.is_strings(mutate):
         raise findings.RefusedError(f"{path} names no `mutate` list")
-    every = expand(mutate, tracked.tracked(), Path.cwd().as_posix())
+    every = expand(mutate, tracked.files(), Path.cwd().as_posix())
     return every if among is None else [file for file in every if file in among]
 
 
@@ -792,7 +762,7 @@ def refusing() -> Generator[None]:
     """
     try:
         yield
-    except OSError as err:
+    except (OSError, decoded.UnreadableError) as err:
         raise findings.RefusedError(str(err), subject=LANGUAGE) from err
     except findings.RefusedError as err:
         raise findings.RefusedError(str(err), subject=err.subject or LANGUAGE) from err
@@ -1094,7 +1064,7 @@ def said(outcomes: list[Outcome], statuses: Container[str], otherwise: str) -> s
 
     """
     reasons = (one.reason for one in outcomes if one.status in statuses)
-    return next(filter(None, reasons), otherwise).splitlines()[0]
+    return decoded.lines(next(filter(None, reasons), otherwise))[0]
 
 
 def class_ended(verdict: Verdict, mutant: Mutant, outcomes: list[Outcome]) -> None:
@@ -1180,22 +1150,22 @@ def conclude(verdict: Verdict) -> None:
 
     """
     for survivor in verdict.survived:
-        print(f"{label(LANGUAGE)}: survived: {survivor.where}")
+        workflow_command.say(f"{label(LANGUAGE)}: survived: {survivor.where}")
         for test in survivor.tests or ("none recorded",):
-            print(f"    tests ran: {test}")
+            workflow_command.say(f"    tests ran: {test}")
     for where in verdict.not_covered:
-        print(f"{label(LANGUAGE)}: not covered: {where}")
-    print(
+        workflow_command.say(f"{label(LANGUAGE)}: not covered: {where}")
+    workflow_command.say(
         f"{label(LANGUAGE)}: {verdict.total} mutants, {verdict.killed} killed,"
         f" {len(verdict.survived)} survived, {len(verdict.not_covered)} not covered,"
         f" {verdict.not_viable} not viable, {verdict.excluded} excluded"
     )
     for line in verdict.timed_out:
-        print(f"{label(LANGUAGE)}: timed out: {line}")
+        workflow_command.say(f"{label(LANGUAGE)}: timed out: {line}")
     for line in verdict.at_cap:
-        print(f"{label(LANGUAGE)}: {CAPPED}: {line}")
+        workflow_command.say(f"{label(LANGUAGE)}: {CAPPED}: {line}")
     at_limit = len(verdict.timed_out) + len(verdict.at_cap)
-    print(
+    workflow_command.say(
         f"{label(LANGUAGE)}: {at_limit} of the {verdict.killed} killed ended at a"
         f" limit, {len(verdict.at_cap)} of them the memory cap, with no test failed"
     )
@@ -1265,14 +1235,14 @@ def reading(heading: str) -> Generator[None]:
     try:
         yield
     except (OSError, subprocess.CalledProcessError) as err:
-        print(f"not read: {err}")
+        workflow_command.say(f"not read: {err}")
     workflow_command.endgroup()
 
 
 def disk() -> None:
     """Say what is on the disk: its free space, and what Docker holds (#2994)."""
     with reading("disk"):
-        print(disk_free())
+        workflow_command.say(disk_free())
     if shutil.which("docker") is None:
         return
     for asked in (["docker", "system", "df", "-v"], ["docker", "ps", "--size"]):
@@ -1333,7 +1303,7 @@ def copied(line: bytes) -> str:
     said = line.decode(errors="replace").removesuffix("\n")
     if said.startswith(PROGRESS):
         said = f"{said}, {disk_free()}"
-    print(said, flush=True)
+    workflow_command.say(said)
     return said
 
 
@@ -1446,7 +1416,7 @@ def taken() -> object:
         return None
     try:
         return decoded.json_file(report)
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise findings.RefusedError(
             f"StrykerJS's report could not be read: {err}", subject=REPORT
         ) from err
@@ -1563,7 +1533,10 @@ def commented(
         )
         for note in NOTE.finditer(answer.log)
     ]
-    lines = {note.get("path"): note.get("lines") for note in notes}
+    lines = {
+        decoded.as_str(note.get("path"), "a plugin's note's path"): note.get("lines")
+        for note in notes
+    }
     return Commented(
         stryker_discover.read_listing(answer.files),
         {
@@ -1666,14 +1639,14 @@ def weekly(k: int, n: int, summary_dir: str | None) -> None:
         live = live_places(mine)
         running = dealt_config(config, dealt, live)
     shard = f"{label(LANGUAGE)}: shard {k}/{n}"
-    print(f"{shard}: {len(mine)} of {len(listing)} mutants")
+    workflow_command.say(f"{shard}: {len(mine)} of {len(listing)} mutants")
 
     def judging(report: object, capped: int) -> None:
         judge(mine, read_report(report, REPORT, capped), k, n, summary_dir)
 
     with beside(LANGUAGE, stale(asked)):
         if not live:
-            print(f"{shard}: nothing to run")
+            workflow_command.say(f"{shard}: nothing to run")
             judge(mine, [], k, n, summary_dir)
             return
         with tempfile.TemporaryDirectory() as scratch:
@@ -1745,9 +1718,9 @@ def gate(k: int, n: int, results: str) -> None:
     with refusing():
         every = shard_runner.vitest_files(shard_runner.run_out([*VITEST]))
     mine = every[k - 1 :: n]
-    print(f"{shard}: {len(mine)} of {len(every)} test files")
+    workflow_command.say(f"{shard}: {len(mine)} of {len(every)} test files")
     judged, left, files, listing = listed(base)
-    print(f"{shard}: {len(listing)} mutants listed")
+    workflow_command.say(f"{shard}: {len(listing)} mutants listed")
 
     def keep(report: object, capped: int) -> None:
         text = result(files, report, capped, left)
@@ -1759,7 +1732,7 @@ def gate(k: int, n: int, results: str) -> None:
             selecting = ["--mutate", argument(judged), "--testFiles", tests]
             mutated(keep, ADOPTION, selecting)
         else:
-            print(f"{shard}: nothing to run")
+            workflow_command.say(f"{shard}: nothing to run")
             keep(None, 0)
 
 
@@ -1792,7 +1765,7 @@ def read_result(path: Path) -> Result:
             read_report(kept.get("report"), str(path), capped),
             [decoded.as_str(item, f"left[{index}]") for index, item in enumerate(left)],
         )
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise findings.RefusedError(
             f"not a runner's result: {err}", subject=str(path)
         ) from err
@@ -1802,7 +1775,7 @@ def leave(left: list[str]) -> None:
     """Name each range the cap left out, in the log and the run's summary."""
     for lines in left:
         said = f"left to the weekly run: {lines}"
-        print(f"{label(LANGUAGE)}: {said}")
+        workflow_command.say(f"{label(LANGUAGE)}: {said}")
         job_summary.item(f"`{said}`")
 
 
@@ -1819,7 +1792,9 @@ def gathered(directory: str) -> list[Result]:
 
     """
     names = [RESULT.fullmatch(path.name) for path in Path(directory).glob("*")]
-    found = {(int(name[1]), int(name[2])): name[0] for name in names if name}
+    named = {(int(name[1]), int(name[2])): name[0] for name in names if name}
+    # A runner is one of its own count: any other name is none's result.
+    found = {(k, n): name for (k, n), name in named.items() if 1 <= k <= n}
     if not found:
         raise findings.RefusedError(
             f"no runner wrote a result in {directory}", subject=LANGUAGE
@@ -1833,9 +1808,9 @@ def gathered(directory: str) -> list[Result]:
         for k, n in every
         if (k, n) in found
     }
-    (named, first), *others = results.items()
+    (leading, first), *others = results.items()
     refused += [
-        f"runner {other} did not list the mutants runner {named} did"
+        f"runner {other} did not list the mutants runner {leading} did"
         for other, result in others
         if (result.listing, result.left) != (first.listing, first.left)
     ]
@@ -1894,11 +1869,12 @@ def count_mutants() -> int:
         return skipped(skip.why, subject=findings.leg(label(LANGUAGE)))
     base = mutation_diff.measured(LANGUAGE)
     found = listed(base)
-    print(f"{label(LANGUAGE)}: {len(found.listing)} mutants listed")
+    workflow_command.say(f"{label(LANGUAGE)}: {len(found.listing)} mutants listed")
     if not found.listing:
         leave(found.left)
-    with Path(inputs.required("GITHUB_OUTPUT")).open("a") as out:
-        out.write(f"mutants={len(found.listing)}\n")
+    workflow_command.assign(
+        Path(inputs.required("GITHUB_OUTPUT")), {"mutants": f"{len(found.listing)}"}
+    )
     refused = stranded(base)
     if refused:
         raise ExceptionGroup(label(LANGUAGE), refused)

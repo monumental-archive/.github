@@ -26,6 +26,7 @@ from hypothesis import strategies as st
 
 from belt import gate_surface as gs
 from belt import publish_stub
+from tests.support.prop_json import JSON
 
 NAME = st.from_regex(r"[a-z][a-z0-9_-]{0,8}", fullmatch=True)
 FEATURE = st.one_of(
@@ -161,22 +162,6 @@ def test_published_does_not_depend_on_spelling(
     assert one == two
 
 
-SCALAR = st.none() | st.booleans() | st.integers() | st.text(max_size=8)
-
-
-def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
-    """Wrap values in an array or an object.
-
-    Returns:
-        The strategy one level deeper.
-
-    """
-    return st.lists(inner, max_size=3) | st.dictionaries(
-        st.text(max_size=8), inner, max_size=3
-    )
-
-
-JSON = st.recursive(SCALAR, nested, max_leaves=10)
 PACKAGE = st.fixed_dictionaries(
     {},
     optional={

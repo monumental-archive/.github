@@ -9,10 +9,10 @@ row here, and every refusal row asserts its message, word for word,
 against the wording the workflow carried. previous_release.py's rows
 call its `main` in this process (#1698).
 
-The debug-split and glibc rows run the real binutils over a small real
-shared library built here, so they need `cc`, `readelf`, `objcopy` and
-`strip` (GNU, ELF). Where those are absent (a Mac) the rows are skipped
-by name; on the gate's runner a missing tool is a failure, never a skip
+The debug-split rows run the real binutils over a small real shared
+library built here, so they need `cc`, `readelf`, `objcopy` and `strip`
+(GNU, ELF), and the archive rows GNU tar. Those are Linux's, and the rows
+run there; a Linux machine without one is red by its name, never a skip
 that reads like a pass (#364).
 
 The law that no tracked script finds a predecessor as "latest" reads
@@ -27,7 +27,6 @@ import subprocess
 import sys
 import tarfile
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 import pytest
@@ -43,7 +42,9 @@ if TYPE_CHECKING:
 
 PGRX = RELEASE / "pgrx"
 BASH = support.tool("bash")
-ON_RUNNER = os.environ.get("GITHUB_ACTIONS") == "true"
+LINUX = pytest.mark.skipif(
+    sys.platform != "linux", reason="ELF, GNU binutils and GNU tar are Linux's"
+)
 # What a helper's call answered: its status, stdout and stderr.
 type Done = tuple[int, str, str]
 
@@ -216,7 +217,6 @@ def test_no_script_for_the_version_is_not_an_error(floor_block: FloorBlock) -> N
 # tarball, against a stub `gh` that serves a release listing.
 # --------------------------------------------------------------------
 
-JQ = support.optional_tool("jq")
 TESTDATA = Path(__file__).resolve().parents[2] / "testdata" / "release"
 DEMO_CELL = "demo_ext-1.1.0-pg18-linux-arm64.tar.gz"
 
@@ -245,11 +245,11 @@ class PreviousRelease:
     ) -> None:
         """Put a stub gh first on PATH and a crate at CRATE."""
         self.make_env = env
-        if not JQ:
-            pytest.skip("jq is a belt tool and drives the gh stub")
         self.root = Path(str(tmp_path))
         bindir = self.root / "bin"
         store.plant(bindir / "gh", stubs.GH_LISTING)
+        # The stub answers with the belt's jq.
+        (bindir / "jq").symlink_to(support.tool("jq"))
         self.sql = self.root / self.CRATE / "sql"
         self.sql.mkdir(parents=True)
         self.log = self.root / "gh.log"
@@ -913,55 +913,26 @@ def test_an_unknown_phase_is_refused(container_scripts: ContainerScripts) -> Non
 
 
 # --------------------------------------------------------------------
-# debug-split.sh and glibc-floor.sh: real binutils over a real library.
+# debug-split.sh: real binutils over a real library.
 # --------------------------------------------------------------------
 
-ELF_TOOLS = ("cc", "readelf", "objcopy", "strip")
-MISSING = [t for t in ELF_TOOLS if support.optional_tool(t) is None]
-
-
-def elf_tools_present() -> bool:
-    """Whether the ELF rows can run here; never a silent skip on the runner.
-
-    Returns:
-        True where every tool is on PATH and `cc` emits ELF.
-
-    Raises:
-        AssertionError: on the gate's runner with a tool missing.
-
-    """
-    if MISSING and ON_RUNNER:
-        raise AssertionError(f"the gate's runner lacks {', '.join(MISSING)}")
-    if MISSING:
-        return False
-    probe = subprocess.run(["readelf", "--version"], capture_output=True)
-    return probe.returncode == 0
-
-
-SKIP_ELF = (
-    f"not run: debug-split and glibc rows need {', '.join(MISSING) or 'an ELF cc'}"
-    " (GNU binutils and an ELF compiler)"
-)
 SOURCE = """\
 #include <string.h>
 int demo_one(const char *s) { return (int)strlen(s); }
 int demo_two(int a) { return a * 2; }
 """
-NO_LIBC = "int demo_one(int a) { return a + 1; }\n"
 
 
-def build_library(
-    path: Path, source: str, *, libc: bool = True, dep: bool = True
-) -> None:
-    """Compile `source` into a shared library at `path`, with debug info.
+def build_library(path: Path, *, dep: bool = True) -> None:
+    """Compile SOURCE into a shared library at `path`, with debug info.
 
     `dep` adds a non-allocated `.dep-v0` section, the shape
     cargo-auditable's linker section has.
     """
     src = path.with_suffix(".c")
-    src.write_text(source)
-    flags = ["-g", "-O0", "-shared", "-fPIC"] + ([] if libc else ["-nostdlib"])
-    subprocess.run([support.tool("cc"), *flags, "-o", str(path), str(src)], check=True)
+    src.write_text(SOURCE)
+    flags = ["-g", "-O0", "-shared", "-fPIC", "-o", str(path), str(src)]
+    subprocess.run([support.tool("cc"), *flags], check=True)
     src.unlink()
     if dep:
         payload = path.with_suffix(".dep")
@@ -1023,14 +994,12 @@ class DebugSplit:
     ) -> None:
         """Build a package root holding one real library with .dep-v0."""
         self.make_env = env
-        if not elf_tools_present():
-            pytest.skip(SKIP_ELF)
         self.store = store
         self.root = Path(str(tmp_path))
         self.pkgroot = self.root / "pkgroot"
         self.so = self.pkgroot / REL
         self.so.parent.mkdir(parents=True)
-        build_library(self.so, SOURCE)
+        build_library(self.so)
 
     def split(
         self, shim: tuple[str, str] | None = None
@@ -1083,6 +1052,7 @@ def sections(path: Path) -> str:
     ).stdout
 
 
+@LINUX
 def test_a_good_split(debug_split: DebugSplit) -> None:
     """Debug info out to the sibling archive, .dep-v0 and the link kept."""
     result = debug_split.split()
@@ -1101,9 +1071,10 @@ def test_a_good_split(debug_split: DebugSplit) -> None:
     assert " .debug_info " in sections(debug)
 
 
+@LINUX
 def test_no_dep_section_is_refused(debug_split: DebugSplit) -> None:
     """A library cargo-auditable never reached (#1274)."""
-    build_library(debug_split.so, SOURCE, dep=False)
+    build_library(debug_split.so, dep=False)
     result = debug_split.split()
     assert result.returncode == 1
     assert (
@@ -1111,6 +1082,7 @@ def test_no_dep_section_is_refused(debug_split: DebugSplit) -> None:
     )
 
 
+@LINUX
 @pytest.mark.parametrize(("name", "shim"), SHIMS.items())
 def test_each_wrong_step_is_refused_by_name(
     debug_split: DebugSplit, name: str, shim: tuple[str, str]
@@ -1130,6 +1102,7 @@ def test_each_wrong_step_is_refused_by_name(
         ) == result.stderr
 
 
+@LINUX
 def test_no_library_is_refused(debug_split: DebugSplit) -> None:
     """A package with nothing to split is a red, never a quiet pass."""
     debug_split.so.unlink()
@@ -1139,87 +1112,6 @@ def test_no_library_is_refused(debug_split: DebugSplit) -> None:
         f"::error::debug-split.sh: no shared library under {debug_split.pkgroot} to"
         f" split\n"
     ) == result.stderr
-
-
-class GlibcFloor:
-    """glibc-floor.sh over a real library, against floors either side."""
-
-    def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
-        """Make an empty package root."""
-        self.make_env = env
-        if not elf_tools_present():
-            pytest.skip(SKIP_ELF)
-        self.pkgroot = Path(str(tmp_path)) / "pkgroot"
-        self.lib = self.pkgroot / "usr" / "lib" / "demo_ext.so"
-        self.lib.parent.mkdir(parents=True)
-
-    def floor(self, floor: str) -> subprocess.CompletedProcess[str]:
-        """Run the assertion at `floor`.
-
-        Returns:
-            The completed process.
-
-        """
-        return run(
-            [BASH, str(PGRX / "glibc-floor.sh"), str(self.pkgroot), floor],
-            {},
-            make_env=self.make_env,
-        )
-
-
-@pytest.fixture
-def glibc_floor(tmp_path: Path, env: support.Env) -> GlibcFloor:
-    """Give each row its own GlibcFloor.
-
-    Returns:
-        The row's GlibcFloor.
-
-    """
-    return GlibcFloor(tmp_path, env=env)
-
-
-def test_within_the_floor(glibc_floor: GlibcFloor) -> None:
-    """Every versioned symbol at or under a floor far above them."""
-    build_library(glibc_floor.lib, SOURCE, dep=False)
-    result = glibc_floor.floor("99.0")
-    assert result.returncode == 0, result.stdout
-    assert re.search(
-        r"^::notice::glibc ceiling GLIBC_\d+\.\d+ within floor 99\.0\n$",
-        result.stdout,
-    )
-
-
-def test_above_the_floor_is_refused(glibc_floor: GlibcFloor) -> None:
-    """A symbol newer than the floor fails the release, not dlopen."""
-    build_library(glibc_floor.lib, SOURCE, dep=False)
-    result = glibc_floor.floor("1.0")
-    assert result.returncode == 1
-    assert re.search(
-        r"^::error::glibc-floor.sh: demo_ext\.so needs GLIBC_\d+\.\d+, above the"
-        r" 1\.0 floor"
-        r" the class guarantees\n$",
-        result.stderr,
-    )
-
-
-def test_no_versioned_symbols(glibc_floor: GlibcFloor) -> None:
-    """A library that takes nothing from glibc has nothing to assert."""
-    build_library(glibc_floor.lib, NO_LIBC, libc=False, dep=False)
-    result = glibc_floor.floor("2.36")
-    assert result.returncode == 0, result.stdout
-    assert (
-        result.stdout
-        == "::notice::no versioned glibc symbols (static or unusual link)\n"
-    )
-
-
-# The one glibc row that needs no binutils.
-def test_glibc_floor_no_library_no_library_is_refused(env: support.Env) -> None:
-    """A package with no library has no floor to prove: a red."""
-    with TemporaryDirectory() as d:
-        result = run([BASH, str(PGRX / "glibc-floor.sh"), d, "2.36"], {}, make_env=env)
-    assert result.returncode == 1
-    assert result.stderr == "::error::glibc-floor.sh: no shared library packaged\n"
 
 
 # --------------------------------------------------------------------
@@ -1270,33 +1162,11 @@ def test_headers_with_no_notice_are_refused(tmp_path: Path, env: support.Env) ->
 # --------------------------------------------------------------------
 
 
-def gnu_tar_present() -> bool:
-    """Whether `tar` is GNU's here; never a silent skip on the runner.
-
-    Returns:
-        True where it is.
-
-    Raises:
-        AssertionError: on the gate's runner with another tar.
-
-    """
-    told = subprocess.run(
-        [support.tool("tar"), "--version"], capture_output=True, text=True
-    )
-    if "GNU tar" in told.stdout:
-        return True
-    if ON_RUNNER:
-        raise AssertionError("the gate's runner lacks GNU tar")
-    return False
-
-
 class Archive:
     """archive.sh over a planted output tree and a tree of notices."""
 
     def __init__(self, tmp_path: Path, *, env: support.Env) -> None:
         """Plant what the container left and what the notices step filled."""
-        if not gnu_tar_present():
-            pytest.skip("not run: the archive rows need GNU tar")
         self.make_env = env
         self.root = tmp_path
         for name in (
@@ -1348,6 +1218,7 @@ def archive(tmp_path: Path, env: support.Env) -> Archive:
     return Archive(tmp_path, env=env)
 
 
+@LINUX
 def test_each_archive_holds_the_notices_beside_its_tree(archive: Archive) -> None:
     """Both directories at the root of each, PostgreSQL's among the crates'."""
     result = archive.pack("demo")
@@ -1365,6 +1236,7 @@ def test_each_archive_holds_the_notices_beside_its_tree(archive: Archive) -> Non
     ]
 
 
+@LINUX
 @pytest.mark.parametrize("suffix", [".tar.gz", "-debug.tar.gz"])
 def test_the_same_trees_give_the_same_bytes(archive: Archive, suffix: str) -> None:
     """A rebuild's files carry other times, and its archives the same bytes."""
@@ -1376,6 +1248,7 @@ def test_the_same_trees_give_the_same_bytes(archive: Archive, suffix: str) -> No
     assert first.read_bytes() == second.read_bytes()
 
 
+@LINUX
 def test_a_tree_without_licences_fails_the_archive(archive: Archive) -> None:
     """Tar names the directory it cannot find."""
     shutil.rmtree(archive.root / "notices" / "LICENSES")

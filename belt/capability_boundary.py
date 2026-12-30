@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import argparse
 
-from belt import decoded, findings, selections, workflow_yaml
+from belt import decoded, findings, selections, workflow_command, workflow_yaml
 from belt.skipped import skipped
 
 EXIT_ERROR = 2
@@ -110,5 +110,5 @@ def main(argv: list[str]) -> int:
             "workflow_call workflow holds id-token",
             [f"without a capability-boundary marker:{bad}"],
         )
-    print("lint:capability-boundary: ok")
+    workflow_command.say("lint:capability-boundary: ok")
     return 0

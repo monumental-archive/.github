@@ -60,6 +60,7 @@ from belt import (
     decoded,
     findings,
     pytest_env,
+    pytest_run,
     shard,
     shard_runner,
     shard_times,
@@ -304,11 +305,11 @@ def _own_environment(monkeypatch: pytest.MonkeyPatch) -> None:
         ("bin/vitest run", ("vitest", "bin/vitest", "")),
         ("cargo nextest run", ("nextest", "cargo nextest", "")),
         (
-            "env A=1 /bin/cargo nextest run --workspace",
-            ("nextest", "env A=1 /bin/cargo nextest", "--workspace"),
+            "nice -n 5 /bin/cargo nextest run --workspace",
+            ("nextest", "nice -n 5 /bin/cargo nextest", "--workspace"),
         ),
         ("go test", ("go test", "go", "")),
-        ("env A=1 /bin/go test -v ./a", ("go test", "env A=1 /bin/go", "-v ./a")),
+        ("time /bin/go test -v ./a", ("go test", "time /bin/go", "-v ./a")),
     ],
 )
 def test_the_runner_of_a_command(line: str, run: tuple[str, str, str]) -> None:
@@ -318,33 +319,12 @@ def test_the_runner_of_a_command(line: str, run: tuple[str, str, str]) -> None:
     assert shard_runner.runner(line.split()) == want
 
 
-@pytest.mark.parametrize(
-    ("line", "run"),
-    [
-        ("env A=1 pytest -q", ("pytest", "env A=1 pytest", "-q")),
-        ("env pytest A=1", ("pytest", "env pytest", "A=1")),
-        ("env A=1 B= vitest run src", ("vitest", "env A=1 B= vitest", "src")),
-        ("env A=1 pnpm exec vitest", ("vitest", "env A=1 pnpm exec vitest", "")),
-        ("env A=1 cargo nextest run", ("nextest", "env A=1 cargo nextest", "")),
-        ("env A=1 go test ./a", ("go test", "env A=1 go", "./a")),
-        ("env -i go test ./a", ("go test", "env -i go", "./a")),
-    ],
-)
-def test_a_runner_is_read_behind_env(line: str, run: tuple[str, str, str]) -> None:
-    """`env` and its assignments are kept in front of the runner (#3609)."""
-    name, head, rest = run
-    want = shard_runner.Run(name, head.split(), rest.split())
-    assert shard_runner.runner(line.split()) == want
-
-
 @pytest.mark.usefixtures("_own_environment")
-def test_a_pytest_command_keeps_its_env_in_front() -> None:
-    """`env` sets its values for the interpreter, whatever runs under it."""
-    command = ["env", "A=1", "pytest", "-q"]
-    alone = shard_runner.pytest_command(command[2:], "-m", "coverage")
-    assert alone[:6] == [sys.executable, "-m", "coverage", "-m", "pytest", "-q"]
-    rewritten = shard_runner.pytest_command(command, "-m", "coverage")
-    assert rewritten == ["env", "A=1", *alone]
+def test_a_pytest_command_is_a_module_of_the_environment() -> None:
+    """Under what is named, the command's own arguments first."""
+    rewritten = shard_runner.pytest_command(["pytest", "-q"], "-m", "coverage")
+    module = [sys.executable, "-m", "coverage", "-m", "pytest", "-q"]
+    assert rewritten == [*module, *pytest_run.arguments()]
 
 
 # What runs none of the four, each near one that does.
@@ -352,11 +332,6 @@ NO_RUNNER = [
     pytest.param("python3 -m pytest tests", id="pytest-as-a-module"),
     pytest.param("/venv/bin/pytest tests", id="a-path-to-pytest"),
     pytest.param("time pytest tests", id="pytest-not-first"),
-    pytest.param("env -i pytest", id="pytest-behind-an-env-option"),
-    pytest.param("env A=1 -u=B pytest", id="pytest-behind-a-later-env-option"),
-    pytest.param("env --chdir=a vitest", id="vitest-behind-an-env-option"),
-    pytest.param("env A=1", id="env-with-no-command"),
-    pytest.param("nice A=1 pytest", id="pytest-behind-another-program"),
     pytest.param("echo vitest", id="vitest-not-launched"),
     pytest.param("vitest watch src", id="vitest-not-run"),
     pytest.param("vitest list", id="vitest-list"),
@@ -1436,20 +1411,6 @@ REPORTED_ROWS = [
         id="pytest-bare",
     ),
     pytest.param(
-        ["env", "A=1", "pytest", "tests"],
-        Handed(
-            [
-                *("env", "A=1", "pytest", "tests"),
-                *JUNIT,
-                "--deselect=tests/test_a.py::",
-                "--deselect=tests/test_d.py::",
-            ],
-            ("pytest", "tests"),
-            [],
-        ),
-        id="pytest-behind-env",
-    ),
-    pytest.param(
         ["pytest", "-k", "x", "tests"],
         Handed(
             [
@@ -1518,13 +1479,26 @@ def test_a_listing_that_fails_is_said_whole(
         "`vitest list --filesOnly --json` failed (exit 1), so the share cannot be"
         " listed"
     )
-    assert capfd.readouterr() == ("", "� listed\nvitest broke\n")
+    assert capfd.readouterr() == ("", "\\xff listed\nvitest broke\n")
+
+
+def test_a_runner_that_is_not_there_is_refused_by_name() -> None:
+    """A command whose program no PATH holds: the shell's status, no traceback."""
+    with pytest.raises(findings.RefusedError) as refused:
+        shard_runner.run_out(["no-such-runner", "list"], {"PATH": ""})
+    assert (refused.value.subject, refused.value.status) == (
+        "no-such-runner",
+        support.NOT_FOUND,
+    )
 
 
 @pytest.mark.parametrize(
-    ("listing", "message"),
+    ("listing", "why"),
     [
-        pytest.param(b"[]", "nextest list is not an object", id="listing"),
+        pytest.param(
+            b"error: x\n", "Expecting value: line 1 column 1 (char 0)", id="no JSON"
+        ),
+        pytest.param(b"[]", "the listing is not an object", id="listing"),
         pytest.param(b"{}", "rust-suites is not an object", id="suites"),
         pytest.param(b'{"rust-suites": {"b": 1}}', "b is not an object", id="suite"),
         pytest.param(
@@ -1543,12 +1517,13 @@ def test_a_listing_that_fails_is_said_whole(
     ],
 )
 def test_a_nextest_listing_out_of_shape_is_refused_by_name(
-    listing: bytes, message: str
+    listing: bytes, why: str
 ) -> None:
-    """Each level of `cargo nextest list`'s document, read by name."""
-    with pytest.raises(decoded.UndecodableError) as caught:
+    """Each level of `cargo nextest list`'s document, the command named."""
+    with pytest.raises(findings.RefusedError) as caught:
         shard_runner.matching(listing)
-    assert str(caught.value) == message
+    said = "`cargo nextest list --message-format json` is not nextest's listing"
+    assert str(caught.value) == f"{said}: {why}"
 
 
 @pytest.mark.parametrize(
@@ -1557,6 +1532,9 @@ def test_a_nextest_listing_out_of_shape_is_refused_by_name(
         pytest.param(b"{}", "the listing is not a list", id="listing"),
         pytest.param(b"[3]", "listing[0] is not an object", id="entry"),
         pytest.param(b"[{}]", "listing[0].file is not a string", id="file"),
+        pytest.param(
+            rb'[{"file": "a\u0000b"}]', "listing[0].file is not a path", id="path"
+        ),
     ],
 )
 def test_a_vitest_listing_out_of_shape_is_refused_by_name(
@@ -1567,6 +1545,29 @@ def test_a_vitest_listing_out_of_shape_is_refused_by_name(
         shard_runner.vitest_files(listing)
     said = f"`vitest list --filesOnly --json` is not vitest's listing: {why}"
     assert str(caught.value) == said
+
+
+@pytest.mark.parametrize(
+    ("command", "listed"),
+    [(["pytest"], " --collect-only "), (["go", "test"], "`go list .`")],
+    ids=["pytest", "go test"],
+)
+def test_a_listing_that_is_not_utf8_is_refused(
+    command: list[str], listed: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name no text spells: refused by the command, never a traceback."""
+
+    def listing(argv: list[str], env: Mapping[str, str]) -> bytes:
+        del argv, env
+        return b"a\xff\n"
+
+    monkeypatch.setattr(pytest_env, "python", lambda: sys.executable)
+    monkeypatch.setattr(shard_runner, "run_out", listing)
+    with pytest.raises(findings.RefusedError) as caught:
+        shard_runner.share(command, 1, 2)
+    said = str(caught.value)
+    assert listed in said
+    assert said.endswith("` did not print text: not UTF-8: byte 1 cannot be decoded")
 
 
 def test_a_file_above_the_root_is_named_from_it(

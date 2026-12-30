@@ -34,7 +34,7 @@ Every check that can run, runs, and the run is red once:
   it cannot read.
 
 Neither a tsconfig tsc cannot parse nor `references` is asked of the
-config before the run (#2191, measured on tsc 7.0.2). The first is
+config before the run (#2191, measured on tsc 7.1.2). The first is
 tsc's own red under `-p`, by its diagnostic (TS1005, TS5023, TS6046,
 TS5024, TS5083). References are never followed: a project declaring
 them beside a program of its own is tsc's red, because the config it
@@ -55,7 +55,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import decoded, findings, tracked, tsconfig
+from belt import decoded, findings, tracked, tsconfig, workflow_command
 from belt.selections import NOT_LOCK_TREES, VENDOR
 from belt.skipped import skipped
 from belt.tree import MISE
@@ -76,7 +76,7 @@ def flag_words(text: str) -> list[str]:
 
     """
     words: list[str] = []
-    for line in text.splitlines():
+    for line in decoded.lines(text):
         words.extend(line.partition("#")[0].split())
     return words
 
@@ -132,15 +132,17 @@ def suppressions(sources: list[str]) -> None:
         )
 
 
-def listed(text: str, here: str) -> set[str]:
-    """Read the files a `--listFilesOnly` run names.
+def listed(listing: bytes, here: str) -> set[str]:
+    """Read the files a `--listFilesOnly` run names, one a line.
 
     Returns:
-        Each, relative to `here` where it lies under it.
+        Each as git's listing spells it, UTF-8 or not, relative to `here`
+        where it lies under it.
 
     """
     prefix = f"{here}/"
-    return {line.removeprefix(prefix) for line in text.splitlines()}
+    names = os.fsdecode(listing).split("\n")
+    return {name.removeprefix(prefix) for name in names if name}
 
 
 def check(configs: list[str], flags: list[str]) -> tuple[int, set[str]]:
@@ -170,11 +172,10 @@ def check(configs: list[str], flags: list[str]) -> tuple[int, set[str]]:
             files = subprocess.run(
                 ["tsc", "-p", cfg, "--noEmit", "--listFilesOnly"],
                 capture_output=True,
-                text=True,
                 env=env,
             )
             if files.returncode != 0:
-                print(files.stdout, end="", flush=True)
+                workflow_command.say_lines(decoded.shown_text(files.stdout))
                 status = status or files.returncode
                 continue
             seen |= listed(files.stdout, here)
@@ -239,7 +240,9 @@ def main(argv: list[str]) -> int:
     if findings.written() > before:
         return 1
     covered = len(set(sources))
-    print(f"{TASK}: {len(configs)} project(s) checked, {covered} files covered")
+    workflow_command.say(
+        f"{TASK}: {len(configs)} project(s) checked, {covered} files covered"
+    )
     return 0
 
 

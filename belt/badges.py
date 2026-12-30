@@ -46,7 +46,6 @@ import argparse
 import dataclasses
 import difflib
 import re
-import sys
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -58,6 +57,7 @@ from belt import (
     project_licence,
     selections,
     stele_findings,
+    workflow_command,
     workflow_yaml,
 )
 from belt import tracked as git_tracked
@@ -121,7 +121,7 @@ def read(path: str) -> str:
     """
     try:
         return decoded.text_file(Path(path))
-    except FileNotFoundError:
+    except decoded.AbsentError:
         return ""
 
 
@@ -205,7 +205,7 @@ class States:
         """
         text = read(STATES) if has(STATES) else ""
         lines: list[tuple[str, str]] = []
-        for line in text.splitlines():
+        for line in decoded.lines(text):
             words = line.split(None, 1)
             if not words or words[0].startswith("#"):
                 continue
@@ -499,7 +499,9 @@ def doi(tree: Tree, *, cited: bool) -> list[str]:
         The shield, the pending comment, or none.
 
     """
-    concept = citation.concept_doi(read("CITATION.cff").splitlines()) if cited else None
+    concept = (
+        citation.concept_doi(decoded.lines(read("CITATION.cff"))) if cited else None
+    )
     if concept:
         return [
             (
@@ -563,7 +565,7 @@ def continuous_image(tree: Tree) -> str:
     policy = ROOT / stele_findings.POLICY
     try:
         document = decoded.json_file(policy)
-    except (OSError, decoded.UndecodableError) as error:
+    except decoded.UndecodableError as error:
         raise UnderivedError(str(error), subject=str(policy)) from None
     found: object = document
     for key in ("evidence", "continuous"):
@@ -761,6 +763,11 @@ def statics(tree: Tree, refused: list[UnderivedError]) -> list[str]:
                 )
             )
             continue
+        try:
+            decoded.as_path(path, f"static shield '{claim}': its file")
+        except decoded.UndecodableError as error:
+            refused.append(UnderivedError(str(error)))
+            continue
         if not has(path):
             refused.append(
                 UnderivedError(
@@ -812,7 +819,7 @@ def derive() -> list[str]:
 
     """
     config = project_licence.reuse()
-    workflows = selections.selected("workflows", root=Path.cwd())
+    workflows = selections.files("workflows", root=Path.cwd())
     made = {path: calls(path) for path in workflows}
     refused: list[UnderivedError] = []
     tree = Tree(
@@ -896,7 +903,7 @@ def marked(text: str) -> Marked:
             badges:begin and, on a later line, one holding badges:end.
 
     """
-    lines = text.splitlines()
+    lines = decoded.lines(text)
     begins = [number for number, line in enumerate(lines, start=1) if BEGIN in line]
     ends = [number for number, line in enumerate(lines, start=1) if END in line]
     match begins, ends:
@@ -951,15 +958,15 @@ def fix() -> int:
     try:
         readme = marked(text)
     except findings.RefusedError as refusal:
-        print(refusal.said(), flush=True)
+        workflow_command.say_lines(refusal.said())
         return 0
     try:
         lines = derive()
     except UnderivedError as refusal:
-        print(refusal.said(), flush=True)
+        workflow_command.say_lines(refusal.said())
         return 0
     Path(README).write_text(spliced(readme, lines))
-    print(f"{FIX}: rendered {len(lines)} line(s) into README.md", flush=True)
+    workflow_command.say(f"{FIX}: rendered {len(lines)} line(s) into README.md")
     return 0
 
 
@@ -1007,15 +1014,14 @@ def lint() -> int:
         refused.append(refusal)
     else:
         if current != lines:
-            sys.stdout.writelines(
-                difflib.unified_diff(
-                    [f"{line}\n" for line in current],
-                    [f"{line}\n" for line in lines],
-                    fromfile=README,
-                    tofile=f"{README} (rendered)",
-                )
-            )
-            sys.stdout.flush()
+            for line in difflib.unified_diff(
+                current,
+                lines,
+                fromfile=README,
+                tofile=f"{README} (rendered)",
+                lineterm="",
+            ):
+                workflow_command.say(line)
             refused.append(
                 findings.RefusedError(
                     "the badge block drifted from the tree's facts — run fix:badges"
@@ -1046,7 +1052,7 @@ def lint() -> int:
         )
     if refused:
         raise ExceptionGroup("lint:badges is red", refused)
-    print(f"{LINT}: badge block agrees with the derivation", flush=True)
+    workflow_command.say(f"{LINT}: badge block agrees with the derivation")
     return 0
 
 

@@ -142,7 +142,7 @@ jobs:
         # One derivation, its target table and its tests (#1385).
         run: |
           python -I "${CANON_PATH:?}" matrix targets go-binary -- \
-            "${UNTRUSTED_TARGETS}" >> "${GITHUB_OUTPUT}"
+            "${UNTRUSTED_TARGETS}"
   build:
     name: Build and smoke ${{ matrix.target }}
     needs: plan
@@ -189,7 +189,7 @@ jobs:
         run: |
           python -I "${CANON_PATH:?}" caller-pins install \
             --input-of "the go-binary class" \
-            go >> "${GITHUB_OUTPUT}"
+            go
       - name: Install mise and the caller's pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
@@ -349,10 +349,8 @@ jobs:
             --class go-binary --expected /dev/stdin --dir dist \
             --subjects-out "${RUNNER_TEMP}/subjects" --leg-subjects-out "${RUNNER_TEMP}/legs" \
             <<< "${EXPECTED}"
-          {
-            echo "subjects<<SUBJECTS_EOF" && cat "${RUNNER_TEMP}/subjects" && echo "SUBJECTS_EOF"
-            echo "leg-subjects<<LEGS_EOF" && cat "${RUNNER_TEMP}/legs" && echo "LEGS_EOF"
-          } >> "${GITHUB_OUTPUT}"
+          python -I "${CANON_PATH:?}" step-output text subjects < "${RUNNER_TEMP}/subjects"
+          python -I "${CANON_PATH:?}" step-output text leg-subjects < "${RUNNER_TEMP}/legs"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !inputs.repro }}
         with:

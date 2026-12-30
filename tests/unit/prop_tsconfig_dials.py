@@ -8,18 +8,21 @@ generated flag files and resolved configs:
   blank lines between) reads back as the same level.
 - Invariance (V): a config stating the level, in any key order and
   with any other keys beside it, has no finding; removing a dial or
-  flipping it is exactly one finding, naming that dial.
+  flipping it is exactly one finding, naming that dial. A dial stated as
+  any other JSON value is weaker: 1 is not true.
 - Refusal (R): whatever tsc's resolved config holds, `check`, ended as
   the launcher ends it, answers 0 or 1 with its own sentence, never a
   traceback (#1555: a top-level array raised AttributeError).
+- Conservation (C): the command judges every tracked config past a red
+  one, and is red exactly when tsc refused one or one is below the level
+  (#3665).
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import contextlib
-import io
 import json
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -27,9 +30,13 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import launcher
-from belt import tsconfig_dials as td
+from belt import decoded, tsconfig_dials
+from tests.support import git_lists
+from tests.support.answering import Answer, Call, answering
+from tests.support.ended import ended
+from tests.support.prop_json import JSON
 
+TASK = "lint:tsconfig-dials"
 KEY = st.from_regex(r"[a-z][A-Za-z]{0,15}", fullmatch=True)
 LEVEL = st.dictionaries(KEY, st.booleans(), min_size=1, max_size=8)
 OTHER: st.SearchStrategy[dict[str, object]] = st.dictionaries(
@@ -64,9 +71,30 @@ def test_flags_read_back(data: st.DataObject, level: dict[str, bool]) -> None:
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "tsc-flags.txt"
         path.write_text(data.draw(flags_file(level)))
-        required, unreadable = td.dials(path)
+        required, unreadable = tsconfig_dials.dials(path)
     assert required == level
     assert unreadable == []
+
+
+@given(
+    LEVEL | st.just({}),
+    st.lists(st.tuples(KEY, st.sampled_from(["", "x", "true false"]))),
+)
+def test_a_line_of_another_shape_stops_the_check(
+    level: dict[str, bool], others: list[tuple[str, str]]
+) -> None:
+    """Each line that is no dial is named; a file of no dial is refused."""
+    good = [f"--{key} {json.dumps(on)}" for key, on in level.items()]
+    bad = [f"--{key} {value}" if value else key for key, value in others]
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch) / "tsc-flags.txt"
+        path.write_text("\n".join([*bad, *good]))
+        required, unreadable = tsconfig_dials.dials(path)
+        document = json.dumps({"compilerOptions": level}).encode()
+        said = ended(TASK, lambda: tsconfig_dials.check(path, "t", document))
+    assert required == level
+    assert [line.partition(" — ")[0] for line in unreadable] == bad
+    assert said.status == int(bool(bad) or not level)
 
 
 # A stated level passes; a weaker one is named.
@@ -77,7 +105,7 @@ def test_stated_level_in_any_order_passes(
     """Key order and other keys change nothing."""
     pairs: list[tuple[str, object]] = [*level.items(), *other.items()]
     items = data.draw(st.permutations(pairs))
-    assert td.judge(dict(items), level) == []
+    assert tsconfig_dials.judge(dict(items), level) == []
 
 
 @given(st.data(), LEVEL, st.sampled_from(["drop", "flip"]))
@@ -91,37 +119,30 @@ def test_one_weaker_dial_is_one_finding(
         del stated[key]
     else:
         stated[key] = not stated[key]
-    found = td.judge(stated, level)
+    found = tsconfig_dials.judge(stated, level)
     assert len(found) == 1
     assert found[0].startswith(f'"{key}"')
 
 
-SCALAR: st.SearchStrategy[object] = (
-    st.none() | st.booleans() | st.integers() | st.text(max_size=8)
-)
-
-
-def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
-    """Wrap values in an array or an object.
-
-    Returns:
-        The strategy one level deeper.
-
-    """
-    arrays: st.SearchStrategy[object] = st.lists(inner, max_size=3)
-    objects: st.SearchStrategy[object] = st.dictionaries(
-        st.text(max_size=8), inner, max_size=3
-    )
-    return arrays | objects
-
-
-JSON: st.SearchStrategy[object] = st.recursive(SCALAR, nested, max_leaves=10)
 OPTIONS: st.SearchStrategy[dict[str, object]] = st.dictionaries(KEY, JSON)
 RESOLVED: st.SearchStrategy[object] = st.one_of(
     JSON,
     st.fixed_dictionaries({"compilerOptions": JSON}),
     st.fixed_dictionaries({"compilerOptions": OPTIONS}),
 )
+
+
+@given(LEVEL, st.data(), JSON)
+@example({"strict": True}, None, 1)
+@example({"strict": False}, None, 0.0)
+def test_only_the_dial_s_own_value_is_the_level(
+    level: dict[str, bool], data: st.DataObject | None, value: object
+) -> None:
+    """Whatever else a config states there is one finding."""
+    keys = sorted(level)
+    key = keys[0] if data is None else data.draw(st.sampled_from(keys))
+    found = tsconfig_dials.judge({**level, key: value}, level)
+    assert len(found) == int(value is not level[key])
 
 
 # Any resolved config is judged, never a traceback.
@@ -132,16 +153,70 @@ def test_check_answers_any_config(resolved: object) -> None:
     with tempfile.TemporaryDirectory() as scratch:
         flags = Path(scratch) / "tsc-flags.txt"
         flags.write_text("--strict\n--exactOptionalPropertyTypes false\n")
-        out, err = io.StringIO(), io.StringIO()
-        with (
-            pytest.MonkeyPatch.context() as patched,
-            contextlib.redirect_stdout(out),
-            contextlib.redirect_stderr(err),
-        ):
-            patched.setenv("MISE_TASK_NAME", "lint:tsconfig-dials")
-            patched.setenv("ORG_FINDINGS", "")
-            document = json.dumps(resolved).encode()
-            status = launcher.ended(lambda: td.check(flags, "t", document))
-    assert status in {0, 1}
-    if status:
-        assert "lint:tsconfig-dials: " in err.getvalue()
+        document = json.dumps(resolved).encode()
+        said = ended(TASK, lambda: tsconfig_dials.check(flags, "t", document))
+    assert said.status in {0, 1}
+    if said.status:
+        assert f"{TASK}: " in said.err
+
+
+@given(
+    st.sampled_from(["tsc", None]),
+    LEVEL,
+    st.dictionaries(
+        st.sampled_from(["tsconfig.json", "a/tsconfig.json", "é d/tsconfig.json"]),
+        st.tuples(
+            st.just(0) | st.integers(min_value=-15, max_value=255),
+            st.sampled_from(["level", "level", "below", "text"]),
+        ),
+    ),
+)
+def test_every_tracked_config_is_judged(
+    compiler: str | None,
+    level: dict[str, bool],
+    configs: dict[str, tuple[int, str]],
+) -> None:
+    """No config is a skip, and no tsc is refused before any is read."""
+    first = next(iter(level))
+    documents = {
+        "level": json.dumps({"compilerOptions": level}).encode(),
+        "below": json.dumps({"compilerOptions": {**level, first: None}}).encode(),
+        "text": b"error",
+    }
+
+    def answer(call: Call) -> Answer:
+        if call.program == "git":
+            # What names an environment's file is the refusal's detail.
+            return git_lists.listed(call, configs)
+        stand_in = decoded.as_object(
+            decoded.json_file(Path(call.after("-p"))), "the stand-in"
+        )
+        extended = Path(decoded.as_str(stand_in["extends"], "extends"))
+        shown, said = configs[str(extended.relative_to(Path.cwd()))]
+        return Answer(shown, documents[said])
+
+    with (
+        tempfile.TemporaryDirectory() as scratch,
+        answering(answer),
+        pytest.MonkeyPatch.context() as patched,
+    ):
+        patched.setattr(shutil, "which", lambda _: compiler)
+        patched.setattr(tsconfig_dials, "MISE", Path(scratch))
+        lines = [f"--{key}{'' if on else ' false'}\n" for key, on in level.items()]
+        (Path(scratch) / "tsc-flags.txt").write_text("".join(lines))
+        said = ended(TASK, lambda: tsconfig_dials.main([]))
+    if not configs:
+        assert said == (0, f"{TASK}: no tsconfig.json tracked, skipped\n", "")
+        return
+    if compiler is None:
+        assert (said.status, said.out) == (1, "")
+        assert said.err.startswith(f"{TASK}: tsc missing from the belt\n")
+        return
+    good = [name for name, answers in configs.items() if answers == (0, "level")]
+    assert said.out == "".join(
+        f"tsconfig-dials: {name}: {len(level)} dial(s) at the org's level\n"
+        for name in good
+    )
+    assert said.status == int(len(good) < len(configs))
+    counted = f"{TASK}: {len(configs)} config(s) checked, at least one below"
+    assert (counted in said.err) == (len(good) < len(configs))

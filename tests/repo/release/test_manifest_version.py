@@ -5,7 +5,6 @@ row asks the real one. The command's own decisions are
 tests/unit/release/test_manifest_version.py's rows.
 """
 
-import shutil
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -31,7 +30,6 @@ FILES = {
 }
 
 
-@pytest.mark.skipif(not shutil.which("cargo"), reason="cargo describes the workspace")
 @pytest.mark.usefixtures("machine_pins")
 def test_a_workspace_with_a_harness_passes_at_its_members_version(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

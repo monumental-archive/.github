@@ -2,12 +2,13 @@
 
 `go version -m -json <binary>` prints the build information Go embeds
 in every binary as one JSON object: `GoVersion`, `Path`, `Main` (the
-main module, `{}` when none) and `Settings` (each `Key` and `Value`),
-and exits non-zero, saying "not a Go executable", for any other file.
-It is read decoded (belt/decoded.py), never by a word's position in
-the text report: a binary at a path holding a space printed `/sp
-ace/tool: go1.27.4`, and its second word, `ace/tool:`, was read as the
-Go it was built with.
+main module, `{}` when none) and `Settings` (each `Key` and `Value`,
+the `Value` left out where it is empty, as a cgo build's `CGO_CFLAGS`
+is, #3625), and exits non-zero, saying "not a Go executable", for any
+other file. It is read decoded (belt/decoded.py), never by a word's
+position in the text report: a binary at a path holding a space printed
+`/sp ace/tool: go1.27.4`, and its second word, `ace/tool:`, was read as
+the Go it was built with.
 
 Three callers read it: the mutation leg's gomu (belt/mutants_go.py)
 and the coverage leg's gobco (belt/coverage_go_branches.py) through
@@ -17,8 +18,9 @@ and the coverage leg's gobco (belt/coverage_go_branches.py) through
 THE REAL TOOLCHAIN, NEVER A SHIM: `toolchain` puts `$(go env
 GOROOT)/bin` first on the PATH every child is given, and refuses if
 `go` resolves anywhere else, and it runs the tool as its binary, never
-mise's shim, which would run it under mise's own environment and put
-the shims back ahead of the real toolchain (#1356, #1546).
+mise's shim (belt/lazy_tools.py), which would run it under mise's own
+environment and put the shims back ahead of the real toolchain (#1356,
+#1546).
 
 A TOOL BUILT WITH AN OLDER GO IS REFUSED: gomu reads export data, and
 gobco parses source, with the Go it was built with, so an older build
@@ -26,8 +28,9 @@ cannot read the newer toolchain's. A binary with no readable build
 information (go refuses it, or its `GoVersion` is not a Go release
 whole) is refused with one message, never a word of the report as a
 version. The belt builds either tool with the repository's own go; a
-stale local binary or a cache restored across a Go bump is refused by
-name, with the install that rebuilds it.
+stale local binary, or one from a cache restored across a Go bump, is
+built again once (#3611), and refused by name, with the install that
+rebuilds it, where that did not mend it.
 """
 
 import os
@@ -35,12 +38,16 @@ import re
 import shutil
 import subprocess
 from dataclasses import dataclass
-from pathlib import Path
+from typing import TYPE_CHECKING
 
-from belt import decoded, findings, mise_config, pinned, typed_std
+from belt import decoded, findings, lazy_tools, pinned, typed_std
 
-# A Go release as `go version` spells it: go1.27, go1.27.4, go1.28rc1.
-GO_RELEASE = re.compile(r"go(\d+)\.(\d+)(?:\.(\d+))?")
+if TYPE_CHECKING:
+    from pathlib import Path
+
+# A Go release as `go version` spells it: go1.27, go1.27.4, go1.28rc1. Its
+# numbers are bounded, so that each is one int() takes.
+GO_RELEASE = re.compile(r"go([0-9]{1,9})\.([0-9]{1,9})(?:\.([0-9]{1,9}))?(?!\.?[0-9])")
 REBUILD = "rebuild it with the repository's go:"
 
 
@@ -60,7 +67,7 @@ class BuildInfo:
     go_version: str
     # The main module's path; "" when the binary carries no module stamp.
     main: str
-    # Each setting's first value, by its key.
+    # Each setting's first value, by its key; "" where Go left it out.
     settings: dict[str, str]
 
 
@@ -73,16 +80,55 @@ class Toolchain:
     env: dict[str, str]
 
 
+@dataclass(frozen=True)
+class Ran:
+    """How a tool ended, and what it printed."""
+
+    returncode: int
+    stdout: str
+
+
 def run_tool(
     argv: list[str], env: dict[str, str] | None = None, cwd: Path | None = None
-) -> subprocess.CompletedProcess[str]:
+) -> Ran:
     """Run a tool, its output read whole and its errors passed through.
 
     Returns:
-        The finished process.
+        Its status and its output.
+
+    Raises:
+        GoRefusedError: it printed what is not text.
 
     """
-    return subprocess.run(argv, stdout=subprocess.PIPE, text=True, env=env, cwd=cwd)
+    done = subprocess.run(argv, stdout=subprocess.PIPE, env=env, cwd=cwd)
+    try:
+        printed = decoded.load_text(done.stdout)
+    except decoded.UndecodableError as bad:
+        raise GoRefusedError(
+            f"{pinned.spelled(argv)} did not print text", [str(bad)]
+        ) from bad
+    return Ran(done.returncode, printed)
+
+
+def told(go: str, name: str) -> str:
+    """Ask go for one value of its environment.
+
+    Returns:
+        The value.
+
+    Raises:
+        GoRefusedError: go ended red or printed none. A root go does not
+            name would leave `/bin/go`, the machine's own.
+
+    """
+    argv = [go, "env", name]
+    done = run_tool(argv)
+    if done.returncode != 0:
+        raise GoRefusedError(f"{pinned.spelled(argv)} exited {done.returncode}")
+    value = done.stdout.strip()
+    if not value:
+        raise GoRefusedError(f"{pinned.spelled(argv)} printed nothing")
+    return value
 
 
 def decode(report: bytes) -> BuildInfo | None:
@@ -115,6 +161,8 @@ def decode(report: bytes) -> BuildInfo | None:
         match item:
             case {"Key": str(key), "Value": str(value)}:
                 settings.setdefault(key, value)
+            case {"Key": str(key), **rest} if "Value" not in rest:
+                settings.setdefault(key, "")
             case _:
                 return None
     return BuildInfo(go_version, path, settings)
@@ -169,101 +217,75 @@ def older(built: str, running: str) -> bool:
     return have is None or (need is not None and have < need)
 
 
-def install(pin: str) -> list[str]:
-    """Say what installs a Go tool the belt pins.
+def unfit(go: str, tool: str, running: str) -> str | None:
+    """Say why a tool cannot read what the running go writes.
 
     Returns:
-        The install by the pin, and the environment's file where the tree has
-        none, since the install brings nothing without it (#3589).
-
-    """
-    return [f"  MISE_ENV=go mise install {pin}", *mise_config.untracked("go")]
-
-
-def binary(found: str, name: str, pin: str) -> str:
-    """Resolve a Go tool to its binary where it is mise's shim.
-
-    Returns:
-        The binary's path.
-
-    Raises:
-        GoRefusedError: it is a shim, and mise names no binary.
-
-    """
-    try:
-        target = Path(found).readlink()
-    except OSError:
-        return found
-    if target.name != "mise":
-        return found
-    done = run_tool([str(Path(found).parent / target), "which", name])
-    named = done.stdout.strip()
-    if done.returncode != 0 or not named:
-        raise GoRefusedError(
-            f"{name} resolves to a mise shim and `mise which {name}` names no binary",
-            install(pin),
-        )
-    return named
-
-
-def built_with(go: str, tool: str, pin: str) -> str:
-    """Read the Go a tool's binary was built with.
-
-    Returns:
-        Its `GoVersion`, a Go release whole.
-
-    Raises:
-        GoRefusedError: the binary carries no readable build information.
+        The words, up to the remedy; None for a build as new as `running`.
 
     """
     try:
         info = build_info(go, tool)
     except findings.RefusedError:
         info = None
-    if info is not None and GO_RELEASE.fullmatch(info.go_version):
-        return info.go_version
-    raise GoRefusedError(
-        f"{tool} carries no Go build information — {REBUILD}",
-        install(pin),
-    )
+    if info is None or not GO_RELEASE.fullmatch(info.go_version):
+        return f"{tool} carries no Go build information —"
+    built = info.go_version
+    if older(built, running):
+        than = f"older than the {running} it runs under"
+        return f"{tool} was built with {built}, {than} —"
+    return None
 
 
-def toolchain(name: str, pin: str) -> Toolchain:
-    """Find a Go tool and the real go, and refuse a tool go cannot feed.
+def lazily(name: str) -> str:
+    """Have the belt's tool, by belt/lazy_tools.py.
 
-    `name` is the tool's command, and `pin` its mise pin. A go the
-    repository does not pin is belt/pinned.py's refusal.
+    Returns:
+        The path of its binary.
+
+    Raises:
+        GoRefusedError: it cannot be had.
+
+    """
+    try:
+        return lazy_tools.tool(name)
+    except findings.RefusedError as refused:
+        raise GoRefusedError(str(refused), refused.detail) from refused
+
+
+def toolchain(name: str) -> Toolchain:
+    """Have a Go tool and the real go, and refuse a tool go cannot feed.
+
+    `name` is the tool's command, one of `lazy_tools.TOOLS`. One the running
+    go cannot feed is built again, once: mise keeps the build it has
+    whatever Go made it, and a cache restored across a Go bump holds the
+    older's (#3611). A go the repository does not pin is belt/pinned.py's
+    refusal.
 
     Returns:
         The real go, the tool's binary, and the environment with the
         toolchain first.
 
     Raises:
-        GoRefusedError: the tool is missing, go resolves to anything
-            but the toolchain's own, or the tool carries no readable
-            build information or was built with an older Go.
+        GoRefusedError: the tool cannot be had, go does not say its root
+            or its version, go resolves to anything but the toolchain's
+            own, or the tool, built again, carries no
+            readable build information or was built with an older Go.
 
     """
     first = pinned.toolchain("go")
-    found = shutil.which(name)
-    if found is None:
-        raise GoRefusedError(
-            f"{name} missing — the belt pins it lazy; install it by name:",
-            install(pin),
-        )
-    tool = binary(found, name, pin)
-    goroot = run_tool([first, "env", "GOROOT"]).stdout.strip()
+    tool = lazily(name)
+    goroot = told(first, "GOROOT")
     go = f"{goroot}/bin/go"
     path = f"{goroot}/bin{os.pathsep}{os.environ.get('PATH', '')}"  # pragma: no mutate -- the default is read only when PATH is unset and mise was found on CS_PATH, which no test can plant, and {goroot}/bin stays first whatever follows
     env = os.environ | {"PATH": path}
     resolved = shutil.which("go", path=path)
     if resolved != go:
         raise GoRefusedError(f"go resolves to {resolved}, not {go}")
-    built = built_with(go, tool, pin)
-    running = run_tool([go, "env", "GOVERSION"]).stdout.strip()
-    if older(built, running):
-        raise GoRefusedError(
-            f"{tool} was built with {built}, older than the {running} it runs under —",
-            [REBUILD, *install(pin)],
-        )
+    running = told(go, "GOVERSION")
+    if unfit(go, tool, running):
+        lazy_tools.install(name, force=True)
+        tool = lazily(name)
+    if why := unfit(go, tool, running):
+        raise GoRefusedError(why, [REBUILD, *lazy_tools.remedy(name, force=True)])
     return Toolchain(go, tool, env)

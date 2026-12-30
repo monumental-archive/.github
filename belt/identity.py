@@ -1,14 +1,11 @@
 """The one reader of the canon identity declaration (#579).
 
-    belt identity FIELD
-
-prints one field of the canon tree's `security/identity.toml`. A task
-whose correctness depends on a canon fact (the canon's own
-coordinates, the trusted signer ref, the shield endpoints) reads it
-here, from a body as `"$(… belt identity owner)"` and from the package
-as `field("owner")`, instead of restating it inline, so the belt holds
-one statement of each fact and the tasks cannot disagree about what a
-field means (the share-the-definition rule).
+`field("owner")` is one field of the canon tree's
+`security/identity.toml`. A command whose correctness depends on a canon
+fact (the canon's own coordinates, the trusted signer ref, the shield
+endpoints) reads it here instead of restating it inline, so the belt
+holds one statement of each fact and no two commands can disagree about
+what a field means (the share-the-definition rule).
 
 Fails closed with the field named: an identity the reader cannot
 produce is a refusal, never a default or a silent skip (#568). The
@@ -20,7 +17,6 @@ tracks the declaration is the canon (#738), asked of git, never the
 directory (#2013).
 """
 
-import argparse
 from typing import TYPE_CHECKING
 
 from belt import decoded, findings, tracked
@@ -68,7 +64,7 @@ def field(name: str, canon: Path | None = None) -> str:
     path = declaration(canon)
     try:
         table = decoded.toml_file(path)
-    except FileNotFoundError:
+    except decoded.AbsentError:
         raise IdentityError(
             f"{path} missing — a tree carrying the belt owes the identity"
             " declaration (#579)"
@@ -104,28 +100,3 @@ def is_canon() -> bool:
 
     """
     return tracked.has(DECLARATION)
-
-
-class Args(argparse.Namespace):
-    """The argument, typed as the parser declares it."""
-
-    field: str
-
-
-def main(argv: list[str]) -> int:
-    """Print one field of the declaration.
-
-    Returns:
-        0 with the value on stdout; `field`'s refusal when it cannot.
-
-    """
-    parser = argparse.ArgumentParser(
-        prog="belt identity", description="Print one field of the canon identity"
-    )
-    parser.add_argument("field", help="a key of security/identity.toml")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
-    )
-    print(field(args.field))
-    return 0

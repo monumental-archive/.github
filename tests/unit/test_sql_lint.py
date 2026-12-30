@@ -37,17 +37,6 @@ SNAPSHOT = "crates/ext/schema.snapshot.sql"
 # only its head would miss the rest.
 PAST_THE_READ = 20000
 CONFIG_REFUSED = 2  # sqlfluff's status for a config it refuses
-# The belt's real sqlfluff, or None. Never a bare-name fallback (#1528):
-# the rows put a shim NAMED sqlfluff first on PATH and exec this from
-# it, so with no real one installed a bare name resolved to the shim,
-# which exec'd itself until the job's timeout. Measured on the canon's
-# own suite with only the badge job's five tools installed: 8,364
-# self-execs in 1m33s on the first lint:sql row, and on main the
-# coverage upload job sat in it for its whole 30 minutes on every push.
-SQLFLUFF_MISSING = (
-    "sqlfluff is not on PATH: these rows run the belt's real sqlfluff behind"
-    " a shim named sqlfluff, and cannot run without it — run: mise install"
-)
 # release-lab's tracked `crates/lab-pg/schema.snapshot.sql` at its
 # v1.66.0 bump (release-lab@f46c3e3), as `fix:pg-schema` wrote it: the
 # file that reddened `lint:sql` with LT05 and RF06 (#1240). Real, so the
@@ -76,19 +65,6 @@ FINDINGS_ABOVE = (
 )
 
 
-def real_sqlfluff() -> str:
-    """Find the belt's sqlfluff, or fail by name without it (#1528).
-
-    Returns:
-        Its absolute path.
-
-    """
-    found = support.optional_tool("sqlfluff")
-    if found is None:
-        pytest.fail(SQLFLUFF_MISSING)
-    return found
-
-
 class Planted:
     """A planted repository, its cargo metadata, and the two shims."""
 
@@ -102,8 +78,9 @@ class Planted:
     ) -> None:
         """Make a repository, and the shims in `shims`.
 
-        The tool is asserted first, as the belt's tasks assert theirs: a
-        row that needs sqlfluff fails by name without it (#1528).
+        The shim starts the real sqlfluff by its path, never by its name
+        (#1528): the shim is first on PATH under that name, so with no
+        real one installed it would exec itself until the job's timeout.
         """
         self.root = tmp_path
         self.shims = shims
@@ -112,7 +89,7 @@ class Planted:
         self.log = self.shims / "sqlfluff.log"
         self.argv = self.shims / "sqlfluff.argv"
         base = env(
-            PLANT_SQLFLUFF=real_sqlfluff(),
+            PLANT_SQLFLUFF=support.tool("sqlfluff"),
             PLANT_SQLFLUFF_LOG=str(self.log),
             PLANT_SQLFLUFF_ARGV=str(self.argv),
         )
@@ -196,7 +173,7 @@ def test_the_planted_snapshot_is_one_sqlfluff_reds(planted: Planted) -> None:
     path = planted.root / "snapshot.sql"
     path.write_text(LAB_SNAPSHOT)
     done = subprocess.run(
-        [real_sqlfluff(), "lint", "--config", str(MISE / "sqlfluff.cfg"), str(path)],
+        ["sqlfluff", "lint", "--config", str(MISE / "sqlfluff.cfg"), str(path)],
         capture_output=True,
         text=True,
     )
@@ -515,13 +492,17 @@ def without_sqlfluff() -> str:
     )
 
 
-def test_an_absent_sqlfluff_fails_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
-    """With sqlfluff off PATH, the rows' guard fails naming it (#1528).
+def test_an_absent_sqlfluff_fails_by_name(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env: support.Env,
+    store: standins.Store,
+) -> None:
+    """With sqlfluff off PATH, a row's plant fails naming it (#1528).
 
-    The guard runs before any shim named sqlfluff is planted, so the
-    shim cannot exec itself: the hang the badge job sat in is a named
-    failure instead.
+    So the shim never starts, and cannot exec itself: the hang the badge
+    job sat in is a named failure instead.
     """
     monkeypatch.setenv("PATH", without_sqlfluff())
-    with pytest.raises(pytest.fail.Exception, match="sqlfluff is not on PATH"):
-        real_sqlfluff()
+    with pytest.raises(support.MissingToolError, match="sqlfluff is not on PATH"):
+        Planted(tmp_path, tmp_path / "shims", env=env, store=store)

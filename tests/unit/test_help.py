@@ -79,7 +79,7 @@ RULES = {
     "editorconfig": (
         "lint:editorconfig: whole-file hygiene against the tracked .editorconfig."
     ),
-    "exclude-flags": "Print EXCLUDE_FLAGS, the members a Rust release leaves out",
+    "exclude-flags": "Set EXCLUDE_FLAGS, the members a Rust release leaves out",
     "exec-bits": "lint:exec-bits: every tracked file with a shebang is executable.",
     "from-digests": "Every FROM in a tracked Dockerfile is digest-pinned",
     "fuzz-corpus": (
@@ -148,7 +148,7 @@ RULES = {
     "release-stub": (
         "lint:release-stub: a versioned repo carries its release stubs and changelog."
     ),
-    "repro-issue": "File the issue",
+    "repro-issue": "Say what a failed audit found",
     "repro-resolve": "Resolve the release and hand its facts to the next jobs",
     "reuse-lint": "lint:reuse: the tracked files comply with the REUSE specification.",
     "rust-build": "Build, stage and plan a Rust release binary",
@@ -186,7 +186,6 @@ RULES = {
     "trivy": (
         "lint:trivy: misconfiguration and committed-secret scan of the tracked files."
     ),
-    "tsc-flags": "every type-checking option of the pinned tsc is ruled",
     "tsconfig-dials": "the org's TypeScript level",
     "types-lint": "the org's TypeScript type check",
     "typescript-properties-lint": (
@@ -376,27 +375,6 @@ positional arguments:
 options:
   -h, --help     show this help message and exit
 """,
-    "coverage-floor": """\
-usage: belt coverage-floor [-h] {planned} ...
-
-the derived coverage floor
-
-positional arguments:
-  {planned}
-    planned   hold the floor's recorded legs to the jobs this run plans
-
-options:
-  -h, --help  show this help message and exit
-""",
-    "coverage-floor planned": """\
-usage: belt coverage-floor planned [-h] --majors-json MAJORS_JSON
-
-options:
-  -h, --help            show this help message and exit
-  --majors-json MAJORS_JSON
-                        the plan's pgrx output verbatim: the matrix `belt
-                        pgrx-plan` prints
-""",
     "coverage-measure": """\
 usage: belt coverage-measure [-h]
                              [label]
@@ -500,18 +478,18 @@ options:
   --legs LEGS
 """,
     "gate-cache-key": """\
-usage: belt gate-cache-key [-h] {tool,built,cargo,digest} ...
+usage: belt gate-cache-key [-h] {tool,built,includes,cargo} ...
 
 Name the gate's caches: the tool cache, and the cargo caches' inputs.
 
 positional arguments:
-  {tool,built,cargo,digest}
+  {tool,built,includes,cargo}
     tool                name the tool cache (#1406)
     built               say whether the job built a tool (#3460)
+    includes            hold where mise's copy of the canon is, before a save
+                        (#3594)
     cargo               digest the compiler and the inputs the cargo caches
                         hold
-    digest              print the compiler's short digest, for a directory
-                        (#1877)
 
 options:
   -h, --help            show this help message and exit
@@ -543,6 +521,27 @@ usage: belt gate-cache-key built [-h]
 
 options:
   -h, --help  show this help message and exit
+""",
+    "gate-cache-key includes": """\
+usage: belt gate-cache-key includes [-h] paths
+
+positional arguments:
+  paths       the directories the entry is of, one a line
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "lazy-tool": """\
+usage: belt lazy-tool [-h] {cargo-fuzz,cargo-mutants,gobco,gomu,govulncheck}
+
+Have one of the belt's lazy tools installed, for a job that caches it (#3611).
+
+positional arguments:
+  {cargo-fuzz,cargo-mutants,gobco,gomu,govulncheck}
+                        its command
+
+options:
+  -h, --help            show this help message and exit
 """,
     "fresh-sources": """\
 usage: belt fresh-sources [-h] [--library]
@@ -578,12 +577,6 @@ usage: belt gate-cache-key cargo [-h]
 options:
   -h, --help  show this help message and exit
 """,
-    "gate-cache-key digest": """\
-usage: belt gate-cache-key digest [-h]
-
-options:
-  -h, --help  show this help message and exit
-""",
     "gate-cache-key tool": """\
 usage: belt gate-cache-key tool [-h] name
 
@@ -600,7 +593,7 @@ Plan the gate's runners, and run one
 
 positional arguments:
   {plan,union,deal,belt-lints,run}
-    plan                print the plan for GITHUB_OUTPUT
+    plan                write the plan to GITHUB_OUTPUT
     union               hold every shard's share
     deal                print each lint shard's hand
     belt-lints          run a shard's lints of belt tools
@@ -735,17 +728,6 @@ options:
   -h, --help  show this help message and exit
   --fix
 """,
-    "identity": """\
-usage: belt identity [-h] field
-
-Print one field of the canon identity
-
-positional arguments:
-  field       a key of security/identity.toml
-
-options:
-  -h, --help  show this help message and exit
-""",
     "image-notices": """\
 usage: belt image-notices [-h] IMAGE
 
@@ -764,6 +746,18 @@ Hold the belt a repository includes to the canon commit its gate pins (#3459).
 
 positional arguments:
   ref         the commit the gate stub pins the canon at
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "glibc-floor": """\
+usage: belt glibc-floor [-h] PKGROOT FLOOR
+
+Hold a packaged pgrx library to the glibc its class promises
+
+positional arguments:
+  PKGROOT
+  FLOOR
 
 options:
   -h, --help  show this help message and exit
@@ -1394,7 +1388,7 @@ usage: belt release-planned [-h] [planned]
 A release commit lands on the commit it was planned at
 
 positional arguments:
-  planned     print release=true or release=false, for GITHUB_OUTPUT
+  planned     write release, true or false, to GITHUB_OUTPUT
 
 options:
   -h, --help  show this help message and exit
@@ -1503,49 +1497,6 @@ positional arguments:
 options:
   -h, --help    show this help message and exit
 """,
-    "selections": """\
-usage: belt selections [-h] SELECTION [SELECTION ...]
-
-Print the tracked files each selection names, NUL-separated
-
-positional arguments:
-  SELECTION
-
-options:
-  -h, --help  show this help message and exit
-""",
-    "shard": """\
-usage: belt shard [-h] {union,name} ...
-
-Read a shard; hold every shard's share to its population
-
-positional arguments:
-  {union,name}
-    union       hold the shards' reports
-    name        print the shard a variable names, `k n`
-
-options:
-  -h, --help    show this help message and exit
-""",
-    "shard name": """\
-usage: belt shard name [-h] VARIABLE
-
-positional arguments:
-  VARIABLE
-
-options:
-  -h, --help  show this help message and exit
-""",
-    "shard union": """\
-usage: belt shard union [-h] REPORTS_DIR [TASK=SHARDS ...]
-
-positional arguments:
-  REPORTS_DIR
-  TASK=SHARDS
-
-options:
-  -h, --help   show this help message and exit
-""",
     "shard-times": """\
 usage: belt shard-times [-h] {merge,go} ...
 
@@ -1633,6 +1584,38 @@ usage: belt stele-findings assert [-h] TARGET [ARGUMENT ...]
 positional arguments:
   TARGET
   ARGUMENT    after --: stele's own arguments
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "step-output": """\
+usage: belt step-output [-h] {text,lines} ...
+
+Write a step's outputs from stdin
+
+positional arguments:
+  {text,lines}
+    text        stdin is one output's value
+    lines       stdin holds name=value lines
+
+options:
+  -h, --help    show this help message and exit
+""",
+    "step-output text": """\
+usage: belt step-output text [-h] [--variable] NAME
+
+positional arguments:
+  NAME
+
+options:
+  -h, --help  show this help message and exit
+  --variable  set a variable of the job instead
+""",
+    "step-output lines": """\
+usage: belt step-output lines [-h] NAME [NAME ...]
+
+positional arguments:
+  NAME
 
 options:
   -h, --help  show this help message and exit

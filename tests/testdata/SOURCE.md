@@ -11,6 +11,22 @@
     a run a person cancelled.
   - `superseded.json`: monumental-archive/.github job 159812757381, in
     a run a newer one replaced.
+- `biome-2.6.11/`, 2026-12-29 (#3665): the report biome 2.6.11 writes to
+  `--reporter-file` under `--reporter=json`, on macOS arm64, as
+  `tests/unit/test_biome.py` reads it, unedited beyond the whitespace
+  biome formats JSON to and each diagnostic's list of advice, empty in
+  all of them and left out: its key is one the spelling lint refuses.
+  `bad.ts` holds the byte ff, `a.ts` one clean
+  export, and `package-lock.json` an empty object.
+  - `unread.json`: `biome ci bad.ts`, which ended 1.
+  - `unread-beside.json`: `biome ci a.ts bad.ts`, which ended 0.
+  - `check-unread-beside.json`: `biome check --write a.ts bad.ts`,
+    which ended 0.
+  - `unread-and-findings.json`: `biome ci a.ts bad.ts lint.ts`, which
+    ended 1; `lint.ts` holds a `debugger` and a `==`, and is not in
+    biome's form.
+  - `none.json`, `check-none.json`: `biome ci package-lock.json` and
+    `biome check --write package-lock.json`; each ended 1.
 - `cargo-deny-0.22.3-std-replacements/`, 2026-12-26 (#3279): what
   `cargo-deny deny --manifest-path Cargo.toml --config <file> --format
   json check bans` writes to stderr, cargo-deny 0.22.3, the config
@@ -37,6 +53,12 @@
   `unsafe_vector_initialization`, each spelled `clippy::<name>`.
   - `plain.txt`: into a file.
   - `colour.txt`: the same under `CARGO_TERM_COLOR=always`.
+- `go-1.27.5-gobco-1.3.4-cgo.json`, 2026-12-28 (#3625): what `go version
+  -m -json` prints for gobco 1.3.4 built with `CGO_ENABLED=1`, go 1.27.5,
+  mise 2026.12.20's `go:` backend, in run 52403063767 of this repository
+  on ubuntu-26.04, as `tests/unit/test_go_toolchain.py` reads it, unedited
+  beyond the whitespace biome formats JSON to. The four `CGO_*FLAGS`
+  settings are empty, and Go wrote no `Value` for them.
 - `mise-2026.12.16-npm-rimraf-3.0.2/`, 2026-12-26 (#3280): what `mise
   lock --upgrade` writes, mise 2026.12.16, over an empty `mise.lock` and
   a `mise.toml` that pins `"npm:rimraf" = "3.0.2"` alone, with an empty
@@ -52,8 +74,8 @@
   bump of gitsign to 0.18.1, a tag with no release, so each of its
   platform tables holds a provenance and no download. `mise lock`
   2026.12.20 writes the same entry. It ends `.txt` as the lock above does.
-- `mise-2026.12.20-pipx-yamllint-1.38.0/`, 2026-12-28 (#3618): what `mise
-  lock --upgrade` writes, mise 2026.12.20 and uv 0.14.0, over an empty
+- `mise-2026.12.22-pipx-yamllint-1.38.0/`, 2026-12-30 (#3618): what `mise
+  lock --upgrade` writes, mise 2026.12.22 and uv 0.14.0, over an empty
   `mise.lock` and a `mise.toml` that pins `"pipx:yamllint" = "1.38.0"`
   alone, with an empty global config, unedited.
   `tests/unit/test_toolbelt_lock.py` plants each under its own name; here
@@ -235,6 +257,10 @@
   branch published it that day, last changed at e0e4a6da, its header
   comment moved below its `---` by `fix:yaml` (#3464) and nothing else
   edited. It declares schema v2.2.0 and fails it.
+- `task-shell/shapes.txt`, 2026-12-28 (#3621): `probe/task.sh` at
+  adcbde84, unedited, the task file run 52401400231 had shfmt 3.15.0
+  parse, as `tests/unit/test_shell_tree.py` reads it: a `mise run` in
+  each place shell runs one, and one in each it does not.
 - `workflow-shell/`, 2026-12-24 (#3097): `monumental-archive/signer` at
   be622915, as `tests/unit/test_workflow_shell.py` reads it:
   `signer-sign.yml` is `.github/workflows/sign.yml`, whose 82-line step

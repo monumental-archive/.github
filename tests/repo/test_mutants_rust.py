@@ -5,7 +5,6 @@ toolchain, so this row checks a planted workspace with it. The leg's own
 decisions are tests/unit/test_mutants_rust.py's rows.
 """
 
-import shutil
 import subprocess
 import sys
 from typing import TYPE_CHECKING
@@ -18,7 +17,6 @@ from tests.support import sessions
 if TYPE_CHECKING:
     from pathlib import Path
 
-CARGO = shutil.which("cargo")
 # A platform this machine is not.
 OTHER = "unix" if sys.platform == "win32" else "windows"
 PACKAGE = 'version = "1.0.0"\nedition = "2024"\n'
@@ -43,7 +41,6 @@ FILES = {
 }
 
 
-@pytest.mark.skipif(not CARGO, reason="cargo writes the dep-info the leg reads")
 @pytest.mark.usefixtures("machine_pins")
 def test_only_a_module_of_another_platform_is_not_among_the_files_built(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

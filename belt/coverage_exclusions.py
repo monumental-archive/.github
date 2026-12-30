@@ -26,9 +26,9 @@ import io
 import re
 import tokenize
 from pathlib import Path
-from typing import NamedTuple, override
+from typing import NamedTuple
 
-from belt import findings, tracked
+from belt import decoded, findings, tracked, workflow_command
 from belt.skipped import skipped
 
 PYTHON = frozenset({".py", ".pyi"})
@@ -104,16 +104,6 @@ class Finding(NamedTuple):
     line: int
     rule: str
 
-    @override
-    def __str__(self) -> str:
-        """Render as `path:line: rule`.
-
-        Returns:
-            The finding's one line.
-
-        """
-        return f"{self.path}:{self.line}: {self.rule}"
-
 
 def match(rules: tuple[Rule, ...], text: str) -> str | None:
     """Name the first rule `text` breaks.
@@ -136,7 +126,7 @@ def by_line(path: str, text: str, rules: tuple[Rule, ...]) -> list[Finding]:
 
     """
     out: list[Finding] = []
-    for number, line in enumerate(text.splitlines(), start=1):
+    for number, line in enumerate(decoded.lines(text), start=1):
         name = match(rules, QUOTED.sub('""', line))
         if name is not None:
             out.append(Finding(path, number, name))
@@ -170,10 +160,7 @@ def scan(path: str) -> list[Finding]:
 
     """
     suffix = Path(path).suffix
-    try:
-        text = Path(path).read_text(errors="replace")
-    except FileNotFoundError, IsADirectoryError:
-        return []
+    text = Path(path).read_bytes().decode(errors="replace")
     if suffix in PYTHON:
         return python(path, text)
     if suffix in RUST:
@@ -196,7 +183,7 @@ def main(argv: list[str]) -> int:
         prog="belt coverage-exclusions",
         description="Scan the tracked source and report",
     ).parse_args(argv)
-    paths = tracked.tracked(*PATHSPECS)
+    paths = tracked.files(*PATHSPECS)
     if not paths:
         return skipped("no Python, Rust, Go, TypeScript or JavaScript tracked")
     found = [f for p in paths for f in scan(p)]
@@ -213,5 +200,7 @@ def main(argv: list[str]) -> int:
             ],
         )
         return 1
-    print(f"lint:coverage-exclusions: {len(paths)} file(s), no coverage exclusions")
+    workflow_command.say(
+        f"lint:coverage-exclusions: {len(paths)} file(s), no coverage exclusions"
+    )
     return 0

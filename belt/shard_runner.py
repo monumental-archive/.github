@@ -3,9 +3,8 @@
 `runner` reads which of four runners a test command runs, or none, and
 starts nothing (#3094). `share` and `measured` ask it, and nothing else
 says which runner a command runs. A value the task needs on its command
-is written there, `env NAME=value … <command>` (#3609): the runner is the
-one `<command>` runs (`behind_env`), and the words before it stay in
-front of every listing and every run made of it.
+is written there, `env NAME=value … <command>` (#3609): `measured` sets the
+values and hands on `<command>` alone (#3620).
 
 `measured` calls `share` whenever ORG_SHARD names a shard other than
 1/1 (belt/shard.py), with the command the repository's `test` task gave
@@ -117,6 +116,8 @@ from belt import (
     pytest_env,
     pytest_run,
     shard,
+    tool_run,
+    workflow_command,
 )
 
 if TYPE_CHECKING:
@@ -299,31 +300,10 @@ class Run:
 
     # The runner: `pytest`, `vitest`, `nextest` or `go test`.
     name: str
-    # The command's words that start the runner, less its subcommand,
-    # what stands in front of it included.
+    # The command's words that start the runner, less its subcommand.
     head: list[str]
     # The run's own arguments, after its subcommand.
     rest: list[str]
-
-
-def behind_env(command: Sequence[str]) -> tuple[list[str], list[str]]:
-    """Split a command from the `env` and the assignments it is written behind.
-
-    An `env` with an option (`-i`, `-u`, `-C`) decides more than values,
-    and one with no command starts nothing: neither is split.
-
-    Returns:
-        `env` and its assignments, none where the command is not behind
-        one, and the command.
-
-    """
-    words = list(command)
-    at = next((i for i, word in enumerate(words) if i and "=" not in word), None)
-    if words[:1] != ["env"] or at is None:
-        return [], words
-    if any(word.startswith("-") for word in words[1 : at + 1]):
-        return [], words
-    return words[:at], words[at:]
 
 
 def runner(command: Sequence[str]) -> Run | None:
@@ -331,19 +311,17 @@ def runner(command: Sequence[str]) -> Run | None:
 
     A pytest run has one spelling, `pytest …`: `measured` puts it on
     the belt's pytest environment. The others may follow what starts
-    them: vitest one of the LAUNCHERS alone, cargo and go any words. Each
-    may stand behind `env` and its assignments (#3609).
+    them: vitest one of the LAUNCHERS alone, cargo and go any words.
 
     Returns:
         The run, or None where the command runs none of the four.
 
     """
-    before, words = behind_env(command)
+    words = list(command)
     if words[:1] == ["pytest"]:
-        return Run("pytest", [*before, "pytest"], words[1:])
+        return Run("pytest", words[:1], words[1:])
     for at, word in enumerate(words):
-        name, rest = Path(word).name, words[at + 1 :]
-        head = [*before, *words[: at + 1]]
+        name, head, rest = Path(word).name, words[: at + 1], words[at + 1 :]
         if (
             name == "vitest"
             and tuple(words[:at]) in LAUNCHERS
@@ -367,30 +345,13 @@ def pytest_command(command: Sequence[str], *under: str) -> list[str]:
     module, coverage's run of it.
 
     Returns:
-        The environment's interpreter running the command as a module,
-        behind the `env` the command was written behind.
+        The environment's interpreter running the command as a module.
 
     An environment that cannot be built refuses through pytest_env.py.
 
     """
-    before, module = behind_env(command)
     python = [pytest_env.python(), *under]
-    return [*before, *python, "-m", *module, *pytest_run.arguments()]
-
-
-def pinned_command(command: Sequence[str]) -> list[str]:
-    """Put a command on the toolchain the repository pins (#3568).
-
-    `env` would start the first of its name on PATH, so the program it is
-    handed is the one resolved (#3609).
-
-    Returns:
-        The command, its program by the path mise gives where it is a
-        toolchain's.
-
-    """
-    before, program = behind_env(command)
-    return [*before, *pinned.resolved(program)]
+    return [*python, "-m", *command, *pytest_run.arguments()]
 
 
 @dataclass(frozen=True)
@@ -433,17 +394,42 @@ def run_out(argv: list[str], env: Mapping[str, str] = os.environ) -> bytes:
 
     Raises:
         findings.RefusedError: it failed, naming the command.
+            `tool_run.unstarted`'s when it cannot be started.
 
     """
-    done = subprocess.run(pinned_command(argv), capture_output=True, env=env)
+    try:
+        done = subprocess.run(pinned.resolved(argv), capture_output=True, env=env)
+    except OSError as err:
+        tool_run.unstarted(err, argv[0])
     if done.returncode != 0:
         # pytest reports a collection error on its standard output.
-        sys.stderr.write((done.stdout + done.stderr).decode(errors="replace"))
+        workflow_command.say_lines(decoded.shown_text(done.stdout), stream=sys.stderr)
+        workflow_command.say_lines(decoded.shown_text(done.stderr), stream=sys.stderr)
         raise findings.RefusedError(
             f"`{' '.join(argv)}` failed (exit {done.returncode}),"
             " so the share cannot be listed"
         )
     return done.stdout
+
+
+def run_text(argv: list[str], env: Mapping[str, str]) -> str:
+    """Run a listing command, as `run_out` does, for the text it prints.
+
+    Returns:
+        The text.
+
+    Raises:
+        findings.RefusedError: what it printed is not UTF-8, naming the
+            command.
+
+    """
+    printed = run_out(argv, env)
+    try:
+        return decoded.load_text(printed)
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(
+            f"`{' '.join(argv)}` did not print text: {err}"
+        ) from err
 
 
 def vitest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
@@ -496,7 +482,7 @@ def vitest_files(listing: bytes) -> list[str]:
         for index, entry in enumerate(entries):
             where = f"listing[{index}]"
             file = decoded.as_object(entry, where).get("file")
-            path = Path(decoded.as_str(file, f"{where}.file")).resolve()
+            path = decoded.as_path(file, f"{where}.file").resolve()
             files.add(path.relative_to(root, walk_up=True).as_posix())
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
@@ -596,11 +582,11 @@ def unpacked(archive: str, env: Mapping[str, str]) -> list[str]:
         The arguments `cargo nextest list` and `run` take for it.
 
     """
-    target = decoded.as_str(
+    target = decoded.as_path(
         cargo_workspace.workspace(env=env).get("target_directory"),
         "cargo metadata's target_directory",
     )
-    where = ["--extract-to", str(Path(target).parent), "--extract-overwrite"]
+    where = ["--extract-to", str(target.parent), "--extract-overwrite"]
     return ["--archive-file", archive, *where]
 
 
@@ -675,28 +661,47 @@ def escaped(name: str) -> str:
     )
 
 
+def matched(binary: str, suite: object) -> list[str]:
+    """Read the tests one binary of a nextest listing selects.
+
+    Returns:
+        `<binary-id> <test>` for every test whose filter matches, by name.
+        A shape that is not nextest's is the decoder's refusal.
+
+    """
+    held = decoded.as_object(suite, binary)
+    cases = decoded.as_object(held.get("testcases"), "testcases")
+    out: list[str] = []
+    for name, case in sorted(cases.items()):
+        match = decoded.as_object(
+            decoded.as_object(case, name).get("filter-match"), "filter-match"
+        )
+        if match.get("status") == "matches":
+            out.append(f"{binary} {name}")
+    return out
+
+
 def matching(listing: bytes) -> list[str]:
     """Read the tests a `cargo nextest list --message-format json` selects.
 
     Returns:
-        `<binary-id> <test>` for every test whose filter matches, by
-        binary id, then test name: the order nextest deals in.
+        Each binary's `matched`, by binary id: the order nextest deals in.
+
+    Raises:
+        findings.RefusedError: the listing is not nextest's, naming what is
+            wrong.
 
     """
-    doc = decoded.as_object(decoded.load_json(listing), "nextest list")
-    suites = decoded.as_object(doc.get("rust-suites"), "rust-suites")
-    out = []
-    for binary, suite in sorted(suites.items()):
-        cases = decoded.as_object(
-            decoded.as_object(suite, binary).get("testcases"), "testcases"
-        )
-        for name, case in sorted(cases.items()):
-            match = decoded.as_object(
-                decoded.as_object(case, name).get("filter-match"), "filter-match"
-            )
-            if match.get("status") == "matches":
-                out.append(f"{binary} {name}")
-    return out
+    try:
+        doc = decoded.as_object(decoded.load_json(listing), "the listing")
+        suites = decoded.as_object(doc.get("rust-suites"), "rust-suites")
+        shares = [*itertools.starmap(matched, sorted(suites.items()))]
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(
+            "`cargo nextest list --message-format json` is not nextest's listing:"
+            f" {err}"
+        ) from err
+    return [*itertools.chain(*shares)]
 
 
 def go_test(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
@@ -712,7 +717,7 @@ def go_test(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
     flags, patterns = go_parted(run.rest[:end])
     build = [w for flag in flags if go_name(flag[0]) in GO_BUILD for w in flag]
     listing = [*run.head, "list", *build, *(patterns or ["."])]
-    every = sorted(run_out(listing, env).decode().split())
+    every = sorted(run_text(listing, env).split())
     mine = shard.dealt(every, k, n)
     shard.report("go test", " ".join(patterns or ["."]), every, mine)
     if not mine:
@@ -789,10 +794,8 @@ def pytest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
         "--verbosity=-1",
         *("-o", "verbosity_test_cases=-1"),
     ])
-    files = {listed(line) for line in run_out(listing, env).decode().splitlines()} - {
-        ""
-    }
-    every = sorted(files)
+    lines = decoded.lines(run_text(listing, env))
+    every = sorted({listed(line) for line in lines} - {""})
     mine = shard.dealt(every, k, n)
     shard.report("pytest", " ".join(run.rest), every, mine)
     if not mine:

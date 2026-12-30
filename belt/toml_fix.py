@@ -14,9 +14,8 @@ Exit 0 on a skip; otherwise taplo's own status.
 
 import argparse
 
-from belt import toml_lint, tool_run
+from belt import toml_lint, tool_run, tracked
 from belt.skipped import skipped
-from belt.tracked import tracked
 from belt.tree import MISE
 
 
@@ -31,7 +30,7 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt toml-fix", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    files = tracked(*toml_lint.TOML)
+    files = tracked.files(*toml_lint.TOML)
     if not files:
         return skipped("no TOML tracked")
     return tool_run.over(

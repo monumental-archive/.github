@@ -38,8 +38,9 @@ here = os.path.relpath(os.getcwd(), os.environ["TOP"])
 with open(os.environ["STUB_LOG"], "a") as log:
     log.write("|".join([os.path.basename(sys.argv[0]), here, *sys.argv[1:]]) + "\\n")
 if os.path.exists(sys.argv[0] + ".answer"):
-    printed, status = json.load(open(sys.argv[0] + ".answer"))
+    printed, status, words = json.load(open(sys.argv[0] + ".answer"))
     sys.stdout.write(printed)
+    sys.stderr.write(words)
     sys.exit(status)
 """
 GO = """\
@@ -78,9 +79,11 @@ class Tree:
         self.env = env(root.parent / "home")
         self.log = bin_dir / "log"
 
-    def answer(self, name: str, printed: str, *, status: int = 0) -> None:
+    def answer(
+        self, name: str, printed: str, *, status: int = 0, words: str = ""
+    ) -> None:
         """Have one stub print this and exit so, in place of its own answer."""
-        (self.bin / f"{name}.answer").write_text(json.dumps([printed, status]))
+        (self.bin / f"{name}.answer").write_text(json.dumps([printed, status, words]))
 
     def module(self, where: str, path: str, *, status: int = 0) -> None:
         """Plant and track a go.mod declaring `path`, and its scan's status."""
@@ -313,8 +316,8 @@ def test_no_govulncheck_is_red_naming_its_environment(
     status, out, err = judged(capfd)
     assert (status, out) == (1, "")
     assert err == (
-        f"{TASK}: govulncheck missing — the belt's go environment holds it:\n"
-        "  include its file in mise.go.toml, as the scaffold's does\n"
+        f"{TASK}: govulncheck missing — the belt pins it lazy; install it by name:\n"
+        "    MISE_ENV=go mise install go:golang.org/x/vuln/cmd/govulncheck\n"
         f"  {support.lacks('go')}\n"
     )
     assert tree.calls() == []
@@ -347,9 +350,9 @@ def test_no_govulncheck_raises_the_refusal_naming_its_environment(tree: Tree) ->
         refused.value.subject,
         refused.value.status,
     ) == (
-        "govulncheck missing — the belt's go environment holds it:",
+        "govulncheck missing — the belt pins it lazy; install it by name:",
         (
-            "include its file in mise.go.toml, as the scaffold's does",
+            "  MISE_ENV=go mise install go:golang.org/x/vuln/cmd/govulncheck",
             support.lacks("go"),
         ),
         "",
@@ -398,10 +401,18 @@ def test_a_module_go_cannot_name_is_refused_by_where(
 def test_a_go_that_cannot_read_the_go_mod_ends_the_run(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A failing go ends the run: no empty account is decoded as one."""
+    """A failing go is refused on the module, in its own words; no walk goes on."""
     tree.module(".", "example.com/one")
-    tree.answer("go", "", status=1)
-    with pytest.raises(subprocess.CalledProcessError) as failed:
-        go_vulns.main([])
-    assert failed.value.returncode == 1
-    capfd.readouterr()
+    tree.module("a", "example.com/two")
+    tree.answer("go", "", status=2, words="go: errors parsing go.mod:\ngo.mod:1: bad\n")
+    status, out, err = judged(capfd)
+    assert (status, out, err) == (
+        1,
+        "",
+        (
+            f"{TASK}: a: go mod edit -json exited 2\n"
+            "  go: errors parsing go.mod:\n"
+            "  go.mod:1: bad\n"
+        ),
+    )
+    assert tree.calls() == [asked("a")]

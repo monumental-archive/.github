@@ -41,13 +41,14 @@ stdlib only.
 
 import argparse
 import json
+import math
 import os
 import re
 import signal
 from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
 
-from belt import decoded, shard, typed_std
+from belt import decoded, shard, typed_std, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -115,21 +116,32 @@ def testcases(path: Path) -> list[dict[str, str]]:
     return [attrs for name, attrs in decoded.xml_file(path) if name == "testcase"]
 
 
-def seconds(case: dict[str, str], key: str) -> float:
+def seconds(case: dict[str, str]) -> float:
     """Read one testcase's `time`.
 
     Returns:
-        Its seconds.
-
-    Raises:
-        UndecodableError: it has none, or it is not a number.
+        Its seconds, NaN where it has none or it is no number.
 
     """
     try:
         return float(case["time"])
     except KeyError, ValueError:
-        msg = f"testcase {key} has no time"
-        raise decoded.UndecodableError(msg) from None
+        return math.nan
+
+
+def finite(taken: float, key: str) -> float:
+    """Hold a unit's seconds to what the kept times can hold.
+
+    Returns:
+        The seconds.
+
+    Raises:
+        UndecodableError: they are no finite number, naming the unit.
+
+    """
+    if not math.isfinite(taken):
+        raise decoded.UndecodableError(f"testcase {key} has no time")
+    return taken
 
 
 def pytest_report(path: Path) -> Times:
@@ -149,7 +161,8 @@ def pytest_report(path: Path) -> Times:
         if file is None:
             msg = "a testcase has no file: the report is not xunit1"
             raise decoded.UndecodableError(msg)
-        out[file] = out.get(file, 0.0) + seconds(case, file)
+        # The sum is held too: finite seconds can add up past a float.
+        out[file] = finite(out.get(file, 0.0) + seconds(case), file)
     return out
 
 
@@ -171,7 +184,7 @@ def nextest_report(path: Path) -> Times:
             msg = "a testcase has no classname and name: the report is not nextest's"
             raise decoded.UndecodableError(msg)
         unit = f"{case['classname']} {case['name']}"
-        out[unit] = seconds(case, unit)
+        out[unit] = finite(seconds(case), unit)
     return out
 
 
@@ -333,5 +346,7 @@ def main(argv: list[str]) -> int:
     path = Path(args.times)
     kept = merge(collect(Path(args.reports)), shard.stored(path))
     path.write_text(json.dumps(kept, sort_keys=True))
-    print(f"shard-times: {sum(map(len, kept.values()))} units in {len(kept)} tasks")
+    workflow_command.say(
+        f"shard-times: {sum(map(len, kept.values()))} units in {len(kept)} tasks"
+    )
     return 0
