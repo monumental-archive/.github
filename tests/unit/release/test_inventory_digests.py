@@ -43,6 +43,7 @@ done
 [[ ${STUB_FAIL-} != trivy ]] || exit 3
 case ${STUB_MODE} in
   nameless) printf '{}' > "${out}" ;;
+  another) printf '{"name": "%sX"}' "${ref}" > "${out}" ;;
   garbled) printf 'not json' > "${out}" ;;
   listed) printf '[]' > "${out}" ;;
   *) printf '{"name": "%s"}' "${ref}" > "${out}" ;;
@@ -268,6 +269,13 @@ def test_a_failing_tool_is_the_steps_status(
     ("mode", "message"),
     [
         ("nameless", "dist/amd64.spdx.json .name is not a string"),
+        (
+            "another",
+            (
+                f"dist/amd64.spdx.json names '{REF}X', not {REF}, which trivy was"
+                " asked to inventory\n"
+            ),
+        ),
         ("garbled", "dist/amd64.spdx.json: Expecting value: "),
         ("listed", "dist/amd64.spdx.json is not an object"),
     ],

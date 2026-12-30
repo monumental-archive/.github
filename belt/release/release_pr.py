@@ -89,10 +89,11 @@ def run(*args: str, stdin: bytes | None = None) -> str:
             is pages long).
 
     """
+    command = f"gh {' '.join(args[:2])}"
     done = forge.gh(*args, stdin=stdin)
     if done.returncode != 0:
-        raise findings.RefusedError(f"gh {' '.join(args[:2])} exited {done.returncode}")
-    return forge.output(done.stdout.decode())
+        raise findings.RefusedError(f"{command} exited {done.returncode}")
+    return forge.output(forge.printed(f"read what {command} printed", done))
 
 
 def text(document: dict[str, object], key: str, where: str) -> str:
@@ -147,6 +148,10 @@ def changes(plan: dict[str, object], extra: str) -> dict[str, object]:
     Returns:
         `{"additions": [...], "deletions": [...]}`.
 
+    Raises:
+        findings.RefusedError: a path is there and is no file that can
+            be read, such as a directory.
+
     """
     commit = part(plan, "commit")
     added = paths(commit, "additions")
@@ -156,10 +161,16 @@ def changes(plan: dict[str, object], extra: str) -> dict[str, object]:
     deletions: list[object] = [{"path": path} for path in paths(commit, "deletions")]
     additions: list[object] = []
     for path in added:
-        if not Path(path).exists():
+        file = decoded.as_path(path, "a path of the release commit")
+        if not file.exists():
             deletions.append({"path": path})
             continue
-        contents = base64.b64encode(Path(path).read_bytes()).decode()
+        try:
+            contents = base64.b64encode(file.read_bytes()).decode()
+        except OSError as err:
+            raise findings.RefusedError(
+                f"the release commit cannot carry {path}: {err.strerror}"
+            ) from None
         additions.append({"path": path, "contents": contents})
     return {"additions": additions, "deletions": deletions}
 
@@ -349,8 +360,10 @@ class Release:
 
     def propose(self, dequeued: Dequeued | None, head: str) -> None:
         """Open the Release PR, or update the open one."""
-        title = self.title
-        words = unpublished_base(self.plan) + body(self.version, head)
+        title = decoded.markdown_text(self.title)
+        words = decoded.markdown_text(
+            unpublished_base(self.plan) + body(self.version, head)
+        ).encode()
         existing = run(
             "pr",
             "list",
@@ -364,11 +377,13 @@ class Release:
             ".[0].number // empty",
         )
         if existing:
-            run("pr", "edit", existing, "--title", title, "--body", words)
+            edit = ("pr", "edit", existing, "--title", title, "--body-file", "-")
+            run(*edit, stdin=words)
             print(f"updated PR #{existing}")
             if dequeued is not None:
                 number, line = dequeued
-                run("pr", "comment", str(number), "--body", line)
+                told = decoded.markdown_text(line).encode()
+                run("pr", "comment", str(number), "--body-file", "-", stdin=told)
                 print(f"#{number} {line}")
         else:
             run(
@@ -380,8 +395,9 @@ class Release:
                 "main",
                 "--title",
                 title,
-                "--body",
-                words,
+                "--body-file",
+                "-",
+                stdin=words,
             )
             print(f"opened the release PR for v{self.version}")
 
@@ -477,11 +493,10 @@ def close_release() -> int:
         "--jq",
         ".[].number",
     )
+    what = f"list the open pull requests on {branch}"
     if done.returncode != 0:
-        raise findings.RefusedError(
-            f"could not list the open pull requests on {branch}"
-        )
-    numbers = done.stdout.decode().split()
+        raise findings.RefusedError(f"could not {what}")
+    numbers = forge.printed(what, done).split()
     if not numbers:
         print(f"no open Release PR on {branch}; nothing to close")
         return 0

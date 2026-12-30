@@ -168,6 +168,10 @@ if [[ ${1:-} == api ]]; then
   exit 0
 fi
 if [[ ${1:-} == pr ]]; then
+  # A body comes on standard input, and is kept as the call's last word.
+  if [[ " $* " == *" --body-file - "* ]]; then
+    { cat; printf '\\0'; } >> "${STATE}/call-$(printf '%03d' "${n}")"
+  fi
   case "${2:-}" in
     list)
       [[ ! -f ${STATE}/list-fails ]] || { echo "gh: HTTP 502" >&2; exit 1; }
@@ -281,7 +285,7 @@ def edit(number: str) -> Call:
         The call.
 
     """
-    return ("pr", "edit", number, "--title", TITLE, "--body", BODY)
+    return ("pr", "edit", number, "--title", TITLE, "--body-file", "-", BODY)
 
 
 def close(number: str) -> Call:
@@ -382,7 +386,8 @@ PROCEEDED: tuple[Call, ...] = (
         "main",
         "--title",
         TITLE,
-        "--body",
+        "--body-file",
+        "-",
         BODY,
     ),
     DROP,
@@ -471,7 +476,8 @@ class ReleaseForge:
         """Read back the forge calls the run made, in order.
 
         Returns:
-            Each call's argv; empty when it made none.
+            Each call's argv, then the body it was given on standard
+            input; empty when it made none.
 
         """
         return [
@@ -1008,9 +1014,40 @@ def test_a_queued_release_pr_is_dequeued_and_regenerated(
         move(BRANCH, OID),
         LIST,
         edit("77"),
-        ("pr", "comment", "77", "--body", said),
+        ("pr", "comment", "77", "--body-file", "-", said),
         DROP,
     ] == forge.calls()
+
+
+@pytest.mark.parametrize("existing", ["", "77"], ids=["create", "edit"])
+def test_a_nul_in_a_title_or_a_body_reaches_the_forge_as_its_mark(
+    forge: ReleaseForge, capfd: pytest.CaptureFixture[str], existing: str
+) -> None:
+    """No argument holds one: it ended the run in a traceback (#3649)."""
+    plan = decoded.as_object(decoded.json_file(forge.plan), "the plan")
+    commit = {"subject": "chore: release \0", "additions": []}
+    forge.plan.write_text(json.dumps({**plan, "version": "1\0", "commit": commit}))
+    (forge.state / "open").write_text(existing)
+    forge.forge(PLANNED)
+    status, _, err = forge.run("open", capfd)
+    assert (status, err) == (0, "")
+    written = forge.calls()[-2]
+    assert written[written.index("--title") + 1] == "chore: release \ufffd"
+    assert "it tags `v1\ufffd` and cuts" in written[-1]
+
+
+def test_a_nul_in_a_comment_reaches_the_forge_as_its_mark(
+    forge: ReleaseForge, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The count the forge gave is in the comment, whatever it holds (#3649)."""
+    forge.queue_release_pr()
+    (forge.state / "ahead").write_text("3\0")
+    forge.forge(PLANNED)
+    status, _, err = forge.run("open", capfd)
+    assert status == 0, err
+    comment = forge.calls()[-2]
+    assert comment[:5] == ("pr", "comment", "77", "--body-file", "-")
+    assert "queue: 3\ufffd commits landed" in comment[-1]
 
 
 def test_a_queued_pr_planned_nowhere_is_dequeued_without_a_count(
@@ -1295,6 +1332,53 @@ def test_a_list_that_fails_is_never_read_as_none_open(
         f"{COMMAND}: could not list the open pull requests on {BRANCH}\n"
     )
     assert forge.calls() == [HEAD, CLOSE_LIST]
+
+
+def test_a_list_that_is_no_text_is_never_read_as_none_open(
+    forge: ReleaseForge, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Bytes that are not UTF-8 name no pull request (#3649)."""
+    forge.forge(PLANNED)
+    (forge.state / "open").write_bytes(b"245\n\xff\n")
+    status, out, err = forge.run("close", capfd)
+    assert (status, out) == (1, "")
+    assert err == (
+        f"{COMMAND}: could not list the open pull requests on {BRANCH}\n"
+        "  gh's answer is not UTF-8: byte 4 cannot be decoded\n"
+    )
+    assert forge.calls() == [HEAD, CLOSE_LIST]
+
+
+def test_a_pr_list_that_is_no_text_is_red(
+    forge: ReleaseForge, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The open leg names the command it could not read (#3649)."""
+    (forge.state / "open").write_bytes(b"\xff\n")
+    forge.forge(PLANNED)
+    status, _, err = forge.run("open", capfd)
+    assert status == 1
+    assert err == (
+        f"{COMMAND}: could not read what gh pr list printed\n"
+        "  gh's answer is not UTF-8: byte 0 cannot be decoded\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("path", "words"),
+    [
+        ("sql", "the release commit cannot carry sql: Is a directory"),
+        ("a\0b", "a path of the release commit is not a path"),
+    ],
+)
+def test_a_path_the_commit_cannot_carry_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str, words: str
+) -> None:
+    """A directory and a name no file has are each named, not a traceback (#3649)."""
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "sql").mkdir()
+    with pytest.raises(findings.RefusedError) as refused:
+        release_pr.changes({"commit": {"additions": [path]}}, "")
+    assert str(refused.value) == words
 
 
 def test_a_close_that_fails_stops_the_run(
