@@ -24,8 +24,8 @@ from hypothesis import strategies as st
 
 from belt import decoded, findings, roster, tracked
 from belt.stele_findings import POLICY
-from tests.support import prop_gh
-from tests.support.answering import Answer, answering
+from tests.support import git_lists, prop_gh
+from tests.support.answering import answering
 from tests.support.ended import ended
 from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
@@ -81,9 +81,10 @@ def listed(content: bytes | None) -> set[str] | None:
 )
 def test_the_members_are_the_names_listed(status: int, content: bytes | None) -> None:
     """Every name, or a refusal that ends with the roster's own status."""
+    held = {0: True, 1: False}.get(status)
     with (
         tempfile.TemporaryDirectory() as scratch,
-        answering(lambda _call: Answer(status, b"", b"fatal: no")),
+        answering(lambda call: git_lists.holds(call, tracked=held)),
     ):
         path = Path(scratch) / POLICY
         path.parent.mkdir()
@@ -112,7 +113,7 @@ def test_a_listing_reconciles_by_name(names: set[str], data: st.DataObject) -> N
         root = Path(scratch)
         (root / POLICY).parent.mkdir()
         (root / POLICY).write_bytes(document)
-        with answering(lambda _call: Answer(0)):
+        with answering(lambda call: git_lists.holds(call, tracked=True)):
             before = findings.written()
             status, _, _ = ended("t", lambda: roster.reconcile(listing, root))
             written = findings.written() - before

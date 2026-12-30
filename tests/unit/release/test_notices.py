@@ -12,6 +12,7 @@ import pytest
 
 from belt import findings, tree
 from belt.release import notices
+from tests.support import trees
 from tests.unit.release import texts
 
 if TYPE_CHECKING:
@@ -368,6 +369,70 @@ def test_each_package_with_neither_is_refused(
         (said.format("c@3.0.0"), (), True),
         (said.format("d@4.0.0"), (), True),
     ]
+
+
+def named(group: ExceptionGroup[findings.RefusedError]) -> list[str]:
+    """Read which file each refusal of a group names.
+
+    Returns:
+        Each one's subject, in the order raised.
+
+    """
+    return [
+        refused.subject
+        for refused in group.exceptions
+        if isinstance(refused, findings.RefusedError)
+    ]
+
+
+def test_each_text_of_its_own_that_is_no_file_is_refused(tmp_path: Path) -> None:
+    """Deleted and not staged, and a submodule; the one there is staged (#3704)."""
+    files = {"LICENSES/0BSD.txt": "zero clause\n", "LICENSES/MIT.txt": None}
+    unread = r"^licence texts that cannot be read$"
+    with (
+        trees.standing(files, submodules=["LICENSES/sub"]),
+        pytest.RaisesGroup(*[findings.RefusedError] * 2, match=unread) as every,
+    ):
+        notices.own(tmp_path)
+    assert named(every.value) == ["LICENSES/MIT.txt", "LICENSES/sub"]
+    assert refusals(every.value) == [
+        ("cannot be read: No such file or directory", (), True),
+        ("cannot be read: Is a directory", (), True),
+    ]
+    assert texts.names(tmp_path) == {"LICENSES/0BSD.txt": "zero clause\n"}
+
+
+def test_each_tracked_file_of_a_package_that_is_no_file_is_refused(
+    tmp_path: Path,
+) -> None:
+    """Beside a package with neither, and every other is carried (#3704)."""
+    bare = texts.unpacked(tmp_path / "bare", "README.md")
+    packages = [notices.Package(name, "1.0.0", bare) for name in ("a", "b", "c")]
+    held = "THIRD-PARTY-LICENSES"
+    files = {f"{held}/a@1.0.0/LICENSE": None, f"{held}/a@1.0.0/NOTICE": "x\n"}
+    with (
+        trees.standing(
+            {**files, f"{held}/c@1.0.0/LICENSE": "c\n"},
+            submodules=[f"{held}/a@1.0.0/sub"],
+        ),
+        pytest.RaisesGroup(*[findings.RefusedError] * 3) as every,
+    ):
+        notices.carry(packages, tmp_path / "out")
+    ours = f"{held}/a@1.0.0"
+    assert named(every.value) == [f"{ours}/LICENSE", f"{ours}/sub", ""]
+    neither = (
+        "b@1.0.0 ships no licence file, and this repository tracks none for it"
+        f" at {held}/b@1.0.0/"
+    )
+    assert refusals(every.value) == [
+        ("cannot be read: No such file or directory", (), True),
+        ("cannot be read: Is a directory", (), True),
+        (neither, (), True),
+    ]
+    assert texts.names(tmp_path / "out") == {
+        "a@1.0.0/NOTICE": "x\n",
+        "c@1.0.0/LICENSE": "c\n",
+    }
 
 
 @pytest.fixture

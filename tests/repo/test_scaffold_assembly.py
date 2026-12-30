@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import canon_files, scaffold_assembly, selections
+from belt import canon_files, mise_config, scaffold_assembly, selections
 from tests.repo import support as repo_support
 
 if TYPE_CHECKING:
@@ -81,8 +81,14 @@ def assembled(
         track(scaffold)
         as_mise = task_run(TASK)
         base = scaffold.parent
+        # The caller is online, so an offline switch a task meets is the lint's.
         given = repo_support.mise_env(
-            base, env=env, CI="true", ORG_FINDINGS="", RAN=str(base / "ran")
+            base,
+            env=env,
+            CI="true",
+            MISE_OFFLINE="0",
+            ORG_FINDINGS="",
+            RAN=str(base / "ran"),
         )
         return subprocess.run(
             as_mise.argv,
@@ -118,6 +124,25 @@ def test_the_task_assembles_the_canons_own_scaffold(
         ["fix:canon-files", "fix:one"],
         "lint:one",
     )
+
+
+def test_the_header_names_every_environment_the_assembly_starts() -> None:
+    """Each is installed before the inner mise, which can fetch none (#3753)."""
+    tasks = mise_config.belt_tasks()
+    held = {name: {*mise_config.environments(task)} for name, task in tasks.items()}
+    header = held.pop(TASK)
+    started = (held[name] for name in held if name.startswith(("fix:", "lint:")))
+    assert header == set().union(*started)
+
+
+def test_every_task_of_the_assembly_is_told_it_is_offline(
+    assembled: Assembled, scaffold: Path
+) -> None:
+    """The switch mise reads reaches a fixer and a gate task alike (#3753)."""
+    told = 'echo "${MISE_OFFLINE-unset}" >> "${RAN:?}.offline"\n'
+    done = assembled(fix_one=told, lint_one=told)
+    assert (done.returncode, done.stderr) == (0, "")
+    assert (scaffold.parent / "ran.offline").read_text().split() == ["1", "1"]
 
 
 def test_each_red_task_is_a_finding_with_what_it_said(

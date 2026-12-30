@@ -47,7 +47,7 @@ from belt import (
     shard,
     shard_times,
 )
-from tests.support import prop_toml
+from tests.support import git_lists, prop_toml
 from tests.support import shared as support
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import Ended, ended
@@ -278,7 +278,7 @@ def test_any_dependency_is_read_as_a_name_or_passed_over(task: Task) -> None:
 
 
 # C: a whole tree, its files listed by git's answer.
-def listed(files: list[str], specs: list[str]) -> list[str]:
+def matched(files: list[str], specs: list[str]) -> list[str]:
     """List the files git's pathspecs match, `*` crossing a slash.
 
     Returns:
@@ -298,14 +298,12 @@ def git(files: list[str], call: Call) -> Answer:
     """Answer `git ls-files` for a tree that tracks these files.
 
     Returns:
-        Its listing, each file with its entry where the call asks for it.
+        Its listing, as git writes it.
 
     """
     assert "ls-files" in call.argv
     specs = call.argv[call.argv.index("--") + 1 :]
-    found = listed(files, specs)
-    entry = f"100644 {'0' * 40} 0\t" if "-s" in call.argv else ""
-    return Answer(out="".join(f"{entry}{name}\0" for name in found).encode())
+    return git_lists.listed(call, matched(files, specs))
 
 
 PROPERTIES: dict[str, Task] = {

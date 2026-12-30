@@ -43,7 +43,8 @@ it, and leaves none out.
 A package with no licence file is one the repository being released
 tracks the files of, at its root, in
 `THIRD-PARTY-LICENSES/<name>@<version>/`. One it tracks none of at that
-version refuses the release, by name. A package's own is one at its
+version refuses the release, by name, as does a tracked text that is gone
+from the working tree (#3704). A package's own is one at its
 source's root, or the one its manifest names: a notice deeper down is
 for the code beside it. Source code is no licence file, so a package
 whose only match is a `licenses.rs` has none.
@@ -132,11 +133,31 @@ def write(text: bytes, path: Path) -> None:
     path.chmod(0o644)
 
 
+def read(path: str) -> bytes:
+    """Read a licence text the repository tracks.
+
+    Returns:
+        Its bytes.
+
+    Raises:
+        findings.RefusedError: it cannot be read: it is gone from the working
+            tree, or a submodule (#3704).
+
+    """
+    try:
+        return Path(path).read_bytes()
+    except OSError as err:
+        raise findings.RefusedError(
+            f"cannot be read: {err.strerror}", subject=path, annotate=True
+        ) from err
+
+
 def own(stage: Path) -> None:
     """Copy the repository's tracked licence texts into the stage.
 
     Raises:
         findings.RefusedError: it tracks none.
+        ExceptionGroup: `read`'s refusal of each that cannot be read.
 
     """
     texts = tracked.tracked(f"{OWN}/")
@@ -145,8 +166,14 @@ def own(stage: Path) -> None:
             f"no tracked {OWN}/ — an artifact carries its repository's licence texts",
             annotate=True,
         )
+    refused: list[findings.RefusedError] = []
     for path in texts:
-        write(Path(path).read_bytes(), stage / path)
+        try:
+            write(read(path), stage / path)
+        except findings.RefusedError as unread:
+            refused.append(unread)
+    if refused:
+        raise ExceptionGroup("licence texts that cannot be read", refused)
 
 
 def placed(licence_file: Path) -> Path:
@@ -223,7 +250,7 @@ def carry(packages: Iterable[Package], directory: Path) -> None:
 
     Raises:
         ExceptionGroup: one `findings.RefusedError` per package that has
-            neither.
+            neither, and `read`'s of each tracked file that cannot be read.
 
     """
     kept = tracked.tracked(f"{THIRD_PARTY}/")
@@ -231,15 +258,19 @@ def carry(packages: Iterable[Package], directory: Path) -> None:
     for package in packages:
         ours = package.directory
         found = shipped(package)
-        texts = {str(path): file for path, file in found.items()}
+        texts = {str(path): file.read_bytes() for path, file in found.items()}
         if not any(own_text(package, path) for path in found):
             tracked_at = f"{THIRD_PARTY}/{ours}/"
             mine = [path for path in kept if path.startswith(tracked_at)]
             if not mine:
                 refused.append(untracked(package, kept))
-            texts |= {path.removeprefix(tracked_at): Path(path) for path in mine}
-        for name, path in texts.items():
-            write(path.read_bytes(), directory / ours / name)
+            for path in mine:
+                try:
+                    texts[path.removeprefix(tracked_at)] = read(path)
+                except findings.RefusedError as unread:
+                    refused.append(unread)
+        for name, text in texts.items():
+            write(text, directory / ours / name)
     if refused:
         raise ExceptionGroup("packages with no licence text", refused)
 

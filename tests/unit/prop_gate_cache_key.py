@@ -32,6 +32,7 @@ from hypothesis import strategies as st
 
 from belt import decoded, findings
 from belt import gate_cache_key as gk
+from tests.support import git_lists
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.outcome import outcome
@@ -287,7 +288,7 @@ def test_the_configs_digest_moves_with_all_but_the_belts_commit(
 
     def listed(call: Call) -> Answer:
         assert call.program == "git"
-        return Answer(out=b"".join(name.encode() + b"\0" for name in files))
+        return git_lists.listed(call, files)
 
     def digest(root: Path, ref: str, extra: bytes = b"") -> str:
         for name, content in files.items():
@@ -374,7 +375,8 @@ class Runner(NamedTuple):
             # It ends 1 where a pinned tool is not installed yet.
             return Answer(1, json.dumps(said).encode())
         if call.program == "git":
-            return Answer(out=b"mise.toml\0" if self.wrong == "config gone" else b"")
+            gone = ["mise.toml"] if self.wrong == "config gone" else []
+            return git_lists.listed(call, gone)
         return Answer(out=RUST)
 
     @property

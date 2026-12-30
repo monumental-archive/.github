@@ -125,8 +125,8 @@ def judged(run: run_values.Run) -> bool:
     return run.style != run_values.FOLDED and SCRIPTS[run.text.rstrip("\n")] is False
 
 
-def scripts(workflow: Workflow) -> list[run_values.Run]:
-    """List the values the lint judges.
+def scripts(runs: list[run_values.Run]) -> list[run_values.Run]:
+    """List the values the lint judges, of those given in file order.
 
     Returns:
         Each that runs under bash or sh, an alias only where no value above
@@ -134,7 +134,7 @@ def scripts(workflow: Workflow) -> list[run_values.Run]:
 
     """
     found: list[run_values.Run] = []
-    for run in run_values.runs_from(workflow.lines, workflow.runs):
+    for run in runs:
         above = any((one.text, one.shell) == (run.text, run.shell) for one in found)
         if run_values.shell_family(run) and not (run.alias and above):
             found.append(run)
@@ -143,10 +143,22 @@ def scripts(workflow: Workflow) -> list[run_values.Run]:
 
 @given(FILES)
 def test_the_fixer_leaves_nothing_it_can_write(workflow: Workflow) -> None:
-    """Each finding by its line, then what is left when the blocks are written."""
-    found = scripts(workflow)
+    """Each finding by its line, then what is left when the blocks are written.
+
+    A block written writes each alias of it too. An alias of another value is
+    judged once the block above it that held the same script no longer does.
+    """
+    runs = list(run_values.runs_from(workflow.lines, workflow.runs))
+    found = scripts(runs)
     bad = [run for run in found if judged(run)]
     blocks = [run for run in bad if run.style == run_values.LITERAL]
+    written = {run.line for run in blocks}
+    others = [
+        run
+        for run, origin in zip(runs, workflow.origins, strict=True)
+        if origin not in written
+    ]
+    kept = [run for run in scripts(others) if judged(run)]
     disabled = [run for run in found if "disable=" in run.text]
     with trees.standing({FLOW: workflow.source}) as root:
         first = ended("lint:shell-embedded", lambda: es.main([]))
@@ -155,7 +167,7 @@ def test_the_fixer_leaves_nothing_it_can_write(workflow: Workflow) -> None:
         again = ended("fix:shell-embedded", lambda: es.main(["--write"]))
         last = ended("lint:shell-embedded", lambda: es.main([]))
         assert (root / FLOW).read_bytes() == after
-    for said, left in ((first, bad), (last, [r for r in bad if r not in blocks])):
+    for said, left in ((first, bad), (last, kept)):
         assert said.status == int(bool(left or disabled))
         assert said.err.count(DISABLE) == len(disabled)
         assert said.err.count("is not shfmt-formatted") == len(left)

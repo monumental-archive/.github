@@ -25,6 +25,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import arbitre, arbitre_findings, findings
+from tests.support import git_lists
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.prop_json import JSON
@@ -208,10 +209,10 @@ def test_arbitre_is_started_once_on_every_file(
     listings = iter([actions, templates])
 
     def answer(call: Call) -> Answer:
-        if "--error-unmatch" in call.argv:
-            return Answer()
+        if "--literal-pathspecs" in call.argv:
+            return git_lists.holds(call, tracked=True)
         if call.program == "git":
-            return Answer(out="".join(f"{name}\0" for name in next(listings)).encode())
+            return git_lists.listed(call, next(listings))
         if isinstance(end, OSError):
             raise end
         return Answer(end, json.dumps({"version": "2.1.0", "runs": []}).encode())

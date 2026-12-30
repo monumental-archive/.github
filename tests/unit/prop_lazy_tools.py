@@ -20,6 +20,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded, findings, lazy_tools
+from tests.support import git_lists
 from tests.support.answering import Answer, Call, answering
 
 UNKNOWN = Answer(1, b"", b"mise ERROR no such bin\n")
@@ -115,7 +116,7 @@ def test_the_tool_is_found_or_installed_once_or_refused(
 
         def answer(call: Call) -> Answer:
             if call.program == "git":
-                return Answer(0 if tracks else 1)
+                return git_lists.holds(call, tracked=tracks)
             if call.argv[1] == "which":
                 return now[-1].answer
             now.append(states[1])

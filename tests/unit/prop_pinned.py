@@ -23,6 +23,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded, findings, pinned
+from tests.support import git_lists
 from tests.support.answering import Answer, answering
 
 if TYPE_CHECKING:
@@ -73,7 +74,7 @@ def test_a_tool_is_the_first_on_path_or_refused(
     tool = pinned.tool  # the stand-in names every tool by its name
     with tempfile.TemporaryDirectory() as made:
         path = path_of(made, entries, "gh")
-        with answering(lambda _: Answer(0 if tracks else 1), PATH=path):
+        with answering(lambda call: git_lists.holds(call, tracked=tracks), PATH=path):
             refused = pinned.missing("gh", lambda name: tool(name, environment))
             if "holds" in entries and (tracks or not environment):
                 first = Path(made) / str(entries.index("holds")) / "gh"

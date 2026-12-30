@@ -38,7 +38,7 @@ from belt import (
     pinned,
 )
 from belt.stele_findings import POLICY
-from tests.support import answering, prop_gh
+from tests.support import answering, git_lists, prop_gh
 from tests.support import shared as support
 from tests.support.prop_json import JSON
 
@@ -82,7 +82,7 @@ class World:
 
         """
         if call.program == "git":
-            return answering.Answer(status=int(call.argv[-1] not in self.tracked))
+            return git_lists.listed(call, self.tracked)
         if call.program == "stele":
             return self.stele
         if self.garbled is not None:

@@ -27,6 +27,7 @@ from hypothesis import strategies as st
 
 from belt import coverage_floor, findings, go_toolchain, launcher
 from belt import coverage_go_branches as cg
+from tests.support import git_lists
 from tests.support.answering import Answer, Call, answering
 
 LINE = st.sampled_from([
@@ -102,7 +103,7 @@ def test_the_command_answers_by_the_figure(
 
         def answer(call: Call) -> Answer:
             if call.program == "git":
-                return Answer(untracked)
+                return git_lists.holds(call, tracked=not untracked)
             if call.program == "go":
                 return Answer(
                     listed,

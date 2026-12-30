@@ -19,7 +19,9 @@ docs/ cites must answer the API.
 docs/ is the input, read from git (#2013): git tracks no directory, so
 a docs/ with nothing tracked under it is missing, and a docs/ holding no
 tracked markdown reds too. Resolving zero citations out of zero
-documents is the "read nothing, report clean" shape (#738).
+documents is the "read nothing, report clean" shape (#738), and so is
+walking fewer than git holds: a document gone from the working tree is
+red by name (#3704).
 
 Network: the org listing and each run through `gh`, each repository's
 tags through `git ls-remote`. A tag listing that fails reads as no
@@ -232,25 +234,31 @@ def unresolved(
 def started(top: Path, net: Reads | None) -> tuple[list[str], Reads, str]:
     """Read docs/ and reach the org the environment names.
 
-    Every input that is missing is said, all at once (#2706): docs/,
-    `gh`, the owner.
+    Every input that is missing is said, all at once (#2706): docs/, each
+    document that cannot be read, `gh`, the owner.
 
     Returns:
-        The tracked markdown under docs/, the reads and the owner.
+        The text of each tracked markdown file under docs/, the reads and
+        the owner.
 
     Raises:
         ExceptionGroup: of a findings.RefusedError per missing input.
 
     """
     docs = tracked.tracked("docs/*.md", root=top)
-    no_gh = pinned.missing("gh") if net is None else []
+    missing = [] if docs else [undocumented(top)]
+    texts: list[str] = []
+    for doc in docs:
+        try:
+            texts.append((top / doc).read_text(errors="replace"))
+        except OSError as err:
+            said = f"cannot be read: {err.strerror}"
+            missing.append(findings.RefusedError(said, subject=doc))
+    if net is None:
+        missing += pinned.missing("gh")
     owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
-    if docs and not no_gh and owner:
-        return docs, net or Network(), owner
-    missing: list[findings.RefusedError] = []
-    if not docs:
-        missing.append(undocumented(top))
-    missing += no_gh
+    if owner and not missing:
+        return texts, net or Network(), owner
     if not owner:
         missing.append(findings.RefusedError(OWNER_UNSET))
     raise ExceptionGroup("audit:citations cannot start", missing)
@@ -273,7 +281,7 @@ def main(argv: list[str], *, net: Reads | None = None, top: Path | None = None) 
     top = top or Path.cwd()
     if not tracked.has(IDENTITY, root=top):
         return skipped(f"no tracked {IDENTITY}, not the canon")
-    docs, net, owner = started(top, net)
+    texts, net, owner = started(top, net)
     repos = net.org_repos(owner)
     if repos is None:
         raise findings.RefusedError(
@@ -284,7 +292,6 @@ def main(argv: list[str], *, net: Reads | None = None, top: Path | None = None) 
             "the org listing named zero repositories — the walk is",
             ["broken, not the docs, and nothing was resolved"],
         )
-    texts = [(top / d).read_text(errors="replace") for d in docs]
     fail, releases, runs = unresolved(net, owner, repos, texts)
     if fail:
         raise findings.RefusedError(
@@ -296,7 +303,7 @@ def main(argv: list[str], *, net: Reads | None = None, top: Path | None = None) 
             ],
         )
     print(
-        f"audit:citations: {len(docs)} doc(s) walked, {releases} org release"
+        f"audit:citations: {len(texts)} doc(s) walked, {releases} org release"
         f" citation(s) and {runs} run URL(s) all resolve"
     )
     return 0
