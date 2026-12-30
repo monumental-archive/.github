@@ -2371,6 +2371,18 @@ def test_a_build_that_did_not_end_well_is_refused(
     assert raised.value.subject == "python"
 
 
+@pytest.mark.usefixtures("filling")
+def test_a_build_with_no_pytest_is_refused_as_the_leg_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The leg is what lacks it, and nothing is generated."""
+    asked = makes(monkeypatch, {})
+    monkeypatch.setenv("PATH", support.git_only(tmp_path / "git"))
+    with pytest.raises(findings.RefusedError, match=r"^python3 missing ") as raised:
+        mutants_python.main(["build"])
+    assert (raised.value.subject, asked) == ("python", [])
+
+
 def test_a_build_of_a_package_with_no_mutant_is_refused(
     filling: list[tuple[str, str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
