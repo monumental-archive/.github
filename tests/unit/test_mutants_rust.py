@@ -46,7 +46,7 @@ from belt import mutants_rust as helper
 from belt.mutation_tools import CARGO_MUTANTS
 from belt.skipped import Skip
 from belt.tree import ROOT
-from tests.support import sessions, standins
+from tests.support import sessions, standins, trees
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -2863,6 +2863,12 @@ def test_a_name_no_path_can_hold_is_refused(tmp_path: Path) -> None:
 def test_a_line_naming_no_mark_holds_no_record() -> None:
     """A file with no mark has no record, whatever else it says."""
     assert helper.records_in("src/lib.rs", "// mutants: other\nfn f() {}\n") == []
+
+
+def test_a_source_gone_from_the_tree_holds_no_record() -> None:
+    """Deleted and not staged: passed over, and the next is read (#3704)."""
+    with trees.standing({"a.rs": None, "b.rs": f"{MARK} {EQUAL}: one value\n"}):
+        assert [record.path for record in helper.read_records()] == ["b.rs"]
 
 
 def run_of(

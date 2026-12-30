@@ -29,6 +29,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import findings, go_toolchain, lazy_tools
+from tests.support import git_lists
 from tests.support.answering import Answer, Call, answering
 from tests.support.outcome import outcome
 
@@ -153,7 +154,7 @@ class Machine:
 
         """
         if call.program == "git":
-            return Answer()
+            return git_lists.holds(call, tracked=True)
         if call.argv[1:] == ["env", "GOROOT"]:
             return self.rootless or Answer(out=f"{self.goroot}\n".encode())
         if call.argv[1:] == ["env", "GOVERSION"]:

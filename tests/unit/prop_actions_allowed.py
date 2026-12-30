@@ -20,7 +20,7 @@ from hypothesis import strategies as st
 
 from belt import actions_allowed as aa
 from belt import decoded, findings, identity
-from tests.support import prop_gh
+from tests.support import git_lists, prop_gh
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.outcome import outcome
@@ -153,7 +153,7 @@ def test_the_command_names_each_difference(
     def answer(call: Call) -> Answer:
         if call.program == "git":
             assert call.argv[-1] == identity.DECLARATION
-            return Answer(tracked, b"", b"fatal: no")
+            return git_lists.holds(call, tracked={0: True, 1: False}.get(tracked))
         return Answer(0, printed)
 
     with pytest.MonkeyPatch.context() as patched, answering(answer) as tools:

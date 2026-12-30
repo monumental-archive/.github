@@ -26,7 +26,7 @@ from hypothesis import strategies as st
 
 from belt import decoded, findings, identity
 from belt import signer_surface as ss
-from tests.support import prop_gh
+from tests.support import git_lists, prop_gh
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.outcome import outcome
@@ -219,7 +219,7 @@ def reconciled(root: Path, surface: Surface, signer: Answer) -> tuple[int, str, 
 
     def answer(call: Call) -> Answer:
         if call.program == "git":
-            return Answer(0 if call.argv[-1] in tracked else 1)
+            return git_lists.listed(call, tracked)
         assert call.argv[2] == ENDPOINT
         return signer
 
@@ -277,7 +277,8 @@ def test_no_file_ends_the_command_otherwise(
 
     def answer(call: Call) -> Answer:
         if call.program == "git":
-            return Answer(canon if call.argv[-1] == identity.DECLARATION else 0)
+            asked = canon if call.argv[-1] == identity.DECLARATION else 0
+            return git_lists.holds(call, tracked={0: True, 1: False}.get(asked))
         return Answer(0, signer)
 
     with tempfile.TemporaryDirectory() as scratch:

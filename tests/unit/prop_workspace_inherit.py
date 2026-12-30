@@ -36,7 +36,7 @@ from hypothesis import strategies as st
 
 from belt import decoded, rust_workspaces
 from belt import workspace_inherit as wi
-from tests.support import prop_toml
+from tests.support import git_lists, prop_toml
 from tests.support.answering import Answer, Call, answering
 from tests.support.outcome import outcome
 from tests.support.prop_cargo_metadata import WORKSPACES, Workspace
@@ -230,7 +230,7 @@ def test_every_root_is_judged(*, roots: list[Root], tracked: bool) -> None:
 
     def answer(call: Call) -> Answer:
         if call.program == "git":
-            return Answer(out=b"Cargo.toml\0" if tracked else b"")
+            return git_lists.listed(call, ["Cargo.toml"] if tracked else [])
         root = trees[call.after("--manifest-path")]
         if call.argv[1] == "fetch":
             return root.fetch

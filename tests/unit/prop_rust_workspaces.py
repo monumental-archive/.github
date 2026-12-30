@@ -28,6 +28,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import findings, rust_workspaces, tracked
+from tests.support import git_lists
 from tests.support.answering import Answer, Call, answering
 
 DIRECTORY = st.sampled_from([".", "a", "a/b", "fuzz", "sp ace", "é", "z"])
@@ -117,9 +118,7 @@ def answer(tree: Tree, top: Path, git: int, call: Call) -> Answer:
     if call.argv[:2] == ["git", "rev-parse"]:
         return Answer(git, os.fsencode(top) + b"\n", b"fatal: no")
     if call.program == "git":
-        return Answer(
-            out=b"".join(os.fsencode(manifest(d)) + b"\0" for d in tree.kinds)
-        )
+        return git_lists.listed(call, map(manifest, tree.kinds))
     said = tree.placed[str(PurePosixPath(call.after("--manifest-path")).parent)]
     if said.failed:
         return said.failed
