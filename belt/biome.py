@@ -33,7 +33,7 @@ Then `fix` runs `biome check --write` (safe fixes only, never
 `--unsafe`: `fix:biome`'s file) with the JSON
 reporter, on the fixer contract (#2496): biome exits 1 for a finding
 left, a file it cannot parse and a config it refuses alike, and writes
-its summary in the first two only, so a summary read is 0 (what remains
+its report in the first two only, so a summary read is 0 (what remains
 is lint:biome's to report) and no summary is biome's status. `lint`
 runs `biome ci` with the JSON reporter, and reads
 the summary's counts: every severity fails, info included, and so does a
@@ -41,10 +41,12 @@ file biome could not read, which it counts as skipped and may end 0 on
 (#3665). A run in which biome read no file, as of a tree whose one file is
 a lockfile it leaves alone, is the skip above, for each. Under `--skip`
 biome reports no unused ignore, so those too are `types`' to report where it
-runs. The reporter is experimental and may move in a PATCH release, so a
-summary not of the shape read here is a finding rather than a zero, and a
-report that is no JSON document is a finding naming why. On a red the human
-report is printed by a second `biome ci`.
+runs. A biome that wrote no report did not run its check, and the finding
+says so with its status (#3846). The reporter is experimental and may move
+in a PATCH release, so a summary not of the shape read here is a finding
+rather than a zero, and a report that is no JSON document is a finding
+naming why. Where biome judged and the task is red, the human report is
+printed by a second `biome ci`.
 
 Usage: belt biome {lint,types,fix}
 """
@@ -68,8 +70,8 @@ from belt import (
     workflow_command,
 )
 from belt.decoded import (
+    AbsentError,
     UndecodableError,
-    UnreadableError,
     as_array,
     as_object,
     as_str,
@@ -173,16 +175,14 @@ def held(task: str, paths: list[str]) -> None:
 def loaded(report: Path) -> dict[str, object] | None:
     """Load the report biome wrote.
 
+    A report biome did not write is the loader's AbsentError, and one that
+    is no JSON document its UndecodableError, which says why.
+
     Returns:
-        The document; None where biome wrote none, or one that is no
-        object. One that is no JSON document propagates the loader's
-        UndecodableError, which says why.
+        The document; None for one that is no object.
 
     """
-    try:
-        document = json_file(report)
-    except UnreadableError:
-        return None
+    document = json_file(report)
     return document if is_object(document) else None
 
 
@@ -249,8 +249,8 @@ def lint(task: str, generated: Path, paths: list[str], *, skip: tuple[str, ...])
         0 clean, or skipped where biome read no file.
 
     Raises:
-        findings.RefusedError: a report the loader refuses, or a summary
-            not of the shape read here.
+        findings.RefusedError: no report written, one the loader refuses,
+            or a summary not of the shape read here.
         ExceptionGroup: any finding of any severity, then the files biome
             could not read, each a `findings.RefusedError`.
 
@@ -262,7 +262,7 @@ def lint(task: str, generated: Path, paths: list[str], *, skip: tuple[str, ...])
     ]
     with tempfile.TemporaryDirectory() as work:
         report = Path(work) / "report.json"
-        start(
+        status = start(
             "ci",
             *options,
             "--reporter=json",
@@ -272,6 +272,12 @@ def lint(task: str, generated: Path, paths: list[str], *, skip: tuple[str, ...])
         )
         try:
             document = loaded(report)
+        except AbsentError as err:
+            raise findings.RefusedError(
+                f"biome exited with status {status} and wrote no report, so nothing"
+                " was judged",
+                ["what biome said is above"],
+            ) from err
         except UndecodableError as err:
             raise findings.RefusedError(
                 f"biome's JSON report could not be read: {err}", subject=err.subject
@@ -339,7 +345,7 @@ def fix(generated: Path, paths: list[str]) -> int:
         try:
             document = loaded(report)
         except UndecodableError:
-            # What biome left unreadable is lint:biome's to report (#2496).
+            # No report, or one unreadable, is lint:biome's to report (#2496).
             return status
     if document is None or (found := counts(document)) is None:
         return status
