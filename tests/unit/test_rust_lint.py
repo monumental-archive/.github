@@ -2212,6 +2212,29 @@ def test_fix_rust_formats_and_fixes_each_root(
     assert "fix:rust: fuzz/Cargo.toml: parse rewritten where clippy could\n" in out
 
 
+@pytest.mark.parametrize(("switch", "told"), [("1", "true"), ("0", "unset")])
+def test_cargo_makes_no_request_where_the_run_is_offline(
+    planted_state: Planted,
+    monkeypatch: pytest.MonkeyPatch,
+    store: standins.Store,
+    switch: str,
+    told: str,
+) -> None:
+    """Every cargo of each mode, its fetch too, is told so; else as it was (#3753)."""
+    seen = planted_state.log.with_name("offline")
+    _, body = STUB_CARGO.split("\n", 1)
+    note = f'echo "$1 ${{CARGO_NET_OFFLINE-unset}}" >> "{seen}"'
+    store.plant(planted_state.bins / "cargo", f"#!/usr/bin/env bash\n{note}\n{body}")
+    planted_state.enter(monkeypatch, MISE_OFFLINE=switch)
+    for mode in ("lint", "clippy", "fix"):
+        monkeypatch.delenv("CARGO_NET_OFFLINE", raising=False)
+        seen.unlink(missing_ok=True)
+        assert rust_lint.main([mode]) == 0
+        calls = [line.split() for line in seen.read_text().splitlines()]
+        assert {verb for verb, _ in calls} >= {"fetch", "metadata", "clippy"}
+        assert {offline for _, offline in calls} == {told}
+
+
 # What each clippy call is handed, and what it says on either stream.
 @pytest.mark.parametrize("mode", ["lint", "clippy", "fix"])
 def test_every_clippy_call_reads_the_belts_clippy_toml(

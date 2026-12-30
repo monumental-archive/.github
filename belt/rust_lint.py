@@ -20,6 +20,7 @@ the roots named by belt/rust_workspaces.py, so a crate outside the root
 workspace is formatted, linted and fixed like any other. A cargo-fuzz
 harness is built the way cargo-fuzz builds it, with `--cfg fuzzing`, in
 a pass of its own; every other crate is built without it (#2093, #2930).
+Where the run is offline, no cargo makes a request (belt/offline.py).
 
 The task's reasoning for each step rides beside the step below. The
 steps every Rust task's helper shares (the compile surface, the pgrx
@@ -46,6 +47,7 @@ from belt import (
     clippy_ladder,
     findings,
     mise_config,
+    offline,
     pinned,
     rust_suppressions,
     rust_workspaces,
@@ -932,6 +934,7 @@ def main(argv: list[str]) -> int:
     found = manifests()
     if isinstance(found, Skip):
         return skipped(found.why)
+    os.environ.update(offline.given(offline.CARGO))
     if args.mode == "lint":
         return lint(found)
     return clippy() if args.mode == "clippy" else fix()

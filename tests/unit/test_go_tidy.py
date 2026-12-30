@@ -194,6 +194,32 @@ def test_fix_tidies_each_module_silently(
     assert tree.runs() == ["./a|mod tidy", "./b|mod tidy"]
 
 
+@pytest.mark.parametrize(
+    ("switch", "told"),
+    [
+        ("1", "off,none,sum.golang.org file:///dev/null"),
+        ("0", "unset,unset,unset"),
+    ],
+)
+def test_go_makes_no_request_where_the_run_is_offline(
+    tree: Tree,
+    monkeypatch: pytest.MonkeyPatch,
+    store: standins.Store,
+    switch: str,
+    told: str,
+) -> None:
+    """No proxy, no module past it, no checksum database in reach (#3753).
+
+    The lint and the fix; online, each is as it was.
+    """
+    tree.track("go.mod")
+    asked = "${GOPROXY-unset},${GONOPROXY-unset},${GOSUMDB-unset}"
+    store.plant(tree.bin / "go", f'#!{SH}\necho "{asked}" >> "{tree.log}"\n')
+    monkeypatch.setenv("MISE_OFFLINE", switch)
+    assert [go_tidy.main([]), go_tidy.main(["--fix"])] == [0, 0]
+    assert tree.runs() == [told, told]
+
+
 def test_fix_stops_at_the_first_failure_with_its_status(
     tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
