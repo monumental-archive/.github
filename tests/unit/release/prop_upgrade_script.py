@@ -3,6 +3,9 @@
 The properties of `test_upgrade_script.py`'s fixed rows. A drawn schema
 is a list of objects laid out as pgrx lays them out: banners, `-- src`
 lines, its double space after CREATE, any white space between words.
+What it quotes, names, literals and bodies alike, holds the commas,
+brackets, semicolons, comment marks and runs of spaces that mean
+something outside a quote.
 Each object is drawn once for both schemas: absent from one, the same in
 both or changed, so what the upgrade owes is known without reading SQL.
 
@@ -18,12 +21,13 @@ both or changed, so what the upgrade owes is known without reading SQL.
   extension's name is refused.
 - V: the PostgreSQL floor block is dropped where it leads the previous
   schema, and refused anywhere else, in either schema.
+- V: the statements split from a schema, joined, are its tokens, and the
+  tokens of any text, joined, are the text.
 - R: any two texts, made of the words the reader looks for or of
   anything at all, are derived or refused in the belt's own words.
 
-Which reader of SQL the derivation takes is #3706's to settle. So the
-drawn schemas quote no comma, bracket, comment mark or run of spaces,
-name no two objects that differ by case alone, and define none twice.
+The drawn schemas define no function twice: that is a refusal, which
+`test_upgrade_script.py` holds.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -32,6 +36,7 @@ the ordinary suite (`mise run test`) never imports this file.
 import contextlib
 import dataclasses
 import io
+import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,14 +46,20 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import findings
+from belt.release.pgrx import sql_tokens
 from belt.release.pgrx import upgrade_script as upgrade
 
 RELEASE = upgrade.Release("demo", "1.0.0", "1.1.0")
 WORD = st.from_regex(r"[a-z][a-z0-9_]{0,5}", fullmatch=True)
 TYPE = st.sampled_from(["INT", "TEXT", "VARCHAR(10)", "numeric(4, 2)", "INT[]"])
+# A name, quoted where PostgreSQL's quote_ident quotes it. Two may differ
+# by case alone.
+UNQUOTED = re.compile(r"[a-z][a-z0-9_]*")
+NAME = WORD | st.text("aAbB ,;()[]'\"-/*$=.", min_size=1, max_size=6)
 # White space between two words, a comment among it, and what pgrx puts
 # before a statement.
-GAP = st.sampled_from([" ", "  ", "\n", "\n\t", " /* i32 */ "])
+COMMENTS = ["/* i32 */", "/* it's /* nested; */ ( */", "-- it's; (\n"]
+GAP = st.sampled_from([" ", "  ", "\n", "\n\t", *(f" {one} " for one in COMMENTS)])
 LEAD = st.lists(
     st.sampled_from([
         "\n",
@@ -59,12 +70,37 @@ LEAD = st.lists(
     ]),
     max_size=3,
 ).map("".join)
-DEFAULTS = ["", " DEFAULT 1", " default f(1, 2)"]
+DEFAULTS = [
+    "",
+    " DEFAULT 1",
+    " default f(1, 2)",
+    " = 1",
+    " DEFAULT 'x,y'",
+    " DEFAULT ARRAY[1, 2]",
+    " DEFAULT ARRAY['a)', $$]($$]",
+    " DEFAULT E'it\\'s, ('",
+    " DEFAULT ', DEFAULT '' -- ('",
+]
 BODY = st.sampled_from([
     "AS 'MODULE_PATHNAME', 'f_wrapper'",
     "AS $$ SELECT 1 $$",
+    "AS $$ SELECT  1 $$",
+    "AS $$ SELECT 1 -- it's; $$",
     "AS $body$\nBEGIN\n  RETURN $1;\nEND;\n$body$",
+    "BEGIN ATOMIC SELECT 1; SELECT CASE WHEN true THEN 1 END; END",
 ])
+# The last word of an object that changed: some differ in a literal alone.
+MOVED = st.sampled_from(["moved", "'a b'", "'a  b'", "'a /* b */'", "'a; b'"])
+
+
+def quoted(name: str) -> str:
+    """Quote a name as PostgreSQL does.
+
+    Returns:
+        It, in double quotes.
+
+    """
+    return '"' + name.replace('"', '""') + '"'
 
 
 @dataclass(frozen=True)
@@ -82,7 +118,7 @@ class Function:
     def drop(self) -> str:
         """The statement that drops it: its arguments without their defaults."""
         args = ", ".join(f"{name} {kind}" for name, kind in self.args)
-        return f'DROP FUNCTION "{self.name}"({args});'
+        return f"DROP FUNCTION {quoted(self.name)}({args});"
 
     def words(self) -> list[str]:
         """Spell the statement, cut where white space may go.
@@ -95,7 +131,7 @@ class Function:
             f"{name} {kind}{default}"
             for (name, kind), default in zip(self.args, self.defaults, strict=True)
         ]
-        head = f'"{self.name}"({", ".join(args)})'
+        head = f"{quoted(self.name)}({', '.join(args)})"
         tail = ["RETURNS", self.returns, "STRICT LANGUAGE", "c", self.body]
         return [self.create, head, *tail]
 
@@ -121,7 +157,7 @@ class Other:
 Object = Function | Other
 
 
-def functions(name: str) -> st.SearchStrategy[Object]:
+def functions(name: str) -> st.SearchStrategy[Function]:
     """Draw a function of this name.
 
     Returns:
@@ -142,13 +178,14 @@ def functions(name: str) -> st.SearchStrategy[Object]:
     )
 
 
-def others(name: str) -> st.SearchStrategy[Object]:
+def others(name: str) -> st.SearchStrategy[Other]:
     """Draw a named object, a replayed statement or an opaque one of this name.
 
     Returns:
         The strategy.
 
     """
+    name = name if UNQUOTED.fullmatch(name) else quoted(name)
     named = st.builds(
         lambda kind, rest: Other(
             "named",
@@ -163,7 +200,12 @@ def others(name: str) -> st.SearchStrategy[Object]:
             "VIEW",
             "SEQUENCE",
         ]),
-        st.sampled_from([(), ("AS (a INT)",), ("AS (a TEXT, b INT)",)]),
+        st.sampled_from([
+            (),
+            ("AS (a INT)",),
+            ("AS (a TEXT, b INT)",),
+            ("AS", "'a;  b'"),
+        ]),
     )
     replayed = st.builds(
         lambda verb, rest: Other("replay", name, (*verb, name, rest)),
@@ -193,22 +235,11 @@ class Slot:
     new: Object | None
 
 
-def changed(drawn: Object, returns: str | None, body: str) -> Object:
-    """Move a function's body, and its return type where one is given.
-
-    Any other object is moved by a word.
-
-    Returns:
-        The object, named as it was.
-
-    """
-    if isinstance(drawn, Function):
-        return dataclasses.replace(drawn, returns=returns or drawn.returns, body=body)
-    return dataclasses.replace(drawn, spelled=(*drawn.spelled, "moved"))
-
-
 def slots(name: str) -> st.SearchStrategy[Slot]:
     """Draw one object of this name, for either schema or both.
+
+    A function that changed moved its body, and its return type or not.
+    Any other object that changed moved its last word.
 
     Returns:
         The strategy.
@@ -220,16 +251,25 @@ def slots(name: str) -> st.SearchStrategy[Slot]:
         drawn.map(lambda one: Slot(None, one)),
         drawn.map(lambda one: Slot(one, one)),
         st.builds(
-            lambda one, returns, body: Slot(one, changed(one, returns, body)),
-            drawn,
+            lambda one, returns, body: Slot(
+                one, dataclasses.replace(one, returns=returns or one.returns, body=body)
+            ),
+            functions(name),
             st.none() | TYPE,
             BODY,
+        ),
+        st.builds(
+            lambda one, last: Slot(
+                *(dataclasses.replace(one, spelled=(*one.spelled, w)) for w in last)
+            ),
+            others(name),
+            st.lists(MOVED, unique=True, min_size=2, max_size=2),
         ),
     )
 
 
 # One object a name, so no two of a schema are one.
-SLOTS = st.lists(WORD, unique=True, max_size=5).flatmap(
+SLOTS = st.lists(NAME, unique=True, max_size=5).flatmap(
     lambda names: st.tuples(*(slots(name) for name in names))
 )
 
@@ -257,7 +297,9 @@ def plain(text: str) -> str:
         It, comments dropped and each run of white space one space.
 
     """
-    return " ".join(text.replace("/* i32 */", " ").split())
+    for comment in COMMENTS:
+        text = text.replace(comment, " ")
+    return " ".join(text.split())
 
 
 def owed(drawn: tuple[Slot, ...]) -> tuple[list[str], list[str], int]:
@@ -329,6 +371,21 @@ def test_a_schema_laid_out_again_owes_nothing(
     assert upgrade.derive(*pair(data, same), RELEASE) == upgrade.Diff()
 
 
+# V: splitting a schema loses nothing and moves nothing.
+@given(st.data(), SLOTS)
+def test_the_statements_joined_are_the_schema(
+    data: st.DataObject, drawn: tuple[Slot, ...]
+) -> None:
+    """One statement an object, and every token of the schema in one."""
+    objects = [one for slot in drawn if (one := slot.prev or slot.new)]
+    text = laid(data, objects)
+    stmts = upgrade.split_statements(text)
+    assert len(stmts) == len(objects)
+    end = sql_tokens.Token(sql_tokens.Kind.OTHER, ";")
+    joined = [token for stmt in stmts for token in (*stmt, end) if not token.blank]
+    assert joined == [token for token in sql_tokens.tokens(text) if not token.blank]
+
+
 # V: a script, or each change it lacks by name.
 @given(st.data(), SLOTS, st.none() | st.text(st.characters(codec="ascii")))
 def test_a_script_is_written_or_each_change_refused(
@@ -392,6 +449,7 @@ MARKS = st.lists(
         *("CREATE ", "OR REPLACE ", "FUNCTION ", "TYPE ", "SCHEMA ", "TABLE "),
         *("GRANT ", "COMMENT ON ", "RETURNS ", " LANGUAGE ", " DEFAULT ", "DO "),
         *("(", ")", ",", ";", ";\n", "\n", " ", "foo", '"', "'", "é", "ﬁ"),
+        *("[", "]", "E'", "U&", "\\", "=", "BEGIN ATOMIC ", "CASE ", "END"),
         *("$$", "$a$", "$pgrx_floor$", "--", "/*", "*/", "/", "\r", "\u2028"),
     ]),
     max_size=25,
@@ -410,6 +468,16 @@ def test_any_two_texts_are_derived_or_refused(prev: str, new: str) -> None:
     with contextlib.suppress(findings.RefusedError):
         diff = upgrade.derive(prev, new, RELEASE)
         assert all([*diff.drops, *diff.body, *diff.failures])
+
+
+# V: the tokens of a text, joined, are the text.
+@given(SCHEMA)
+def test_a_text_is_its_tokens_or_refused(text: str) -> None:
+    """None is empty."""
+    with contextlib.suppress(findings.RefusedError):
+        read = [token.text for token in sql_tokens.tokens(text)]
+        assert "".join(read) == text
+        assert all(read)
 
 
 # V: the guard's line is within the column rule, whatever the name.
