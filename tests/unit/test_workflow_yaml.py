@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Literal
 import pytest
 
 from belt import decoded, workflow_yaml
+from tests.support.answering import Answer, answering
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -1656,3 +1657,12 @@ def test_a_yq_that_cannot_write_the_mapping_is_refused(
     with pytest.raises(decoded.UndecodableError) as refused:
         workflow_yaml.block({"a": 1})
     assert (refused.value.subject, str(refused.value)) == ("", said)
+
+
+def test_a_block_that_is_not_utf8_is_refused() -> None:
+    """What yq writes is read by the belt's one rule (#3679)."""
+    with (
+        answering(lambda _: Answer(out=b"\xff")),
+        pytest.raises(decoded.UndecodableError, match=r"^not UTF-8: byte 0 "),
+    ):
+        workflow_yaml.block({"a": 1})

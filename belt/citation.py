@@ -148,7 +148,7 @@ def last_commit_date() -> str:
     if tracked.unborn():
         return dt.datetime.now(dt.UTC).date().isoformat()
     command = ["log", "-1", "--format=%cs"]
-    return tracked.answer("date the last commit", command).decode().strip()
+    return decoded.load_text(tracked.answer("date the last commit", command)).strip()
 
 
 def first(lines: list[str], prefix: str) -> str:

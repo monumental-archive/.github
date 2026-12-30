@@ -16,8 +16,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import launcher, tracked
+from belt import decoded, launcher, tracked
 from belt import regression_count as rc
+from tests.support.answering import Answer, answering
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -1017,3 +1018,12 @@ def test_a_pin_moved_in_a_file_whose_name_is_not_utf8_is_not_code(
         )
         repo_case.repo.git("commit", "--quiet", "-m", subject)
     repo_case.assert_class("fix: a", rc.NOT_CODE)
+
+
+def test_an_empty_tree_whose_id_is_not_utf8_is_refused() -> None:
+    """Git's answer is read by the belt's one rule (#3679)."""
+    with (
+        answering(lambda _: Answer(out=b"\xff")),
+        pytest.raises(decoded.UndecodableError, match=r"^not UTF-8: byte 0 "),
+    ):
+        rc.empty_tree(pathlib.Path())

@@ -64,6 +64,9 @@ BASES_ROWS = [
     pytest.param(f"  \tfrom {PINNED}\n", [PINNED], id="indented-lowercase"),
     pytest.param("FROM\nFROMAGE x\n# FROM x\n", [], id="not-a-from-line"),
     pytest.param(f"FROM {PINNED}\r\n", [PINNED], id="crlf"),
+    pytest.param(
+        f"# a\rFROM rust:1\nFROM {PINNED}\n", [PINNED], id="lone-carriage-return"
+    ),
 ]
 
 

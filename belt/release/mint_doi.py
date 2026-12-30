@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import binascii
 import contextlib
 import json
 import re
@@ -696,18 +697,17 @@ class Mint:
             "--jq",
             ".content",
         )
-        text = None
+        content = None
         if cff.returncode == 0:
-            # binascii.Error and UnicodeDecodeError both subclass ValueError.
-            with contextlib.suppress(ValueError):
-                text = base64.b64decode(cff.stdout).decode()
-        if text is None:
+            with contextlib.suppress(binascii.Error):
+                content = base64.b64decode(cff.stdout)
+        if content is None:
             raise findings.RefusedError(
                 f"no CITATION.cff at {self.tag} — a DOI-minting repo derives one"
                 " from REUSE.toml (fix:citation; lint:citation gates this upstream)",
                 annotate=True,
             )
-        return tar.stdout, citation.read_citation(text)
+        return tar.stdout, citation.read_citation(decoded.load_text(content))
 
     def check_vocabulary(self, licence: str) -> None:
         """Ask Zenodo's licence vocabulary for every id, before any deposit.

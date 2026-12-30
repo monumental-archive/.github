@@ -283,7 +283,8 @@ def adoption() -> tuple[Plan, str] | Skip:
     if not tracked.answer("list the releases", merged):
         return Skip("no v* tag reachable from HEAD, so no release to compare with")
     nearest = ["describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD"]
-    return plan, tracked.answer("name the last release", nearest).decode().strip()
+    named = tracked.answer("name the last release", nearest)
+    return plan, decoded.load_text(named).strip()
 
 
 def ports() -> tuple[int, int]:

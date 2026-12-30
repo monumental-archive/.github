@@ -23,8 +23,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, identity, launcher, template_pins, tracked
+from belt import decoded, findings, identity, launcher, template_pins, tracked
 from tests.support import shared as support
+from tests.support.answering import Answer, answering
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -505,3 +506,12 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
         "usage: belt template-pins [-h]",
         f"belt template-pins: error: unrecognized arguments: {STUB}",
     ]
+
+
+def test_a_tag_that_is_not_utf8_is_refused() -> None:
+    """Git's answer is read by the belt's one rule (#3679)."""
+    with (
+        answering(lambda _: Answer(out=b"\xff\n")),
+        pytest.raises(decoded.UndecodableError, match=r"^not UTF-8: byte 0 "),
+    ):
+        template_pins.first_tag()

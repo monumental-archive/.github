@@ -21,6 +21,7 @@ import pytest
 
 from belt import citation, decoded, tracked
 from tests.support import shared as support
+from tests.support.answering import Answer, answering
 from tests.support.citation import DATE, Repo, run
 
 if TYPE_CHECKING:
@@ -604,3 +605,12 @@ def test_each_field_is_read_by_its_line(
     """Text in, the creators, the licence and the concept DOI out."""
     got = citation.read_citation(text)
     assert (got.creators, got.licence, got.concept_doi) == want
+
+
+def test_a_date_that_is_not_utf8_is_refused() -> None:
+    """Git's answer is read by the belt's one rule (#3679)."""
+    with (
+        answering(lambda _: Answer(out=b"\xff")),
+        pytest.raises(decoded.UndecodableError, match=r"^not UTF-8: byte 0 "),
+    ):
+        citation.last_commit_date()

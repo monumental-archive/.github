@@ -250,7 +250,7 @@ def started(top: Path, net: Reads | None) -> tuple[list[str], Reads, str]:
     texts: list[str] = []
     for doc in docs:
         try:
-            texts.append((top / doc).read_text(errors="replace"))
+            texts.append((top / doc).read_bytes().decode(errors="replace"))
         except OSError as err:
             said = f"cannot be read: {err.strerror}"
             missing.append(findings.RefusedError(said, subject=doc))

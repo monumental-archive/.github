@@ -409,7 +409,7 @@ class Inner:
         )
         if not done.returncode:
             return True
-        lines = done.stdout.decode().rstrip().split("\n")
+        lines = decoded.shown_text(done.stdout).rstrip().split("\n")
         failed = self.failed()
         if not failed:
             raise findings.RefusedError(

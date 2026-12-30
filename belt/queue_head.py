@@ -260,7 +260,7 @@ def left(branch: str) -> str:
             " base to be measured from",
             [] if held else [f"the checkout has no {ref}"],
         )
-    return shared.decode().strip()
+    return decoded.load_text(shared).strip()
 
 
 def base() -> str:
@@ -455,7 +455,7 @@ def joined(base: str, head: str, token: str | None) -> str:
     met = tracked.asked(f"{base} and {head} share a commit", ["merge-base", base, head])
     if met is None:
         return base
-    shared = met.decode().strip()
+    shared = decoded.load_text(met).strip()
     subjects = tracked.answer(
         f"read what {base} landed since {shared}",
         [
@@ -471,7 +471,7 @@ def joined(base: str, head: str, token: str | None) -> str:
     held = tracked.answer(
         f"list the commits of {head} since {shared}", ["rev-list", f"{shared}..{head}"]
     )
-    own = held.decode().split()
+    own = decoded.load_text(held).split()
     layers = [layer for layer in current_heads(numbers, token) if layer in own]
     if not layers:
         return base
@@ -483,7 +483,7 @@ def joined(base: str, head: str, token: str | None) -> str:
             *(f"-p{parent}" for parent in (base, *layers)),
         ],
     )
-    return commit.decode().strip()
+    return decoded.load_text(commit).strip()
 
 
 def check(base: str, onto: str, group: str, number: str, head: str) -> str:
@@ -505,9 +505,9 @@ def check(base: str, onto: str, group: str, number: str, head: str) -> str:
             f" group's base {base}, so the group is unverified",
             annotate=True,
         )
-    want = merged.decode().strip()
+    want = decoded.load_text(merged).strip()
     tree = tracked.answer(f"name {group}'s tree", ["rev-parse", f"{group}^{{tree}}"])
-    have = tree.decode().strip()
+    have = decoded.load_text(tree).strip()
     if want != have:
         raise findings.RefusedError(
             f"the merge group {group} is not pull request #{number}'s current"

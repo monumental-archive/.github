@@ -676,11 +676,11 @@ def test_what_gomu_says_is_in_the_log_as_it_is_said(
     planted: Planted, flushed: Callable[[], support.Flushed]
 ) -> None:
     """Flushed, so a shard that is cut off shows how far it came (#3165)."""
-    planted.said.write_bytes(b"gomu: testing 1 mutants\nhalf a line \xe9")
+    planted.said.write_bytes(b"gomu: testing 1 mutants\nhalf a\rline \xe9")
     planted.report(KILLED)
     out = flushed()
     assert planted.run_leg().returncode == 0
-    said = "gomu: testing 1 mutants\nhalf a line \ufffd\n"
+    said = "gomu: testing 1 mutants\nhalf a\\rline \\xe9\n"
     assert out.getvalue() == said + summary_line((1, 1, 0, 0, 0, 0))
     assert said in out.at
 
@@ -746,19 +746,29 @@ def test_a_line_gomu_writes_in_two_is_one_line_of_the_log(
     assert capfd.readouterr().out == "one line\n"
 
 
+def test_a_lone_carriage_return_of_gomus_is_in_its_line(
+    session_tree: sessions.Tree,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """In the log and in what is read, beside a byte that is no text (#3679)."""
+    sessions.bare(monkeypatch)
+    tool = session_tree.tool("printf 'a\\rb \\377\\n'\n")
+    tools = go_toolchain.Toolchain(tool, tool, session_tree.env)
+    assert mutants_go.gomu(tools, ["run"]) == "a\rb \\xff\n"
+    assert capfd.readouterr().out == "a\\rb \\xff\n"
+
+
 def test_a_gomu_that_could_not_tell_is_red_with_its_output(planted: Planted) -> None:
     """Its exit 2: the last 40 lines, whatever report it left."""
-    lines = [f"line {n} \ufffd" for n in range(50)]
-    planted.said.write_bytes(
-        "\n".join(lines).encode().replace(b"\xef\xbf\xbd", b"\xe9")
-    )
+    planted.said.write_bytes(b"\n".join(b"line %d \xe9" % n for n in range(50)))
     planted.env["PLANT_GOMU_STATUS"] = "2"
     planted.report(KILLED)
     got = planted.run_leg()
     assert got.returncode == 1
     assert got.stderr == (
         f"{LABEL}: gomu exited 2; the end of its output:\n"
-        + "".join(f"  {line}\n" for line in lines[-40:])
+        + "".join(f"  line {n} \\xe9\n" for n in range(10, 50))
     )
 
 

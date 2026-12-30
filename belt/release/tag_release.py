@@ -315,8 +315,7 @@ def draft(repo: str, tag: str, notes: str) -> None:
         verb, done = ["create", tag, "--draft", "--title", tag], "created"
     subprocess.run(
         [pinned.tool("gh"), "release", *verb, "--notes-file", "-"],
-        input=notes,
-        text=True,
+        input=notes.encode(),
         check=True,
     )
     workflow_command.say(f"{done} draft release {tag}")
