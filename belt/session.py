@@ -242,7 +242,7 @@ def in_session(
     """Run a tool to its end in a session of its own, and end the session.
 
     Returns:
-        The tool's exit status, and all its session wrote.
+        The tool's exit status, and all its session wrote, as text to show.
 
     """
     with tempfile.NamedTemporaryFile() as scratch:
@@ -250,7 +250,7 @@ def in_session(
         with started(argv, env, cwd, cap, output) as tool:
             while tool.running():
                 time.sleep(TICK)
-        return tool.process.returncode, output.read_text()
+        return tool.process.returncode, decoded.shown_text(output.read_bytes())
 
 
 def echoed(argv: list[str], env: dict[str, str]) -> int:

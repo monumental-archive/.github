@@ -162,8 +162,8 @@ def platform() -> Table:
     cached = decoded.as_object(templates["cached"], "cached")
     reads = decoded.as_array(cached["allow_read"], "allow_read")
     ask = ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"]
-    said = tracked.answer("say where it keeps its files", ask).decode()
-    git_dir, common = decoded.lines(said)
+    said = tracked.answer("say where it keeps its files", ask)
+    git_dir, common = decoded.lines(decoded.load_text(said))
     names = {
         "git_file": ".git" if Path(".git").is_file() else "",
         "git_dir": git_dir,

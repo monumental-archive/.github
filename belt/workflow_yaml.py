@@ -1082,4 +1082,4 @@ def block(mapping: dict[str, object]) -> str:
 
     """
     source = json.dumps(mapping).encode()
-    return _answer(["-p=json", "-o=yaml", BLOCK], source, "").decode()
+    return decoded.load_text(_answer(["-p=json", "-o=yaml", BLOCK], source, ""))

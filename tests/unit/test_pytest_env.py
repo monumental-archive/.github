@@ -16,6 +16,7 @@ import pytest
 from belt import findings, launcher, pytest_env
 from belt.tree import MISE
 from tests.support import shared as support
+from tests.support.answering import Answer, answering
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -196,3 +197,13 @@ def test_the_subject_heads_every_refusal(
         pytest_env.python(subject="python")
     refused.value.write()
     assert capfd.readouterr().err.startswith(f"{TASK}: python: {says}")
+
+
+def test_a_failed_sync_shows_words_that_are_not_utf8() -> None:
+    """Uv's words are one line, a lone carriage return its character (#3679)."""
+    with (
+        answering(lambda _: Answer(2, err=b"a\rb \xff\n")),
+        pytest.raises(findings.RefusedError) as refused,
+    ):
+        pytest_env.python()
+    assert refused.value.said().split("\n")[1:] == ["  a\\rb \\xff"]

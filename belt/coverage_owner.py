@@ -204,17 +204,17 @@ def clean(target: Path, env: Mapping[str, str]) -> None:
             done = subprocess.run(
                 asked,
                 stderr=subprocess.PIPE,
-                text=True,
                 env={**env, "CARGO_TARGET_DIR": str(target)},
             )
     except OSError as err:
         raise findings.RefusedError(f"could not clean {target}: {err}") from err
-    workflow_command.say_lines(done.stderr, stream=sys.stderr)
+    said = decoded.shown_text(done.stderr)
+    workflow_command.say_lines(said, stream=sys.stderr)
     if done.returncode != 0:
         raise findings.RefusedError(
             f"{pinned.spelled(asked)} exited {done.returncode}", status=done.returncode
         )
-    if any(line.startswith(FAILED) for line in decoded.lines(done.stderr)):
+    if any(line.startswith(FAILED) for line in decoded.lines(said)):
         raise findings.RefusedError(
             f"the workspace clean of {target} did not"
             " happen — its old executables would join the figure with zero"

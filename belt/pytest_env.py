@@ -67,9 +67,9 @@ def python(*, subject: str = "") -> str:
             suite,
         ],
         capture_output=True,
-        text=True,
     )
     if done.returncode:
         msg = f"the pytest environment ({project}) cannot be built from its lock:"
-        raise findings.RefusedError(msg, decoded.lines(done.stderr), subject=subject)
+        said = decoded.lines(decoded.shown_text(done.stderr))
+        raise findings.RefusedError(msg, said, subject=subject)
     return str(project.joinpath(*INTERPRETER))

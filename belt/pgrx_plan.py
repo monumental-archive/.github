@@ -26,7 +26,7 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import coverage_floor, inputs, pgrx_env, pgrx_test, workflow_command
+from belt import coverage_floor, decoded, inputs, pgrx_env, pgrx_test, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -50,7 +50,7 @@ def drawn(versions: Sequence[str]) -> str:
         asked,
         os.environ,  # pragma: no mutate -- None gives mise this process's environment too
     )
-    return matrix.decode().removesuffix("\n")
+    return decoded.load_text(matrix).removesuffix("\n")
 
 
 def main(argv: list[str]) -> int:

@@ -323,7 +323,8 @@ def texts_before(path: str, base: str) -> dict[str, list[list[bytes]]]:
         or holds one that does not parse.
 
     """
-    held = touched("ls-tree", "--object-only", base, "--", path).decode().strip()
+    listed = touched("ls-tree", "--object-only", base, "--", path)
+    held = decoded.load_text(listed).strip()
     if not held:
         return {}
     try:

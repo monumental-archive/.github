@@ -36,8 +36,9 @@ from typing import TYPE_CHECKING, ClassVar, NamedTuple
 
 import pytest
 
-from belt import findings, launcher, queue_head, tracked
+from belt import decoded, findings, launcher, queue_head, tracked
 from tests.support import histories
+from tests.support.answering import Answer, Call, answering
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -1782,3 +1783,50 @@ def test_a_group_whose_tree_git_cannot_name_is_not_a_moved_head(
         match=rf"^git could not name {absent}'s tree \(exit 128\): ",
     ):
         queue_head.check(repos.base, repos.base, absent, NUMBER, repos.base)
+
+
+# What a stand-in git answers each question, `aa` naming any commit or tree.
+ANSWERS = {
+    "show-ref": b"",
+    "merge-base": b"aa\n",
+    "--first-parent": b"lower (#5)\n",
+    "rev-list": b"aa\n",
+    "ls-remote": b"aa\trefs/pull/5/head\n",
+    "commit-tree": b"aa\n",
+    "merge-tree": b"aa\n",
+    "rev-parse": b"aa\n",
+}
+
+
+@pytest.mark.parametrize(
+    ("asked", "read"),
+    [
+        pytest.param("merge-base", lambda: queue_head.left("main"), id="left"),
+        *(
+            pytest.param(
+                asked, lambda: queue_head.joined("base", "head", None), id=asked
+            )
+            for asked in ("merge-base", "rev-list", "commit-tree")
+        ),
+        *(
+            pytest.param(
+                asked,
+                lambda: queue_head.check("base", "base", "group", NUMBER, "head"),
+                id=asked,
+            )
+            for asked in ("merge-tree", "rev-parse")
+        ),
+    ],
+)
+def test_an_id_that_is_not_utf8_is_refused(asked: str, read: Callable[[], str]) -> None:
+    """Each of git's answers is read by the belt's one rule (#3679)."""
+
+    def git(call: Call) -> Answer:
+        question = next(word for word in ANSWERS if word in call.argv)
+        return Answer(out=b"\xff\n" if question == asked else ANSWERS[question])
+
+    with (
+        answering(git),
+        pytest.raises(decoded.UndecodableError, match=r"^not UTF-8: byte 0 "),
+    ):
+        read()

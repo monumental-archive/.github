@@ -446,3 +446,10 @@ def test_a_stop_sent_to_the_legs_group_leaves_the_listing(
     assert session.members(1) == []
     (group,) = groups
     assert group != os.getpgrp()
+
+
+def test_in_session_keeps_a_lone_carriage_return_and_shows_bytes_that_are_not_utf8(
+    session_tree: sessions.Tree,
+) -> None:
+    """What the session wrote is shown, no line cut in two (#3679)."""
+    assert ran(session_tree, "printf 'a\\rb \\377\\n'\n") == (0, "a\rb \\xff\n")

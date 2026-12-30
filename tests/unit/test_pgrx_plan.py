@@ -15,9 +15,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import launcher, pgrx_plan
+from belt import decoded, launcher, pgrx_plan
 from belt.pgrx_postgres import PACKAGE
 from tests.support import shared as support
+from tests.support.answering import Answer, answering
 from tests.support.coverage_floor import NO_OWNER, owned_record
 
 if TYPE_CHECKING:
@@ -153,3 +154,12 @@ def test_an_argument_is_a_usage_error(planted: Planted) -> None:
     out, err = planted.capfd.readouterr()
     assert (stopped.value.code, out) == (support.USAGE, "")
     assert "unrecognized arguments: canon" in err
+
+
+def test_a_matrix_that_is_not_utf8_is_refused() -> None:
+    """Mise's answer is read by the belt's one rule (#3679)."""
+    with (
+        answering(lambda _: Answer(out=b"\xff")),
+        pytest.raises(decoded.UndecodableError, match=r"^not UTF-8: byte 0 "),
+    ):
+        pgrx_plan.drawn(["18.7.0"])
