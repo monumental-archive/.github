@@ -28,7 +28,7 @@ from tests.support.ended import ended
 from tests.support.prop_damaged import broken
 
 if TYPE_CHECKING:
-    from tests.support.prop_workflows import Workflow
+    from tests.support.prop_workflows import Tree, Workflow
 
 TASK = "lint:audit-scheduled"
 FLOWS = ".github/workflows"
@@ -49,11 +49,7 @@ CALLS = st.sampled_from([
     "o/r/.github/workflows/repo-own-audits.yml@v1",
     "$/.github/workflows/own-audits.yml",
 ])
-JOBS = st.one_of(
-    drawn.built(drawn.steps(commands=COMMANDS)),
-    drawn.built(drawn.steps(commands=COMMANDS)),
-    drawn.called(CALLS),
-)
+JOBS = st.one_of(drawn.built(drawn.steps(commands=COMMANDS)), drawn.called(CALLS))
 
 
 def collects(workflow: Workflow) -> bool:
@@ -95,7 +91,7 @@ def started(workflow: Workflow) -> set[str]:
     ),
 )
 def test_each_audit_a_repository_defines_is_run(
-    *, own: set[str], files: bool, tree: dict[str, Workflow]
+    *, own: set[str], files: bool, tree: Tree
 ) -> None:
     """Each task no workflow runs is named, wherever the task is defined."""
     tree = dict(sorted(tree.items()))

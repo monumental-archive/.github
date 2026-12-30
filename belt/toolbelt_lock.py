@@ -43,8 +43,16 @@ import pathlib
 import subprocess
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import findings, mise_config, own_config, workflow_command
-from belt.decoded import as_array, as_object, is_object, lines, toml_file
+from belt import findings, mise_config, own_config, tool_run, workflow_command
+from belt.decoded import (
+    as_array,
+    as_object,
+    as_path,
+    is_object,
+    lines,
+    shown_text,
+    toml_file,
+)
 from belt.lock_platforms import readable
 from belt.selections import LOCK_TREES
 from belt.skipped import skipped
@@ -57,7 +65,9 @@ NAME = "lint:toolbelt-lock"
 # What `mise lock` writes in each tree, both under the lock's digest.
 TREE = ("aube-lock.yaml", "package.json")
 
-type Entry = dict[str, object]
+# Where the dependency tree of each npm entry of one tool is, from the lock's
+# directory; None for an entry that names none.
+type Trees = list[pathlib.Path | None]
 
 
 class Pair(NamedTuple):
@@ -65,7 +75,7 @@ class Pair(NamedTuple):
 
     lock: pathlib.Path
     pinned: list[str]  # the tools the config pins, in order
-    locked: dict[str, list[Entry]]
+    trees: dict[str, Trees]
 
 
 def environments(configs: list[str]) -> str:
@@ -91,16 +101,21 @@ def asked(why: str, named: str, *args: str) -> None:
 
     Raises:
         findings.RefusedError: it exited with any status but 0: `why`, and
-            its own words.
+            its own words. One that cannot be started is
+            `tool_run.unstarted`'s.
 
     """
     # The lock judged is the repository's, so the mise asked reads its config,
     # in the gate too, where the mise that started this reads another (#3550).
     env = own_config.own(os.environ) | {"MISE_COLOR": "0", "MISE_ENV": named}
-    done = subprocess.run(["mise", *args], env=env, capture_output=True, text=True)
+    command = ["mise", *args]
+    try:
+        done = subprocess.run(command, env=env, capture_output=True)
+    except OSError as err:
+        tool_run.unstarted(err, "mise")
     if done.returncode:
         raise findings.RefusedError(
-            f"`mise {' '.join(args)}` {why}", lines(done.stderr)
+            f"`mise {' '.join(args)}` {why}", lines(shown_text(done.stderr))
         )
 
 
@@ -121,22 +136,47 @@ def check(configs: list[str]) -> None:
     asked("refuses the locks", named, "lock", "--check")
 
 
-def entries_of(path: pathlib.Path) -> dict[str, list[Entry]]:
-    """Read each tool's entries from a mise lock.
+def is_npm(tool: str, entry: dict[str, object]) -> bool:
+    """Say whether a lock entry is an npm package's.
 
     Returns:
-        tool -> its `[[tools.<tool>]]` tables, one for each version. A
-        document of another shape is refused by `decoded`.
+        True when its backend, or the tool where it names none, is `npm:`.
 
     """
-    doc = toml_file(path)
-    return {
-        tool: [
-            as_object(entry, f"tools.{tool}[{n}]")
-            for n, entry in enumerate(as_array(listed, f"tools.{tool}"))
-        ]
-        for tool, listed in as_object(doc.get("tools", {}), "tools").items()
-    }
+    return str(entry.get("backend", tool)).startswith("npm:")
+
+
+def tree_of(entry: dict[str, object], where: str) -> pathlib.Path | None:
+    """Read where a lock entry's dependency tree is.
+
+    A string no path can hold is `decoded`'s refusal, naming `where`.
+
+    Returns:
+        The path, from the lock's directory; None for an entry with none.
+
+    """
+    aube = entry.get("aube")
+    path = aube.get("path") if is_object(aube) else None
+    return as_path(path, f"{where}.aube.path") if isinstance(path, str) else None
+
+
+def trees_of(path: pathlib.Path) -> dict[str, Trees]:
+    """Read where a mise lock's npm entries keep their dependency trees.
+
+    Returns:
+        tool -> one for each of its `[[tools.<tool>]]` tables that is an npm
+        package's. A document of another shape is refused by `decoded`.
+
+    """
+    trees: dict[str, Trees] = {}
+    for tool, listed in as_object(toml_file(path).get("tools", {}), "tools").items():
+        trees[tool] = []
+        for n, raw in enumerate(as_array(listed, f"tools.{tool}")):
+            where = f"tools.{tool}[{n}]"
+            entry = as_object(raw, where)
+            if is_npm(tool, entry):
+                trees[tool].append(tree_of(entry, where))
+    return trees
 
 
 def attempted[T](
@@ -175,33 +215,11 @@ def read_pairs(configs: list[str]) -> list[Pair]:
     for name in configs:
         config, lock = pathlib.Path(name), pathlib.Path(mise_config.lock_of(name))
         pinned = attempted(config, mise_config.tools, unread)
-        locked = attempted(lock, entries_of, unread) if lock.is_file() else {}
-        read.append(Pair(lock, list(pinned or {}), locked or {}))
+        trees = attempted(lock, trees_of, unread) if lock.is_file() else {}
+        read.append(Pair(lock, list(pinned or {}), trees or {}))
     if unread:
         raise ExceptionGroup("a config or a lock cannot be read", unread)
     return read
-
-
-def is_npm(tool: str, entry: Entry) -> bool:
-    """Say whether a lock entry is an npm package's.
-
-    Returns:
-        True when its backend, or the tool where it names none, is `npm:`.
-
-    """
-    return str(entry.get("backend", tool)).startswith("npm:")
-
-
-def tree_of(entry: Entry) -> str | None:
-    """Read where a lock entry's dependency tree is.
-
-    Returns:
-        The path, from the lock's directory; None for an entry with none.
-
-    """
-    aube = entry.get("aube")
-    path = aube.get("path") if is_object(aube) else None
-    return path if isinstance(path, str) else None
 
 
 def judged(pair: Pair) -> bool:
@@ -213,12 +231,7 @@ def judged(pair: Pair) -> bool:
         finding.
 
     """
-    trees = {
-        tool: [
-            tree_of(entry) for entry in pair.locked.get(tool, []) if is_npm(tool, entry)
-        ]
-        for tool in pair.pinned
-    }
+    trees = {tool: pair.trees.get(tool, []) for tool in pair.pinned}
     unhashed = [tool for tool, paths in trees.items() if None in paths]
     if unhashed:
         findings.finding(

@@ -396,7 +396,7 @@ def tag_release(repo: str, plan_path: Path) -> None:
         )
         return
     version, tag = field(plan, "version"), field(plan, "tag")
-    if not tag or not version:
+    if not tag or not version or "\0" in tag:
         raise findings.RefusedError("the plan names no tag to mint")
     check_upgrade_paths(repo, tag, version)
     draft(repo, tag, field(plan, "notes") + "\n")

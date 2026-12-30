@@ -68,7 +68,7 @@ def field(name: str, canon: Path | None = None) -> str:
     path = declaration(canon)
     try:
         table = decoded.toml_file(path)
-    except FileNotFoundError:
+    except decoded.AbsentError:
         raise IdentityError(
             f"{path} missing — a tree carrying the belt owes the identity"
             " declaration (#579)"

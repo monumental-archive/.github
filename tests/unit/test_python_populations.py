@@ -44,6 +44,12 @@ def test_a_file_in_or_under_a_conftest_directory_is_the_venvs() -> None:
     )
 
 
+@pytest.mark.parametrize("name", [".py", "..py"])
+def test_a_name_that_is_all_suffix_is_a_py(name: str) -> None:
+    """`Path.suffix` is empty for these on Python 3.15; git's `*.py` lists both."""
+    assert split(["conftest.py", name]) == (["conftest.py", name], [])
+
+
 def test_a_file_under_a_testing_package_is_the_venvs() -> None:
     """The third form: a package named `testing`, at any depth."""
     files = [

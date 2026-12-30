@@ -16,6 +16,9 @@ delivered ones, read through the package.
 - V: the tree's pin is the first gate stub's, in git's order; and each
   workflow of the repository's with no table is named where it is a copy of
   a master, by its name or by what a job of it calls.
+- V: in the canon's own tree a master that passes what the canon's workflow
+  or action does not declare, or lacks what it requires, is named for each,
+  and one that passes what it takes is not.
 - V: a setting the canon decides is a finding in any other mise config, and
   one it does not decide is none.
 
@@ -34,6 +37,7 @@ from hypothesis import strategies as st
 
 from belt import canon_files, decoded, findings, identity, workflow_yaml
 from belt.project_licence import UnderivedError
+from belt.publish_stub import inner
 from tests.support import prop_toml, trees
 from tests.support import prop_workflows as drawn
 from tests.support.ended import ended
@@ -41,7 +45,7 @@ from tests.support.prop_damaged import broken
 from tests.support.prop_toml import VALUE
 
 if TYPE_CHECKING:
-    from tests.support.prop_workflows import Workflow
+    from tests.support.prop_workflows import Tree, Workflow
 
 CANON = "monumental-archive/.github"
 LINE = st.text(st.characters(codec="utf-8", exclude_characters="\r\n"), max_size=8)
@@ -306,6 +310,36 @@ def test_a_values_file_is_read_or_refused(
     assert refused.value.subject == canon_files.VALUES
 
 
+@given(st.data(), st.sampled_from(["no input", "no value", "none required"]))
+def test_a_table_wrong_in_one_place_is_refused(data: st.DataObject, place: str) -> None:
+    """The one input that is wrong, or is not there, is what it says."""
+    names = [
+        name
+        for name, inputs in takes().items()
+        if any(inputs.values() if place == "none required" else inputs)
+    ]
+    name = data.draw(st.sampled_from(names))
+    table = data.draw(st.composite(draw_inputs)(name))
+    if place == "no input":
+        key, why = "no-input", " is no input of the workflow, which takes "
+        table[key] = "x"
+    elif place == "no value":
+        key, why = data.draw(st.sampled_from(sorted(takes()[name]))), " is not a string"
+        table[key] = data.draw(st.sampled_from([1.5, ["x"], {"x": "y"}]))
+    else:
+        key = next(key for key, required in takes()[name].items() if required)
+        why = ", which the workflow requires"
+        del table[key]
+    text = prop_toml.written({"default-branch": "main", "workflows": {name: table}})
+    with (
+        trees.standing({canon_files.VALUES: text}),
+        pytest.raises(decoded.UndecodableError) as refused,
+    ):
+        canon_files.values()
+    lacks = f" lacks {key}" if place == "none required" else f".{key}"
+    assert str(refused.value).startswith(f'workflows."{name}"{lacks}{why}')
+
+
 # V: the tree.
 def spdx(draw: st.DrawFn) -> str:
     """Draw a licence expression.
@@ -473,11 +507,14 @@ def test_the_canons_own_tree_takes_its_mise_config_alone(
         **held,
     }) as root:
         said = ended("fix:canon-files", lambda: canon_files.main(["fix"]))
+        again = ended("fix:canon-files", lambda: canon_files.main(["fix"]))
         assert (root / "lefthook.yml").read_bytes() == own.encode()
         for name in canon_files.CANONS:
             assert (root / name).read_text() == scaffold(name)
     assert said.status == 0
-    assert "3 file(s) are the canon's rendering" in said.out
+    last = "fix:canon-files: 3 file(s) are the canon's rendering\n"
+    assert said.out.endswith(last)
+    assert again == (0, last, "")
 
 
 FLOWS = ".github/workflows"
@@ -519,9 +556,7 @@ def pinned(workflow: Workflow) -> str | None:
     ),
     st.sets(st.sampled_from(["ci.yml", "records.yml"])),
 )
-def test_a_workflow_with_no_table_is_named(
-    tree: dict[str, Workflow], tabled: set[str]
-) -> None:
+def test_a_workflow_with_no_table_is_named(tree: Tree, tabled: set[str]) -> None:
     """A copy of a master's, by its name or its call; and the pin it holds."""
     tree = dict(sorted(tree.items()))
     with trees.standing({name: held.source for name, held in tree.items()}):
@@ -558,3 +593,107 @@ def test_any_shape_is_judged_or_refused(shape: object) -> None:
     with trees.standing({f"{FLOWS}/a.yml": json.dumps(shape)}):
         said = ended("lint:canon-files", lambda: canon_files.untabled({}))
     assert said.status == 0 or f"{FLOWS}/a.yml" in said.err
+
+
+USED = (
+    *(f"{SHARED}/{name}.yml" for name in ("level", "publish", "repo-dependencies")),
+    f"{CANON}/.github/actions/canon",
+)
+PASSED: st.SearchStrategy[object] = st.dictionaries(
+    st.sampled_from([
+        *("tracks", "classes", "environments", "no-input"),
+        *("release-app-private-key", "propose-app-private-key"),
+    ]),
+    st.just("x"),
+).map(dict[str, object])
+USES = st.sampled_from([*(f"{used}@{'a' * 40}" for used in USED), "o/r/x@v1"])
+
+
+def using(*, step: bool) -> st.SearchStrategy[dict[str, object]]:
+    """Draw a job or a step that uses something, the canon's most often.
+
+    Returns:
+        The strategy.
+
+    """
+    secrets = {} if step else {"secrets": PASSED | st.just("inherit")}
+    return drawn.shuffled(
+        st.fixed_dictionaries({"uses": USES}, optional={"with": PASSED, **secrets})
+    )
+
+
+MASTER = drawn.workflows(
+    drawn.of_jobs(
+        st.one_of(
+            using(step=False), drawn.built(st.lists(using(step=True), max_size=2))
+        )
+    )
+)
+
+
+@functools.cache
+def interface(used: str) -> dict[str, dict[str, bool]]:
+    """Read what a workflow or an action of the canon's declares.
+
+    Returns:
+        Whether each input and each secret is required, by its name.
+
+    """
+    return {
+        "secret": canon_files.declared(used, "secrets"),
+        "input": canon_files.declared(used, "inputs"),
+    }
+
+
+def wrong(call: dict[str, object]) -> list[str]:
+    """Say what is wrong with one call of a master.
+
+    Returns:
+        The words of each finding, the secrets' first.
+
+    """
+    used = str(call.get("uses")).partition("@")[0]
+    if used not in USED:
+        return []
+    found = []
+    for kind, field in (("secret", "secrets"), ("input", "with")):
+        if call.get(field) == "inherit":
+            continue
+        passed, takes = inner(call, field), interface(used)[kind]
+        found += [
+            f"passes the {kind} {name}, which {used} does not declare"
+            for name in passed
+            if name not in takes
+        ]
+        found += [
+            f"lacks the {kind} {name}, which {used} requires"
+            for name, required in takes.items()
+            if required and name not in passed
+        ]
+    return found
+
+
+@given(MASTER)
+def test_a_master_is_held_to_what_it_uses(master: Workflow) -> None:
+    """Each finding by the master and the name, in the canon's own tree alone."""
+    config = {name: scaffold(name) for name in canon_files.CANONS}
+    with (
+        trees.standing(
+            {identity.DECLARATION: "", **config},
+            untracked={"masters/x.yml": master.source},
+        ) as root,
+        pytest.MonkeyPatch.context() as patched,
+    ):
+        patched.setattr(canon_files, "TEMPLATES", root / "masters")
+        said = ended("lint:canon-files", lambda: canon_files.main(["lint"]))
+    want = [
+        f"lint:canon-files: masters/x.yml: {each}\n"
+        for job in workflow_yaml.jobs(master.document).values()
+        for call in (job, *workflow_yaml.steps(job))
+        for each in wrong(call)
+    ]
+    held = (
+        "lint:canon-files: 3 file(s) are the canon's rendering\n"
+        "lint:canon-files: 1 master(s) pass what they use takes\n"
+    )
+    assert said == (int(bool(want)), "" if want else held, "".join(want))

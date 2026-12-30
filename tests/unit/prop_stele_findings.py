@@ -21,7 +21,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import stele_findings
+from belt import stele_findings, workflow_command
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.prop_json import JSON
@@ -133,5 +133,6 @@ def test_the_command_ends_with_stele_s_status(
     _, verdict, entries = said
     red = bool(entries) or verdict != "PASS"
     assert got.status == (status or int(red))
-    assert got.out == f"{TASK}: stele: {verdict}\n"
+    line = workflow_command.plain(f"{TASK}: stele: {verdict}")
+    assert got.out == f"{line}\n"
     assert bool(got.err) == red

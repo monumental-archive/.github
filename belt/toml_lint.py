@@ -24,9 +24,8 @@ lint's in its own words.
 
 import argparse
 
-from belt import findings, tool_run, workflow_command
+from belt import findings, tool_run, tracked, workflow_command
 from belt.skipped import skipped
-from belt.tracked import tracked
 from belt.tree import MISE
 
 NAME = "lint:toml"
@@ -49,12 +48,12 @@ def main(argv: list[str]) -> int:
         prog="belt toml-lint", description=__doc__.splitlines()[0]
     )
     parser.parse_args(argv)
-    files = tracked(*TOML)
+    files = tracked.files(*TOML)
     if not files:
         return skipped("no TOML tracked")
     config = str(MISE / "taplo-org.toml")
     before = findings.written()
-    local = tracked(*LOCAL)
+    local = tracked.tracked(*LOCAL)
     if local:
         findings.finding(
             "",

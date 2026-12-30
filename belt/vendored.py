@@ -134,7 +134,7 @@ class Lint:
         try:
             head = decoded.toml_file(Path(manifest))
             files = decoded.as_object(head.get("files", {}), "[files]")
-        except (OSError, decoded.UndecodableError) as err:
+        except decoded.UndecodableError as err:
             self.red(f"{manifest} cannot be read: {err}")
             return
         self.keys(manifest, head)

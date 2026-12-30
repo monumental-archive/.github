@@ -275,6 +275,7 @@ from belt import (
     rust_task,
     session,
     shard,
+    tracked,
     typed_std,
     workflow_command,
 )
@@ -282,7 +283,6 @@ from belt.cargo_env import INCREMENTAL, NO_DEBUG
 from belt.mutation_diff import beside, label
 from belt.mutation_tools import CARGO_MUTANTS
 from belt.skipped import Skip, skipped
-from belt.tracked import tracked
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence
@@ -339,8 +339,9 @@ SPELLING = f"{MARK} <mutation>: <reason>"
 # What follows the mark: the mutation text, then a colon and blanks,
 # then the reason.
 SEPARATOR = re.compile(r":[ \t]+")
-# A mutant's name in a listing: `path:line:col: mutation`.
-NAME = re.compile(r"^(?P<path>.+?):(?P<line>[0-9]+):[0-9]+: ")
+# A mutant's name in a listing: `path:line:col: mutation`. No file has a line
+# of ten digits.
+NAME = re.compile(r"^(?P<path>.+?):(?P<line>[0-9]{1,9}):[0-9]+: ")
 # What Rust's `regex::escape` escapes: the pattern is cargo-mutants'.
 META = frozenset("\\.+*?()|[]{}^$#&-~")
 # The attribute that skips a mutant with nowhere to say why.
@@ -442,12 +443,14 @@ def positions(text: str) -> list[tuple[int, str]]:
 def reasons() -> None:
     """Hold every exclusion to its reason line, and to naming no position.
 
+    A config that is not there, or is not UTF-8, is `decoded`'s refusal.
+
     Raises:
         ExceptionGroup: a refusal for each entry with no reason, then
             each that pins a position.
 
     """
-    text = Path(ADOPTION).read_text(errors="replace")
+    text = decoded.text_file(Path(ADOPTION))
     refused = [
         findings.RefusedError(
             f"{ADOPTION}:{number}: {key} entry {entry} has no # reason line above it",
@@ -551,7 +554,7 @@ def read_records() -> list[Record]:
     """
     return [
         record
-        for path in tracked(*SOURCES)
+        for path in tracked.files(*SOURCES)
         for record in records_in(path, decoded.text_file(Path(path)))
     ]
 
@@ -565,7 +568,7 @@ def skips() -> list[str]:
     """
     return [
         f"{path}:{line}:{content}"
-        for path in tracked(*SOURCES)
+        for path in tracked.files(*SOURCES)
         for line, content in enumerate(
             decoded.lines(decoded.text_file(Path(path))), start=1
         )
@@ -834,23 +837,32 @@ class Measurement:
     built: set[Path]
 
 
+# A blank rustc did not write inside a name: it escapes those.
+BARE_BLANK = re.compile(r"(?<!\\) ")
+
+
 def sources_read(folder: Path) -> set[Path]:
     r"""Read which files the compiler read, from a build's dep-info (#3360).
 
     rustc writes a `.d` file beside what it builds, in make's form, and in it
     a rule of its own for each file it read: the path, its blanks written
-    `\ `, and a colon. A relative path is from the workspace root, the
-    working directory.
+    `\ `, and a colon. Every other line that ends in a colon has a blank of
+    its own: the rule of what was built, after its target, where the last
+    file's name ends in one, and a variable the build read, after its `#`. A
+    relative path is from the workspace root, the working directory. One no
+    path can name is `decoded`'s refusal.
 
     Returns:
         Each file, resolved: none where the build left no dep-info.
 
     """
     return {
-        Path(line.removesuffix(":").replace("\\ ", " ")).resolve()
+        decoded.as_path(
+            line.removesuffix(":").replace("\\ ", " "), "a file the build read"
+        ).resolve()
         for info in folder.rglob("*.d")
         for line in decoded.lines(decoded.text_file(info))
-        if line.endswith(":")
+        if line.endswith(":") and BARE_BLANK.search(line) is None
     }
 
 
@@ -926,8 +938,10 @@ def measure(run: Run) -> Measurement:
     return Measurement({source: lines for source, (lines, _) in report_.items()}, built)
 
 
-def sites(survivors: Sequence[str]) -> list[tuple[str, str, int]]:
+def sites(survivors: Sequence[str]) -> list[tuple[str, Path, int]]:
     """Find where each survivor stands.
+
+    A file no path can name is `decoded`'s refusal.
 
     Returns:
         Each one's name, its file's path from the workspace root and its
@@ -937,7 +951,7 @@ def sites(survivors: Sequence[str]) -> list[tuple[str, str, int]]:
     return [
         (
             at.string,
-            typed_std.required(at, "path"),
+            decoded.as_path(typed_std.required(at, "path"), "a survivor's file"),
             int(typed_std.required(at, "line")),
         )
         for at in filter(None, map(NAME.match, survivors))
@@ -996,14 +1010,15 @@ def class_survivors(verdict: Verdict, run: Run, survivors: list[str]) -> None:
             f" run, for {len(survivors)} survivors"
         )
         try:
+            standing = sites(survivors)
             said = measure(run)
         except findings.RefusedError as refused:
             verdict.unmeasured.append(refused)
         else:
-            for name, path, line in sites(survivors):
-                if Path(path).resolve() not in said.built:
+            for name, path, line in standing:
+                if path.resolve() not in said.built:
                     unbuilt.append(name)
-                elif said.ran.get(path, {}).get(line) == 0:
+                elif said.ran.get(str(path), {}).get(line) == 0:
                     uncovered.append(name)
     verdict.survived -= len(unbuilt)
     verdict.not_built.extend(unbuilt)
@@ -1169,7 +1184,8 @@ def report(verdict: Verdict, named: tuple[int, int]) -> None:
 def listing(flags: list[str], env: Mapping[str, str] | None = None) -> list[str]:
     """List the mutants cargo-mutants would run under `flags`.
 
-    With no `env` it runs under this process's own.
+    With no `env` it runs under this process's own. Names that are not UTF-8
+    are `decoded`'s refusal.
 
     Returns:
         Each mutant's name.
@@ -1179,12 +1195,12 @@ def listing(flags: list[str], env: Mapping[str, str] | None = None) -> list[str]
 
     """
     argv = [pinned.toolchain("cargo"), "mutants", "--list", *flags]
-    done = subprocess.run(argv, stdout=subprocess.PIPE, text=True, env=env)
+    done = subprocess.run(argv, stdout=subprocess.PIPE, env=env)
     if done.returncode != 0:
         raise findings.RefusedError(
             f"{pinned.spelled(argv)} exited {done.returncode}", subject=LANGUAGE
         )
-    return mutant_names(done.stdout)
+    return mutant_names(decoded.load_text(done.stdout))
 
 
 @dataclass(frozen=True)
@@ -1221,6 +1237,8 @@ def touched(scratch: Path) -> Judging:
 def host() -> str:
     """Ask the compiler which platform it is, as cargo names it.
 
+    An answer that is not UTF-8 is `decoded`'s refusal.
+
     Returns:
         The host's triple.
 
@@ -1229,12 +1247,12 @@ def host() -> str:
 
     """
     argv = [pinned.toolchain("rustc"), "--print", "host-tuple"]
-    done = subprocess.run(argv, stdout=subprocess.PIPE, text=True)
+    done = subprocess.run(argv, stdout=subprocess.PIPE)
     if done.returncode != 0:
         raise findings.RefusedError(
             f"{pinned.spelled(argv)} exited {done.returncode}", subject=LANGUAGE
         )
-    return done.stdout.strip()
+    return decoded.load_text(done.stdout).strip()
 
 
 def runner(starting: list[str]) -> str:

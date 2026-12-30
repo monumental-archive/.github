@@ -1824,3 +1824,14 @@ def test_a_new_leg_before_a_fallen_one_is_still_judged(
         err = capfd.readouterr().err
     assert status == 1
     assert "python: measured 81.0% is below its floor 83.4%" in err
+
+
+@pytest.mark.parametrize("figure", ["160", "-1", "nan", "84%"])
+def test_an_audits_figure_that_is_no_percentage_is_none(figure: str) -> None:
+    """Refused as every other leg's figure is, never held (#3662)."""
+    with pytest.raises(findings.RefusedError) as refused:
+        cf.audited("go-branches", Decimal(80), lambda: [f"go-branches {figure}"])
+    assert str(refused.value) == (
+        "the measurement printed no go-branches figure — a check that reads"
+        " nothing must not pass"
+    )

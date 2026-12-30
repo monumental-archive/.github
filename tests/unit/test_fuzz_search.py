@@ -60,6 +60,7 @@ from belt import (
 )
 from tests.support import shared as support
 from tests.support import standins
+from tests.support.answering import Answer, Call, answering
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -209,7 +210,9 @@ printf '{"data": [{"totals": {"lines": {"count": %s, "covered": %s}}}]}\\n' \\
 # fails, printing STUB_GO_FAIL_OUT and its error; STUB_DEPS=none lists
 # no package, else each listed (the import, then STUB_DEPS_ALSO)
 # follows a blank line, as Go prints a dependency outside the module;
-# STUB_NO_TOTAL prints no total. STUB_BREAK_GIT names the call (`$1 $2`)
+# STUB_NO_TOTAL prints no total, and STUB_TOTAL is printed as one;
+# STUB_GO_ELAPSED is how long a pass says it ran as it found its input;
+# STUB_GO_DIR is the package's directory. STUB_BREAK_GIT names the call (`$1 $2`)
 # that takes away the repository of the directory it runs in.
 GO = """\
 #!/usr/bin/env bash
@@ -235,7 +238,8 @@ case "$1 ${2:-}" in
   "list ./...") echo "${import}" ;;
   "list -f")
     [[ $3 == "{{.Dir}}" ]] || exit 1
-    if [[ ${dir} == . ]]; then echo "${PWD}"; else echo "${PWD}/${dir}"; fi
+    if [[ -n ${STUB_GO_DIR:-} ]]; then echo "${STUB_GO_DIR}"
+    elif [[ ${dir} == . ]]; then echo "${PWD}"; else echo "${PWD}/${dir}"; fi
     ;;
   "list -deps")
     [[ -n ${STUB_DEPS:-} ]] || printf '\\n%s\\n' "${import}" ${STUB_DEPS_ALSO:-}
@@ -256,7 +260,7 @@ case "$1 ${2:-}" in
     mkdir -p "${cache}"
     [[ -z ${STUB_FINDS:-} ]] || cp "${STUB_FINDS}"/* "${cache}/"
     echo "fuzz: elapsed: 0s, gathering baseline coverage: 0/1 completed"
-    echo "fuzz: elapsed: 3s, execs: 100 (33/sec), new interesting: 1 (total: 2)"
+    echo "fuzz: elapsed: ${STUB_GO_ELAPSED:-3s}, execs: 9, new interesting: 1"
     echo "fuzz: elapsed: 6s, execs: 200 (33/sec), new interesting: 1 (total: 2)"
     if [[ -n ${STUB_GO_CRASH:-} && $2 == "${STUB_GO_CRASH_PASS:--fuzz}" &&
       " $* " == *" ^FuzzLoad$ "* ]]; then
@@ -284,7 +288,7 @@ case "$1 ${2:-}" in
     ;;
   "tool cover")
     [[ -n ${STUB_NO_TOTAL:-} ]] \\
-      || printf 'total:\\t(statements)\\t%s.0%%\\n' "$(< "${out}")"
+      || printf 'total:\\t(statements)\\t%s\\n' "${STUB_TOTAL:-$(< "${out}").0%}"
     ;;
   *) exit 1 ;;
 esac
@@ -890,6 +894,18 @@ def test_a_measurement_s_build_that_fails_is_red(search_case: SearchCase) -> Non
     result = search_case.run_task("audit:fuzz", "build")
     assert result.returncode == 1
     assert "fuzz-parse-marker: cargo fuzz coverage failed replaying" in result.stderr
+
+
+def test_a_build_s_measurement_a_tool_ends_is_red(search_case: SearchCase) -> None:
+    """llvm-cov's own words, and the target named after them (#3664)."""
+    search_case.rust()
+    search_case.env["STUB_EXPORT_FAIL"] = "1"
+    result = search_case.run_task("audit:fuzz", "build")
+    assert (result.returncode, result.stdout) == (1, "")
+    assert result.stderr.endswith(
+        "error: planted\n"
+        "audit:fuzz: parse_marker: its corpus could not be measured (above)\n"
+    )
 
 
 def test_a_run_that_finds_nothing_stages_nothing(search_case: SearchCase) -> None:
@@ -2058,6 +2074,46 @@ def test_a_package_go_cannot_place_is_not_searched(search_case: SearchCase) -> N
     assert not any(c.startswith("test -fuzz") for c in search_case.log("go"))
 
 
+def test_a_package_outside_its_module_is_not_searched(search_case: SearchCase) -> None:
+    """It cannot be measured in its module: each named, never run (#3664)."""
+    search_case.go()
+    search_case.env |= {
+        "STUB_GO_DIR": f"{search_case.tree}-2/internal/policy",
+        "STUB_GO_TARGETS": "FuzzA FuzzLoad",
+    }
+    result = search_case.run_task("audit:go-fuzz")
+    assert result.returncode == 1, result.stdout
+    assert (
+        "audit:go-fuzz: failing target(s):"
+        " example.com/x/internal/policy.FuzzA(list)"
+        " example.com/x/internal/policy.FuzzLoad(list)\n"
+    ) in result.stderr
+    assert not any(c.startswith("test -fuzz") for c in search_case.log("go"))
+
+
+def test_a_duration_go_never_prints_names_the_target(search_case: SearchCase) -> None:
+    """A target can print one: its measurement is red, and the run ends (#3664)."""
+    search_case.go()
+    search_case.env["STUB_GO_ELAPSED"] = "1.2.3s"
+    result = search_case.run_task("audit:go-fuzz")
+    assert result.returncode == 1, result.stdout
+    assert result.stderr.endswith(
+        "audit:go-fuzz: could not read the Go duration '1.2.3s'\n"
+        "audit:go-fuzz: failing target(s):"
+        " example.com/x/internal/policy.FuzzLoad(measure)\n"
+        "  each failed with no input staged; the output above says why\n"
+    )
+
+
+def test_two_targets_of_one_leg_are_each_searched(search_case: SearchCase) -> None:
+    """A local run hands on no artifact, so each has a scratch of its own (#3664)."""
+    search_case.go()
+    search_case.env["STUB_GO_TARGETS"] = "Fuzz\u00c9 Fuzz\u00c8"
+    result = search_case.run_task("audit:go-fuzz")
+    assert result.returncode == 0, result.stderr
+    assert "audit:go-fuzz: 2 target(s) ran 150s plain and 150s raced" in result.stdout
+
+
 def test_a_go_proposal_git_cannot_read_is_named(search_case: SearchCase) -> None:
     """A proposal whose tree is gone: git's one finding ends the run (#3063)."""
     search_case.go()
@@ -2143,6 +2199,16 @@ def test_a_nightly_not_installed_is_red(search_case: SearchCase) -> None:
         "  it rides the rust pin in mise.rust.toml so it installs before tasks run,"
         " never mid-run\n"
     )
+
+
+def test_a_listing_rustup_fails_after_says_nothing() -> None:
+    """The nightly and rust-src are both printed, and neither is believed."""
+    listed = Answer(1, f"{NIGHTLY}\nrust-src\n".encode())
+    with (
+        answering(lambda _: listed, FUZZ_TOOLCHAIN=NIGHTLY),
+        pytest.raises(findings.RefusedError, match=r" is declared but not installed$"),
+    ):
+        fuzz_search_rust.nightly()
 
 
 def test_a_nightly_without_rust_src_is_red(search_case: SearchCase) -> None:
@@ -2240,6 +2306,43 @@ def test_the_budget_is_thirty_minutes_by_default(search_case: SearchCase) -> Non
     assert passes
     for call in passes:
         assert "-fuzztime 900s" in call
+
+
+@pytest.mark.parametrize(
+    ("task", "seconds", "passes"),
+    [
+        ("audit:fuzz", "abc", 1),
+        ("audit:fuzz", "0", 1),
+        ("audit:fuzz", "-5", 1),
+        ("audit:go-fuzz", "0", 2),
+        ("audit:go-fuzz", "1", 2),
+        ("audit:go-fuzz", "1.5", 2),
+    ],
+)
+def test_a_budget_with_no_second_for_a_pass_is_refused(
+    search_case: SearchCase, task: str, seconds: str, passes: int
+) -> None:
+    """0 is no limit to either engine, so the search would not end (#3664)."""
+    search_case.rust()
+    search_case.go()
+    search_case.env["FUZZ_SECONDS"] = seconds
+    result = search_case.run_task(task)
+    assert (result.returncode, result.stdout) == (1, "")
+    assert result.stderr == (
+        f"{task}: FUZZ_SECONDS '{seconds}' is no whole number of seconds that gives"
+        f" each of {passes} pass(es) at least one\n"
+    )
+    assert not search_case.searched()
+
+
+def test_the_least_budget_is_a_second_a_pass(search_case: SearchCase) -> None:
+    """2 seconds is one for each of Go's passes."""
+    search_case.go()
+    search_case.env["FUZZ_SECONDS"] = "2"
+    result = search_case.run_task("audit:go-fuzz")
+    assert result.returncode == 0, result.stderr
+    passes = [c for c in search_case.log("go") if "-fuzztime" in c]
+    assert ["-fuzztime 1s" in c for c in passes] == [True, True]
 
 
 class Measure(SearchCase):
@@ -2502,6 +2605,14 @@ def test_a_nested_module_s_package_is_measured_in_it(measure: Measure) -> None:
                 f" profile — a\n{READS_NOTHING}\n"
             ),
         ),
+        (
+            "STUB_TOTAL",
+            "nan%",
+            (
+                "audit:go-fuzz: fuzz-x: could not read a total from the Go"
+                f" profile — a\n{READS_NOTHING}\n"
+            ),
+        ),
     ],
 )
 def test_a_go_measurement_that_reads_nothing_is_refused(
@@ -2599,6 +2710,23 @@ def test_a_compiler_that_names_no_host_has_no_llvm_cov(
             ),
             id="no-covered",
         ),
+        pytest.param(
+            '{"count": 1, "covered": 2}',
+            (
+                None,
+                "audit:fuzz: fuzz-x: llvm-cov covered 2 of 1 tracked line(s)\n",
+            ),
+            id="more-than-there-are",
+        ),
+        pytest.param(
+            '{"count": 1, "covered": -1}',
+            (
+                None,
+                "audit:fuzz: fuzz-x: llvm-cov covered -1 of 1 tracked line(s)\n",
+            ),
+            id="fewer-than-none",
+        ),
+        pytest.param('{"count": 1, "covered": 0}', ("0", ""), id="none"),
     ],
 )
 def test_the_figure_is_read_from_the_line_totals(
@@ -2666,7 +2794,7 @@ def test_logged_prints_a_failing_tool_s_tail_as_text(
     log = tmp_path / "step.log"
     script = "printf 'one\\nbad \\377 byte\\n' >&2; exit 3"
     assert not fuzz_measure.logged(log, ["bash", "-c", script])
-    assert capfd.readouterr() == ("", "one\nbad \ufffd byte\n")
+    assert capfd.readouterr() == ("", "one\nbad \\xff byte\n")
 
 
 class Select(SearchCase):
@@ -3220,6 +3348,77 @@ def test_a_go_duration_is_read_in_whole_seconds(duration: str, secs: int) -> Non
     assert fuzz_search.seconds(duration) == secs
 
 
+@pytest.mark.parametrize("duration", ["1.2.3s", f"{'9' * 400}s"])
+def test_a_go_duration_whose_number_is_none_is_refused(duration: str) -> None:
+    """Named, never a traceback (#3664)."""
+    with pytest.raises(findings.RefusedError) as refused:
+        fuzz_search.seconds(duration)
+    assert str(refused.value) == f"could not read the Go duration '{duration}'"
+
+
+def test_a_number_past_any_clock_is_no_progress_line() -> None:
+    """A target may print one: passed over, never a traceback (#3664)."""
+    most, past = "9" * 19, "9" * 20
+    rust = f"{most} #1 NEW\n{past} #2 NEW\n{'9' * 5000} #3 NEW\n"
+    assert fuzz_search.last_new_rust(rust) == int(most)
+    line = "fuzz: elapsed: {}s, execs: 1, new interesting: {} (total: 1)\n"
+    go = line.format(1, most) + line.format(2, past) + line.format(3, "9" * 5000)
+    assert fuzz_search.last_new_go(go) == 1
+
+
+@pytest.mark.parametrize(
+    ("ask", "garbled"),
+    [
+        pytest.param(fuzz_search_rust.targets, "cargo fuzz list", id="cargo"),
+        pytest.param(fuzz_search_rust.nightly, "rustup toolchain list", id="rustup"),
+        pytest.param(
+            lambda: fuzz_search_go.targets(["go.mod"], Path("/repo")),
+            "go list ./...",
+            id="go",
+        ),
+        pytest.param(
+            lambda: fuzz_measure.go("leg", ".", "p", "FuzzA", Path(os.devnull)),
+            "go list -deps",
+            id="go-deps",
+        ),
+        pytest.param(
+            lambda: fuzz_measure.go("leg", ".", "p", "FuzzA", Path(os.devnull)),
+            "go tool cover",
+            id="go-cover",
+        ),
+    ],
+)
+def test_an_answer_that_is_no_utf_8_is_refused(
+    ask: Callable[[], object], garbled: str
+) -> None:
+    """What the search reads an answer from, never a traceback (#3664)."""
+
+    def answer(call: Call) -> Answer:
+        asked = " ".join(call.argv).startswith(garbled)
+        return Answer(out=b"\xff\n" if asked else b"x.org/p\n")
+
+    with (
+        answering(answer, FUZZ_TOOLCHAIN=NIGHTLY) as tools,
+        pytest.raises(decoded.UndecodableError) as refused,
+    ):
+        ask()
+    assert str(refused.value) == "not UTF-8: byte 0 cannot be decoded"
+    assert " ".join(tools.calls[-1].argv).startswith(garbled)
+
+
+def test_a_directory_go_names_that_is_no_path_is_refused() -> None:
+    """Named by its package, never a traceback where it is joined (#3664)."""
+    said = {"./...": b"x.org/p\n", "x.org/p": b"FuzzA\n"}
+
+    def answer(call: Call) -> Answer:
+        placing = "{{.Dir}}" in call.argv
+        return Answer(out=b"/repo/a\0b\n" if placing else said[call.argv[-1]])
+
+    with answering(answer), pytest.raises(decoded.UndecodableError) as refused:
+        fuzz_search_go.targets(["go.mod"], Path("/repo"))
+    assert str(refused.value) == "go list's directory of x.org/p is not a path"
+
+
 def test_the_rust_search_is_read_through_the_stamping_reader(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -3261,6 +3460,18 @@ def test_the_stage_is_made_where_it_is_named(
     monkeypatch.setenv("ORG_FUZZ_CANDIDATES", str(named))
     assert fuzz_search.stage_dir() == named
     assert named.is_dir()
+
+
+def test_a_stage_that_cannot_be_made_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file where the stage is named: its refusal, never a traceback (#3664)."""
+    named = tmp_path / "file"
+    named.touch()
+    monkeypatch.setenv("ORG_FUZZ_CANDIDATES", str(named))
+    with pytest.raises(findings.RefusedError) as refused:
+        fuzz_search.stage_dir()
+    assert str(refused.value) == f"could not make the stage {named}: File exists"
 
 
 def test_the_commands_take_no_arguments(capfd: pytest.CaptureFixture[str]) -> None:

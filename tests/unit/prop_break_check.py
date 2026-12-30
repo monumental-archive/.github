@@ -8,7 +8,8 @@ answers:
   or a record of the base lost something, or a crate could not be measured;
   each loss is named once, and each crate and record that kept all is said.
 - V: a record's lines end at LF, CR and CRLF alone, and its name is said
-  whatever bytes it holds. A name with a newline in it is #3700's.
+  on one line whatever it holds, a newline and a command of the runner's
+  among it (#3700).
 - R: a HEAD that is no merge, a cargo nobody pins, a stele that fails and a
   title the step does not state are refused; a tree with no crate and no
   record is skipped.
@@ -31,7 +32,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import break_check, decoded, pinned
+from belt import break_check, decoded, pinned, workflow_command
 from tests.support import histories
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import Ended, ended
@@ -83,8 +84,11 @@ def workspace(packages: list[Package]) -> Workspace:
     return Workspace(held, {package.id: () for package in held}, ())
 
 
+# One whose rest would stand as a command of its own.
+PLANTED = "a\n::error::x.snapshot.txt"
 # A record's name: bytes git quotes, and ones no UTF-8 text holds.
 WRITTEN = (
+    PLANTED,
     "api.snapshot.txt",
     "sub/a b.snapshot.sql",
     "::x.snapshot.txt",
@@ -188,24 +192,14 @@ def of_records(
         if name not in base:
             said.append(f"{name}: new, nothing to break")
         elif name not in head:
-            lost.append(f"{escaped(name)}: tracked in the base and not in the head")
+            lost.append(f"{name}: tracked in the base and not in the head")
         else:
             kept = re.split(r"\r\n|\r|\n", head[name])
             lines = re.split(r"\r\n|\r|\n", base[name])
             gone = [line for line in lines if line and line not in kept]
-            lost += [f"{escaped(name)}: lost {line}" for line in gone]
+            lost += [f"{name}: lost {line}" for line in gone]
             said += [] if gone else [f"{name}: every line of the base kept"]
     return said, lost
-
-
-def escaped(name: str) -> str:
-    """Spell a name as the finding writer does.
-
-    Returns:
-        The name, each byte that is no UTF-8 escaped.
-
-    """
-    return name.encode(errors="backslashreplace").decode()
 
 
 class Change(NamedTuple):
@@ -375,7 +369,7 @@ CORE = Package(
 )
 KEPT = Side(workspace([CORE]), {})
 EXT = replace(CORE, pgrx=True)
-NAMES = (NOT_UTF_8, "::x.snapshot.txt")
+NAMES = (NOT_UTF_8, PLANTED, "::x.snapshot.txt")
 
 
 @given(CHANGE)
@@ -412,11 +406,13 @@ def test_an_undeclared_loss_is_red(drawn: Change) -> None:
     if not said and not lost:
         said = ["no crate or changed record to hold"]
     lines = got.out.split("\n")[:-1]
-    assert sorted(lines) == sorted(f"{TASK}: {line}" for line in said)
+    assert sorted(lines) == sorted(
+        workflow_command.plain(f"{TASK}: {line}") for line in said
+    )
     assert got.status == (1 if lost else 0)
     named = [line for line in got.err.split("\n")[:-1] if ": red — " not in line]
     for line, want in zip(sorted(named), sorted(lost), strict=True):
-        assert line.startswith(f"{TASK}: {want}")
+        assert line.startswith(workflow_command.plain(f"{TASK}: {want}"))
 
 
 # A metadata document's fields, each of its own shape or of another.

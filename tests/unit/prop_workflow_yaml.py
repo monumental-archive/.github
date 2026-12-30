@@ -16,18 +16,23 @@ belt's own yq.
   and so does every reader on anything yq answers: its status, its words,
   any number of documents, and records whose every field is right or any
   JSON at all. The refusal names the file.
+- Refusal (R): any bytes at all are handed to yq as their text, or refused
+  before yq starts, by the file and git's line: not UTF-8, or a character
+  that ends a line in YAML alone. So is a file that cannot be read.
+- Round trip (T): a value that is an alias is read at the last anchor of
+  its name above it, or refused where yq names none.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import errno
 import functools
 import json
-import subprocess
+import os
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
-from unittest import mock
 
 import pytest
 from hypothesis import given
@@ -35,6 +40,7 @@ from hypothesis import strategies as st
 
 from belt import decoded, findings, workflow_yaml
 from tests.support import prop_workflows as drawn
+from tests.support.answering import Answer, answering
 from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
 
@@ -353,11 +359,11 @@ def test_any_answer_is_read_or_refused_by_the_file(
     )
     status = data.draw(st.sampled_from([0, 0, 0, 0, 1, -9]))
     said = data.draw(st.sampled_from([b"", b"Error: bad\n", b"\xff"]))
-    answer = subprocess.CompletedProcess[bytes](["yq"], status, printed, said)
+    answer = Answer(status, printed, said)
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / "w.yml"
         path.write_text(text)
-        with mock.patch.object(subprocess, "run", return_value=answer):
+        with answering(lambda _: answer):
             found = outcome(lambda: READERS[name](path))
     if not isinstance(found, findings.RefusedError):
         assert status == 0
@@ -367,3 +373,120 @@ def test_any_answer_is_read_or_refused_by_the_file(
     if status:
         words = decoded.shown_text(said).strip()
         assert str(found) == (words or f"yq exited {status}")
+
+
+# What ends a line in YAML and not in git, a CR where no LF follows it.
+FOUR = "\r\x85\u2028\u2029"
+KEPT = st.one_of(
+    st.sampled_from(["a: 1", "# b", "\n", "\n", "\r\n", "\ufeff", "\f", "\v", "\x1c"]),
+    st.text(max_size=3),
+)
+SOURCE = st.one_of(
+    st.lists(KEPT.filter(lambda text: not set(text) & set(FOUR)), max_size=6),
+    st.lists(st.one_of(KEPT, st.sampled_from(FOUR)), max_size=8),
+).map(lambda pieces: "".join(pieces).encode())
+# The same, a byte no UTF-8 holds somewhere in it.
+BROKEN = st.builds(lambda head, tail: head + b"\xff" + tail, SOURCE, SOURCE)
+
+
+def refusal(source: bytes) -> str | None:
+    """Say why the bytes of a workflow are not read.
+
+    Returns:
+        The refusal's words, or None for a text yq is given.
+
+    """
+    try:
+        text = source.decode().replace("\r\n", "\n")
+    except UnicodeDecodeError as err:
+        return f"not UTF-8: byte {err.start} cannot be decoded"
+    for number, line in enumerate(text.split("\n"), start=1):
+        for char in line:
+            if char in FOUR:
+                return (
+                    f"line {number} holds a U+{ord(char):04X}, which ends a line"
+                    " in YAML and not in git"
+                )
+    return None
+
+
+@given(st.one_of(SOURCE, SOURCE, BROKEN))
+def test_any_bytes_are_given_to_yq_or_refused_before_it(source: bytes) -> None:
+    """By every reader alike: the text without its mark, or the file's refusal."""
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch) / "w.yml"
+        path.write_bytes(source)
+        with answering(lambda _: Answer(1, err=b"no")) as tools:
+            found = [
+                *(outcome(functools.partial(read, path)) for read in READERS.values()),
+                outcome(lambda: workflow_yaml.load_document(source)),
+            ]
+    refused = [one for one in found if isinstance(one, decoded.UndecodableError)]
+    assert [one.subject for one in refused] == [*([str(path)] * len(READERS)), ""]
+    words = refusal(source)
+    assert {str(one) for one in refused} == {words or "no"}
+    given_to = [call.stdin for call in tools.calls]
+    if words is not None:
+        assert given_to == []
+        return
+    text = source.replace(b"\r\n", b"\n")
+    mark = "\ufeff".encode()
+    assert given_to == [*([text.removeprefix(mark)] * len(READERS)), text]
+
+
+@given(st.sampled_from(sorted(READERS)), st.sampled_from(["absent", "directory"]))
+def test_a_file_that_cannot_be_read_is_refused_before_yq(name: str, kind: str) -> None:
+    """In the system's words, by its path."""
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch) / "w.yml"
+        if kind == "directory":
+            path.mkdir()
+        with answering(lambda _: None) as tools:
+            found = outcome(lambda: READERS[name](path))
+    code = errno.EISDIR if kind == "directory" else errno.ENOENT
+    assert isinstance(found, decoded.UndecodableError)
+    assert (found.subject, str(found), tools.calls) == (
+        str(path),
+        f"[Errno {code}] {os.strerror(code)}: {str(path)!r}",
+        [],
+    )
+
+
+ANCHORED = st.lists(st.sampled_from(["&a x", "&b x", "x"]), max_size=4)
+
+
+@given(ANCHORED, ANCHORED)
+def test_an_alias_is_read_at_the_last_anchor_above_it(
+    above: list[str], below: list[str]
+) -> None:
+    """Whatever other anchors the file has, of its name or of another."""
+    lines = [*above, "*a", *below]
+    at = len(above) + 1
+    answer = {
+        "anchors": [
+            {"name": line[1], "line": number, "column": 1}
+            for number, line in enumerate(lines, start=1)
+            if line.startswith("&")
+        ],
+        "runs": [
+            {"line": at, "column": 1, "style": "", "null": False, "run": "x"}
+            | {"path": "jobs/j/steps/0", "name": None, "shell": None}
+        ],
+    }
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch) / "w.yml"
+        path.write_text("\n".join(lines))
+        with answering(lambda _: Answer(out=json.dumps(answer).encode())):
+            found = outcome(lambda: workflow_yaml.runs(path))
+    named = [number for number, line in enumerate(above, start=1) if line[:2] == "&a"]
+    if not named:
+        assert isinstance(found, decoded.UndecodableError)
+        assert (found.subject, str(found)) == (
+            str(path),
+            "no anchor stands above *a",
+        )
+        return
+    want = workflow_yaml.Run(
+        named[-1], "", "x", None, None, "jobs/j/steps/0", alias=False
+    )
+    assert found == [want]
