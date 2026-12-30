@@ -10,6 +10,7 @@ search that is not the one asked for.
 """
 
 import random
+import re
 from typing import TYPE_CHECKING
 
 from belt import findings
@@ -19,6 +20,8 @@ if TYPE_CHECKING:
 
 EXIT_USAGE = 2
 VARIABLE = "ORG_PROPERTY_SEED"
+# A number in ASCII digits, the zeros before it apart from it.
+FORM = re.compile(r"0*([1-9][0-9]*|0)")
 
 
 def read(environ: Mapping[str, str], bound: int) -> int:
@@ -36,11 +39,11 @@ def read(environ: Mapping[str, str], bound: int) -> int:
     given = environ.get(VARIABLE)
     if not given:
         return random.randrange(bound)
-    digits = given.lstrip("0") or "0"
+    written = FORM.fullmatch(given)
     # A number longer than the bound is above it, and may have more digits
     # than Python reads as a number.
-    if given.isascii() and given.isdecimal() and len(digits) <= len(str(bound)):
-        seed = int(digits)
+    if written and len(written[1]) <= len(str(bound)):
+        seed = int(written[1])
         if seed < bound:
             return seed
     raise findings.RefusedError(
