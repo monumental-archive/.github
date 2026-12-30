@@ -381,6 +381,42 @@ def cached_in(store: standins.Store, where: Path, said: str) -> None:
     )
 
 
+class Copy:
+    """Mise's copy of the canon, held as the gate's step holds it (#3594)."""
+
+    def __init__(self, cache: Path, out: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Take where mise caches, and the runner's outputs."""
+        self.cache = cache
+        self.out = out
+        self.monkeypatch = monkeypatch
+
+    def held(self, *directories: Path) -> int:
+        """Run the command over the directories a step states, a line each.
+
+        Returns:
+            Its status.
+
+        """
+        self.monkeypatch.setenv("DIRECTORIES", "\n".join(map(str, directories)))
+        return launcher.ended(lambda: gate_cache_key.main(["includes"]))
+
+
+@pytest.fixture
+def copy(
+    runner: Path, tmp_path: Path, store: standins.Store, monkeypatch: pytest.MonkeyPatch
+) -> Copy:
+    """Stand in a mise that says where it caches, on the runner's PATH.
+
+    Returns:
+        The row's Copy, its directory not yet made.
+
+    """
+    path = tmp_path / "cache" / "mise"
+    path.parent.mkdir()
+    cached_in(store, tmp_path / "git", f"echo '{path}'")
+    return Copy(path, runner, monkeypatch)
+
+
 # How a config takes the belt's tools, and its tasks, from an address or a tree.
 TOOLS = 'include = ["{}mise/include/base.toml{}"]\n'
 TASKS = '[task_config]\nincludes = ["{}mise/tasks{}", "mise-tasks"]\n'
@@ -410,8 +446,7 @@ def by_address(config: str, repository: str) -> str:
 def test_a_copy_of_the_canon_is_kept_where_both_directories_are_there(
     files: dict[str, str],
     env: support.Env,
-    runner: Path,
-    copy: Path,
+    copy: Copy,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Whichever config includes it; what is no config of mise's is not read."""
@@ -419,20 +454,18 @@ def test_a_copy_of_the_canon_is_kept_where_both_directories_are_there(
     texts = {name: by_address(config, canon) for name, config in files.items()}
     git_tree(Path.cwd(), {**texts, ".tool-versions": "go 1.27.5\n"}, env())
     for fetched in FETCHED:
-        (copy / fetched).mkdir(parents=True)
-    link = copy.with_name("short")
-    link.symlink_to(copy)
-    paths = f"{link}/{FETCHED[0]}\n{copy}/{FETCHED[1]}"
-    assert launcher.ended(lambda: gate_cache_key.main(["includes", paths])) == 0
-    assert outputs(runner.read_text()) == {"kept": "true"}
+        (copy.cache / fetched).mkdir(parents=True)
+    link = copy.cache.with_name("short")
+    link.symlink_to(copy.cache)
+    assert copy.held(link / FETCHED[0], copy.cache / FETCHED[1]) == 0
+    assert outputs(copy.out.read_text()) == {"kept": "true"}
     assert capfd.readouterr() == (f"gate-cache-key: {KEEPS['true']}\n", "")
 
 
 @pytest.mark.parametrize("there", [FETCHED[:1], FETCHED[1:], ()])
 def test_a_directory_that_should_be_there_and_is_not_is_red(
     there: tuple[str, ...],
-    runner: Path,
-    copy: Path,
+    copy: Copy,
     as_task: Callable[[str], None],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -440,12 +473,11 @@ def test_a_directory_that_should_be_there_and_is_not_is_red(
     as_task("gate")
     Path("mise.toml").write_text(by_address(TOOLS, identity.repository()))
     for name in there:
-        (copy / name).mkdir(parents=True)
-    paths = "\n".join(f"{copy}/{name}" for name in FETCHED)
-    assert launcher.ended(lambda: gate_cache_key.main(["includes", paths])) == 1
-    gone = ", no ".join(f"{copy}/{name}" for name in FETCHED if name not in there)
+        (copy.cache / name).mkdir(parents=True)
+    assert copy.held(*(copy.cache / name for name in FETCHED)) == 1
+    gone = ", no ".join(f"{copy.cache}/{name}" for name in FETCHED if name not in there)
     out, err = capfd.readouterr()
-    assert (out, runner.read_text()) == ("", "")
+    assert (out, copy.out.read_text()) == ("", "")
     assert err == (
         f"gate: a mise config includes the canon, and there is no {gone}\n"
         "  .github/actions/mise-includes names each directory mise keeps its copy in\n"
@@ -458,46 +490,55 @@ def test_a_directory_that_should_be_there_and_is_not_is_red(
     ids=["tools by path", "tasks by path", "another repository's"],
 )
 def test_a_repository_that_takes_nothing_from_the_canon_keeps_no_copy(
-    config: str, runner: Path, copy: Path, capfd: pytest.CaptureFixture[str]
+    config: str, copy: Copy, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No directory is looked for: there is none, and it is not red (#3820)."""
     Path("mise.toml").write_text(config)
-    paths = "\n".join(f"{copy}/{name}" for name in FETCHED)
-    assert launcher.ended(lambda: gate_cache_key.main(["includes", paths])) == 0
-    assert outputs(runner.read_text()) == {"kept": "false"}
+    assert copy.held(*(copy.cache / name for name in FETCHED)) == 0
+    assert outputs(copy.out.read_text()) == {"kept": "false"}
     assert capfd.readouterr() == (f"gate-cache-key: {KEEPS['false']}\n", "")
 
 
-@pytest.fixture
-def copy(runner: Path, tmp_path: Path, store: standins.Store) -> Path:
-    """Stand in a mise that says where it caches, on the runner's PATH.
+def test_the_directories_are_read_from_the_environment(
+    copy: Copy, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A line each, and none is an argument: Windows ends one at a line (#3859)."""
+    paths = "\n".join(f"{copy.cache}/{name}" for name in FETCHED)
+    monkeypatch.setenv("DIRECTORIES", paths)
+    assert launcher.ended(lambda: gate_cache_key.main(["includes"])) == 0
+    assert outputs(copy.out.read_text()) == {"kept": "false"}
+    capfd.readouterr()
+    with pytest.raises(SystemExit, match=r"^2$"):
+        gate_cache_key.main(["includes", paths])
+    assert "error: unrecognized arguments: " in capfd.readouterr().err
 
-    Returns:
-        That directory, not yet made.
 
-    """
-    assert runner.exists()
-    path = tmp_path / "cache" / "mise"
-    path.parent.mkdir()
-    cached_in(store, tmp_path / "git", f"echo '{path}'")
-    return path
+def test_includes_refuses_where_no_directory_is_stated(
+    runner: Path,
+    as_task: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The name is said, and nothing is written (#3859)."""
+    as_task("gate")
+    monkeypatch.delenv("DIRECTORIES", raising=False)
+    assert launcher.ended(lambda: gate_cache_key.main(["includes"])) == 1
+    assert capfd.readouterr() == ("", "gate: DIRECTORIES must be set\n")
+    assert runner.read_text() == ""
 
 
 def test_a_directory_mise_does_not_cache_in_is_red(
-    runner: Path,
-    copy: Path,
-    as_task: Callable[[str], None],
-    capfd: pytest.CaptureFixture[str],
+    copy: Copy, as_task: Callable[[str], None], capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Both are named, and the action to mend, though a copy is there (#3594)."""
     as_task("gate")
-    (copy / FETCHED[0]).mkdir(parents=True)
-    paths = f"{copy}/{FETCHED[0]}\n/elsewhere/{FETCHED[1]}"
-    assert launcher.ended(lambda: gate_cache_key.main(["includes", paths])) == 1
+    (copy.cache / FETCHED[0]).mkdir(parents=True)
+    elsewhere = Path("/elsewhere", FETCHED[1])
+    assert copy.held(copy.cache / FETCHED[0], elsewhere) == 1
     out, err = capfd.readouterr()
-    assert (out, runner.read_text()) == ("", "")
+    assert (out, copy.out.read_text()) == ("", "")
     assert err == (
-        f"gate: mise caches in {copy}, and the gate keeps /elsewhere/{FETCHED[1]}\n"
+        f"gate: mise caches in {copy.cache}, and the gate keeps {elsewhere}\n"
         "  .github/actions/mise-includes names the directory for each system\n"
     )
 
