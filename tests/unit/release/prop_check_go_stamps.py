@@ -38,7 +38,7 @@ BINARY = Path("staged/tool")
 HEAD = "<HEAD>"
 SHA = st.from_regex(r"[0-9a-f]{40}", fullmatch=True)
 # A setting's value as go prints it: any text on one line.
-LINE = st.text(st.characters(exclude_characters="\n\r"), max_size=30)
+LINE = st.text(st.characters(codec="utf-8", exclude_characters="\n\r"), max_size=30)
 MODULE_PATH = st.from_regex(
     r"[a-z0-9.-]{1,10}(/[a-z0-9._~-]{1,8}){0,3}", fullmatch=True
 )

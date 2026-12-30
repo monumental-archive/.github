@@ -86,12 +86,21 @@ REVISION = st.one_of(
 @example("HEAD")
 @example("^HEAD")
 @example("--all")
+@example(":../")
 def test_a_commit_is_a_full_id_or_none(revision: str) -> None:
-    """In a repository that has one commit."""
+    """In a repository that has one commit, or git's refusal of a path outside."""
     with trees.standing({"a": ""}) as root:
         trees.git(root, "commit", "-q", "-m", "one")
         head = tracked.commit("HEAD")
-        named = tracked.commit(revision)
+        named = refusal = None
+        try:
+            named = tracked.commit(revision)
+        except tracked.GitUnanswerableError as refused:
+            refusal = str(refused)
+    # A path above the repository is no question git answers.
+    assert refusal is None or (
+        ":" in revision and " is outside repository at " in refusal
+    )
     assert head is not None
     assert re.fullmatch(r"[0-9a-f]{40}", head)
     assert named in {head, None}

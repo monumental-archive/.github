@@ -330,7 +330,7 @@ def crate_version(crate_dir: str) -> str:
         return ""
     # `path+file:///…/crate#1.2.3` or `…#name@1.2.3`: the version is
     # after the last `#` or `@`.
-    return re.sub(r".*[@#]", "", decoded.load_text(done.stdout).strip())
+    return re.split(r"[@#]", decoded.load_text(done.stdout).strip())[-1]
 
 
 def check() -> None:
