@@ -28,7 +28,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import canon_lag, decoded
-from tests.support import answering, prop_gh
+from tests.support import answering, git_lists, prop_gh
 from tests.support.prop_json import JSON
 
 CANON = "acme/.github"
@@ -210,7 +210,7 @@ def test_every_reference_of_a_tree_is_read(
         if call.program == "yq":
             return answering.Answer(out=yq(next(served)))
         held = files if "*.yml" in call.argv else ["renovate.json"]
-        return answering.Answer(out="".join(f"{name}\0" for name in held).encode())
+        return git_lists.listed(call, held)
 
     with (
         tempfile.TemporaryDirectory() as top,

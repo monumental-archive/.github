@@ -38,7 +38,7 @@ from hypothesis import strategies as st
 from belt import decoded, findings
 from belt import repo_baseline as rb
 from belt.stele_findings import POLICY
-from tests.support import prop_gh
+from tests.support import git_lists, prop_gh
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.outcome import outcome
@@ -546,7 +546,7 @@ class Forge:
 
         """
         if call.program == "git":
-            return Answer(0)
+            return git_lists.holds(call, tracked=True)
         [endpoint, *_] = [
             word for word in call.argv[2:] if word.startswith(("repos/", "orgs/"))
         ]

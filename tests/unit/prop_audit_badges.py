@@ -32,7 +32,7 @@ from hypothesis import strategies as st
 
 from belt import audit_badges as ab
 from belt import decoded
-from tests.support import prop_gh
+from tests.support import git_lists, prop_gh
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.outcome import outcome
@@ -740,7 +740,7 @@ def answered(world: World, start: Started, listing: Answer) -> Callable[[Call], 
     def answer(call: Call) -> Answer:
         if call.program == "git":
             asked = start.floors if call.argv[-1] == ab.FLOORS else start.canon
-            return Answer(asked, b"", b"fatal: no")
+            return git_lists.holds(call, tracked={0: True, 1: False}.get(asked))
         if call.argv[2] == f"orgs/{OWNER}/repos":
             return listing
         return world(call)

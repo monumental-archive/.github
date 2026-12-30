@@ -42,6 +42,7 @@ from belt import (
 )
 from belt.cargo_env import INCREMENTAL, NO_DEBUG
 from belt.tree import ROOT
+from tests.support import git_lists
 from tests.support import shared as support
 from tests.support.answering import Answer, Call, answering
 from tests.support.measured import VENV, ExecdError, recorded
@@ -231,7 +232,7 @@ class Tree:
         if call.program == "git":
             if "--show-toplevel" in call.argv:
                 return Answer(out=f"{root}\n".encode())
-            return Answer(int(call.argv[-1] not in self.tracked))
+            return git_lists.listed(call, self.tracked)
         if call.program == "rustc":
             return Answer(out=support.rustc_verbose().encode())
         if "metadata" in call.argv:

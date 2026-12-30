@@ -27,7 +27,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded, launcher, spec_drift, typed_std
-from tests.support import answering
+from tests.support import answering, git_lists
 from tests.support.prop_json import JSON
 
 if TYPE_CHECKING:
@@ -217,7 +217,7 @@ def test_the_audit_names_each_red_and_no_other(tree: Tree) -> None:
     """Green where page, pin and mappings agree; else each red, said once."""
 
     def git(call: answering.Call) -> answering.Answer:
-        return answering.Answer(status=int(call.argv[-1] not in tree.tracked))
+        return git_lists.listed(call, tree.tracked)
 
     def answered(asked: urllib.request.Request, *, timeout: float) -> typed_std.Answer:
         if tree.answer is None:

@@ -24,7 +24,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import decoded, findings, launcher, pgrx_env, rust_api, semver_audit
-from tests.support import answering, prop_cargo_metadata
+from tests.support import answering, git_lists, prop_cargo_metadata
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -59,7 +59,7 @@ class World:
         """
         match call.program:
             case "git":
-                return answering.Answer(out=b"Cargo.toml\0" if self.manifest else b"")
+                return git_lists.listed(call, ["Cargo.toml"] if self.manifest else [])
             case "cargo":
                 return answering.Answer(out=self.printed)
             case "curl":

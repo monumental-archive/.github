@@ -26,6 +26,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import findings, msrv_lint, msrv_plan, pgrx_env, rust_task, rust_workspaces
+from tests.support import git_lists
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.prop_cargo_metadata import WORKSPACES, Workspace
@@ -134,7 +135,7 @@ class Tree:
 
         """
         if call.program == "git":
-            return Answer(out=b"Cargo.toml\0" if self.tracked else b"")
+            return git_lists.listed(call, ["Cargo.toml"] if self.tracked else [])
         if call.program == "mise":
             assert call.argv == ["mise", "ls", "rust", "--json"]
             return Answer(self.pins, b"[]")

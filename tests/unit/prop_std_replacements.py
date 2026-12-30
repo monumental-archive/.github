@@ -23,6 +23,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import decoded, findings, rust_workspaces, std_replacements
+from tests.support import git_lists
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.prop_json import JSON
@@ -135,7 +136,7 @@ def test_every_workspace_is_walked(
 
     def answer(call: Call) -> Answer:
         if call.program == "git":
-            return Answer(out="".join(f"{name}\0" for name in locks).encode())
+            return git_lists.listed(call, locks)
         fetched, said = roots[call.after("--manifest-path")]
         if call.program == "cargo":
             return Answer(fetched)
