@@ -1497,28 +1497,6 @@ positional arguments:
 options:
   -h, --help    show this help message and exit
 """,
-    "shard": """\
-usage: belt shard [-h] {union} ...
-
-Hold every shard's share to its population
-
-positional arguments:
-  {union}
-    union     hold the shards' reports
-
-options:
-  -h, --help  show this help message and exit
-""",
-    "shard union": """\
-usage: belt shard union [-h] REPORTS_DIR [TASK=SHARDS ...]
-
-positional arguments:
-  REPORTS_DIR
-  TASK=SHARDS
-
-options:
-  -h, --help   show this help message and exit
-""",
     "shard-times": """\
 usage: belt shard-times [-h] {merge,go} ...
 

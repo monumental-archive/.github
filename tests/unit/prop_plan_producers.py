@@ -176,19 +176,21 @@ LEG = ".github/workflows/build-a.yml"
 
 
 @given(
-    POLICY | st.just("{"),
+    POLICY | st.sampled_from(["{", None]),
     st.sampled_from([None, None, "on: [push\n"])
     | drawn.DOCUMENT.flatmap(broken).map(json.dumps),
 )
 def test_any_policy_and_shape_are_joined_or_refused(
-    policy: str, leg: str | None
+    policy: str | None, leg: str | None
 ) -> None:
     """Never a traceback, and a refusal names a file or the join."""
-    files: dict[str, str | bytes] = {stele_findings.POLICY: policy}
-    if leg is not None:
-        files[LEG] = leg
+    held = {stele_findings.POLICY: policy, LEG: leg}
+    files = {name: text for name, text in held.items() if text is not None}
     with trees.standing(files):
         said = ended("lint:plan-producers", lambda: pp.main([]))
+    if policy is None:
+        assert said == (0, "lint:plan-producers: no committed policy, skipped\n", "")
+        return
     if policy == "{":
         assert f"{stele_findings.POLICY}: does not read as JSON" in said.err
     if leg == "on: [push\n":
@@ -201,6 +203,71 @@ def test_any_policy_and_shape_are_joined_or_refused(
         )
     else:
         assert said.err == ""
+
+
+@given(st.booleans() | JSON, st.just("sbom-a-") | JSON)
+def test_a_row_of_the_policy_is_read_or_refused(
+    planned: object, prefix: object
+) -> None:
+    """An obligation where it is planned and named; a wrong type by its path."""
+    policy = of_policy([{"prefix": prefix, "planned": planned}])
+    wrong = [
+        f"evidence.classes.a.assetPrefixes[0].{name}"
+        for name, held, kind in (("prefix", prefix, str), ("planned", planned, bool))
+        if not isinstance(held, kind)
+    ]
+    if wrong:
+        with pytest.raises(decoded.UndecodableError) as refused:
+            pp.read_policy(policy)
+        assert str(refused.value).startswith(wrong[0])
+        return
+    read = pp.read_policy(policy)
+    assert read.classes == {"a"}
+    assert read.planned == ({("a", prefix)} if planned and prefix else set())
+
+
+# A policy of two classes, one of them with an obligation, and each marker
+# with what is wrong with it where the leg says `a` and `b`.
+HELD = pp.Policy(frozenset({"a", "b"}), frozenset({("a", "sbom-a-")}))
+WRONG = {
+    "a sbom-a-": "",
+    "a": "is not `# plan-producer: <class> <prefix>`",
+    "a sbom-a- x": "is not `# plan-producer: <class> <prefix>`",
+    "c sbom-a-": "names class 'c', which",
+    "b sbom-a-": "claims prefix 'sbom-a-' for class 'b', which",
+    "a sbom-b-": "claims prefix 'sbom-b-' for class 'a', which",
+}
+
+
+@given(
+    markers=st.lists(st.sampled_from(list(WRONG)), max_size=3),
+    states=st.booleans(),
+    uploads=st.booleans(),
+)
+def test_each_marker_is_held_to_the_policy_and_its_leg(
+    *, markers: list[str], states: bool, uploads: bool
+) -> None:
+    """One that fails claims nothing; an upload with no prefix is named."""
+    leg = pp.Leg(
+        steps=[{"with": {"name": "sbom-plan-x"}}] if uploads else [],
+        commands=[],
+        comments=[f"plan-producer: {marker}" for marker in markers],
+        stated=["build a", "build b"] if states else [],
+    )
+    claimed, found = pp.claims(HELD, {"w.yml": leg})
+    want = [WRONG[marker] for marker in markers if len(marker.split()) != 2]
+    for marker in markers:
+        if len(marker.split()) == 2:
+            why = WRONG[marker] or ("" if states else "which this file never states")
+            want += [why] if why else []
+    assert len(found) == len(want)
+    assert all(why in each for each, why in zip(found, want, strict=True))
+    held = {("a", "sbom-a-")} if states and "a sbom-a-" in markers else set()
+    assert claimed.pairs == held
+    produced, unread = pp.production(HELD, {"w.yml": leg})
+    assert produced == {}
+    assert len(unread) == int(uploads)
+    assert all("uploads an sbom-plan artifact" in each for each in unread)
 
 
 @given(st.data(), obligations())

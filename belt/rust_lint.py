@@ -20,6 +20,7 @@ the roots named by belt/rust_workspaces.py, so a crate outside the root
 workspace is formatted, linted and fixed like any other. A cargo-fuzz
 harness is built the way cargo-fuzz builds it, with `--cfg fuzzing`, in
 a pass of its own; every other crate is built without it (#2093, #2930).
+Where the run is offline, no cargo makes a request (belt/offline.py).
 
 The task's reasoning for each step rides beside the step below. The
 steps every Rust task's helper shares (the compile surface, the pgrx
@@ -46,6 +47,7 @@ from belt import (
     clippy_ladder,
     findings,
     mise_config,
+    offline,
     pinned,
     rust_suppressions,
     rust_workspaces,
@@ -173,10 +175,7 @@ def rustfmt_skips(sources: list[str]) -> list[str]:
     """
     skips: list[str] = []
     for name in sources:
-        try:
-            text = Path(name).read_bytes()
-        except OSError:
-            continue
+        text = Path(name).read_bytes()
         if WHOLE_FILE.search(text):
             skips.append(f"{name}(whole-file)")
         elif NARROW.search(text) and b"rustfmt-skip:" not in text:
@@ -333,7 +332,7 @@ def checks_before_clippy(installed: list[str], manifests: list[str]) -> None:
             " mise.rust.toml:",
             [PIN],
         )
-    sources = tracked.tracked(":!vendor/**", "*.rs")
+    sources = tracked.files(":!vendor/**", "*.rs")
     skips = rustfmt_skips(sources)
     if skips:
         findings.finding(
@@ -942,6 +941,7 @@ def main(argv: list[str]) -> int:
     found = manifests()
     if isinstance(found, Skip):
         return skipped(found.why)
+    os.environ.update(offline.given(offline.CARGO))
     if args.mode == "lint":
         return lint(found)
     return clippy() if args.mode == "clippy" else fix()

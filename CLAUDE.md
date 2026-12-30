@@ -224,8 +224,10 @@ shared lives here and nowhere else. Five layers:
 
 - Every `uses:` pinned to a full commit SHA with a trailing version
   comment. Reusable-workflow callers pin this repo by SHA too.
-- Belt linters lint **tracked files only**, listed by `tracked()`
-  (`belt/tracked.py`) and read
+- Belt linters lint **tracked files only**, listed by `files()`
+  (`belt/tracked.py`), the tracked files that are in the working tree;
+  a check of a named set (the workflows, the locks) takes `tracked()`
+  and refuses a file that is gone (#3704). Both are read
   NUL-safely, never by a tool's own directory walker — lefthook caches
   remote configs inside `.git/`, and walkers find them (#1986).
   Whether a repository has a file is asked the same way:

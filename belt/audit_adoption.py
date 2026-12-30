@@ -56,7 +56,8 @@ def workflows(owner: str, repo: str) -> set[str] | None:
     """List one repository's `.github/workflows`, asked of GitHub.
 
     Returns:
-        The file names there, or None when GitHub would not say.
+        The file names there, or None when GitHub would not say. An
+        answer that is not UTF-8 is `decoded`'s refusal.
 
     """
     done = subprocess.run(
@@ -68,11 +69,10 @@ def workflows(owner: str, repo: str) -> set[str] | None:
             ".[].name",
         ],
         capture_output=True,
-        text=True,
     )
     if done.returncode != 0:
         return None
-    return set(decoded.lines(done.stdout))
+    return set(decoded.lines(decoded.load_text(done.stdout)))
 
 
 def excused(rows: list[str], repo: str, artifact: str) -> bool:

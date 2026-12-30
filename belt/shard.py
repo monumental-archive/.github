@@ -49,9 +49,10 @@ ORG_SHARD_TIMES names the file the default branch's last push kept,
 `{task: {unit: seconds}}` (`times`); every row of a run reads the same
 file, so every shard computes the same deal.
 
-THE UNION IS THE POPULATION. `belt shard union <dir> <task>=<n> …` reads
-every report the rows kept and is red, by name, unless for every task
-planned with n shards, every runner and scope it reported:
+THE UNION IS THE POPULATION. `hold(directory, counts)`, which `belt
+gate-shard union` calls for each platform, reads every report the rows
+kept and is red, by name, unless for every task planned with n shards,
+every runner and scope it reported:
 
 - every shard 1..n reported, each with the same population;
 - every item of the population ran on exactly one shard: none dropped,
@@ -64,7 +65,6 @@ This is the rule the lint deal already keeps by construction.
 stdlib only.
 """
 
-import argparse
 import json
 import os
 import re
@@ -87,6 +87,22 @@ RAN = ".ran.json"
 FORM = re.compile(r"([1-9][0-9]*)/([1-9][0-9]*)")
 
 
+def number(text: str | None) -> int | None:
+    """Read a whole number a person or a workflow wrote in decimal digits.
+
+    Returns:
+        The number; None for no text, for any other, and for more digits
+        than Python reads as a number.
+
+    """
+    if text is None or not text.isdecimal():
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
 def parse(raw: str, variable: str = VARIABLE) -> tuple[int, int] | None:
     """Read a shard's name, as the variable `variable` holds it.
 
@@ -101,11 +117,12 @@ def parse(raw: str, variable: str = VARIABLE) -> tuple[int, int] | None:
     if not text:
         return None
     found = FORM.fullmatch(text)
-    if found is None or int(found[1]) > int(found[2]):
+    k, n = (number(found[1]), number(found[2])) if found else (None, None)
+    if k is None or n is None or k > n:
         raise findings.RefusedError(
             f"{variable}={raw!r} is not a shard (k/n, 1 <= k <= n)"
         )
-    return int(found[1]), int(found[2])
+    return k, n
 
 
 def read() -> tuple[int, int] | None:
@@ -367,56 +384,14 @@ def whole(name: str, n: int, shards: dict[int, list[dict[str, object]]]) -> list
     return red
 
 
-def planned(text: str) -> tuple[str, int]:
-    """Read one `<task>=<shards>` argument.
-
-    Returns:
-        The task and its count.
-
-    Raises:
-        ArgumentTypeError: it is not that shape, or the count is no
-            positive whole number.
-
-    """
-    task, _, shards = text.rpartition("=")
-    if not task or not shards.isdecimal() or int(shards) < 1:
-        raise argparse.ArgumentTypeError(f"{text!r} is not <task>=<shards>")
-    return task, int(shards)
-
-
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    mode: str
-    directory: str
-    counts: list[tuple[str, int]]
-
-
-def main(argv: list[str]) -> int:
-    """Check the union of every shard's report.
-
-    Returns:
-        0 when every planned task's shards are its whole population; 2
-        for a malformed command line.
+def hold(directory: Path, counts: dict[str, int]) -> None:
+    """Hold every shard's report in a directory to the tasks planned.
 
     Raises:
         ExceptionGroup: a refusal per defect of the union, each status 1.
 
     """
-    parser = argparse.ArgumentParser(
-        prog="belt shard",
-        description="Hold every shard's share to its population",
-    )
-    modes = parser.add_subparsers(dest="mode", required=True)
-    union_ = modes.add_parser("union", help="hold the shards' reports")
-    union_.add_argument("directory", metavar="REPORTS_DIR")
-    union_.add_argument("counts", nargs="*", type=planned, metavar="TASK=SHARDS")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
-    )
-    directory, counts = args.directory, dict(args.counts)
-    red = union(load(Path(directory)), counts)
+    red = union(load(directory), counts)
     if red:
         raise ExceptionGroup(
             "a shard's share is not its population",
@@ -425,4 +400,3 @@ def main(argv: list[str]) -> int:
     sharded = sorted(t for t, n in counts.items() if n > 1)
     named = ", ".join(sharded) or "none sharded"
     workflow_command.say(f"shard: every shard's share is its whole population: {named}")
-    return 0

@@ -22,6 +22,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import lychee_findings
+from tests.support import trees
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.lychee_findings import TASK
@@ -113,8 +114,11 @@ def test_a_field_of_another_type_refuses_the_report(
         lychee_findings.read_report(output.encode())
 
 
+MARKDOWN = st.sets(st.sampled_from(["a.md", "b/c.md", "é d.markdown"])).map(sorted)
+
+
 @given(
-    st.lists(st.sampled_from(["a.md", "b/c.md", "é d.markdown"]), unique=True),
+    MARKDOWN,
     st.one_of(STATUS, st.sampled_from([FileNotFoundError, NotADirectoryError])),
     st.one_of(
         ERRORS,
@@ -130,14 +134,12 @@ def test_the_command_ends_with_lychee_s_status(
     output = json.dumps(report(said, None)).encode() if isinstance(said, dict) else said
 
     def answer(call: Call) -> Answer:
-        if call.program == "git":
-            return Answer(out="".join(f"{name}\0" for name in names).encode())
         assert call.argv[-len(names) :] == names
         if not isinstance(status, int):
             raise status(errno.ENOENT, "gone")
         return Answer(status, output)
 
-    with answering(answer):
+    with trees.standing(dict.fromkeys(names, "")), answering(answer, real=["git"]):
         got = ended(TASK, lambda: lychee_findings.main([]))
     if not names:
         assert got == (0, f"{TASK}: no markdown tracked, skipped\n", "")

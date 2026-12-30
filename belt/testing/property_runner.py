@@ -6,13 +6,23 @@ The runner of `test:python-properties` (the gate) and
 #2177, #2191). The profiles are the belt's
 (belt/testing/property_profiles.py), so no repository sets its own bounds:
 
-- `gate`: `derandomize=True`, so each test's examples are derived from
-  the test itself and two runs execute the same examples; a bounded
-  `max_examples`, no example database, no deadline.
+- `gate`: `derandomize=True`, so each test's seed is derived from the
+  test itself; a bounded `max_examples`, no example database, no
+  deadline.
 - `audit`: a random seed, printed before anything runs and taken from
-  ORG_PROPERTY_SEED when set, so a failure reproduces exactly; a larger
-  `max_examples`; no example database, no deadline.
+  ORG_PROPERTY_SEED when set; a larger `max_examples`; no example
+  database, no deadline.
 - `fuzz` and `replay`: the two halves of the audit's guided pass, below.
+
+EVERY FILE RUNS IN A PROCESS OF ITS OWN (#3780), under both profiles.
+Hypothesis draws some inputs from the literals of every local module its
+process has loaded, so files that shared one would change each other's
+inputs. What a test draws is a function of its seed, its own file and the
+code that file loads, and of nothing else in the run: two runs of one tree
+execute the same examples, however its files are dealt, and an audit's
+failure reproduces from its seed. Each process's output is printed whole,
+in the order of the files, and a file whose process fails is named once
+every file has run.
 
 THE AUDIT THEN SEARCHES BY COVERAGE (#3671), whatever the random run found.
 HypoFuzz, which is part of Hypothesis, runs the same files on every core
@@ -32,19 +42,19 @@ the code. A determinism that depends on the machine's load is not one.
 
 The files run under pytest, which collects Hypothesis tests natively,
 with the profiles' module as a plugin
-(`-p belt.testing.property_profiles`), so every xdist worker registers
+(`-p belt.testing.property_profiles`), so every process registers
 the same profiles before any file is imported; Hypothesis's own
 pytest options load the profile and, in the audit, the seed.
 
 Before anything runs, the files are collected once, in this process
 and with no workers, and the plugin refuses, by name, a file that holds
 no Hypothesis test (a property file with no property is a check that
-looks like success), and a test that restates any of the profile's four
+looks like success), a test that restates any of the profile's four
 bounds (`max_examples`, `derandomize`, `database`, `deadline`) with its
-own `@settings`: the belt owns them. The refusals are read here, not
-raised in the hook: under pytest-xdist the workers collect, and a
-worker's error would reach the log as a crash rather than the names.
-The audit also prints pytest's ten slowest tests, so its bound is
+own `@settings`: the belt owns them, and a test whose seed would hold a
+memory address (#3780). The refusals are read here, not raised in the
+hook: one collection names every file's, before any process starts.
+The audit also prints each file's ten slowest tests, so its bound is
 measured from its own log (#1631).
 
 Every run takes the arguments every belt pytest run carries
@@ -64,15 +74,17 @@ kept none. Unset, or 1/1, is every file, as given. A value that is not
 k/n is refused by name; a shard that holds no file says so and exits 0.
 A shard reports the files it chose from and the ones it kept, and the
 gate holds the union of every shard's to the whole list. Where the row
-records (ORG_SHARD_REPORTS), the run also writes pytest's xunit1 JUnit
-report beside it (`shard.recording`), each file's time for the next
-deal (belt/shard_times.py). The audit runs n legs with one seed and no
+records (ORG_SHARD_REPORTS), each process writes pytest's xunit1 JUnit
+report, and what each says its file took is kept as one report beside
+the shard's (`shard.recording`), for the next deal
+(belt/shard_times.py). The audit runs n legs with one seed and no
 stored times: its seed is random, so an earlier time says nothing.
 
-Unsharded, the files are spread over pytest-xdist's workers (#1741):
+Unsharded, as many processes run at once as there are workers (#1741):
 ORG_TEST_WORKERS sets their count, at most eight by default, and 1 runs
-every file in one worker process. A named shard runs on one worker:
-the shards already spread the files over runners. No test runs in this
+the files in turn. A named shard has one worker: the shards already
+spread the files over runners. The guided pass's replay alone hands the
+count to pytest-xdist: it draws nothing new. No test runs in this
 process (#2621): the launcher judges it by the findings it wrote, and a
 test may write one as the thing it tests.
 
@@ -86,17 +98,29 @@ be run, 2 on a usage error.
 from __future__ import annotations
 
 import argparse
+import html
 import os
 import random
+import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, fuzz_search, pytest_run, session, shard, workflow_command
+from belt import (
+    decoded,
+    findings,
+    fuzz_search,
+    pytest_run,
+    session,
+    shard,
+    shard_times,
+    workflow_command,
+)
 from belt.skipped import skipped
 from belt.tree import ROOT
 
@@ -116,6 +140,13 @@ PLUGIN = "belt.testing.property_profiles"
 # The runner a shard's report and its recorded times name
 # (belt/shard_times.py's FORMATS).
 REPORTED = "python-properties"
+# pytest over its arguments, with the belt's tree, its first argument, on the
+# path: pytest imports a `-p` plugin before it reads `pythonpath`. Not
+# PYTHONPATH, which every process a repository's test starts would inherit.
+STARTS = (
+    "import sys; sys.path.insert(0, sys.argv.pop(1));"
+    " import pytest; sys.exit(pytest.main())"
+)
 
 
 def refused() -> list[str]:
@@ -143,10 +174,8 @@ def workers(environ: dict[str, str]) -> int:
         at most eight.
 
     """
-    named = environ.get(WORKERS)
-    if named is not None and named.isdecimal() and int(named) > 0:
-        return int(named)
-    return min(os.cpu_count() or 1, MAX_WORKERS)
+    named = shard.number(environ.get(WORKERS))
+    return named or min(os.cpu_count() or 1, MAX_WORKERS)
 
 
 def arguments(
@@ -159,10 +188,11 @@ def arguments(
 ) -> list[str]:
     """Build the pytest command line one run takes.
 
-    A collection names no count and runs in this process. A run names
-    one and always goes to workers: at least one, at most a file each,
-    since xdist reads `-n 0` as this process. A run that records names
-    its JUnit report, xunit1, as the pytest adapter does.
+    A collection, and a file's own process, name no count: they run in
+    the process given them. The guided pass's replay names one and always
+    goes to workers: at least one, at most a file each, since xdist reads
+    `-n 0` as this process. A run that records names its JUnit report,
+    xunit1, as the pytest adapter does.
 
     Returns:
         The arguments: every belt run's, this plugin, the profile, the
@@ -218,8 +248,6 @@ def searched(argv: list[str], seconds: int) -> int | None:
     """
     env = {n: v for n, v in os.environ.items() if not n.startswith("ORG_")}
     env["PYTHONPATH"] = str(ROOT)
-    # pytest ran in this process, and its last words can be held still.
-    sys.stdout.flush()
     end = time.monotonic() + seconds
     with session.started(argv, env, None, None, None) as tool:
         while tool.running() and time.monotonic() < end:
@@ -274,6 +302,79 @@ def guided(
     return 0
 
 
+def alone(argv: list[str]) -> tuple[int, str]:
+    """Run pytest in a process of its own, started as this one was.
+
+    It reads none of Python's own variables, so it is told what the run's
+    environment says: to write no bytecode.
+
+    Returns:
+        Its exit status, a signal's number negated where one ended it,
+        and all it printed.
+
+    """
+    done = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", STARTS, str(ROOT), *argv],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    return done.returncode, decoded.shown_text(done.stdout)
+
+
+def join(reports: list[Path], out: Path) -> None:
+    """Keep the time each process's JUnit report gives its file, as one report.
+
+    A process that died wrote none, and its file keeps its earlier time.
+    """
+    times: shard_times.Times = {}
+    for report in reports:
+        if report.is_file():
+            times |= shard_times.pytest_report(report)
+    cases = [
+        f'<testcase file="{html.escape(file)}" time="{seconds}"/>'
+        for file, seconds in times.items()
+    ]
+    out.write_text(f"<testsuites>{''.join(cases)}</testsuites>")
+
+
+def each(profile: str, files: list[Path], *, seed: int | None, count: int) -> bool:
+    """Run every file in a process of its own, `count` of them at once.
+
+    Returns:
+        True when every file's process exited 0; each that did not is a
+        finding, by name, once all have run.
+
+    """
+    recorded = shard.recording(REPORTED, ".pytest.xml")
+    red: list[tuple[Path, int]] = []
+    with (
+        tempfile.TemporaryDirectory(prefix="org-properties-") as scratch,
+        ThreadPoolExecutor(count) as pool,
+    ):
+        reports = [Path(scratch) / f"{i}.xml" for i in range(len(files))]
+        commands = [
+            arguments(
+                profile,
+                [file],
+                seed=seed,
+                count=None,
+                report=report if recorded else None,
+            )
+            for file, report in zip(files, reports, strict=True)
+        ]
+        runs = pool.map(alone, commands)
+        for file, (status, said) in zip(files, runs, strict=True):
+            workflow_command.say_lines(said)
+            if status != 0:
+                red.append((file, status))
+        if recorded:
+            join(reports, recorded)
+    for file, status in red:
+        findings.finding(str(file), f"pytest exited {status}; its output is above")
+    return not red
+
+
 def run(
     profile: str,
     files: list[Path],
@@ -292,12 +393,8 @@ def run(
     label = LABELS[profile]
     seed = None
     if profile == "audit":
-        given = environ.get(SEED)
-        seed = (
-            int(given)
-            if given is not None and given.isdecimal()
-            else random.getrandbits(64)
-        )
+        given = shard.number(environ.get(SEED))
+        seed = random.getrandbits(64) if given is None else given
         workflow_command.say(f"{label}: seed {seed} (reproduce: {SEED}={seed})")
     # Hypothesis's pytest plugin writes a patch of every failing example
     # under its storage directory, `.hypothesis` in the working tree by
@@ -305,7 +402,7 @@ def run(
     os.environ[STORAGE] = tempfile.mkdtemp(prefix="org-hypothesis-")
     # And no bytecode beside the files: pytest's rewritten modules are
     # cached in `__pycache__` unless Python writes none, here and in
-    # each worker it starts.
+    # each process a test or the guided pass starts.
     sys.dont_write_bytecode = True
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     collected = pytest_main([
@@ -323,16 +420,8 @@ def run(
             f"pytest could not collect the files (exit {collected})"
         )
     count = workers(environ)
-    status = pytest_main(
-        arguments(
-            profile,
-            files,
-            seed=seed,
-            count=count,
-            report=shard.recording(REPORTED, ".pytest.xml"),
-        )
-    )
-    if status == 0:
+    held = each(profile, files, seed=seed, count=count)
+    if held:
         workflow_command.say(f"{label}: {len(files)} file(s) held")
     elif seed is not None:
         findings.finding(
@@ -340,9 +429,7 @@ def run(
             f"seed {seed} — commit each falsifying example above"
             " as an @example row with its fix",
         )
-    else:
-        findings.finding("", f"pytest exited {int(status)}; failures above")
-    failed = int(status != 0)
+    failed = int(not held)
     if profile == "audit":
         return guided(label, files, count, pytest_main) or failed
     return failed

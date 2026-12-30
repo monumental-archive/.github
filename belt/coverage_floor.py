@@ -747,7 +747,7 @@ def audited(leg: str, floor: Decimal, measure: Callable[[], list[str]]) -> int:
 
     """
     words = [word for line in measure() for word in line.split()]
-    figure = number(words[1]) if len(words) > 1 and words[0] == leg else None
+    figure = percent(words[1]) if len(words) > 1 and words[0] == leg else None
     if figure is None:
         raise findings.RefusedError(
             f"the measurement printed no {leg} figure — a check that reads"

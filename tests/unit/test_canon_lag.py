@@ -558,3 +558,12 @@ def test_run_finds_the_tool_on_env_s_path_not_the_process_s(
     )
     env = support.environment(PATH=str(tmp_path / "env"))
     assert canon_lag.run(["tool"], env) == canon_lag.Done(0, b"env\n")
+
+
+def test_a_tag_listing_that_is_not_utf8_is_refused(forge: Forge) -> None:
+    """A listing git garbled is a refusal, never a traceback."""
+    forge.tags = b"\xff"
+    with pytest.raises(
+        decoded.UndecodableError, match=r"^not UTF-8: byte 0 cannot be decoded$"
+    ):
+        canon_lag.canon_tags(CANON)

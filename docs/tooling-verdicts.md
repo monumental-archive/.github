@@ -4820,10 +4820,11 @@ What the leg does, each measured on 10.1.1 and held by a stub row
   `n` (1 <= k <= n, #2199) takes every piece whose index `i` has
   `i % n == k - 1`, the round-robin cut of the other legs. The matching
   is StrykerJS's minimatch, measured on 10.1.1's `FileMatcher` and
-  spelled for `PurePosixPath.full_match`: braces expanded, a wildcard
-  never reaching a name that starts with `.` (`dot: false`). Red by
-  name: a `mutate` entry with a mutation range (`file:1-5`), since the
-  leg takes whole files, and an extglob. A shard with nothing to judge
+  spelled for `PurePosixPath.full_match`: a plain comma list
+  (`{ts,tsx}`) expanded, a wildcard never reaching a name that starts
+  with `.` (`dot: false`). Red by name: a `mutate` entry with a mutation
+  range (`file:1-5`), since the leg takes whole files, an extglob, and
+  any other brace or bracket (#3661). A shard with nothing to judge
   runs nothing. Eight shards by default. The excluded count is of what
   each shard was dealt, so its row says `shard` and the totals sum it.
 - **A shard's run is told what is its own** (#3121). A `mutate` range

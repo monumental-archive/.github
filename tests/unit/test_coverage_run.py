@@ -73,6 +73,76 @@ def test_a_nested_mise_measures_into_the_first_ones_run(
     assert Path(named).parent == Path(tempfile.gettempdir())
 
 
+@pytest.fixture
+def listing(
+    tmp_path: Path, store: standins.Store, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[str], None]:
+    """Give a row the way to say what `ps` prints.
+
+    Returns:
+        A function that takes the text.
+
+    """
+
+    def printed(text: str) -> None:
+        store.plant(tmp_path / "bin" / "ps", f"#!/bin/sh\ncat <<'E'\n{text}\nE\n")
+        monkeypatch.setenv("PATH", str(tmp_path / "bin") + os.pathsep + "/bin:/usr/bin")
+
+    return printed
+
+
+def test_a_process_with_no_name_is_one_all_the_same(
+    listing: Callable[[str], None],
+) -> None:
+    """A command can blank its own name: the climb goes through it (#3662)."""
+    listing(f"{os.getpid()} 100 \n100 101 mise\n101 0 init")
+    assert coverage_run.outermost_mise() == 100
+
+
+def test_a_parent_that_is_its_own_child_ends_the_climb(
+    listing: Callable[[str], None],
+) -> None:
+    """A pid used again while ps reads: each process is passed once (#3662)."""
+    listing(f"{os.getpid()} 100 sh\n100 101 mise\n101 100 bash")
+    assert coverage_run.outermost_mise() == 100
+
+
+def test_a_line_that_is_no_process_is_refused_by_name(
+    listing: Callable[[str], None],
+) -> None:
+    """What ps printed, quoted, with the same remedy (#3662)."""
+    listing("PID PPID COMM")
+    with pytest.raises(findings.RefusedError) as refused:
+        coverage_run.outermost_mise()
+    assert str(refused.value) == (
+        "ps cannot say which mise this runs under: 'PID PPID COMM' is no process"
+    )
+    remedy = "name the run's directory in ORG_COVERAGE_RUN, or install ps"
+    assert refused.value.detail == (remedy,)
+
+
+def test_an_export_over_two_lines_comes_whole() -> None:
+    """As a shell reads it, and a word that sets nothing is none (#3662)."""
+    printed = b"export A='one\ntwo'\nexport B=/t/b\nunset C\n"
+    assert coverage_run.exports(printed) == {"A": "one\ntwo", "B": "/t/b"}
+
+
+@pytest.mark.parametrize(
+    ("printed", "why"),
+    [
+        (b"export A='/t\n", "No closing quotation"),
+        (b"export A=/\xff\n", "not UTF-8: byte 10 cannot be decoded"),
+    ],
+)
+def test_exports_no_shell_reads_are_refused(printed: bytes, why: str) -> None:
+    """The reader's reason, never a traceback (#3662)."""
+    with pytest.raises(findings.RefusedError) as refused:
+        coverage_run.exports(printed)
+    assert str(refused.value) == (
+        f"cargo llvm-cov show-env printed what no shell reads: {why}"
+    )
+
+
 def test_a_directory_named_for_the_run_stands(
     ancestry: Callable[[list[str]], None],
 ) -> None:
@@ -277,11 +347,15 @@ def test_a_metadata_that_is_no_object_is_named(monkeypatch: pytest.MonkeyPatch) 
         ),
         ("{}", "cargo metadata's target_directory is not a string"),
         (
+            '{"target_directory": "/t\\u0000"}',
+            "cargo metadata's target_directory is not a path",
+        ),
+        (
             '{"target_directory": ""}',
             "cargo metadata named no target_directory — nowhere to measure Rust into",
         ),
     ],
-    ids=["number", "absent", "empty"],
+    ids=["number", "absent", "a NUL", "empty"],
 )
 def test_a_target_directory_that_is_no_path_is_refused(
     metadata: str, said: str, monkeypatch: pytest.MonkeyPatch

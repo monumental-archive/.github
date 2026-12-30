@@ -468,6 +468,19 @@ def test_an_unclosed_argument_list_is_refused_by_name(
     )
 
 
+def test_a_function_without_an_argument_list_is_refused_by_name(
+    derive: Derive, real: Real
+) -> None:
+    """No `(` anywhere: refused in the generator's words, quoted to 200 (#3656)."""
+    assert derive(real.prev, f"{real.prev}CREATE FUNCTION foo;\n") == stopped(
+        "no argument list in: 'CREATE FUNCTION foo'"
+    )
+    bare = f"CREATE FUNCTION {'x' * 250}"
+    assert derive(f"{bare};\n", real.new) == stopped(
+        f"no argument list in: {bare[:200]!r}"
+    )
+
+
 def test_drops_come_out_in_reverse_creation_order(derive: Derive, real: Real) -> None:
     """The closest thing to a correct destroy order two schemas offer."""
     removed = a_function("lab_first") + a_function("lab_second")

@@ -10,25 +10,36 @@
   (#857). GIT_CONFIG_GLOBAL does: it names no repository, and in a cached
   lint's sandbox git ends where it opens the user's own (#3462). Raises
   `GitUnanswerableError` on any git status but 0.
+- `files(*pathspecs, root=None)`: which files to read (#3704). `tracked`
+  is which names git holds, and a name is not always a file: a tracked
+  file can be gone from the working tree, and a submodule or a link is
+  held as a path of its own. This is the names git's index holds as a
+  regular file that are a file in the working tree, so a reader asks
+  nothing of the disk first. A check that judges a named set (the
+  workflows, the locks) takes `tracked` instead, and refuses a file
+  that is gone by name. `modes(*pathspecs, root=None)` is the same files
+  with the mode git holds each at.
 - `has(path, root=None)`: whether git tracks `path` (#2013), on disk
   or not: an untracked file is absent, a tracked file deleted from the
-  working tree present. Raises `GitUnanswerableError` on any git status
-  but 0 and 1, so a failed git is never read as absent.
+  working tree present. The path is one name, never a pattern, and a
+  directory is no tracked file (#3704). Raises `GitUnanswerableError`
+  on any git status but 0, so a failed git is never read as absent.
 - `unborn(root=None)`: whether the current branch has no commit yet
   (#2803), read from git's statuses, never its words. Raises
-  `GitUnanswerableError` as `has` does: a branch git cannot follow, or
+  `GitUnanswerableError` as `asked` does: a branch git cannot follow, or
   a directory that is no repository, is not one with no commit.
 - `ref(name, root=None)`: whether the full ref name exists (#2803), a
   path or a commit of that name being no ref. Raises
-  `GitUnanswerableError` as `has` does. `ORIGIN_MAIN` is the default
+  `GitUnanswerableError` as `asked` does. `ORIGIN_MAIN` is the default
   branch's, which the commit lints ask for.
 - `commit(revision, root=None)`: the id of the commit a revision names,
   None where it names none (#2803): an absent sha, a root commit's
-  parent, a blob. Raises `GitUnanswerableError` as `has` does.
+  parent, a blob, a name git answers with anything but an id (`^HEAD`,
+  #3704). Raises `GitUnanswerableError` as `asked` does.
 - `asked(what, question, root=None, *, no=1)`: git's standard output
   for its yes to any other question, None for its no, which it gives
-  with the status `no` (#3063): `has`, `unborn`, `ref` and `commit` are
-  built on it. Raises `GitUnanswerableError` on any status but 0 and
+  with the status `no` (#3063): `unborn`, `ref` and `commit` are built
+  on it. Raises `GitUnanswerableError` on any status but 0 and
   `no`, saying git could not say whether `what`.
 - `answer(what, command, root=None)`: git's standard output for any
   other command, as bytes, the environment as `tracked`'s. Raises
@@ -55,14 +66,15 @@ stdlib only.
 """
 
 import os
+import re
 import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import typed_std
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
-    from pathlib import Path
 
 
 def split(listing: bytes) -> list[str]:
@@ -79,6 +91,10 @@ def split(listing: bytes) -> list[str]:
 ORIGIN_MAIN = "refs/remotes/origin/main"
 # Where git reads the user's settings from, in place of the home directory's.
 SETTINGS = "GIT_CONFIG_GLOBAL"
+# The index's modes of a regular file: neither a link's nor a submodule's.
+REGULAR = frozenset({"100644", "100755"})
+# A commit's full id, in either of git's object formats.
+COMMIT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
 class GitUnanswerableError(RuntimeError):
@@ -158,6 +174,40 @@ def tracked(*pathspecs: str, root: Path | None = None) -> list[str]:
     return split(answer("list the tracked files", command, root))
 
 
+def modes(*pathspecs: str, root: Path | None = None) -> dict[str, str]:
+    """List the files to read among what the pathspecs match, with their modes.
+
+    A git that cannot list them is `answer`'s refusal.
+
+    Returns:
+        The mode git holds each at, by its path relative to the tree's top,
+        in git's order: every one a regular file in the index and a file in
+        the working tree.
+
+    """
+    command = ["ls-files", "-s", "-z", "--", *pathspecs]
+    held: dict[str, str] = {}
+    for record in split(answer("list the tracked files", command, root)):
+        entry, _, path = record.partition("\t")
+        mode = entry.partition(" ")[0]
+        if mode in REGULAR and Path(root or "", path).is_file():
+            held[path] = mode
+    return held
+
+
+def files(*pathspecs: str, root: Path | None = None) -> list[str]:
+    """List the files to read among what the pathspecs match (#3704).
+
+    A git that cannot list them is `answer`'s refusal.
+
+    Returns:
+        The paths, relative to the tree's top, in git's order, each one a
+        file.
+
+    """
+    return list(modes(*pathspecs, root=root))
+
+
 def _where(root: Path | None) -> tuple[list[str], dict[str, str] | None]:
     """Point git at `root`, with no `GIT_*` variable outranking `-C`.
 
@@ -176,15 +226,19 @@ def _where(root: Path | None) -> tuple[list[str], dict[str, str] | None]:
 
 
 def has(path: str, root: Path | None = None) -> bool:
-    """Say whether git tracks `path`.
+    """Say whether git tracks `path`, read as that one name.
+
+    git is asked for the name as it is written, and lists the files under
+    it where it is a directory, so the name has to be in its answer.
+
+    A git that cannot list is `answer`'s refusal.
 
     Returns:
-        True when git exits 0, False when it exits 1; any other status
-        is `asked`'s refusal.
+        True when git lists it, False when it lists nothing, or others.
 
     """
-    question = ["ls-files", "--error-unmatch", "--", path]
-    return asked(f"{path} is tracked", question, root) is not None
+    command = ["--literal-pathspecs", "ls-files", "-z", "--", path]
+    return path in split(answer(f"say whether {path} is tracked", command, root))
 
 
 def unborn(root: Path | None = None) -> bool:
@@ -224,16 +278,20 @@ def commit(revision: str, root: Path | None = None) -> str | None:
     """Name the commit a revision is, where the repository holds one.
 
     `rev-parse --quiet` alone tells no such commit, 1, from a repository
-    git cannot read, 128: `cat-file -e` answers 128 to both.
+    git cannot read, 128: `cat-file -e` answers 128 to both. It answers
+    `^HEAD`, which is no commit's name, with `^` and an id.
 
     Returns:
-        Its full id; None when git exits 1. Any other status is
-        `asked`'s refusal.
+        Its full id; None when git exits 1, or says anything but an id.
+        Any other status is `asked`'s refusal.
 
     """
     question = ["rev-parse", "--quiet", "--verify", f"{revision}^{{commit}}"]
     named = asked(f"{revision!r} is a commit", question, root)
-    return None if named is None else named.decode().strip()
+    if named is None:
+        return None
+    said = os.fsdecode(named).strip()
+    return said if COMMIT_ID.fullmatch(said) else None
 
 
 def stdin_paths() -> list[str]:

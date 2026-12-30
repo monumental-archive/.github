@@ -96,13 +96,18 @@ def read_checkpoint(path: Path) -> Checkpoint | str:
     and each is one refusal, named by the reader that refused it (#1676).
 
     Returns:
-        The checkpoint, or why it could not be read.
+        The checkpoint, or why it could not be decoded.
+
+    Raises:
+        UnreadableError: the system cannot read the file.
 
     """
     if not path.is_file() or path.stat().st_size == 0:
         return "no checkpoint file"
     try:
         return decode_checkpoint(decoded.json_file(path))
+    except decoded.UnreadableError:
+        raise
     except decoded.UndecodableError as error:
         return f"the checkpoint file could not be read: {error}"
 

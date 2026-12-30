@@ -24,6 +24,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import decoded
+from tests.support import prop_json
 
 
 def string(text: str) -> str:
@@ -86,20 +87,6 @@ def written(table: dict[str, object]) -> str:
     return "".join(f"{string(k)} = {inline(v)}\n" for k, v in table.items())
 
 
-def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
-    """Wrap values in an array or a table.
-
-    Returns:
-        The strategy one level deeper.
-
-    """
-    arrays: st.SearchStrategy[object] = st.lists(inner, max_size=3)
-    tables: st.SearchStrategy[object] = st.dictionaries(
-        st.text(max_size=6), inner, max_size=3
-    )
-    return arrays | tables
-
-
 def as_written[T: (dt.datetime, dt.time)](moment: T) -> T:
     """Drop a moment's `fold`, which Python has and TOML does not.
 
@@ -124,7 +111,7 @@ SCALAR: st.SearchStrategy[object] = st.one_of(
     st.times().map(as_written),
 )
 # Any value TOML has.
-VALUE: st.SearchStrategy[object] = st.recursive(SCALAR, nested, max_leaves=10)
+VALUE: st.SearchStrategy[object] = st.recursive(SCALAR, prop_json.nested, max_leaves=10)
 
 
 def document(*held: str, size: int = 2) -> st.SearchStrategy[dict[str, object]]:

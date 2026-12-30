@@ -95,9 +95,9 @@ def live(run: str) -> bool:
 
     Returns:
         False when no run is named, when the directory is gone, or when
-        it is `org-coverage-<pid>` and no process holds that pid; True
-        otherwise. A pid another user holds is live, as `ps -p` reads
-        it in the sweep.
+        it is `org-coverage-<pid>` and no process holds that pid, as none
+        holds one past the system's type; True otherwise. A pid another
+        user holds is live, as `ps -p` reads it in the sweep.
 
     """
     path = Path(run)
@@ -108,7 +108,7 @@ def live(run: str) -> bool:
         return True
     try:
         os.kill(int(named.group(1)), 0)
-    except ProcessLookupError:
+    except ProcessLookupError, OverflowError:
         return False
     except PermissionError:
         return True
@@ -153,7 +153,7 @@ def claim(target: Path, run: str) -> None:
     """
     try:
         held = _take(target, run)
-    except OSError as err:
+    except (OSError, decoded.UnreadableError) as err:
         raise findings.RefusedError(f"could not claim {target}: {err}") from err
     if held is not None:
         raise findings.RefusedError(

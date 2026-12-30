@@ -486,12 +486,13 @@ def test_a_refused_plan_is_reported_as_one(mint: Mint) -> None:
         pytest.param({"tag": None}, id="no-tag"),
         pytest.param({"tag": 1}, id="tag-not-a-string"),
         pytest.param({"version": None}, id="no-version"),
+        pytest.param({"tag": "v1.1.0\0"}, id="a-nul-in-the-tag"),
     ],
 )
 def test_a_plan_that_names_no_tag_mints_nothing(
     mint: Mint, monkeypatch: pytest.MonkeyPatch, plan: dict[str, object]
 ) -> None:
-    """A release plan with no tag or no version is refused by name."""
+    """No tag, no version, or a tag no program can be given: refused by name."""
     mint.stub("stele", stubs.STELE_PLAN)
     monkeypatch.setenv("STUB_PLAN", json.dumps(PLAN_DOCUMENT | plan))
     mint.history("chore: release v1.1.0")

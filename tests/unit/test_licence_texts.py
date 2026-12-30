@@ -17,6 +17,8 @@ import pytest
 
 from belt import findings, launcher
 from belt import licence_texts as lt
+from tests.support import trees
+from tests.support.ended import ended
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -434,3 +436,19 @@ def test_usage(argv: list[str], error: str, capfd: pytest.CaptureFixture[str]) -
     assert (ended.value.code, out) == (2, "")
     assert err.startswith("usage: belt licence-texts "), err
     assert err.splitlines()[-1] == error
+
+
+def test_a_reuse_toml_that_is_no_file_is_refused_by_name() -> None:
+    """Deleted and not staged, and a submodule: never passed over (#3704)."""
+    with trees.standing(
+        {"LICENSE": "", "REUSE.toml": None}, submodules=["x/REUSE.toml"]
+    ):
+        said = ended("lint:licence", lambda: lt.main([]))
+    assert (said.status, said.out, said.err.splitlines()) == (
+        1,
+        "",
+        [
+            "lint:licence: REUSE.toml cannot be read: No such file or directory",
+            "lint:licence: x/REUSE.toml cannot be read: Is a directory",
+        ],
+    )

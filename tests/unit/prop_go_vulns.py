@@ -14,6 +14,8 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import json
+import tempfile
+from pathlib import Path
 from typing import NamedTuple
 
 import pytest
@@ -21,6 +23,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import go_vulns, lazy_tools
+from tests.support import git_lists
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.prop_json import JSON
@@ -68,7 +71,7 @@ def test_every_module_is_judged(modules: dict[str, Module], words: bytes) -> Non
     def answer(call: Call) -> Answer:
         if call.program == "git":
             names = [f"{d}/go.mod".removeprefix("./") for d in modules]
-            return Answer(out="".join(f"{name}\0" for name in names).encode())
+            return git_lists.listed(call, names)
         if call.program == "stele":
             module = modules[call.after("--subject").removeprefix("example.com/")]
             document = {"subject": "s", "verdict": module.verdict}
@@ -83,7 +86,14 @@ def test_every_module_is_judged(modules: dict[str, Module], words: bytes) -> Non
             return Answer(module.read, account, words)
         return Answer(module.scanned, b"{}")
 
-    with answering(answer) as tools, pytest.MonkeyPatch.context() as patched:
+    with (
+        tempfile.TemporaryDirectory() as tree,
+        answering(answer) as tools,
+        pytest.MonkeyPatch.context() as patched,
+    ):
+        patched.chdir(tree)
+        for directory in modules:
+            Path(directory).mkdir(parents=True, exist_ok=True)
         patched.setattr(lazy_tools, "tool", str)
         got = ended(TASK, lambda: go_vulns.main([]))
     if not modules:

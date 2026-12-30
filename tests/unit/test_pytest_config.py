@@ -132,6 +132,20 @@ def test_a_config_the_run_cannot_honour_is_refused(
     result.stderr.fnmatch_lines([line])
 
 
+@pytest.mark.parametrize(
+    ("name", "collected"),
+    [("test_x", True), ("prop_x", False), ("prop_x_test", False), ("x_test", False)],
+)
+def test_a_test_file_is_named_test_first(
+    pytester: pytest.Pytester, name: str, *, collected: bool
+) -> None:
+    """A property file is none, a module's name that ends in `_test` or not (#3771)."""
+    pytester.makepyfile(**{name: "def test_a():\n    pass\n"})
+    result = run(pytester)
+    result.assert_outcomes(passed=int(collected))
+    assert result.ret == (0 if collected else NO_TESTS)
+
+
 def test_the_delivered_config_passes_a_clean_tree(pytester: pytest.Pytester) -> None:
     """The control: one plain passing test is green under every option."""
     pytester.makepyfile(test_row="def test_a():\n    assert True\n")
