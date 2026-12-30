@@ -74,6 +74,8 @@ COSTS = gate_shard.Costs(
     },
 )
 type Table = dict[str, object]
+# An alias, which a signature prints by name: `Task` is a type checker's alone.
+type Tasks = dict[str, Task]
 
 
 # J: the canon's table.
@@ -231,7 +233,7 @@ def test_a_closure_is_all_a_task_reaches(
     graph: dict[str, tuple[list[Want], bool, bool]],
 ) -> None:
     """Before it or after it, by name or pattern, and each gap a line."""
-    tasks: dict[str, Task] = {}
+    tasks: Tasks = {}
     for name, (wants, after, single) in graph.items():
         said = [spelled(want) for want in wants]
         key = "depends_post" if after else "depends"
@@ -306,7 +308,7 @@ def git(files: list[str], call: Call) -> Answer:
     return git_lists.listed(call, matched(files, specs))
 
 
-PROPERTIES: dict[str, Task] = {
+PROPERTIES: Tasks = {
     "ci:properties": {
         "depends": ["test:python-properties", "test:typescript-properties"],
         "run": "echo",
@@ -315,7 +317,7 @@ PROPERTIES: dict[str, Task] = {
     "test:typescript-properties": {"file": "t"},
 }
 # The belt's lints: some of its own tools, some of the repository's toolchain.
-BELT: dict[str, Task] = {
+BELT: Tasks = {
     **PROPERTIES,
     "lint:toolbelt-lock": {"file": "l"},
     "lint:typos": {"file": "y"},
@@ -653,7 +655,7 @@ OWN = st.dictionaries(
 
 
 def mise(
-    tasks: dict[str, Task], statuses: list[int], current: bytes = b"{}"
+    tasks: Tasks, statuses: list[int], current: bytes = b"{}"
 ) -> Callable[[Call], Answer]:
     """Answer as a mise that lists these tasks, its runs ending in turn.
 
@@ -706,7 +708,7 @@ def started(tools: Tools) -> list[tuple[list[str], str | None]]:
     times=st.dictionaries(st.sampled_from([*BELT]), st.floats(0, 9)),
 )
 def test_the_lint_shards_start_every_lint_once(
-    *, own: dict[str, Task], n: int, recorded: bool, times: dict[str, float]
+    *, own: Tasks, n: int, recorded: bool, times: dict[str, float]
 ) -> None:
     """Over both starts of every shard, and in the start its tools ask for."""
     lints = {name for name in [*own, *BELT] if name.startswith("lint:")}
@@ -742,9 +744,7 @@ def test_the_lint_shards_start_every_lint_once(
 
 
 @given(OWN, st.integers(1, 4))
-def test_the_deal_prints_every_lint_and_each_shards_caches(
-    own: dict[str, Task], n: int
-) -> None:
+def test_the_deal_prints_every_lint_and_each_shards_caches(own: Tasks, n: int) -> None:
     """One hand a shard; a cache for each language that builds, and the tools."""
     lints = {name for name in [*own, *BELT] if name.startswith("lint:")}
     with standing({"tasks": own}, {}, not_asked):
@@ -771,14 +771,14 @@ def test_the_deal_prints_every_lint_and_each_shards_caches(
 )
 def test_a_rows_status_is_mises_and_a_first_row_holds_the_plan(
     *,
-    listed_: dict[str, Task],
+    listed_: Tasks,
     task: str,
     at: tuple[int, int],
     first: bool,
     statuses: list[int],
 ) -> None:
     """Its task under its shard's name; nothing where mise lists another tree."""
-    tracked: dict[str, Task] = {
+    tracked: Tasks = {
         "test": {"depends": ["test:a"], "run": "x"},
         "test:a": {"run": "x"},
         "build": {"run": "x"},

@@ -4,14 +4,15 @@ The example rows over the real plugin are `test_property_profiles.py`'s;
 these are the properties.
 
 - Invariance (V): the plugin refuses exactly the files that hold no
-  Hypothesis test, and exactly the tests that restate a bound, whichever
-  of the four they restate and to whatever value (#3663).
+  Hypothesis test, exactly the tests that restate a bound, whichever of
+  the four they restate and to whatever value (#3663), and exactly those
+  whose signature prints an address.
 """
 
 from __future__ import annotations
 
 import functools
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, NamedTuple, override
 
 import pytest
 from hypothesis import Phase, given, settings
@@ -71,46 +72,62 @@ def holds(n: int) -> None:
     assert 2 * n % 2 == 0
 
 
-def another() -> Callable[[], None]:
+@given(n=st.integers())
+def seeded(n: int, table: object = object()) -> None:
+    """Print an address in its signature, which its seed is made from."""
+    assert isinstance(n, int)
+    assert table is not None
+
+
+def another(of: Callable[[], None]) -> Callable[[], None]:
     """Make a Hypothesis test that no `@settings` has marked yet.
 
     Returns:
-        A test with all that `@given` left on `holds`.
+        A test with all that `@given` left on `of`.
 
     """
 
-    @functools.wraps(holds)
+    @functools.wraps(of)
     def test() -> None:
-        holds()
+        of()
 
     return test
 
 
-type Test = tuple[str, object, list[str]]
+class Found(NamedTuple):
+    """One test of a collection, and what the plugin is to say of it."""
+
+    path: str
+    func: object
+    # Each bound it restates.
+    bounds: list[str]
+    # Whether its signature prints an address.
+    addressed: bool
 
 
 @st.composite
-def collected(draw: st.DrawFn, profile: settings) -> list[Test]:
-    """Draw what a collection found: each test's file, itself and its bounds.
+def collected(draw: st.DrawFn, profile: settings) -> list[Found]:
+    """Draw what a collection found: each test's file, and the test itself.
 
     Returns:
-        The tests: a property, bounds of its own or none, a plain test,
-        and an item with no function behind it.
+        The tests: a property, bounds of its own or none, an address in its
+        signature or none, a plain test, and an item with no function
+        behind it.
 
     """
-    tests: list[Test] = []
+    tests: list[Found] = []
     for _ in range(draw(st.integers(0, 6))):
         path = draw(st.sampled_from(["a.py", "b.py", "c.py"]))
         kind = draw(st.sampled_from(["property", "bounded", "plain", "none"]))
         if kind == "none":
-            tests.append((path, None, []))
+            tests.append(Found(path, None, [], addressed=False))
         elif kind == "plain":
-            tests.append((path, plain, []))
-        elif kind == "property":
-            tests.append((path, profile(another()), []))
+            tests.append(Found(path, plain, [], addressed=False))
         else:
-            own, said = draw(restated(profile))
-            tests.append((path, own(another()), said))
+            addressed = draw(st.booleans())
+            made = another(seeded if addressed else holds)
+            own, said = draw(restated(profile)) if kind == "bounded" else (profile, [])
+            tests.append(Found(path, own(made), said, addressed))
     return tests
 
 
@@ -129,25 +146,32 @@ class Planted(pytest.Item):
 def test_exactly_the_files_and_tests_that_break_the_rules(
     request: pytest.FixtureRequest, data: st.DataObject, name: str
 ) -> None:
-    """V: each file with no property, then each test restating a bound."""
+    """V: each file with no property, each restated bound, each address."""
     profile = settings.get_profile(name)
     tests = data.draw(collected(profile))
     items: list[pytest.Item] = []
-    for i, (path, func, _) in enumerate(tests):
+    for i, (path, func, *_) in enumerate(tests):
         nodeid = f"{path}::t{i}"
         item = Planted.from_parent(request.session, name=f"t{i}", nodeid=nodeid)
         if func is not None:
             item.obj = func
         items.append(item)
-    held = {path for path, func, _ in tests if func not in {None, plain}}
-    bare = dict.fromkeys(path for path, _, _ in tests if path not in held)
+    held = {test.path for test in tests if test.func not in {None, plain}}
+    bare = dict.fromkeys(test.path for test in tests if test.path not in held)
     want = [
         *(f"{path}: holds no Hypothesis test (no @given)" for path in bare),
         *(
-            f"{path}::t{i} sets its own bounds ({', '.join(said)});"
+            f"{test.path}::t{i} sets its own bounds ({', '.join(test.bounds)});"
             " the belt's profile owns them"
-            for i, (path, _, said) in enumerate(tests)
-            if said
+            for i, test in enumerate(tests)
+            if test.bounds
+        ),
+        *(
+            f"{test.path}::t{i} draws other inputs in every process: its signature"
+            " prints a memory address (table), which its seed is made from; name the"
+            " annotation with a `type` alias"
+            for i, test in enumerate(tests)
+            if test.addressed
         ),
     ]
     refused: list[str] = []
