@@ -57,7 +57,7 @@ def facts(version: str = "2026.11.6", now: float = WHEN) -> gate_cache_key.Facts
         The facts.
 
     """
-    return gate_cache_key.Facts(version, "linux-x64", now, HASH, DATA)
+    return gate_cache_key.Facts(version, "linux-x64", now, HASH, Path(DATA))
 
 
 # The key has the action's parts, in its order.
@@ -130,7 +130,7 @@ def test_the_data_directory_is_the_one_mise_reports(
     monkeypatch.setenv("PATH", str(tmp_path))
     answer = json.dumps({"version": VERSION, "dirs": {"data": data}})
     doctor(store, tmp_path, answer, status=status)
-    assert gate_cache_key.reported() == ("2026.11.6", data)
+    assert gate_cache_key.reported() == ("2026.11.6", Path(data))
 
 
 @pytest.mark.parametrize(
@@ -140,6 +140,7 @@ def test_the_data_directory_is_the_one_mise_reports(
         ("[]", "the answer is not an object"),
         ("{}", "dirs is not an object"),
         ('{"dirs": {}}', "dirs.data is not a string"),
+        (r'{"dirs": {"data": "a\u0000b"}}', "dirs.data is not a path"),
         ('{"dirs": {"data": "/d"}}', "version is not a string"),
         (
             '{"dirs": {"data": "/d"}, "version": "mise 2026.11.6 x"}',
@@ -151,6 +152,7 @@ def test_the_data_directory_is_the_one_mise_reports(
         "a list",
         "no directories",
         "no data directory",
+        "a data directory that is no path",
         "no version",
         "a version that is none",
     ],
@@ -332,7 +334,7 @@ def data(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "data"
 
     def reported() -> gate_cache_key.Mise:
-        return gate_cache_key.Mise("2026.11.6", str(path))
+        return gate_cache_key.Mise("2026.11.6", path)
 
     monkeypatch.setattr(gate_cache_key, "reported", reported)
     return path
@@ -452,6 +454,35 @@ def test_a_mise_that_names_no_cache_is_refused(
         gate_cache_key.cache_directory()
     assert str(failed.value) == "`mise cache path` exited 3"
     assert failed.value.detail == ("mise: no home",)
+
+
+@pytest.mark.parametrize(
+    ("printed", "said"),
+    [
+        (
+            b"a\xff\n",
+            (
+                "`mise cache path` printed text that is not UTF-8: byte 1 cannot"
+                " be decoded"
+            ),
+        ),
+        (b"a\0b\n", "what `mise cache path` printed is not a path"),
+        (b"\n", "`mise cache path` printed no directory"),
+    ],
+    ids=["no text", "no path", "nothing"],
+)
+def test_a_cache_directory_that_is_none_is_refused(
+    printed: bytes, said: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What mise printed names no directory: said, never a traceback."""
+
+    def run(argv: tuple[str, ...], **_: object) -> subprocess.CompletedProcess[bytes]:
+        return subprocess.CompletedProcess(argv, 0, printed, b"")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(findings.RefusedError) as refused:
+        gate_cache_key.cache_directory()
+    assert str(refused.value) == said
 
 
 def test_the_key_names_the_mise_on_the_machine(
@@ -1228,6 +1259,32 @@ def test_a_clang_that_cannot_report_is_red(
     assert status == 1
     assert not toolchain.out.read_text()
     assert "clang --version exited 3" in err
+
+
+@pytest.mark.parametrize(
+    ("name", "said"),
+    [
+        ("rustc", "rustc -vV"),
+        ("cc", "cc --version"),
+        ("xcrun", "xcrun --find clang"),
+        ("ldd", "ldd --version"),
+    ],
+)
+def test_a_tool_that_prints_no_text_is_red_by_name(
+    toolchain: Cargo,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+    name: str,
+    said: str,
+) -> None:
+    """Bytes that are not UTF-8: refused by the command, never a traceback."""
+    system_is(monkeypatch, "Darwin")
+    toolchain.stub(name, r"printf 'a\377\n'")
+    status = launcher.ended(lambda: gate_cache_key.main(CARGO))
+    _out, err = capfd.readouterr()
+    assert status == 1
+    assert not toolchain.out.read_text()
+    assert f"`{said}` printed text that is not UTF-8: byte 1 cannot be decoded" in err
 
 
 # Each toolchain entry, read where the step reads it (#2066).

@@ -1549,17 +1549,16 @@ options:
   -h, --help  show this help message and exit
 """,
     "shard": """\
-usage: belt shard [-h] {union,name} ...
+usage: belt shard [-h] {name} ...
 
-Read a shard; hold every shard's share to its population
+Read a shard's name
 
 positional arguments:
-  {union,name}
-    union       hold the shards' reports
-    name        print the shard a variable names, `k n`
+  {name}
+    name      print the shard a variable names, `k n`
 
 options:
-  -h, --help    show this help message and exit
+  -h, --help  show this help message and exit
 """,
     "shard name": """\
 usage: belt shard name [-h] VARIABLE
@@ -1569,16 +1568,6 @@ positional arguments:
 
 options:
   -h, --help  show this help message and exit
-""",
-    "shard union": """\
-usage: belt shard union [-h] REPORTS_DIR [TASK=SHARDS ...]
-
-positional arguments:
-  REPORTS_DIR
-  TASK=SHARDS
-
-options:
-  -h, --help   show this help message and exit
 """,
     "shard-times": """\
 usage: belt shard-times [-h] {merge,go} ...

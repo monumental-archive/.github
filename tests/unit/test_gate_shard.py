@@ -1080,6 +1080,14 @@ def test_the_plan_reads_the_belts_own_tasks(
             "belt gate-shard: error: the task is empty",
         ),
         (
+            ["run", "lint", "lint:typos", "1", "1", "true"],
+            "belt gate-shard: error: lint:typos of 1 is no row of the lint leg",
+        ),
+        (
+            ["run", "lint", "lint-platform:rust", "1", "2", "true"],
+            "belt gate-shard: error: lint-platform:rust of 2 is no row of the lint leg",
+        ),
+        (
             ["run", "test", "test", "1", "1", ""],
             (
                 "belt gate-shard run: error: argument FIRST: invalid choice: ''"
@@ -1471,10 +1479,13 @@ class Gate:
             The rows, as the workflow's jobs read them.
 
         """
-        self.monkeypatch.setenv(
-            gate_shard.ROWS, gate_shard.matrix_outputs(text)["rows"]
-        )
-        return gate_shard.planned()
+        rows = gate_shard.matrix_outputs(text)["rows"]
+        self.monkeypatch.setenv(gate_shard.ROWS, rows)
+        handed = decoded.as_object(decoded.load_json(rows.encode()), "the matrix")
+        return [
+            decoded.as_object(row, "a row")
+            for row in decoded.as_array(handed["include"], "include")
+        ]
 
     def belt(self, files: dict[str, str] | None = None) -> None:
         """Have the belt be these task files, by path, each a header; or none."""
@@ -2314,8 +2325,32 @@ def test_the_union_holds_the_rows_it_is_handed(
         ("[]", "the matrix is not an object"),
         ("{}", "include is not a list"),
         ('{"include": [1]}', "a row is not an object"),
+        ('{"include": [{}]}', "a row's leg is not a string"),
+        ('{"include": [{"leg": "test"}]}', "a row's platform is not a string"),
+        (
+            '{"include": [{"leg": "test", "platform": "p"}]}',
+            "a row's task is not a string",
+        ),
+        (
+            '{"include": [{"leg": "test", "platform": "p", "task": "t", "of": "2"}]}',
+            "a row's of is not an integer",
+        ),
+        (
+            '{"include": [{"leg": "test", "platform": "p", "task": "t", "of": 0}]}',
+            "a row's of is 0, no count of shards",
+        ),
     ],
-    ids=["no document", "no matrix", "no rows", "no row"],
+    ids=[
+        "no document",
+        "no matrix",
+        "no rows",
+        "no row",
+        "no leg",
+        "no platform",
+        "no task",
+        "no number",
+        "no shard",
+    ],
 )
 def test_rows_that_are_no_plan_are_refused(
     handed: str, error: str, monkeypatch: pytest.MonkeyPatch
@@ -3138,12 +3173,45 @@ def test_a_mise_that_gives_no_environment_exports_nothing(
     assert not seen
 
 
-def test_an_environment_that_is_no_object_is_red_by_name(
-    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("", "v"), ("a=b", "v"), ("a\0b", "v"), ("a", "v\0")],
+    ids=["no name", "a name with =", "a NUL in a name", "a NUL in a value"],
+)
+def test_a_variable_no_environment_can_hold_is_refused(
+    name: str, value: str, gate: Gate, track: support.Track
 ) -> None:
-    """`mise env --json` answering a list: refused, nothing measured."""
+    """`mise env --json` answering one: named, and nothing measured."""
     seen = plant_export(gate, track)
-    (gate.bin / "env-text").write_text("[]\n")
+    (gate.bin / "env-text").write_text(json.dumps({"OK": "1", name: value}))
+    with pytest.raises(findings.RefusedError) as refused:
+        gate_shard.main(["run", "test", "test:ts", "1", "1", "false"])
+    assert str(refused.value) == (
+        f"`mise env --json` printed no environment: {name!r} is no variable an"
+        " environment can hold"
+    )
+    assert not seen
+    assert "OK" not in os.environ
+
+
+@pytest.mark.parametrize(
+    ("printed", "why"),
+    [
+        ("[]\n", "the answer is not an object"),
+        ("mise\n", "Expecting value: line 1 column 1 (char 0)"),
+    ],
+    ids=["a list", "no JSON"],
+)
+def test_an_answer_that_is_no_environment_is_red_by_name(
+    printed: str,
+    why: str,
+    gate: Gate,
+    track: support.Track,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """`mise env --json` answering anything else: refused, nothing measured."""
+    seen = plant_export(gate, track)
+    (gate.bin / "env-text").write_text(printed)
     gate.monkeypatch.setenv("MISE_TASK_NAME", "test:ts")
     assert (
         launcher.ended(
@@ -3152,7 +3220,8 @@ def test_an_environment_that_is_no_object_is_red_by_name(
         == 1
     )
     assert not seen
-    assert "test:ts: mise env --json is not an object" in capfd.readouterr().err
+    said = f"test:ts: `mise env --json` printed no environment: {why}"
+    assert said in capfd.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -3283,8 +3352,20 @@ def test_any_other_tool_adds_nothing_to_the_rows_path(
         ('{"conda:jp2": {}}', "conda:jp2 is not a list"),
         ('{"conda:jp2": [1]}', "conda:jp2 is not an object"),
         ('{"conda:jp2": [{}]}', "install_path is not a string"),
+        (
+            r'{"conda:jp2": [{"install_path": "a\u0000b"}]}',
+            "install_path is not a path",
+        ),
     ],
-    ids=["failed", "nothing", "a list", "no installs", "no install", "no path"],
+    ids=[
+        "failed",
+        "nothing",
+        "a list",
+        "no installs",
+        "no install",
+        "no path",
+        "a path that is none",
+    ],
 )
 def test_a_mise_that_cannot_list_the_tools_is_refused(
     answer: str | None, said: str, gate: Gate, track: support.Track

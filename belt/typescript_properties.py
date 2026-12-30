@@ -351,14 +351,14 @@ def stage(scratch: Path, config: str | None, files: list[str]) -> Path:
     return wrapper
 
 
-def relative(path: str) -> str:
+def relative(path: Path) -> str:
     """Name a file as the tracked files are named, from the working directory.
 
     Returns:
         Its path from there, `..` included.
 
     """
-    return str(Path(path).resolve().relative_to(Path.cwd(), walk_up=True))
+    return str(path.resolve().relative_to(Path.cwd(), walk_up=True))
 
 
 def report_runs(data: object) -> dict[str, int]:
@@ -382,7 +382,7 @@ def report_runs(data: object) -> dict[str, int]:
         if not name:
             continue
         tests = result.get("assertionResults") or []
-        out[relative(decoded.as_str(name, f"{where}.name"))] = len(
+        out[relative(decoded.as_path(name, f"{where}.name"))] = len(
             decoded.as_array(tests, f"{where}.assertionResults")
         )
     return out
@@ -402,8 +402,8 @@ def listed_files(data: object) -> set[str]:
     for index, item in enumerate(decoded.as_array(data, "the listing")):
         where = f"listing[{index}]"
         entry = decoded.as_object(item, where)
-        file = decoded.as_str(entry.get("file"), f"{where}.file")
-        out.add(str(Path(file).resolve()))
+        file = decoded.as_path(entry.get("file"), f"{where}.file")
+        out.add(str(file.resolve()))
     return out
 
 
@@ -483,15 +483,22 @@ def recorded(source: bytes) -> list[Record]:
         Each property's record, by file, then test, then examples: which
         property ends first is the machine's to say.
 
+    Raises:
+        decoded.UndecodableError: a line is no JSON, by its number.
+
     """
     out: list[Record] = []
     for number, line in enumerate(decoded.lines(source), 1):
         where = f"property record {number}"
-        fields = decoded.as_object(decoded.load_json(line), where)
+        try:
+            record = decoded.load_json(line)
+        except decoded.UndecodableError as err:
+            raise decoded.UndecodableError(f"{where}: {err}") from err
+        fields = decoded.as_object(record, where)
         path = fields.get("path")
         out.append(
             Record(
-                file=relative(decoded.as_str(fields.get("file"), f"{where}: file")),
+                file=relative(decoded.as_path(fields.get("file"), f"{where}: file")),
                 test=decoded.as_str(fields.get("test"), f"{where}: test"),
                 runs=decoded.as_int(fields.get("runs"), f"{where}: runs"),
                 seed=decoded.as_int(fields.get("seed"), f"{where}: seed"),
@@ -541,15 +548,16 @@ def unproven(
 
     """
     left = {record.file for record in records}
+    named = {name: relative(Path(name)) for name in files}
     found = []
-    for name in files:
-        if ran.get(relative(name), 0) == 0:
+    for name, file in named.items():
+        if ran.get(file, 0) == 0:
             found.append(f"{name}: did not run, or ran no test")
-        elif relative(name) not in left:
+        elif file not in left:
             found.append(f"{name}: ran, and fast-check recorded no property")
     found.extend(
         f"{name}: ran, and is not one of the run's property files"
-        for name in sorted(set(ran) - {relative(file) for file in files})
+        for name in sorted(set(ran) - set(named.values()))
     )
     for record in records:
         where = f"{record.file}: {record.test}"
@@ -594,12 +602,13 @@ def seed_of(profile: Profile) -> int:
     given = os.environ.get("ORG_PROPERTY_SEED")
     if not given:
         return random.randrange(SEED_BOUND)
-    if not re.fullmatch(r"[0-9]+", given):
+    seed = shard.number(given) if given.isascii() else None
+    if seed is None:
         raise findings.RefusedError(
             f"ORG_PROPERTY_SEED must be a non-negative integer, got '{given}'",
             status=EXIT_USAGE,
         )
-    return int(given)
+    return seed
 
 
 @dataclass(frozen=True)
@@ -673,14 +682,13 @@ def collects_none(
             [vitest, "list", "--filesOnly", f"--json={listing}", "--root", Path.cwd()],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            errors="replace",
         )
     except OSError as err:
         tool_run.unstarted(err, str(vitest))
     if listed.returncode != 0:
         raise findings.RefusedError(
             "vitest could not list the files the repository's own config collects:",
-            decoded.lines(listed.stdout),
+            decoded.lines(decoded.shown_text(listed.stdout)),
         )
     try:
         found = leaked(listing, files)

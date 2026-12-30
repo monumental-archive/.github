@@ -173,10 +173,8 @@ def workers(environ: dict[str, str]) -> int:
         at most eight.
 
     """
-    named = environ.get(WORKERS)
-    if named is not None and named.isdecimal() and int(named) > 0:
-        return int(named)
-    return min(os.cpu_count() or 1, MAX_WORKERS)
+    named = shard.number(environ.get(WORKERS))
+    return named or min(os.cpu_count() or 1, MAX_WORKERS)
 
 
 def arguments(
@@ -393,12 +391,8 @@ def run(
     label = LABELS[profile]
     seed = None
     if profile == "audit":
-        given = environ.get(SEED)
-        seed = (
-            int(given)
-            if given is not None and given.isdecimal()
-            else random.getrandbits(64)
-        )
+        given = shard.number(environ.get(SEED))
+        seed = random.getrandbits(64) if given is None else given
         print(f"{label}: seed {seed} (reproduce: {SEED}={seed})", flush=True)
     # Hypothesis's pytest plugin writes a patch of every failing example
     # under its storage directory, `.hypothesis` in the working tree by

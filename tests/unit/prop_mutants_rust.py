@@ -316,6 +316,7 @@ NAMED = st.text(
 
 
 @given(st.lists(st.lists(NAMED, max_size=4), max_size=3), st.sampled_from(["", "/"]))
+@example([[":"]], "")
 def test_each_file_the_compiler_names_was_read(
     builds: list[list[str]], start: str
 ) -> None:
@@ -337,10 +338,11 @@ def test_each_file_the_compiler_names_was_read(
 def test_a_file_no_path_holds_is_refused(before: str, after: str) -> None:
     """A survivor's, and one the compiler names: refused, never a traceback."""
     name = f"{before}\0{after}"
+    escaped = name.replace(" ", "\\ ")
     with pytest.raises(decoded.UndecodableError, match=r" is not a path$"):
         mr.sites([f"{name}:1:1: delete !"])
     with (
-        trees.standing({}, untracked={"a.d": f"{name}:\n"}) as root,
+        trees.standing({}, untracked={"a.d": f"{escaped}:\n"}) as root,
         pytest.raises(decoded.UndecodableError, match=r" is not a path$"),
     ):
         mr.sources_read(root)
