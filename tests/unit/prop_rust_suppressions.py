@@ -48,6 +48,7 @@ DECOYS = (
     "/* #![allow({0}) /* nested */ #[expect({0})] */",
     'const S: &str = "#![allow({0})] \\" #[expect({0})]";',
     'const R: &str = r##"#![allow({0})] "#[expect({0})]"##;',
+    "// \f\x85\u2028\r #[expect({0})]",
     "fn f<'a>(x: &'a [char]) -> [char; 2] {{ ['#', '['] }}",
 )
 # Attributes, each a whole line.
@@ -265,7 +266,7 @@ def test_a_manifest_of_any_shape_is_read(
 
 
 # Text that opens and closes comments, literals and brackets at random.
-@given(st.text("#![]/*\"r'\\ (){}ab\n;", max_size=60))
+@given(st.text("#![]/*\"r'\\ (){}ab\n\f\u2028\r;", max_size=60))
 @example("#![allow(")
 @example("/* /* */ #[a]")
 def test_any_text_is_answered(text: str) -> None:

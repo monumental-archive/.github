@@ -86,7 +86,7 @@ def test_a_red_run_and_a_config_not_loaded(
     assert ("did not load" in ran.err) == warned
     assert (f"mypy exited {status}" in ran.err) == (status != 0)
     shown = out.decode(errors="backslashreplace")
-    shown = shown.replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
+    shown = shown.replace("\r\n", "\n").rstrip("\n")
     assert ran.out == (f"{shown}\n" if shown else "")
 
 

@@ -56,6 +56,8 @@ class Shape:
 LINE = Shape("// @ x", [(0, " @ x")], [0])
 BLOCK = Shape("/* @ */", [(0, " @ ")], [0])
 DOC = Shape("/**\n * a\n * @ b\n */", [(0, "*\n * a\n * @ b\n ")], [2])
+# Characters that end a line for Python's own split, and none for git.
+UNENDED = Shape("/* \f\x85\u2028\r */", [(0, " \f\x85\u2028\r ")], [])
 LATER = Shape("/* see @ */", [(0, " see @ ")], [])
 LONGER = Shape("/* @-x */", [(0, " @-x ")], [])
 NARROW = Shape("/* biome-ignore a: b */", [(0, " biome-ignore a: b ")], [])
@@ -74,11 +76,20 @@ CODE = [
     Shape("a = (b) / '/* @ */' / c[0] / 2;", [], []),
     Shape("if (a) { b } /* @ */", [(0, " @ ")], [0]),
 ]
-SCRIPT = [LINE, BLOCK, DOC, LATER, LONGER, NARROW, *CODE]
-JSON = [LINE, BLOCK, DOC, LATER, NARROW, Shape('{"a": "// @ \\" /* @ */"}', [], [])]
+SCRIPT = [LINE, BLOCK, DOC, UNENDED, LATER, LONGER, NARROW, *CODE]
+JSON = [
+    LINE,
+    BLOCK,
+    DOC,
+    UNENDED,
+    LATER,
+    NARROW,
+    Shape('{"a": "// @ \\" /* @ */"}', [], []),
+]
 CSS = [
     BLOCK,
     DOC,
+    UNENDED,
     LATER,
     Shape("a { b: '/* @ */' }", [], []),
     Shape('a { b: "/* @ */" }', [], []),
@@ -86,6 +97,7 @@ CSS = [
 GRAPHQL = [
     Shape("# @ x", [(0, " @ x")], [0]),
     Shape("# see @", [(0, " see @")], []),
+    Shape("# \f\x85\u2028\r;", [(0, " \f\x85\u2028\r;")], []),
     Shape('"""\n# @\n"""', [], []),
     Shape('a(b: "# @")', [], []),
 ]
@@ -142,7 +154,7 @@ def test_exactly_the_comments_and_the_wide_ignores(
 
 @given(
     st.sampled_from(sorted(LANGUAGES)),
-    st.text("/*#'\"`\\${}[]() \nab", max_size=60),
+    st.text("/*#'\"`\\${}[]() \n\f\u2028\rab", max_size=60),
 )
 @example(".ts", "/*")
 @example(".ts", "`${`")

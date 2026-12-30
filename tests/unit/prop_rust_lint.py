@@ -32,7 +32,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings, pinned, rust_lint, rust_task
+from belt import decoded, findings, pinned, rust_lint, rust_task
 from tests.support import prop_cargo_metadata, trees
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
@@ -85,7 +85,13 @@ def test_only_the_canon_holds_its_two_configs(*, canon: bool, names: set[str]) -
 WHOLE = (b"#![rustfmt::skip]", b" \t#![rustfmt::skip::macros(a)]")
 NARROW = (b"#[rustfmt::skip]", b"  #[rustfmt::skip]\r")
 REASON = b"// rustfmt-skip: a table"
-UNSKIPPED = (b"// #[rustfmt::skip]", b"fn a() {}", b"\xff", b"")
+UNSKIPPED = (
+    b"// #[rustfmt::skip]",
+    b"// \x0c\r#![rustfmt::skip]",
+    b"fn a() {}",
+    b"\xff",
+    b"",
+)
 SOURCE = st.lists(st.sampled_from([*WHOLE, *NARROW, REASON, *UNSKIPPED]), max_size=5)
 
 
@@ -155,6 +161,7 @@ NOISE = st.sampled_from([
     "warning: unused variable: `a`\n --> src/lib.rs:1:1\n\n",
     "error: could not compile `a`\n\n",
     "    Checking a v0.1.0\n",
+    "warning: \f\x85\u2028\rerror: x\n\n",
 ])
 
 
@@ -168,7 +175,7 @@ def test_each_name_once_for_each_place(
     expected: list[tuple[str, str]] = []
     for each in drawn:
         if isinstance(each, str):
-            output += each.splitlines(keepends=True)
+            output += decoded.ended_lines(each)
             continue
         level, kind, lint, place = each
         if coloured:
@@ -177,7 +184,7 @@ def test_each_name_once_for_each_place(
         said = words.format(lint)
         report = place.format(lint)
         assert rust_lint.written_in(report) == PLACES[place]
-        output += f"{level}{lead}{said}\n{report}\n".splitlines(keepends=True)
+        output += decoded.ended_lines(f"{level}{lead}{said}\n{report}\n")
         if (said, PLACES[place]) not in expected:
             expected.append((said, PLACES[place]))
     assert rust_lint.unheld_names(output) == expected

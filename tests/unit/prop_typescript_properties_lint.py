@@ -63,6 +63,7 @@ PLAIN: list[Piece] = [
     ("test;", []),
     ("// it's\n/* ( */", []),
     ("x = 'a\\\n(';", []),
+    ("/* \f\x85\u2028\r */", []),
     ("x = `(${ {a: '}'}.a }(`;", []),
 ]
 PIECES = st.lists(st.sampled_from([*RESTATING, *PLAIN]), max_size=6)
@@ -114,6 +115,7 @@ IMPORTS = {
     "const b = require('fast-check/x');": "fast-check",
     "import a from 'slow-check';": None,
     "import a from 'fast-checks';": None,
+    "x; // \f\x85\u2028\r;": None,
 }
 
 
@@ -130,7 +132,7 @@ def test_exactly_the_imports_of_fast_check(lines: list[str]) -> None:
 
 
 # Text that opens and closes a language's marks at random.
-SHAPED = st.text("'\"`\\/*${}()[]<>=,. \nab", max_size=80)
+SHAPED = st.text("'\"`\\/*${}()[]<>=,. \n\f\u2028\rab", max_size=80)
 CALLS = st.lists(
     st.sampled_from([
         "test",

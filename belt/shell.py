@@ -90,7 +90,7 @@ def shell_files(files: list[str]) -> list[str]:
         if done.returncode != 0:
             raise findings.RefusedError(
                 "could not name the shell files:",
-                decoded.shown_text(done.stderr).splitlines(),
+                decoded.lines(decoded.shown_text(done.stderr)),
                 subject=FIND[0],
                 status=tool_run.status(done.returncode),
             )

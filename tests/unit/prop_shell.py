@@ -52,6 +52,7 @@ PASSED = st.one_of(
         "# shellcheck shell=bash",
         "# disable=SC2086",
         "# see shellcheck disable=SC2086",
+        "echo '\f\x85\u2028\r'",
     ]),
     DIRECTIVE.map(lambda said: f"echo '{said}'"),
     DIRECTIVE.map(lambda said: f"cat << 'EOF'\n{said}\nEOF"),

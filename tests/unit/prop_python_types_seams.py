@@ -34,7 +34,13 @@ IGNORE = st.builds(
     GAP,
     st.sampled_from(["", "[misc]", " why"]),
 )
-PASSED = st.sampled_from(["# see mypy: x", "# type: int", "# type: ignored", "#"])
+PASSED = st.sampled_from([
+    "# see mypy: x",
+    "# type: int",
+    "# type: ignored",
+    "#",
+    "# \f\x85\u2028;",
+])
 SKIPPER = st.sampled_from(sorted(seams.SKIPPERS))
 CONFIGURED = "an inline `# mypy:` comment sets options for its file"
 # A line, and what is found on it.

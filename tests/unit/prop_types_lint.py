@@ -33,9 +33,9 @@ from tests.support.ended import ended
 
 TASK = "lint:types"
 FLAG = st.sampled_from(["--strict", "--lib", "es2024", "false"])
-# A comment's text holds anything but what ends a line.
+# A comment's text holds anything but the newline that ends its line.
 COMMENT = st.text(
-    st.characters(codec="utf-8", exclude_categories=["Cc", "Zl", "Zp"]), max_size=8
+    st.characters(codec="utf-8", exclude_characters="\n"), max_size=8
 ).map(lambda text: f"#{text}")
 
 
@@ -48,7 +48,7 @@ def test_every_word_outside_a_comment(lines: list[tuple[list[str], str]]) -> Non
 
 NOCHECK = (b"// @ts-nocheck", b"/* a @ts-nocheck: why */")
 BARE = (b"// @ts-expect-error", b"// @ts-expect-error  \r", b"/* @ts-expect-error */")
-PASSED = (b"// @ts-expect-error: why", b"x;", b"", b"\xff\x0c", b"// ts-nocheck")
+PASSED = (b"// @ts-expect-error: why", b"x;", b"", b"\xff\x0c\r;", b"// ts-nocheck")
 SOURCE = st.lists(st.sampled_from([*NOCHECK, *BARE, *PASSED]), max_size=5)
 
 

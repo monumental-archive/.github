@@ -5,7 +5,9 @@ over generated sources in each language it reads:
 
 - Invariance (V): a marker is a finding exactly when it is a comment,
   at the line it is written on, however its case and spacing are
-  spelt; the same text inside a string literal never is.
+  spelt; the same text inside a string literal never is, and a
+  character that ends a line for Python's own split and not for git
+  moves no line.
 - Refusal (R): `scan` reads any bytes under any suffix and answers
   with findings, never a traceback.
 - Invariance (V): the command names every marker of the tracked files it
@@ -76,7 +78,7 @@ def test_comments_count_strings_do_not(rows: list[tuple[str, str]]) -> None:
         elif how == "string":
             lines.append(f"x = {marker!r}")
         else:
-            lines.append("x = 1  # no marker")
+            lines.append("x = 1  # no marker \f\x85\u2028")
     found = ce.python("m.py", "\n".join(lines) + "\n")
     found_lines = [f.line for f in found]
     assert found_lines == expected, lines
@@ -104,7 +106,7 @@ def test_quoted_markers_never_count(suffix: str, rows: list[tuple[str, int]]) ->
         elif how == "string":
             lines.append(f'{code} s = "{marker}";')
         else:
-            lines.append(code)
+            lines.append(f"{code} // \f\x85\u2028\r;")
     found = ce.by_line(f"m{suffix}", "\n".join(lines), rules)
     found_lines = [f.line for f in found]
     assert found_lines == expected, lines
@@ -132,7 +134,7 @@ SOURCES = {
     "a.py": ("x = 1\n# pragma: no cover\n", "python: pragma no cover"),
     "a.rs": ("fn f() {}\n#[coverage(off)]\n", "rust: coverage(off)"),
     "a.ts": ("x();\n/* c8 ignore start */\n", "script: c8 ignore"),
-    "a.go": ("package a\n// coverage:ignore\n", "go: coverage:ignore"),
+    "a.go": ("// a\rb\n// coverage:ignore\n", "go: coverage:ignore"),
 }
 
 

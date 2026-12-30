@@ -149,6 +149,10 @@ PASSED = (
 )
 TRAP = "trap 'rm -f x' EXIT"
 LINES = st.lists(st.sampled_from([*FORMS, *PASSED, TRAP]), max_size=6)
+# Characters that end a line for Python's own split, and none for git. A
+# workflow that holds one is refused before it is read (#3566).
+UNENDED = "echo '\f\x85\u2028\r'"
+SCRIPT = st.lists(st.sampled_from([*FORMS, *PASSED, TRAP, UNENDED]), max_size=6)
 
 
 def hits(name: str, first: int, lines: list[str], *, one: bool = False) -> list[str]:
@@ -186,10 +190,13 @@ def workflow(lines: list[str], *, literal: bool) -> tuple[bytes, list[str]]:
 
 
 @given(
-    scripts=st.dictionaries(st.sampled_from(["a.sh", "b.sh"]), LINES, max_size=2),
+    scripts=st.dictionaries(st.sampled_from(["a.sh", "b.sh"]), SCRIPT, max_size=2),
     steps=st.none() | st.tuples(LINES, st.booleans()),
     broken=st.sampled_from([None, "a.sh", WORKFLOW]),
     gone=st.booleans(),
+)
+@example(
+    scripts={"a.sh": [UNENDED, "mapfile -t x"]}, steps=None, broken=None, gone=False
 )
 @example(scripts={"a.sh": [TRAP]}, steps=None, broken=None, gone=False)
 @example(scripts={}, steps=None, broken=None, gone=True)

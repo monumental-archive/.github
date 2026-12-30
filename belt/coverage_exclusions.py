@@ -160,7 +160,7 @@ def scan(path: str) -> list[Finding]:
 
     """
     suffix = Path(path).suffix
-    text = Path(path).read_text(errors="replace")
+    text = Path(path).read_bytes().decode(errors="replace")
     if suffix in PYTHON:
         return python(path, text)
     if suffix in RUST:
