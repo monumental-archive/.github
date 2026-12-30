@@ -1,5 +1,6 @@
 ---
-# Reproducibility audit: rebuild the latest release and prove the bytes.
+# Reproducibility audit: rebuild the release of the tag this run is at,
+# and prove the bytes.
 #
 # Best Practices Silver's build_repeatable is a MUST, and the org's answer
 # is proof rather than assertion: this workflow re-runs the REAL class
@@ -8,8 +9,63 @@
 # implementation to drift — against the released tag, and compares the
 # rebuilt archives' digests with the checksums the release published. A
 # mismatch means a build input escaped the pinning (a nondeterministic
-# proc macro, an environment leak) and is a red job, which the `report`
-# job keeps one red-check issue for, as every scheduled check's (#3563).
+# proc macro, an environment leak, a later runner image) and is a red job.
+#
+# A RELEASE IS REBUILT BY THE WORKFLOW ITS OWN TAG HOLDS (#3855). A
+# workflow started at a tag is the file as the tag has it, pinned to the
+# canon that built the release, so the builder and the release are of
+# one canon, and a newer canon that changes an artifact on purpose turns
+# nothing red here. On a branch it refuses before a job builds. A
+# schedule runs on the default branch alone, so there the caller calls
+# `repro-latest.yml`, which starts the same file at the latest release's
+# tag, waits for it and is red with it. A caller's file, whole, for a
+# repository of two classes:
+#
+#   name: audit-repro
+#
+#   "on":
+#     schedule:
+#       - cron: 0 6 * * 4
+#     workflow_dispatch: {}
+#   permissions: {}
+#
+#   concurrency:
+#     # The ref too: the run on the default branch waits for the one at the tag.
+#     group: ${{ github.workflow }}-${{ github.ref }}
+#     cancel-in-progress: false
+#
+#   jobs:
+#     latest:
+#       if: ${{ github.ref_type == 'branch' }}
+#       uses: monumental-archive/.github/.github/workflows/repro-latest.yml@<sha> # vX.Y.Z
+#       permissions:
+#         contents: read # reads the latest release
+#         actions: write # starts this workflow at the release's tag
+#         issues: write # the report job: each red job's red-check issue
+#         checks: read # the report job: a cancelled leg's annotations
+#
+#     repro:
+#       if: ${{ github.ref_type == 'tag' }}
+#       uses: monumental-archive/.github/.github/workflows/repro-check.yml@<sha> # vX.Y.Z
+#       with:
+#         class: rust-binary
+#       permissions:
+#         contents: read # reads the release, checks out the tag
+#         issues: write # the report job: each red job's red-check issue
+#         actions: read # the report job: the run's job list and job logs
+#         checks: read # the report job: a cancelled leg's annotations
+#
+#     repro-extension:
+#       if: ${{ github.ref_type == 'tag' }}
+#       uses: monumental-archive/.github/.github/workflows/repro-check.yml@<sha> # vX.Y.Z
+#       with:
+#         class: pgrx-extension
+#         extension-crate-dir: crates/lab-pg
+#       permissions:
+#         contents: read # reads the release, checks out the tag
+#         issues: write # the report job: each red job's red-check issue
+#         actions: read # the report job: the run's job list and job logs
+#         checks: read # the report job: a cancelled leg's annotations
 #
 # ONE class per run, and the verdict is scoped to it (#595). The released
 # evidence manifest types every artifact with the class that built it
@@ -71,7 +127,7 @@ defaults:
 
 jobs:
   resolve:
-    name: Resolve the latest release and its published checksums
+    name: Resolve the tag's release and its published checksums
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -88,7 +144,7 @@ jobs:
         id: canon
         uses: $/.github/actions/canon
 
-      - name: Read the latest release
+      - name: Read the release
         id: rel
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
@@ -294,8 +350,11 @@ jobs:
         uses: $/.github/actions/findings
 
   # Every scheduled workflow ends here (#1887), with one issue per red
-  # job (#1966): for each red job of a run on the default branch, one
-  # issue titled "red: <job> (<workflow>)" and labelled red-check holds
+  # job (#1966). A run at a tag files nothing: `repro-latest.yml` is red
+  # with it on the default branch, and that run's report keeps the issue
+  # (#3855). What this files is for a caller that starts it on the default
+  # branch, where `resolve` refuses: for each red job there, one issue
+  # titled "red: <job> (<workflow>)" and labelled red-check holds
   # its findings and each red leg's log tail; the next run that finds
   # the job green, renamed or removed closes it, and a run that went
   # wrong leaves it where the job may never have started.

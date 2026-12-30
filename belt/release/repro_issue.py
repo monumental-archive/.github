@@ -26,6 +26,11 @@ identical titles, against a release that was fine. The subject carries
 the class for the same reason. The scope sentence reads the SAME input
 that chose the document the verdict judged, so the two cannot disagree.
 
+A DIFFERENCE IS NEVER A NEWER CANON'S (#3855). The audit runs at the
+release's own tag, so the workflow that rebuilds a release is the one
+that built it. What is left is a build input nothing pinned, the
+runner's image among them.
+
 THE FINDING NAMES NO RUN. Its subject and message are what the report
 knows it by from run to run, so one release, class and verdict is one
 finding, still red the next week, where a run number made it a new one
@@ -70,7 +75,7 @@ def finding(run: Run) -> tuple[str, list[str]]:
                 f" the comparison ran (the compare step was {compare})."
             ),
             "Nothing is known about the published bytes from this run.",
-            "Read the run to see which step failed, then dispatch it again.",
+            f"Read the run to see which step failed, then start it again at {tag}.",
         ]
     if run.manifest.strip():
         scope = f"the {cls} artifacts {tag} published"
@@ -87,7 +92,8 @@ def finding(run: Run) -> tuple[str, list[str]]:
         f"Judged population: {scope}.",
         (
             "A digest that DIFFERS from the published one means a build input"
-            " escaped the pinning."
+            " escaped the pinning, or a later runner image, which nothing pins,"
+            " changed the bytes: the workflow that rebuilt it is the release's own."
         ),
         (
             "An artifact reported ABSENT is one in the judged population this"

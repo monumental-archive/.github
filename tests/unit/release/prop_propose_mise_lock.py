@@ -104,7 +104,7 @@ UNSET: st.SearchStrategy[dict[str, str | None]] = prop_held_forge.unset(
 )
 # A job's result, and any other word a step's environment can hold.
 RESULT: st.SearchStrategy[str] = st.sampled_from(["success", "failure"]) | st.text(
-    st.characters(exclude_characters="\0"), min_size=1
+    st.characters(codec="utf-8", exclude_characters="\0"), min_size=1
 )
 KEYED: st.SearchStrategy[str] = st.sampled_from(["true", "false"])
 WORDS: st.SearchStrategy[dict[str, str]] = st.fixed_dictionaries({

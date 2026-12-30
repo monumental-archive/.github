@@ -83,14 +83,15 @@ def decoded_text(content: bytes) -> str | None:
     """Read bytes as a text file's.
 
     Returns:
-        The text, each line's end a newline; None where it is not UTF-8.
+        The text, a CRLF a newline and a CR alone a character of its line
+        (#3566); None where it is not UTF-8.
 
     """
     try:
         text = content.decode()
     except UnicodeDecodeError:
         return None
-    return text.replace("\r\n", "\n").replace("\r", "\n")
+    return text.replace("\r\n", "\n")
 
 
 @given(
@@ -101,6 +102,7 @@ def decoded_text(content: bytes) -> str | None:
     )
 )
 @example("a.yml\ta\u2028b\t16\t# #1\nbad".encode())
+@example(b"\r\x00")
 def test_any_debt_file_is_read(content: bytes | None) -> None:
     """Each line an entry or a finding by its number, or the file refused."""
     with tempfile.TemporaryDirectory() as scratch:

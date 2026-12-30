@@ -155,6 +155,7 @@ RULES = {
         "lint:release-stub: a versioned repo carries its release stubs and changelog."
     ),
     "repro-issue": "Say what a failed audit found",
+    "repro-latest": "Rebuild the latest release at its own tag, and end as that run",
     "repro-resolve": "Resolve the release and hand its facts to the next jobs",
     "reuse-lint": "lint:reuse: the tracked files comply with the REUSE specification.",
     "rust-build": "Build, stage and plan a Rust release binary",

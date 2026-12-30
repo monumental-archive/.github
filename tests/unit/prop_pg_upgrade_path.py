@@ -311,6 +311,7 @@ def test_any_bytes_are_a_record_or_refused(data: bytes) -> None:
 
 # R: nor does what cargo prints.
 @given(st.binary() | st.text().map(str.encode), st.sampled_from([0, 0, 101]))
+@example(b"\x00\n@\x00", 0)
 def test_any_answer_of_cargo_is_a_version_or_refused(out: bytes, status: int) -> None:
     """None where cargo failed, whatever it printed; else one of its own words."""
     version = ""

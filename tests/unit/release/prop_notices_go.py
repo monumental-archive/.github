@@ -76,6 +76,8 @@ def in_a_line(directory: bytes) -> bool:
     return not set(b"\n\r\0") & set(directory)
 
 
+# What an argument to a program can hold, as the target is one.
+ARGUMENT = st.text(st.characters(codec="utf-8", exclude_characters="\0"), max_size=8)
 DIRECTORY = st.just(b"") | (
     st.text(max_size=6).map(str.encode)
     | st.text(max_size=6).map(str.encode)
@@ -147,7 +149,7 @@ def test_each_module_is_listed_once_or_refused(
 
 
 @given(
-    st.from_regex(r"[a-z]{1,7}-[a-z0-9]{1,7}", fullmatch=True) | st.text(max_size=8),
+    st.from_regex(r"[a-z]{1,7}-[a-z0-9]{1,7}", fullmatch=True) | ARGUMENT,
     st.just(0) | st.integers(1, 255),
 )
 def test_go_is_asked_for_the_target_or_not_at_all(target: str, status: int) -> None:

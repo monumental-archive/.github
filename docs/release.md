@@ -762,9 +762,9 @@ pgrx per-major ones — applied by manifest PUT (`tag-images.yml`),
 digest preserved by construction. Rebuild legs
 skip smoke tests — the gate proves bytes; the first build already
 proved behaviour — and upload nothing matching the `release-*` glob
-that attach fans in on. The scheduled `repro-check` stays untouched:
-it re-verifies published history from cold, which the release-time
-gate does not cover. And nothing here ever claims
+that attach fans in on. The scheduled `repro-check` stays apart: it
+rebuilds the latest release from cold, at the release's own tag, which
+the release-time gate does not cover. And nothing here ever claims
 `SLSA_BUILD_REPRODUCED` — a same-platform rebuild can never earn it,
 by design ([`tooling-verdicts.md`](tooling-verdicts.md)).
 
@@ -1414,7 +1414,10 @@ it and one with it. The `.pdb` differs in every build and is not
 shipped. The linker and the libraries it links are the image's, as the
 SDK is on macOS, and nothing pins them. The scheduled rebuild
 (`repro-check.yml`) is what judges a later image, for a caller that
-names the target.
+names the target. It runs at the release's own tag, which
+`repro-latest.yml` starts on the caller's schedule and waits for, so the
+workflow that rebuilds a release is the one that built it and a newer
+canon never reads as a difference (#3855).
 
 **Two programs of one name are refused**, as `go-binary` refuses them:
 two default members may each have a `bin` of the same name, and cargo

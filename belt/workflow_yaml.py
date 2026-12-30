@@ -991,9 +991,9 @@ def _comment(rest: str, said: str) -> str:
         where the line has none that yq reads.
 
     """
-    beside = _said([said.rpartition("\n")[2]])
-    if not beside:
+    if not said:
         return ""
+    beside = _said([said.rpartition("\n")[2]])
     texts = (rest[one.end() :].strip() for one in OPENS.finditer(rest))
     return next((text for text in texts if _said([text]) == beside), "")
 

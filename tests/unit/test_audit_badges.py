@@ -2245,7 +2245,15 @@ def test_only_null_and_false_are_untrue(value: object, truth: str) -> None:
 
 @pytest.mark.parametrize(
     ("text", "value"),
-    [("1E2", 100.0), ("1e2", 100.0), ("x", 0.0), (" -2.5x", -2.5)],
+    [
+        ("1E2", 100.0),
+        ("1e2", 100.0),
+        ("x", 0.0),
+        (" -2.5x", -2.5),
+        ("\x1f0", 0.0),
+        ("\u0663", 0.0),
+        ("1\u0663", 1.0),
+    ],
 )
 def test_a_number_is_read_as_awk_reads_it(text: str, value: float) -> None:
     """Its leading numeric part, exponent and sign included, else 0."""
