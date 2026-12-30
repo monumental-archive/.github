@@ -122,6 +122,9 @@ RULES = {
     "nested-permissions": "Check every tracked workflow",
     "org-pins": "Check every org repository's canon references from the canon",
     "own-audits": "List this repository's own audit:* tasks",
+    "notices-owed": (
+        "lint:notices: what a release owes for its packages, asked before it (#3853)."
+    ),
     "pack-wasm": "Run the pack step",
     "package-crates": "Run the Package step",
     "pg-clippy": "Run the task's body",

@@ -297,6 +297,7 @@ def test_a_base_task_installs_no_tool_of_another_environment(scratch: Scratch) -
     [
         ("lint:deny", {"rust"}),
         ("lint:go", {"go"}),
+        ("lint:notices", {"rust", "go"}),
         ("lint:python", {"python"}),
         ("lint:types", {"typescript"}),
         # A pgrx schema snapshot is known by its name, and cargo is not asked.

@@ -20,15 +20,14 @@ beside it, the same in every class:
 
 Every class calls `fill`, from the top of the repository being released,
 with its language's half: belt/release/notices_rust.py's `rust` or
-belt/release/notices_go.py's `go`. A half
-says what is compiled in, by its toolchain's own listing, and is in two
-parts, by what decides each (#3853). `owed` is the packages', which the
-repository's tracked files decide: it hands them to `owe`, and
-`lint:notices` asks it on the pull request. The rest is the toolchain's,
-which only the machine that built holds. A half is a module of its own
-because a job installs the toolchain of the modules it reaches
-(tests/repo/release/test_job_installs.py): one that builds Go owes no
-Rust.
+belt/release/notices_go.py's `go`. A half says what is compiled in, by its
+toolchain's own listing, and is in two parts, by what decides each
+(#3853). `owed` is the packages', which the repository's tracked files
+decide: it hands them to `owe`, and `lint:notices` asks it on the pull
+request. The rest is the toolchain's, which only the machine that built
+holds. A half is a module of its own because a job installs the toolchain
+of the modules it reaches (tests/repo/release/test_job_installs.py): one
+that builds Go owes no Rust.
 
 A TEXT IS COPIED, NEVER RECOGNISED. A tool that matches licence texts
 was measured first (#3416): where it failed to match one it put in a

@@ -140,6 +140,7 @@ task lint:machete
 task lint:markdown
 task lint:msrv
 task lint:nested-permissions
+task lint:notices
 task lint:pg-clippy
 task lint:pg-schema
 task lint:pg-upgrade-path

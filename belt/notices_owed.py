@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING, Literal, NamedTuple
 from belt import (
     canon_files,
     cargo_workspace,
+    decoded,
     findings,
     launcher,
     lock_platforms,
@@ -89,8 +90,9 @@ def ships(cls: str, inputs: dict[str, object], where: str) -> list[Declared]:
 
     """
 
-    def text(name: str) -> str:
-        # A whole number is one to TOML, and a string to the workflow.
+    def directory(name: str) -> str:
+        # Held to be a path, and as it was written: blank says there is none.
+        decoded.as_path(inputs[name], f"{where} {name}")
         return str(inputs[name])
 
     match cls:
@@ -101,12 +103,13 @@ def ships(cls: str, inputs: dict[str, object], where: str) -> list[Declared]:
             targets = lock_platforms.targets(cls, inputs["binary-targets"], where)
             found = rust_build.shipments(cargo_workspace.workspace(), None, targets)
         case "oci-image":
-            found = image_notices.shipments(text("binary-crate"))
+            found = image_notices.shipments(directory("binary-crate"))
         case "wasm-npm":
-            found = pack_wasm.shipments(text("crate-dir"))
+            found = pack_wasm.shipments(directory("crate-dir"))
         case "pgrx-extension":
-            majors = matrix.requested_majors(text("pg-majors"))
-            crate = Path(text("extension-crate-dir"))
+            # One major is a whole number to TOML, and a string to the workflow.
+            majors = matrix.requested_majors(str(inputs["pg-majors"]))
+            crate = Path(directory("extension-crate-dir"))
             found = cell_notices.shipments(crate, majors)
         case _:
             found = []
