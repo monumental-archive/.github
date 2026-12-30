@@ -451,18 +451,17 @@ what. A batch that is already running gets no block.
 - Lanes: one lane per issue. A list issue's lanes are its sub-issues,
   one lane each, and its end-state Done when is the batch's Goal. A list
   issue that still carries checkboxes is cut into slices, one lane a
-  slice, each naming its boxes and its files, and in a file another
-  slice names, the headings or functions it edits, each in exactly one
-  slice.
-- Every lane of the batch is listed, because every lane starts on the
-  orchestrator's first turn. Per lane: an effort level only where it
-  warrants more than the default, with the reason; its files, as
-  literal paths; in a file another lane has, the headings or functions
-  it edits, each in exactly one lane; each shared piece it builds or
-  uses; its block, `builds on main`, `builds on` another lane's branch
-  or `holds for` what is outside the batch; and each owner click it
-  waits on. The session queues its own pull request where a merge queue
-  exists.
+  slice, each naming its boxes, each box in exactly one slice.
+- Every lane of the batch is listed, one line each, because every lane
+  starts on the orchestrator's first turn. The line is its issue; its
+  block, where it is not `builds on main`: `builds on` another lane's
+  branch or `holds for` what is outside the batch; an effort level
+  only where it warrants more than the default, with the reason; and
+  each owner click it waits on. Nothing else is on the line: no files,
+  no headings or functions, no shared pieces. Those rows are the
+  orchestrator's, made in its plan from the issues, and a file list
+  here is its work done twice. The session queues its own pull request
+  where a merge queue exists.
 - A batch that takes over pull requests already open names each lane's
   pull request and branch, and says which of them, and which layers
   above them, are armed or queued: its orchestrator takes those arms
