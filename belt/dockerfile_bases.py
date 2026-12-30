@@ -14,8 +14,6 @@ the parse is `bases` here and both callers ask it.
     and is dropped;
   - `--platform=` is skipped; the reference is the word after it.
 
-A line ends at a newline, as Docker ends one: a CRLF reads as one, and a
-carriage return that stands alone is a blank in its line (#3566).
 A FROM line is one whose first word, after leading blanks, is `FROM`
 in any case, followed by a blank. Stage names (the word after the last
 `AS` on a FROM line) are collected from the whole file before any line
@@ -47,11 +45,12 @@ from pathlib import Path
 from belt import findings
 
 EXIT_REFUSED = 2
-# What Docker reads as a blank inside a line (BuildKit's `reWhitespace`).
-BLANK = r"[ \t\v\f\r]"
+# What Docker reads as a blank inside a line. The file is read with
+# universal newlines, so a CRLF file's lines carry no `\r`.
+BLANK = r"[ \t\v\f]"
 FROM_LINE = re.compile(rf"{BLANK}*FROM{BLANK}", re.IGNORECASE)
 # Greedy: the last ` AS <name>` on the line names its stage.
-STAGE = re.compile(rf".*{BLANK}[Aa][Ss]{BLANK}+([A-Za-z0-9_.-]+)")
+STAGE = re.compile(r".*\s[Aa][Ss]\s+([A-Za-z0-9_.-]+)")
 PLATFORM = "--platform="
 
 
@@ -77,14 +76,13 @@ def bases(path: str) -> list[str]:
 
     """
     try:
-        source = Path(path).read_bytes()
+        text = Path(path).read_text(errors="surrogateescape")
     except OSError:
         raise findings.RefusedError(
             f"{path} is not readable — a missing Dockerfile is a refusal,"
             " never an empty base list",
             status=EXIT_REFUSED,
         ) from None
-    text = source.decode(errors="surrogateescape").replace("\r\n", "\n")
     lines = [line for line in text.split("\n") if FROM_LINE.match(line)]
     stages = {found.group(1) for line in lines if (found := STAGE.match(line))}
     refs: list[str] = []

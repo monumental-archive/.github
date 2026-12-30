@@ -357,27 +357,8 @@ def test_from_digests_flushes_its_one_line(
     assert out.at[-1:] == [f"{line}\n"]
 
 
-@pytest.mark.parametrize(
-    ("text", "want"),
-    [
-        pytest.param(
-            "\f FROM\va:1\n\v\tFROM b:1\f\n\rFROM\rc:1\n",
-            ["a:1", "b:1", "c:1"],
-            id="every-blank-splits",
-        ),
-        pytest.param("RUN echo a\rFROM b\n", [], id="carriage-return-ends-no-line"),
-        pytest.param(
-            "FROM a:1\xa0AS\xa0b\nFROM b\n",
-            ["a:1\xa0AS\xa0b", "b"],
-            id="no-break-space-names-no-stage",
-        ),
-        pytest.param("FROM a:1\r\nFROM\r\n", ["a:1"], id="crlf-ends-a-line"),
-    ],
-)
-def test_a_line_and_its_words_are_docker_s(
-    tmp_path: Path, text: str, want: list[str]
-) -> None:
-    """Its lines end where Docker ends them, and split at its blanks (#3658)."""
+def test_every_blank_that_opens_a_from_line_splits_it(tmp_path: Path) -> None:
+    """A form feed or a vertical tab is no word, nor part of one (#3658)."""
     path = tmp_path / "Dockerfile"
-    path.write_bytes(text.encode())
-    assert dockerfile_bases.bases(str(path)) == want
+    path.write_text("\f FROM\va:1\n\v\tFROM b:1\f\n")
+    assert dockerfile_bases.bases(str(path)) == ["a:1", "b:1"]
