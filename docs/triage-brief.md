@@ -293,11 +293,13 @@ each with the reason recorded.
   repository list, a run's survivors), with no decision that crosses its
   pieces. The list is its sub-issues and nothing else. The parent's body
   holds the Decided build and no checkbox. Each sub-issue is what one
-  lane lands in one pull request: it names its sites and its files, a
-  file in exactly one sub-issue, and is sized so one lane finishes it
-  and grouped by shared shape or file region. The triage pass files the
-  sub-issues with the parent and attaches each (`gh issue edit <n>
-  --parent <m>`). The parent's Done when is the end state: every
+  lane lands in one pull request: it names its sites and its files,
+  and in a file another sub-issue names, the headings or functions it
+  edits, each in exactly one sub-issue. It is sized so one lane
+  finishes it and grouped by shared shape or file region. The triage
+  pass files the sub-issues with the parent and attaches each (`gh
+  issue edit <n> --parent <m>`). The parent's Done when is the end
+  state: every
   sub-issue is closed, and the measurement the list came from is empty.
   A piece that needs its own design is a sub-issue all the same, with
   its own Decided build. A list issue belongs to an orchestrator, not
@@ -376,8 +378,9 @@ each with the reason recorded.
   so a cold session does not stall on a refusal.
 - Sequencing: a block is one of three, and says which in the
   orchestrator brief's words ("Blocks"). `Builds on X`: X is open work
-  in the same repository that the issue needs or whose files it meets;
-  its lane starts with the batch, branches from X's branch, and is
+  in the same repository that the issue needs, or that edits a heading
+  or a function the issue edits. Sharing a file with X is neither. Its
+  lane starts with the batch, branches from X's branch, and is
   stacked on it while X is open. `Starts after X`: said of a batch
   alone, which is not pasted until X is on main. `Holds for X`: X is
   outside the batch's reach, and the lane starts, prepares and holds.
@@ -438,24 +441,27 @@ what. A batch that is already running gets no block.
   it, or, where one batch holds them all, as the lane the others build
   on. A shared piece found by the lanes, mid-batch, is the sign that
   this step was skipped.
-- Two batches run at the same time only where they share no file, the
-  shared pieces included. One that shares a file with another, or uses
-  a piece another builds, `starts after` it: its heading line says so,
-  and it is pasted when that work is on main. Orchestrators do not
-  message each other, so nothing else keeps two of them apart.
+- Two batches run at the same time only where neither uses a piece
+  the other builds, and no heading or function is edited by both. One
+  that uses a piece another builds, or edits a heading or a function
+  another edits, `starts after` it: its heading line says so, and it
+  is pasted when that work is on main. Two that only share a file run
+  side by side. Orchestrators do not message each other, so nothing
+  else keeps two of them apart.
 - Lanes: one lane per issue. A list issue's lanes are its sub-issues,
   one lane each, and its end-state Done when is the batch's Goal. A list
   issue that still carries checkboxes is cut into slices, one lane a
-  slice, each naming its boxes and its files, a file in exactly one
+  slice, each naming its boxes and its files, and in a file another
+  slice names, the headings or functions it edits, each in exactly one
   slice.
 - Every lane of the batch is listed, because every lane starts on the
   orchestrator's first turn. Per lane: an effort level only where it
   warrants more than the default, with the reason; its files, as
-  literal paths, a path in exactly one lane; each shared piece it
-  builds or uses; its block, `builds on main`, `builds on` another
-  lane's branch or `holds for` what is outside the batch; which
-  regions of a shared file it is in; and each owner click it waits
-  on. The session queues its own pull request where a merge queue
+  literal paths; in a file another lane has, the headings or functions
+  it edits, each in exactly one lane; each shared piece it builds or
+  uses; its block, `builds on main`, `builds on` another lane's branch
+  or `holds for` what is outside the batch; and each owner click it
+  waits on. The session queues its own pull request where a merge queue
   exists.
 - A batch that takes over pull requests already open names each lane's
   pull request and branch, and says which of them, and which layers
