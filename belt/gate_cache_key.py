@@ -493,6 +493,9 @@ MISE_CONFIGS = (
     ".tool-versions",
     "mise/include/*.toml",
 )
+# The configs mise reads at a repository's root (#3459): an include in any
+# of them is one mise takes.
+MISE_TOML = tuple(p for p in MISE_CONFIGS if p.endswith(".toml"))
 # The canon commit a config takes the belt at, which names no tool.
 BELT_REF = re.compile(rb"(\.git//mise/[^?\"]*\?ref=)[0-9a-f]{40}")
 
@@ -698,8 +701,7 @@ def takes_the_canon() -> bool:
     canon = identity.repository()
     return any(
         entry.path
-        for name in tracked.tracked(*MISE_CONFIGS)
-        if name.endswith(".toml")
+        for name in tracked.tracked(*MISE_TOML)
         for entry in mise_config.remote_entries(Path(name), canon)
     )
 
