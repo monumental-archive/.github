@@ -175,7 +175,7 @@ def test_comments_and_blank_lines_are_not_rows(domains: biome_config.Domains) ->
 
 # What a repository may and may not put in its own biome.json.
 def check(
-    document: object, identity: dict[str, list[str]], *, admissible: bool
+    document: object, domains: biome_config.Domains, *, admissible: bool
 ) -> list[str]:
     """Judge one declaration.
 
@@ -183,7 +183,7 @@ def check(
         The refusals.
 
     """
-    problems = biome_config.declaration(document, identity)[1]
+    problems = biome_config.declaration(document, domains)[1]
     assert (not problems) == admissible, f"{document} -> {problems}"
     return problems
 
@@ -200,14 +200,14 @@ def test_admissible_declarations(domains: biome_config.Domains) -> None:
         {"linter": {"domains": {"vue": "all"}}},
     )
     for document in documents:
-        check(document, domains.identity, admissible=True)
+        check(document, domains, admissible=True)
 
 
 def test_a_repository_may_not_write_none(domains: biome_config.Domains) -> None:
     """The word "none" is the belt's — writing it here switches a domain off."""
     problems = check(
         {"linter": {"domains": {"react": "none"}}},
-        domains.identity,
+        domains,
         admissible=False,
     )
     assert "none" in problems[0]
@@ -219,27 +219,28 @@ def test_a_repository_may_not_lower_a_domain_it_claims(
     """A "recommended" value is below the org's level, so it is refused."""
     check(
         {"linter": {"domains": {"react": "recommended"}}},
-        domains.identity,
+        domains,
         admissible=False,
     )
 
 
-@pytest.mark.parametrize("domain", ORG_DOMAINS)
-def test_org_domains_may_not_be_named_at_all(
-    domain: str, domains: biome_config.Domains
-) -> None:
-    """An org domain is strictness, not identity."""
+def test_org_domains_may_not_be_named_at_all(domains: biome_config.Domains) -> None:
+    """Each org row of the delivered table is refused as the org's (#3850)."""
+    claims = dict.fromkeys(domains.org, "all")
+    problems = check({"linter": {"domains": claims}}, domains, admissible=False)
+    assert problems == [
+        f'"{domain}" is the org\'s to set — a repository claims a domain only '
+        "for what it depends on"
+        for domain in domains.org
+    ]
+
+
+def test_a_name_in_no_row_is_refused_as_unknown(domains: biome_config.Domains) -> None:
+    """A typo is told the name is unknown, not about org strictness (#3850)."""
     problems = check(
-        {"linter": {"domains": {domain: "all"}}},
-        domains.identity,
-        admissible=False,
+        {"linter": {"domains": {"raect": "all"}}}, domains, admissible=False
     )
-    assert domain in problems[0]
-
-
-def test_an_unknown_domain_is_refused(domains: biome_config.Domains) -> None:
-    """A typo must red rather than silently claim nothing."""
-    check({"linter": {"domains": {"raect": "all"}}}, domains.identity, admissible=False)
+    assert problems == ['"raect" is no domain of the pinned biome\'s']
 
 
 def test_rules_may_not_travel_with_the_declaration(
@@ -248,7 +249,7 @@ def test_rules_may_not_travel_with_the_declaration(
     """The whole point: no repo-side surface on which to lower a rule."""
     problems = check(
         {"linter": {"rules": {"correctness": {"noNodejsModules": "off"}}}},
-        domains.identity,
+        domains,
         admissible=False,
     )
     assert "linter.rules" in problems[0]
@@ -261,7 +262,7 @@ def test_other_biome_sections_are_refused(
     key: str, domains: biome_config.Domains
 ) -> None:
     """An overrides block is a per-path weakening surface; so is formatter."""
-    check({key: {}}, domains.identity, admissible=False)
+    check({key: {}}, domains, admissible=False)
 
 
 def test_a_schema_url_is_refused(domains: biome_config.Domains) -> None:
@@ -272,7 +273,7 @@ def test_a_schema_url_is_refused(domains: biome_config.Domains) -> None:
     """
     problems = check(
         {"$schema": "https://biomejs.dev/schemas/2.6.9/schema.json"},
-        domains.identity,
+        domains,
         admissible=False,
     )
     assert problems == ['"$schema" — a repository states its domains and nothing else']
@@ -289,7 +290,7 @@ def test_wrong_shapes_are_refused_rather_than_crashing(
         {"linter": {"domains": []}},
     )
     for document in shapes:
-        check(document, domains.identity, admissible=False)
+        check(document, domains, admissible=False)
 
 
 # Silence is the other way to lower a rule, so silence is checked.
@@ -752,7 +753,7 @@ def test_a_repository_may_not_declare_an_override_of_its_own(
     """The widening a repo would reach for is refused by name (#695)."""
     problems = biome_config.declaration(
         {"overrides": [{"includes": ["src/**"], "linter": {"rules": {}}}]},
-        domains.identity,
+        domains,
     )[1]
     assert problems
     assert "overrides" in problems[0]
@@ -1596,11 +1597,16 @@ def test_a_malformed_nursery_row_is_refused_by_name(
             {"linter": {"domains": {"types": "all"}}},
             [
                 (
-                    '"types" is not a domain a repository may claim — '
-                    "project, types and test are org strictness"
+                    '"types" is the org\'s to set — a repository claims a domain '
+                    "only for what it depends on"
                 )
             ],
             id="org domain",
+        ),
+        pytest.param(
+            {"linter": {"domains": {"angular": "all"}}},
+            ['"angular" is no domain of the pinned biome\'s'],
+            id="unknown domain",
         ),
     ],
 )
@@ -1608,7 +1614,7 @@ def test_each_refusal_is_worded_as_written(
     document: object, said: list[str], domains: biome_config.Domains
 ) -> None:
     """The line a repository reads is the line the guard wrote."""
-    assert biome_config.declaration(document, domains.identity)[1] == said
+    assert biome_config.declaration(document, domains)[1] == said
 
 
 def test_a_manifest_after_an_unreadable_one_is_still_read(

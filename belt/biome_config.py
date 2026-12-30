@@ -18,15 +18,19 @@ one fact and keep the arithmetic here:
 
   the repo says   {"linter": {"domains": {"react": "all"}}}
   the belt writes react "all", every other identity domain "none", and
-                  project/types/test "all" because they are org strictness
+                  every org domain "all", because it is org strictness
+
+Which domain is which is its row's to say, `identity` or `org`, in
+`mise/biome-domains.tsv`.
 
 A repo can therefore only ever turn a domain ON for itself, and only for
 a domain that is a statement about its dependencies. It cannot write
-"none", cannot name `project`, `types` or `test`, and cannot put anything
-else in the file — each refused by name below. Declaring nothing is not
-an escape either: a repository whose own manifests carry a domain's
-trigger package MUST claim it, because a react repo that stays silent
-would otherwise get react's rules turned off by this very mechanism.
+"none", cannot name an org domain or one the table has no row for, and
+cannot put anything else in the file — each refused by name below.
+Declaring nothing is not an escape either: a repository whose own
+manifests carry a domain's trigger package MUST claim it, because a
+react repo that stays silent would otherwise get react's rules turned
+off by this very mechanism.
 
 Over-claiming is deliberately legal. Naming a domain the repo has no
 dependency for turns rules ON, and the hazard is one-directional.
@@ -187,9 +191,7 @@ def read_nursery(path: Path) -> dict[str, str]:
     return {row.rule: row.domain for row in biome_domains.nursery(path)}
 
 
-def declaration(
-    document: object, identity: dict[str, list[str]]
-) -> tuple[set[str], list[str]]:
+def declaration(document: object, domains: Domains) -> tuple[set[str], list[str]]:
     """Read a repository's `biome.json` against what a repo may say.
 
     Returns:
@@ -212,21 +214,23 @@ def declaration(
         for key in linter
         if key != "domains"
     ]
-    domains = linter.get("domains", {})
-    if not is_object(domains):
+    claims = linter.get("domains", {})
+    if not is_object(claims):
         return set(), [*problems, '"linter.domains" must be an object']
-    for domain, value in domains.items():
-        if domain not in identity:
+    for domain, value in claims.items():
+        if domain in domains.org:
             problems.append(
-                f'"{domain}" is not a domain a repository may claim — '
-                "project, types and test are org strictness",
+                f'"{domain}" is the org\'s to set — a repository claims a '
+                "domain only for what it depends on",
             )
+        elif domain not in domains.identity:
+            problems.append(f'"{domain}" is no domain of the pinned biome\'s')
         elif value != CLAIM:
             problems.append(
                 f'"{domain}": "{value}" — the only value a repository may '
                 f'write is "{CLAIM}"; the belt writes every "none"',
             )
-    return set(domains), problems
+    return set(claims), problems
 
 
 def declared_packages(manifests: list[Path]) -> dict[str, list[str]]:
@@ -474,7 +478,7 @@ def listings(projects: list[str]) -> dict[str, bytes]:
     return {cfg: tsconfig.listing(cfg) for cfg in projects} if node else {}
 
 
-def read_claims(path: Path, identity: dict[str, list[str]]) -> set[str]:
+def read_claims(path: Path, domains: Domains) -> set[str]:
     """Read the domains a repository's declaration at `path` claims.
 
     Returns:
@@ -494,7 +498,7 @@ def read_claims(path: Path, identity: dict[str, list[str]]) -> set[str]:
             ["it declares only this repository's biome domains"],
             subject=bad.subject,
         ) from bad
-    claimed, problems = declaration(document, identity)
+    claimed, problems = declaration(document, domains)
     if problems:
         raise findings.RefusedError(
             f"{path} says more than a repository may say",
@@ -524,7 +528,7 @@ def run(
     """
     domains = read_domains(MISE / "biome-domains.tsv")
     nursery = read_nursery(MISE / "biome-nursery-domains.tsv")
-    claimed = read_claims(args.declaration, domains.identity)
+    claimed = read_claims(args.declaration, domains)
     unclaimed = omissions(claimed, domains.identity, declared_packages(manifests))
     if unclaimed:
         raise findings.RefusedError(
