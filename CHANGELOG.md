@@ -6,6 +6,42 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [8.0.0](https://github.com/monumental-archive/.github/compare/v7.0.0...v8.0.0) - 2026-12-30
+
+### Breaking
+
+- `repro-check.yml` refuses a run on a branch. In the pull request that takes this pin, a caller calls `repro-latest.yml`, with `actions: write`, where `github.ref_type` is `branch`, and `repro-check.yml` where it is `tag`, and names `github.ref` in its `concurrency` group. The header of `repro-check.yml` gives the file. ([#3867](https://github.com/monumental-archive/.github/pull/3867))
+- `lint:canon-files` is red on a `mise.toml` or a `mise.<env>.toml` with no marker line, and on a `renovate.json` with a key of its own. Put the line the lint prints below the canon's includes and above the repository's own part, then run `mise run fix`. ([#3873](https://github.com/monumental-archive/.github/pull/3873))
+- a repository's `deny.toml` holds the lists of its tree alone. `lint:deny` refuses any other key by name: delete the settings, and write each entry as a table under a header of its own, such as `[[bans.skip]]`. The policy is the canon's `mise/deny-org.toml`. ([#3879](https://github.com/monumental-archive/.github/pull/3879))
+
+### Added
+
+- `lint:notices` is new. On a pull request it names each package a release would compile in that ships no licence file and has none tracked in `THIRD-PARTY-LICENSES/`, and each licence the canon holds no text for. Before, the release's build was the first to say so. ([#3876](https://github.com/monumental-archive/.github/pull/3876))
+- `mise run fix` writes the belt's includes in `mise.toml` and in each `mise.<env>.toml`, at the gate stub's commit and version, and the whole of `renovate.json`. `lint:canon-files` is red where one differs. The org's Renovate preset runs `go mod tidy` after a Go module update, so a repository no longer sets `gomodTidy`. ([#3873](https://github.com/monumental-archive/.github/pull/3873))
+- `lint:deny` is red on any cargo-deny warning, such as a build script allowed for a crate that is not in the graph, and on a build script the repository does not list. `audit:std-replacements` names optional dependencies too. ([#3879](https://github.com/monumental-archive/.github/pull/3879))
+
+### Fixed
+
+- where biome could not run, as on a config it refuses, `lint:biome` and `lint:biome-types` say that it exited with its status and wrote no report. Before, they said its JSON summary had changed shape. ([#3849](https://github.com/monumental-archive/.github/pull/3849))
+- The gate of a push to the default branch no longer ends red on a Windows platform with `belt gate-cache-key: error: unrecognized arguments`. The check that failed there now runs on pull requests too. ([#3865](https://github.com/monumental-archive/.github/pull/3865))
+- `lint:coverage-exclusions` names a Rust coverage exclusion wherever its attribute stands and however it is laid out, such as `fn a() {} #[coverage(off)] fn b() {}` or a `#[cfg_attr(...)]` over several lines, and one conditioned on `coverage_nightly`. It also names `node:coverage ignore` comments in TypeScript and JavaScript. Each passed before. ([#3868](https://github.com/monumental-archive/.github/pull/3868))
+- `lint:biome` and `lint:biome-types` no longer fail at random with "No such file or directory" on a `.belt-` folder when they run side by side. Biome's generated config now stays in a clone, at `.belt/biome-org.generated.json`, which git ignores. ([#3869](https://github.com/monumental-archive/.github/pull/3869))
+- `lint:canon-files` and `fix:canon-files` refuse a whole number past 9007199254740991 in `.github/canon.toml`, where they wrote a different number before. `audit:badges` reads a shield whose number follows a control character as 0, where it ended in a traceback. ([#3877](https://github.com/monumental-archive/.github/pull/3877))
+- the scheduled reproducibility audit rebuilds a release with the canon that built it, so a newer canon that changes an artifact no longer turns it red. A red one names the run at the release's tag. ([#3867](https://github.com/monumental-archive/.github/pull/3867))
+- **biome:** `lint:biome` and `lint:biome-types` run biome 2.6.12, with its sixteen new nursery rules on. The one with findings today is `noExcessiveNestedCalls`, which reports calls nested more than three deep in each other's arguments; name the inner value. ([#3720](https://github.com/monumental-archive/.github/pull/3720))
+- **biome:** `lint:biome` and `fix:biome` refuse a domain in `biome.json` for its own reason. `"github"` is now `"github" is the org's to set — a repository claims a domain only for what it depends on`, and `"raect"` is `"raect" is no domain of the pinned biome's`. Before, both were told that project, types and test are org strictness. ([#3870](https://github.com/monumental-archive/.github/pull/3870))
+
+### Documentation
+
+- keep file lists off a batch card (#3856) ([#3857](https://github.com/monumental-archive/.github/pull/3857))
+- cap what a lane runs on the shared machine (#3874) ([#3875](https://github.com/monumental-archive/.github/pull/3875))
+
+### Dependencies
+
+- update monumental-archive/signer to 7db64a0 ([#3852](https://github.com/monumental-archive/.github/pull/3852))
+- update codecov/codecov-action to v7.2.0 ([#3854](https://github.com/monumental-archive/.github/pull/3854))
+- update monumental-archive/signer to b47612e ([#3866](https://github.com/monumental-archive/.github/pull/3866))
+
 ## [7.0.0](https://github.com/monumental-archive/.github/compare/v6.0.1...v7.0.0) - 2026-12-30
 
 ### Breaking
