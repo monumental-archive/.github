@@ -942,19 +942,29 @@ options:
   --gate      the gate's shards
 """,
     "mutants-python": """\
-usage: belt mutants-python [-h] {gate} ...
+usage: belt mutants-python [-h] {gate,listing} ...
 
 Run this shard's Python mutants
 
 positional arguments:
-  {gate}
-    gate      judge the functions the change touches
+  {gate,listing}
+    gate          judge the functions the change touches
+    listing       count the mutants the gate judges, for GITHUB_OUTPUT
+
+options:
+  -h, --help      show this help message and exit
+""",
+    "mutants-python gate": """\
+usage: belt mutants-python gate [-h]
 
 options:
   -h, --help  show this help message and exit
 """,
-    "mutants-python gate": """\
-usage: belt mutants-python gate [-h]
+    "mutants-python listing": """\
+usage: belt mutants-python listing [-h] runners
+
+positional arguments:
+  runners     the most runners it may start
 
 options:
   -h, --help  show this help message and exit

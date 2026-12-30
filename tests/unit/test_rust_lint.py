@@ -2372,12 +2372,12 @@ def test_a_rustfmt_warning_on_stderr_is_read(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A rustfmt warning on stderr is the check, its bytes shown."""
-    planted_state.enter(monkeypatch, STUB_FMT_ERR="Warning: unknown option \\377\\n")
+    planted_state.enter(monkeypatch, STUB_FMT_ERR="Warning: unknown\\roption \\377\\n")
     status = launcher.ended(lambda: rust_lint.main(["lint"]))
     out, err = capfd.readouterr()
     assert status == 1, out + err
     assert err.startswith(
-        "Warning: unknown option \\xff\n"
+        "Warning: unknown\\roption \\xff\n"
         + planted_state.finding(
             "Cargo.toml: rustfmt warned — an ignored option means a weaker format,"
             " silently"

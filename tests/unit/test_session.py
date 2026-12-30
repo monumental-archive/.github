@@ -415,21 +415,27 @@ def test_a_left_process_is_asked_for_by_its_id(
 ) -> None:
     """The option POSIX gives `ps` for it, and its command with no heading."""
     as_task("audit:mutants")
-    monkeypatch.setattr(session, "ps", lambda *options: " ".join(options))
+    monkeypatch.setattr(session, "ps", lambda *options: " ".join(options).encode())
     session.left_running("tool", [41])
     said = "audit:mutants: left running after tool: 41 -o command= -p 41\n"
     assert capfd.readouterr().err == said
 
 
 def test_a_command_that_is_no_text_is_still_named(
-    session_tree: sessions.Tree, monkeypatch: pytest.MonkeyPatch
+    session_tree: sessions.Tree,
+    as_task: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """MacOS prints an argument's bytes as they are."""
+    """MacOS prints an argument's bytes as they are, a carriage return too."""
+    as_task("audit:mutants")
     session_tree.store.plant(
-        session_tree.folder / "ps", "#!/bin/sh\nprintf 'sh a\\377b'\n"
+        session_tree.folder / "ps", "#!/bin/sh\nprintf 'sh a\\rb \\377'\n"
     )
     monkeypatch.setenv("PATH", str(session_tree.folder), prepend=os.pathsep)
-    assert session.ps("-A") == "sh a\ufffdb"
+    session.left_running("tool", [41])
+    said = "audit:mutants: left running after tool: 41 sh a\\rb \\xff\n"
+    assert capfd.readouterr().err == said
 
 
 def test_a_stop_sent_to_the_legs_group_leaves_the_listing(
@@ -446,3 +452,10 @@ def test_a_stop_sent_to_the_legs_group_leaves_the_listing(
     assert session.members(1) == []
     (group,) = groups
     assert group != os.getpgrp()
+
+
+def test_in_session_keeps_a_lone_carriage_return_and_shows_bytes_that_are_not_utf8(
+    session_tree: sessions.Tree,
+) -> None:
+    """What the session wrote is shown, no line cut in two (#3679)."""
+    assert ran(session_tree, "printf 'a\\rb \\377\\n'\n") == (0, "a\rb \\xff\n")

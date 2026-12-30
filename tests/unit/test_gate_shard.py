@@ -1962,7 +1962,7 @@ def test_a_pull_request_touching_none_of_a_language_plans_no_runner(
     [
         ({"src/lib.rs": "one\ntwo\n"}, "rust"),
         ({"src/a.go": "one\ntwo\n"}, "go"),
-        ({"src/a.py": "def one(): ...\ndef two(): ...\n"}, "python"),
+        ({"src/a.py": "def one(): ...\n"}, "python"),
         ({"src/a.ts": "one\ntwo\n"}, "typescript"),
     ],
     ids=["rust", "go", "python", "typescript"],
@@ -1975,8 +1975,8 @@ def test_a_pull_request_touching_a_language_plans_its_count(
 ) -> None:
     """The language's own count, and the other languages none.
 
-    Python takes a runner for each function touched, so its change
-    touches as many as its count (#3089).
+    One line or one function is enough: the listing job says how many of
+    them start (#3175, #3176, #3829).
     """
     changed.commit(change)
     changed.on("pull_request")

@@ -27,10 +27,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, launcher, session, speed, tracked
+from belt import decoded, findings, launcher, session, speed, tracked
 from belt.skipped import Skip
 from tests.support import sessions, standins
 from tests.support import shared as support
+from tests.support.answering import Answer, Call, answering
 
 if TYPE_CHECKING:
     import contextlib
@@ -1237,3 +1238,18 @@ def test_a_bad_call_names_the_command(capfd: pytest.CaptureFixture[str]) -> None
         speed.main(["--x"])
     assert refused.value.code == support.USAGE
     assert capfd.readouterr().err.startswith("usage: belt speed ")
+
+
+def test_a_release_whose_tag_is_not_utf8_is_refused(repository: Repository) -> None:
+    """Git's answer is read by the belt's one rule (#3679)."""
+    repository.commit(plan=COMMAND)
+
+    def git(call: Call) -> Answer:
+        named = "describe" in call.argv
+        return Answer(out=b"\xff\n" if named else f"{speed.FILE}\0".encode())
+
+    with (
+        answering(git),
+        pytest.raises(decoded.UndecodableError, match=r"^not UTF-8: byte 0 "),
+    ):
+        speed.adoption()

@@ -36,7 +36,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import fetch_images, findings, inputs
+from belt import decoded, fetch_images, findings, inputs
 from belt.release import notices
 
 if TYPE_CHECKING:
@@ -59,14 +59,14 @@ def owed(repository: str, binary_crate: str) -> list[str]:
     return [f"/usr/share/licenses/{name}/{directory}" for directory in texts]
 
 
-def words(done: subprocess.CompletedProcess[str]) -> str:
+def words(done: subprocess.CompletedProcess[bytes]) -> str:
     """Say why a docker that failed did.
 
     Returns:
         Its own words, or its status where it had none.
 
     """
-    return done.stderr.strip() or f"docker exited {done.returncode}"
+    return decoded.shown_text(done.stderr).strip() or f"docker exited {done.returncode}"
 
 
 def docker(*args: str) -> str:
@@ -82,7 +82,7 @@ def docker(*args: str) -> str:
     done = fetch_images.docker(*args, env=None)
     if done.returncode != 0:
         raise findings.RefusedError(words(done), annotate=True)
-    return done.stdout.strip()
+    return decoded.load_text(done.stdout).strip()
 
 
 def holds_a_file(tree: Path) -> bool:

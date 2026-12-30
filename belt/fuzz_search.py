@@ -223,12 +223,11 @@ def teed(
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            errors="replace",
         ) as run,
     ):
         lines = run.stdout or ()
         for raw in lines:
-            line = raw.removesuffix("\n")
+            line = decoded.shown_text(raw).removesuffix("\n")
             if stamped:
                 line = f"{int(time.monotonic() - start)} {line}"
             workflow_command.say(line)

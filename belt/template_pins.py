@@ -105,8 +105,9 @@ def first_tag(*args: str) -> str | None:
 
     """
     command = ["tag", *args, "--list", "v[0-9]*"]
-    listed = decoded.lines(tracked.answer("list the release tags", command).decode())
-    return listed[0] if listed else None
+    listed = tracked.answer("list the release tags", command)
+    tags = decoded.lines(decoded.load_text(listed))
+    return tags[0] if tags else None
 
 
 def released(shas: list[str]) -> tuple[list[str], list[str]]:

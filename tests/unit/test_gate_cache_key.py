@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, override
 
 import pytest
 
-from belt import findings, gate_cache_key, launcher
+from belt import findings, gate_cache_key, identity, launcher
 from tests.support import shared as support
 from tests.support import standins
 from tests.support.workflow_command import read_back
@@ -381,27 +381,91 @@ def cached_in(store: standins.Store, where: Path, said: str) -> None:
     )
 
 
+# How a config takes the belt's tools, and its tasks, from an address or a tree.
+TOOLS = 'include = ["{}mise/include/base.toml{}"]\n'
+TASKS = '[task_config]\nincludes = ["{}mise/tasks{}", "mise-tasks"]\n'
+
+
+def by_address(config: str, repository: str) -> str:
+    """Take what a config includes from a repository of github.com's.
+
+    Returns:
+        The config's text.
+
+    """
+    at = f"git::https://github.com/{repository}.git//"
+    return config.format(at, f"?ref={'a' * 40}")
+
+
 @pytest.mark.parametrize(
-    ("fetched", "kept"),
-    [(FETCHED, "true"), (FETCHED[:1], "true"), ((), "false")],
-    ids=["both directories", "one", "neither"],
+    "files",
+    [
+        {"mise.toml": TOOLS},
+        {"mise.toml": TASKS},
+        {"mise.rust.toml": TOOLS},
+        {".config/mise/conf.d/belt.toml": TOOLS},
+    ],
+    ids=["tools", "tasks", "an environment's", "a config directory's"],
 )
-def test_a_row_says_whether_mise_keeps_a_copy_of_the_canon(
-    fetched: tuple[str, ...],
-    kept: str,
+def test_a_copy_of_the_canon_is_kept_where_both_directories_are_there(
+    files: dict[str, str],
+    env: support.Env,
     runner: Path,
     copy: Path,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The directories are mise's, by whichever name of theirs they are given."""
-    for name in fetched:
-        (copy / name).mkdir(parents=True)
+    """Whichever config includes it; what is no config of mise's is not read."""
+    canon = identity.repository()
+    texts = {name: by_address(config, canon) for name, config in files.items()}
+    git_tree(Path.cwd(), {**texts, ".tool-versions": "go 1.27.5\n"}, env())
+    for fetched in FETCHED:
+        (copy / fetched).mkdir(parents=True)
     link = copy.with_name("short")
     link.symlink_to(copy)
     paths = f"{link}/{FETCHED[0]}\n{copy}/{FETCHED[1]}"
     assert launcher.ended(lambda: gate_cache_key.main(["includes", paths])) == 0
-    assert outputs(runner.read_text()) == {"kept": kept}
-    assert capfd.readouterr() == (f"gate-cache-key: {KEEPS[kept]}\n", "")
+    assert outputs(runner.read_text()) == {"kept": "true"}
+    assert capfd.readouterr() == (f"gate-cache-key: {KEEPS['true']}\n", "")
+
+
+@pytest.mark.parametrize("there", [FETCHED[:1], FETCHED[1:], ()])
+def test_a_directory_that_should_be_there_and_is_not_is_red(
+    there: tuple[str, ...],
+    runner: Path,
+    copy: Path,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Each is named, and the action to mend, and nothing is written (#3820)."""
+    as_task("gate")
+    Path("mise.toml").write_text(by_address(TOOLS, identity.repository()))
+    for name in there:
+        (copy / name).mkdir(parents=True)
+    paths = "\n".join(f"{copy}/{name}" for name in FETCHED)
+    assert launcher.ended(lambda: gate_cache_key.main(["includes", paths])) == 1
+    gone = ", no ".join(f"{copy}/{name}" for name in FETCHED if name not in there)
+    out, err = capfd.readouterr()
+    assert (out, runner.read_text()) == ("", "")
+    assert err == (
+        f"gate: a mise config includes the canon, and there is no {gone}\n"
+        "  .github/actions/mise-includes names each directory mise keeps its copy in\n"
+    )
+
+
+@pytest.mark.parametrize(
+    "config",
+    [TOOLS.format("", ""), TASKS.format("", ""), by_address(TASKS, "octo/other")],
+    ids=["tools by path", "tasks by path", "another repository's"],
+)
+def test_a_repository_that_takes_nothing_from_the_canon_keeps_no_copy(
+    config: str, runner: Path, copy: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No directory is looked for: there is none, and it is not red (#3820)."""
+    Path("mise.toml").write_text(config)
+    paths = "\n".join(f"{copy}/{name}" for name in FETCHED)
+    assert launcher.ended(lambda: gate_cache_key.main(["includes", paths])) == 0
+    assert outputs(runner.read_text()) == {"kept": "false"}
+    assert capfd.readouterr() == (f"gate-cache-key: {KEEPS['false']}\n", "")
 
 
 @pytest.fixture

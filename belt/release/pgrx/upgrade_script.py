@@ -3,7 +3,7 @@
 `belt generate-pgrx-upgrade` downloads the previous release's
 schema, builds the candidate's, and hands both here; this is the pure
 part between them: two schemas in, one upgrade script or one refusal
-out. It reads both as PostgreSQL's tokens (sql_tokens.py). It
+out. It reads both as PostgreSQL's tokens (belt/sql_tokens.py). It
 understands pgrx's own regular, deterministic output, not arbitrary SQL,
 and refuses anything it cannot soundly migrate, naming the statement.
 The derivation's round-trip proof (ALTER EXTENSION UPDATE against a live
@@ -22,18 +22,11 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from belt import decoded, findings, workflow_command
-from belt.release.pgrx import sql_tokens
-from belt.release.pgrx.sql_tokens import Kind, Token
+from belt.sql_tokens import Token, norm, spell, split_at, split_statements, tokens
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
     from pathlib import Path
 
-
-# What a bracket is closed by. An SQL-standard function body, `BEGIN
-# ATOMIC ... END`, holds whole statements and is one too, and so is a
-# `CASE ... END` in it (`split_at`).
-CLOSED_BY = {"(": ")", "[": "]"}
 
 FUNCTIONS = ("create function", "create or replace function")
 # Named object kinds: creatable when new, droppable by name when removed,
@@ -147,89 +140,6 @@ class Diff:
     failures: list[str] = field(default_factory=list[str])
 
 
-def split_at(tokens: Iterable[Token], *marks: str) -> list[list[Token]]:
-    """Split tokens at each of the `marks` that stands outside every bracket.
-
-    Returns:
-        The pieces, the marks left out: one more than there are marks.
-
-    """
-    pieces: list[list[Token]] = [[]]
-    closers: list[str] = []
-    words: list[str] = []
-    for token in tokens:
-        if token.blank:
-            pieces[-1].append(token)
-            continue
-        word = token.folded
-        words.append(word)
-        if closers and word == closers[-1]:
-            closers.pop()
-        if word in marks and not closers:
-            pieces.append([])
-        else:
-            pieces[-1].append(token)
-        if word in CLOSED_BY:
-            closers.append(CLOSED_BY[word])
-        elif words[-2:] == ["begin", "atomic"] or (word == "case" and "end" in closers):
-            closers.append("end")
-    return pieces
-
-
-def spell(tokens: Iterable[Token]) -> str:
-    """Spell normalised tokens.
-
-    Returns:
-        Their text, no space around it.
-
-    """
-    return "".join(token.text for token in tokens).strip(" ")
-
-
-def split_statements(text: str) -> list[list[Token]]:
-    """Split a schema at the semicolons that end its statements.
-
-    The comments pgrx puts before a statement are not the statement, and
-    a semicolon alone ends none.
-
-    Returns:
-        The statements, from their first word to before their semicolon.
-
-    Raises:
-        findings.RefusedError: the schema ends inside a statement.
-
-    """
-    *stmts, rest = (
-        list(itertools.dropwhile(lambda token: token.blank, piece))
-        for piece in split_at(sql_tokens.tokens(text), ";")
-    )
-    if rest:
-        raise findings.RefusedError(
-            f"unterminated statement in generated schema: {spell(rest)[:200]!r}"
-        )
-    return [stmt for stmt in stmts if stmt]
-
-
-def norm(stmt: list[Token]) -> list[Token]:
-    """Normalise a statement: no comments, one space for white space.
-
-    Every other token stays as written, so two literals that differ are
-    two statements. The first is one of them: a statement, and what is
-    `past` its opening words, starts with a word.
-
-    Returns:
-        The statement as the diff compares it.
-
-    """
-    normal: list[Token] = []
-    for token in stmt:
-        if not token.blank:
-            normal.append(token)
-        elif not normal[-1].blank:
-            normal.append(Token(Kind.SPACE, " "))
-    return normal
-
-
 def past(stmt: list[Token], opening: str) -> list[Token]:
     """Read past the words a statement opens with.
 
@@ -266,7 +176,7 @@ def fold(name: str) -> str:
         The name two spellings of one object share.
 
     """
-    return "".join(token.folded for token in sql_tokens.tokens(name))
+    return "".join(token.folded for token in tokens(name))
 
 
 def a_function(stmt: list[Token], rest: list[Token]) -> Statement:

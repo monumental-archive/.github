@@ -24,6 +24,7 @@ from belt import (
     tracked,
 )
 from belt.tree import MISE, ROOT
+from tests.support.answering import Answer, answering
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -345,3 +346,12 @@ def test_a_yq_that_refuses_is_said_in_its_words(
     assert str(refused.value) == "yq could not write it: no such \\xff"
     assert refused.value.subject == str(path)
     assert not path.exists()
+
+
+def test_a_git_directory_that_is_not_utf8_is_refused() -> None:
+    """A path TOML cannot hold is refused, never a traceback (#3679)."""
+    with (
+        answering(lambda _: Answer(out=b"\xff\n.git\n")),
+        pytest.raises(decoded.UndecodableError, match=r"^not UTF-8: byte 0 "),
+    ):
+        gate_config.platform()

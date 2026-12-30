@@ -50,6 +50,7 @@ from belt import (
 from belt.pgrx_postgres import PACKAGE
 from tests.support import shared as support
 from tests.support import standins
+from tests.support.answering import Answer, answering
 from tests.support.coverage_tasks import Measured, measure_in
 from tests.support.pgrx_test import (
     LABEL,
@@ -396,7 +397,7 @@ def test_a_failed_major_side_by_side_prints_its_output(planted: Planted) -> None
     log = (
         "test tests::pg_answers ... ok\n"
         "pgrx: the suite's own stderr\n"
-        "not utf-8: \ufffd\n"
+        "not utf-8: \\xff\n"
     )
     assert f"{banner}{log}" in done.stderr
     assert "pg18 failed" not in done.stderr
@@ -405,6 +406,17 @@ def test_a_failed_major_side_by_side_prints_its_output(planted: Planted) -> None
         "  crates/lab-pg at pg17 failed — a suite that does not pass measures nothing\n"
     )
     assert "suite run(s)" not in done.stdout
+
+
+def test_a_failed_major_s_lone_carriage_return_is_in_its_line(tmp_path: Path) -> None:
+    """Its log is shown as it was written, a line at a newline alone (#3679)."""
+    run = pgrx_test.Run(str(tmp_path), "lab-pg", 17)
+    with (
+        answering(lambda _: Answer(1, b"a\rb \xff\n")) as tools,
+        pytest.raises(findings.RefusedError),
+    ):
+        pgrx_test.side_by_side([(run, {})])
+    assert tools.err.endswith("its output follows ----\na\\rb \\xff\n")
 
 
 def test_every_failed_major_is_listed(planted: Planted) -> None:

@@ -26,6 +26,17 @@ the job's environment before it was cleared (probed on pytest 9.2.0,
   directory is restored for the next test. A test that needs another
   directory takes `monkeypatch.chdir`, which restores it.
 
+Two more hold the run, before the first of those and after the last:
+
+- THE SHIMS DIRECTORY (#3815). A mise that a row starts links every shim
+  it writes to the first `mise` on `PATH`, which may be a row's
+  stand-in. So `MISE_SHIMS_DIR` names a directory made for the run, and
+  the machine's own shims stay as they are. It is set in the job's
+  environment, not by a fixture: the hooks above put that environment
+  back after each test, and INHERITED names the variable, so collection,
+  every test and every process one starts have it. An xdist worker is a
+  run of its own, with a directory of its own.
+
 And these are asked for by name, in both suites:
 
 - `env`: `support.environment`, the one environment a process a test
@@ -61,9 +72,11 @@ reach the tree.
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -96,6 +109,16 @@ def replace_environment(wanted: dict[str, str]) -> None:
     """Make this process's environment `wanted` and nothing else."""
     os.environ.clear()
     os.environ.update(wanted)
+
+
+def pytest_configure() -> None:
+    """Give mise a shims directory of the run's own (#3815)."""
+    os.environ["MISE_SHIMS_DIR"] = tempfile.mkdtemp(prefix="mise-shims-")
+
+
+def pytest_unconfigure() -> None:
+    """Take the run's shims directory away, and the variable that names it."""
+    shutil.rmtree(os.environ.pop("MISE_SHIMS_DIR"))
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)

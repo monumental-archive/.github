@@ -29,7 +29,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings, fuzz_search, tracked
+from belt import decoded, findings, fuzz_search, tracked
 from tests.support.answering import Answer, Call, answering
 from tests.support.outcome import outcome
 from tests.support.prop_fuzz_finds import (
@@ -170,7 +170,7 @@ def test_a_run_s_output_is_its_log_line_by_line(
         stamped = steps is not None
         assert fuzz_search.teed(["tool"], kept, stamped=stamped) == status
         written = kept.read_text()
-    said = [text(line) for line in lines]
+    said = [decoded.shown_text(line) for line in lines]
     if steps is not None:
         said = [
             f"{int(at - times[0])} {line}"

@@ -88,8 +88,7 @@ def inventory() -> str:
     actor = inputs.required("GITHUB_ACTOR")
     subprocess.run(
         ["docker", "login", "ghcr.io", "-u", actor, "--password-stdin"],
-        input=inputs.required("GH_TOKEN"),
-        text=True,
+        input=inputs.required("GH_TOKEN").encode(),
         check=True,
     )
     Path("dist").mkdir(exist_ok=True)

@@ -8,8 +8,8 @@ terminal's escapes among it. A property writes the lines it draws with
 What `LINE` promises, held here: a newline is in none, so `log`'s lines
 are read back as they were drawn by the belt's one rule, `decoded.lines`,
 whatever else that some reader ends a line at is in them: a form feed,
-U+0085, U+2028. A lone carriage return is left out: `subprocess` still
-turns one into a newline where it decodes for the belt (.github#3679).
+U+0085, U+2028. A carriage return is left out: one that ended a line
+would be read as a CRLF's.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -51,10 +51,9 @@ def log(lines: Iterable[bytes]) -> bytes:
 def text(line: bytes) -> str:
     """Read a line with each byte that is no UTF-8 replaced.
 
-    `fuzz_search.teed` alone reads a tool so, as it copies a search's log.
-    Any other reader refuses such a byte (`decoded.load_text`) or shows its
-    escape (`decoded.shown_text`), so a row over one uses this for lines
-    that are all UTF-8, or to see that they are not.
+    The belt refuses such a byte of a tool's (`decoded.load_text`) or shows
+    its escape (`decoded.shown_text`), so a row uses this for lines that are
+    all UTF-8, or to see that they are not.
 
     Returns:
         The text.

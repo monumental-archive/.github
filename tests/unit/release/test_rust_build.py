@@ -27,8 +27,9 @@ from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import findings, launcher
+from belt import decoded, findings, launcher
 from belt.release import matrix, notices, notices_rust, rust_build
+from tests.support.answering import Answer, Call, answering
 from tests.unit.release import stubs
 
 if TYPE_CHECKING:
@@ -968,3 +969,20 @@ def test_no_class_writes_no_plan(build: Build) -> None:
     assert run.status == 0, run.stderr
     assert not (run.work / "plan").exists()
     assert "plans inventory" not in run.stdout
+
+
+def test_a_commit_date_that_is_not_utf8_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Git's answer is read by the belt's one rule (#3679)."""
+    monkeypatch.setattr(notices, "fill", lambda *_: None)
+    answers = {"cargo": json.dumps(WORKSPACE).encode(), "git": b"\xff\n"}
+
+    def answer(call: Call) -> Answer:
+        return Answer(out=answers.get(call.program, b""))
+
+    with (
+        answering(answer),
+        pytest.raises(decoded.UndecodableError, match=r"^not UTF-8: byte 0 "),
+    ):
+        rust_build.compile_and_stage({"TARGET": GNU, "STAGE_DIR": "stage"})

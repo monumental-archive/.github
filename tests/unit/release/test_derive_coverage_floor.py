@@ -19,10 +19,18 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import coverage_floor, coverage_measure, findings, launcher, pinned
+from belt import (
+    coverage_floor,
+    coverage_measure,
+    decoded,
+    findings,
+    launcher,
+    pinned,
+)
 from belt.release import coverage_figures as figures
 from belt.release import derive_coverage_floor
 from tests.support import shared as support
+from tests.support.answering import Answer, answering
 from tests.unit.release.test_coverage_figures import (
     LEGS,
     OTHER,
@@ -715,3 +723,13 @@ def test_a_tree_git_cannot_read_stops_the_step(
     assert status == 1
     assert "git could not name the commit to measure (exit 128): fatal: " in err
     assert not (derive_state.base / "gh.log").exists()
+
+
+@pytest.mark.usefixtures("derive_state")
+def test_a_commit_whose_id_is_not_utf8_is_refused() -> None:
+    """Git's answer is read by the belt's one rule (#3679)."""
+    with (
+        answering(lambda _: Answer(out=b"\xff\n")),
+        pytest.raises(decoded.UndecodableError, match=r"^not UTF-8: byte 0 "),
+    ):
+        derive_coverage_floor.derive("1.1.0")

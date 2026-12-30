@@ -42,11 +42,11 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import findings, workflow_command
+from belt import decoded, findings, workflow_command
 
 EXIT_REFUSED = 2
-# What Docker reads as a blank inside a line. The file is read with
-# universal newlines, so a CRLF file's lines carry no `\r`.
+# What Docker reads as a blank inside a line. `decoded.lines`
+# takes the `\r` of a CRLF with its line's end.
 BLANK = r"[ \t\v\f]"
 FROM_LINE = re.compile(rf"{BLANK}*FROM{BLANK}", re.IGNORECASE)
 # Greedy: the last ` AS <name>` on the line names its stage.
@@ -76,14 +76,14 @@ def bases(path: str) -> list[str]:
 
     """
     try:
-        text = Path(path).read_text(errors="surrogateescape")
+        text = Path(path).read_bytes().decode(errors="surrogateescape")
     except OSError:
         raise findings.RefusedError(
             f"{path} is not readable — a missing Dockerfile is a refusal,"
             " never an empty base list",
             status=EXIT_REFUSED,
         ) from None
-    lines = [line for line in text.split("\n") if FROM_LINE.match(line)]
+    lines = [line for line in decoded.lines(text) if FROM_LINE.match(line)]
     stages = {found.group(1) for line in lines if (found := STAGE.match(line))}
     refs: list[str] = []
     for line in lines:

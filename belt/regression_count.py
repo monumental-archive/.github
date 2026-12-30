@@ -38,7 +38,7 @@ import pathlib
 import re
 from typing import TYPE_CHECKING
 
-from belt import commit_scopes, findings, tracked, typed_std, workflow_command
+from belt import commit_scopes, decoded, findings, tracked, typed_std, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
@@ -270,7 +270,8 @@ def empty_tree(repo: pathlib.Path) -> str:
 
     """
     command = ["hash-object", "-t", "tree", os.devnull]
-    return tracked.answer("name the empty tree", command, repo).decode().strip()
+    named = tracked.answer("name the empty tree", command, repo)
+    return decoded.load_text(named).strip()
 
 
 def changes(repo: pathlib.Path, base: str, sha: str) -> list[Change]:

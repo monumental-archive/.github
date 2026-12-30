@@ -14,8 +14,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import launcher
+from belt import decoded, findings, launcher
 from belt.release import image_notices
+from tests.support.answering import Answer, answering
 
 if TYPE_CHECKING:
     from tests.support import standins
@@ -273,3 +274,21 @@ def test_a_docker_that_refuses_is_the_refusal(
     want = f"::error::image-notices: Error response from daemon: no {verb}\n"
     assert capfd.readouterr() == ("", want)
     assert docker.calls()[-1][1] == verb
+
+
+def test_a_container_whose_id_is_not_utf8_is_refused() -> None:
+    """Docker's answer is read by the belt's one rule (#3679)."""
+    with (
+        answering(lambda _: Answer(out=b"\xff\n")),
+        pytest.raises(decoded.UndecodableError, match=r"^not UTF-8: byte 0 "),
+    ):
+        image_notices.docker("container", "create")
+
+
+def test_words_that_are_not_utf8_are_shown() -> None:
+    """Why docker failed is never lost to its encoding (#3679)."""
+    with (
+        answering(lambda _: Answer(1, err=b"no \xff\n")),
+        pytest.raises(findings.RefusedError, match=r"^no \\xff$"),
+    ):
+        image_notices.docker("container", "create")

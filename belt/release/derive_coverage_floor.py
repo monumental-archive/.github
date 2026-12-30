@@ -207,7 +207,8 @@ def derive(version: str) -> int:
         emit("")
         return skipped(f"no {coverage_floor.DEFAULT_PATH}")
     command = ["rev-parse", "HEAD"]
-    sha = tracked.answer("name the commit to measure", command).decode().strip()
+    named = tracked.answer("name the commit to measure", command)
+    sha = decoded.load_text(named).strip()
     legs = read(sha) or measured(sha)
     source = f"{legs}\n{extension(sha)}\n"
     coverage_floor.derive(coverage_floor.DEFAULT_PATH, record, source, f"v{version}")

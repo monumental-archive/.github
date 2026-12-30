@@ -78,9 +78,6 @@ TAG_REF = re.compile(rf"^{SPACE}*ref:{SPACE}*v[0-9]", re.MULTILINE)
 YAML = ("*.yml", "*.yaml")
 LEFTHOOK = ("lefthook.yml", "*/lefthook.yml")
 RENOVATE = ("renovate.json", "*/renovate.json", ".github/renovate.json")
-# The configs mise reads at a repository's root (#3459): an include in any
-# of them is one mise takes.
-MISE = tuple(p for p in gate_cache_key.MISE_CONFIGS if p.endswith(".toml"))
 
 
 def read(path: Path) -> str:
@@ -294,7 +291,7 @@ def main(argv: list[str]) -> int:
         (lint.lefthook, tracked(selections.VENDOR, *LEFTHOOK)),
         (lint.renovate, tracked(selections.VENDOR, *RENOVATE)),
         # After the YAML, which names the gate stub's commit.
-        (lint.mise, tracked(*MISE)),
+        (lint.mise, tracked(*gate_cache_key.MISE_TOML)),
         (lint.workflow, selections.selected("workflows")),
     )
     for check, names in surfaces:
