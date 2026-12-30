@@ -79,6 +79,10 @@ def inventory() -> str:
     Returns:
         The `subjects` value.
 
+    Raises:
+        findings.RefusedError: an export names another reference than the
+            one trivy was asked for.
+
     """
     image = f"ghcr.io/{inputs.required('GITHUB_REPOSITORY').lower()}"
     actor = inputs.required("GITHUB_ACTOR")
@@ -92,6 +96,7 @@ def inventory() -> str:
     subjects = []
     for arch in ARCHES:
         pushed = digest(arch)
+        reference = f"{image}@{pushed}"
         document = f"dist/{arch}.spdx.json"
         subprocess.run(
             [
@@ -103,11 +108,18 @@ def inventory() -> str:
                 "spdx-json",
                 "--output",
                 document,
-                f"{image}@{pushed}",
+                reference,
             ],
             check=True,
         )
-        subjects.append(f"{subject(document)}={document}")
+        named = subject(document)
+        if named != reference:
+            raise findings.RefusedError(
+                f"{document} names {named!r}, not {reference}, which trivy was asked"
+                " to inventory",
+                annotate=True,
+            )
+        subjects.append(f"{named}={document}")
     subprocess.run(
         [
             pinned.tool("stele"),

@@ -416,3 +416,41 @@ def test_a_manifest_that_is_not_an_object_raises_the_refusal() -> None:
         refused.value.status,
         refused.value.annotate,
     ) == ("evidence-manifest.json is not a JSON object", "", 1, True)
+
+
+def test_a_tag_of_two_lines_is_not_a_release(
+    read_the_latest_release: ReadTheLatestRelease,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A second line would be an output of its own: refused (#3651)."""
+    read_the_latest_release.enter(monkeypatch, "v1.2.3\nversion=9")
+    assert launcher.ended(lambda: repro_resolve.main([])) == 1
+    assert "is not a v* release" in capfd.readouterr().err
+    assert not read_the_latest_release.written()
+
+
+def test_a_tag_that_is_not_utf8_is_refused(
+    read_the_latest_release: ReadTheLatestRelease, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reader's refusal, never a traceback (#3651)."""
+    read_the_latest_release.enter(monkeypatch, os.fsdecode(b"v1\xff"))
+    with pytest.raises(findings.RefusedError, match="not UTF-8"):
+        repro_resolve.main([])
+
+
+@pytest.mark.parametrize("checksums", ["a  b", "CHECKSUMS_EOF\ntag=v9\n"])
+def test_the_checksums_end_where_the_list_does(
+    checksums: str,
+    read_the_latest_release: ReadTheLatestRelease,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The runner reads the whole list back, whatever its last line (#3651)."""
+    read_the_latest_release.enter(monkeypatch, checksums=checksums)
+    assert launcher.ended(lambda: repro_resolve.main([])) == 0
+    assert read_the_latest_release.written() == [
+        ("checksums", checksums.removesuffix("\n")),
+        ("manifest", ""),
+        ("tag", "v1.2.3"),
+        ("version", "1.2.3"),
+    ]

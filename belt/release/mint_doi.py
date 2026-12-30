@@ -683,7 +683,7 @@ class Mint:
         """
         tar = gh(self.env, "api", f"repos/{self.repo}/tarball/{self.tag}")
         if tar.returncode != 0:
-            sys.stderr.write(tar.stderr.decode(errors="replace"))
+            sys.stderr.write(decoded.shown_text(tar.stderr))
             raise findings.RefusedError(
                 f"the source tarball of {self.tag} could not be fetched", annotate=True
             )
