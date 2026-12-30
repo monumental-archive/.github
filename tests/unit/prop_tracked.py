@@ -6,7 +6,8 @@
   them, each one there to read.
 - Invariance (V): `has` is true of exactly the names git holds, whatever a
   name would match as a pattern.
-- Invariance (V): `commit` answers any name with a full id or with None.
+- Invariance (V): `commit` answers any name with a full id or with None,
+  or refuses in git's words a path above the repository.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
