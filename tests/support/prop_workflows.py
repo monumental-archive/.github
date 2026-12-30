@@ -180,6 +180,10 @@ class Workflow:
         return [one for one in held.elements() if one]
 
 
+# A tree of drawn files, each by its path.
+type Tree = dict[str, Workflow]
+
+
 def printable(char: str) -> bool:
     """Say whether YAML takes a character as it is.
 
