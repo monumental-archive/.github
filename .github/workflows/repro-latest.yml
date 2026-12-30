@@ -1,0 +1,103 @@
+---
+# The scheduled half of the reproducibility audit: start the caller's own
+# workflow at its latest release's tag, wait for it, and be red with it
+# (#3855).
+#
+# A release is rebuilt by the workflow its own tag holds, and a schedule
+# runs on the default branch alone. So a caller calls this once where
+# `github.ref_type == 'branch'`, and `repro-check.yml`, a class each,
+# where it is `'tag'`; `repro-check.yml`'s header gives the caller's file
+# whole. Apart from `repro-check.yml` because a caller calls that once a
+# class, and one scheduled run would start the workflow once for each.
+#
+# The verdict is a job of the default branch's run, so that run's report
+# job keeps the one red-check issue. The run at the tag files nothing: the
+# finding here gives its address, where the digests are.
+#
+# It runs no code of the caller's: it checks nothing out, and reads the
+# latest release's tag and the name of the caller's file. A tag that
+# holds no such workflow, cut before its repository adopted the audit, is
+# red by name until the next release.
+name: repro-latest
+
+"on":
+  workflow_call: {}
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # No time limit: its time is the rebuild's, the repository's own code at
+  # a size the canon does not know (CONTRIBUTING.md).
+  rebuild:
+    name: Rebuild the latest release at its own tag
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read # reads the latest release
+      actions: write # starts the caller's workflow at the tag, and reads its run
+    steps:
+      - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
+        uses: $/.github/actions/canon
+
+      # The file is GITHUB_WORKFLOW_REF's, which names the caller's.
+      # The design and its tests: belt/release/repro_latest.py.
+      - name: Run the caller's workflow at the latest release's tag
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+          GH_TOKEN: ${{ github.token }}
+        run: python -I "${CANON_PATH:?}" repro-latest
+
+      # This job's findings records, for the report job (#1933).
+      - name: Hand the findings to the report job
+        if: ${{ always() }}
+        uses: $/.github/actions/findings
+
+  # Every scheduled workflow ends here (#1887), with one issue per red
+  # job (#1966): belt/standing_issue.py has the outcomes.
+  report:
+    name: Report red jobs
+    needs:
+      - rebuild
+    if: ${{ always() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read # the checkout
+      issues: write # each red job's red-check issue
+      actions: read # the run's job list and each red job's log
+      checks: read # a cancelled leg's annotations
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The belt's Python on PATH, from the canon tree this run resolved
+      # (#165, #3459).
+      - name: Resolve the canon tree and the belt's Python
+        uses: $/.github/actions/canon
+
+      # Every job's findings records (#1933), each job's in a directory
+      # named for its id (#3178).
+      - name: Collect the findings every job recorded
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: findings-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/findings
+
+      # `!cancelled()` stops this step when the cancel lands while it
+      # runs. A run cancelled earlier is read by belt/standing_issue.py:
+      # a leg that ran out of time is red, and one a person stopped is
+      # said in its job's open issue (#3167).
+      - name: Keep the red-check issue
+        if: ${{ !cancelled() }}
+        uses: $/.github/actions/standing-issue
+        with:
+          findings: ${{ runner.temp }}/findings
+...

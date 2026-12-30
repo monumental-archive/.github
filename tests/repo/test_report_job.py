@@ -72,6 +72,21 @@ def test_the_reproducibility_audit_reports() -> None:
     assert held == {**dict.fromkeys(others, reads), "report": {**reads, **GRANTS}}
 
 
+def test_the_audit_s_schedule_reports() -> None:
+    """repro-latest.yml reports, and one job of it may start a run (#3855).
+
+    Its scheduled caller is another repository's too.
+    """
+    path = CANON / WORKFLOWS / "repro-latest.yml"
+    assert report_problems(path) == []
+    jobs = workflow_yaml.jobs(workflow_yaml.document(path))
+    held = {name: job.get("permissions") for name, job in jobs.items()}
+    assert held == {
+        "rebuild": {"contents": "read", "actions": "write"},
+        "report": {"contents": "read", **GRANTS},
+    }
+
+
 @pytest.mark.parametrize("language", ["rust", "go", "python", "typescript"])
 def test_a_totals_job_waits_for_shards_that_ended(language: str) -> None:
     """After a cancel there are no counts, so no totals job runs (#3167)."""
