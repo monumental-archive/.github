@@ -227,7 +227,7 @@ def test_the_tag_comes_last(world: World, notes: str) -> None:
         assert "a published release already names it" in run.said.err
         return
     told = next(call for call in run.calls if call.argv[:3] == ["gh", "release", verb])
-    assert told.stdin == f"{notes}\n"
+    assert told.stdin == f"{notes}\n".encode()
     if world.written_draft:
         assert (run.said.status, run.did) == (world.written_draft, [verb])
     elif not world.signer:

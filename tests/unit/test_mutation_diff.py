@@ -11,7 +11,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, mutation_diff, tracked
+from belt import decoded, findings, mutation_diff, tracked
+from tests.support.answering import Answer, answering
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -585,3 +586,12 @@ def test_a_shard_starts_for_every_twenty_mutants_of_the_largest_run(
     monkeypatch.setenv("GITHUB_OUTPUT", str(out))
     mutation_diff.start(*counts)
     assert out.read_text() == said
+
+
+def test_a_blob_whose_id_is_not_utf8_is_refused() -> None:
+    """Git's answer is read by the belt's one rule (#3679)."""
+    with (
+        answering(lambda _: Answer(out=b"\xff")),
+        pytest.raises(decoded.UndecodableError, match=r"^not UTF-8: byte 0 "),
+    ):
+        mutation_diff.texts_before("a.py", "main")

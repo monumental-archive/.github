@@ -15,6 +15,7 @@ own scaffold/, is tests/repo/test_scaffold_assembly.py's.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -26,6 +27,7 @@ import pytest
 
 from belt import canon_files, decoded, launcher, own_config, scaffold_assembly
 from tests.support import shared as support
+from tests.support.answering import Answer, Call, answering
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -684,3 +686,23 @@ def test_the_report_is_flushed_before_the_tasks_run(
         f"{TASK}: 3 stub(s) assembled into a scratch repository\n"
     )
     assert out.at[-1] == out.getvalue()
+
+
+def test_a_failed_task_is_named_beside_one_whose_words_are_not_utf8(
+    tmp_path: Path,
+) -> None:
+    """What mise printed is only shown: no byte of it hides a finding (#3679)."""
+    inner = scaffold_assembly.Inner(tmp_path / "repository", tmp_path / "conf")
+    inner.tree.mkdir()
+    red = ["lint:one", "lint:two"]
+
+    def mise(_: Call) -> Answer:
+        ended = [{"name": task, "status": "failed"} for task in red]
+        inner.ended.write_text(json.dumps({"tasks": ended}))
+        return Answer(1, b"[lint:one] a\rb \xff\n[lint:two] red\n")
+
+    with answering(mise) as tools:
+        assert not inner.green(red)
+    assert tools.err == (
+        f"{TASK}: lint:one spoke:\n    a\\rb \\xff\n{TASK}: lint:two spoke:\n    red\n"
+    )

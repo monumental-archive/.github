@@ -9,7 +9,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import rustc
+from belt import decoded, rustc
+from tests.support.answering import Answer, answering
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -70,3 +71,12 @@ def test_a_rustc_that_fails_raises_its_failure(
         3,
     )
     assert capfd.readouterr() == ("", "error: toolchain 'gone' is not installed\n")
+
+
+def test_a_directory_that_is_not_utf8_is_refused() -> None:
+    """Its answer is read by the belt's one rule (#3679)."""
+    with (
+        answering(lambda _: Answer(out=b"\xff")),
+        pytest.raises(decoded.UndecodableError, match=r"^not UTF-8: byte 0 "),
+    ):
+        rustc.sysroot()

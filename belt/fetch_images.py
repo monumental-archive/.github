@@ -31,7 +31,7 @@ import subprocess
 import time
 from typing import TYPE_CHECKING
 
-from belt import findings, tool_run, workflow_command
+from belt import decoded, findings, tool_run, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -45,7 +45,7 @@ PAUSE = 10
 
 def docker(
     *args: str, env: Mapping[str, str] | None
-) -> subprocess.CompletedProcess[str]:
+) -> subprocess.CompletedProcess[bytes]:
     """Run docker to its end, keeping what it says.
 
     A docker that cannot be started is `tool_run.unstarted`'s refusal.
@@ -55,9 +55,7 @@ def docker(
 
     """
     try:
-        return subprocess.run(
-            ["docker", *args], env=env, capture_output=True, text=True
-        )
+        return subprocess.run(["docker", *args], env=env, capture_output=True)
     except OSError as err:
         tool_run.unstarted(err, "docker")
 
@@ -75,7 +73,8 @@ def fetch(images: Iterable[str], env: Mapping[str, str] | None = None) -> None:
     asked = docker("version", "--format", "{{.Server.Version}}", env=env)
     if asked.returncode != 0:
         raise findings.RefusedError(
-            f"docker's daemon does not answer: {asked.stderr.strip()}"
+            "docker's daemon does not answer:"
+            f" {decoded.shown_text(asked.stderr).strip()}"
         )
     for image in images:
         workflow_command.say(f"{image}: {held(image, env)}")
@@ -99,7 +98,7 @@ def held(image: str, env: Mapping[str, str] | None) -> str:
         if attempt == ATTEMPTS:
             raise findings.RefusedError(
                 f"could not fetch the test image {image} after {attempt} attempts:"
-                f" {pulled.stderr.strip()}"
+                f" {decoded.shown_text(pulled.stderr).strip()}"
             )
         time.sleep(attempt * PAUSE)
         attempt += 1

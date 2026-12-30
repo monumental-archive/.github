@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import pinned
+from belt import decoded, pinned
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -31,4 +31,4 @@ def sysroot(env: Mapping[str, str] | None = None) -> Path:
         stdout=subprocess.PIPE,
         check=True,
     ).stdout
-    return Path(asked.decode().strip())
+    return Path(decoded.load_text(asked).strip())

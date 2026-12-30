@@ -129,7 +129,7 @@ import pytest
 
 from belt import decoded, findings, launcher
 from belt.release import mint_doi
-from tests.support import dropping_host
+from tests.support import answering, dropping_host
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -3000,18 +3000,51 @@ def test_a_token_http_cannot_carry_is_never_printed(
     assert support.FAKE_CREDENTIAL not in run.stdout
 
 
-def test_a_citation_that_is_not_utf8_is_no_citation(
+def test_a_citation_that_is_not_utf8_is_refused_as_that(
     capfd: pytest.CaptureFixture[str], mint: Mint
 ) -> None:
-    """The read succeeded, but its content does not decode: refused by name."""
+    """The tag has the file, so it is not said to have none (#3679)."""
     minting = mint("0BSD", cff_raw=b"\xff")
     status = launcher.ended(
         lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
     )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
-    assert "::error::mint-doi: no CITATION.cff at v1.3.5 — " in run.stdout
+    assert run.stderr == (
+        "::error::mint-doi: UndecodableError: not UTF-8: byte 0 cannot be decoded\n"
+    )
     assert run.requests == []
+
+
+@pytest.mark.parametrize(
+    ("content", "refusal", "said"),
+    [
+        pytest.param(
+            base64.b64encode(b"\xff"),
+            decoded.UndecodableError,
+            r"^not UTF-8: byte 0 ",
+            id="not UTF-8",
+        ),
+        pytest.param(
+            b"a",
+            findings.RefusedError,
+            r"^no CITATION\.cff at v1\.3\.5 — ",
+            id="not base64",
+        ),
+    ],
+)
+def test_content_that_is_no_text_is_refused(
+    content: bytes, refusal: type[findings.RefusedError], said: str
+) -> None:
+    """Of the file the tag has, and of an answer that is no file's content."""
+    step = mint_doi.Mint(
+        None, mint_doi.Zenodo("", "", ""), "1.3.5", "v1.3.5", "o/r", "summary"
+    )
+    with (
+        answering.answering(lambda _: answering.Answer(out=content)),
+        pytest.raises(refusal, match=said),
+    ):
+        step.fetch()
 
 
 def test_compact_writes_utf8_as_jq_does() -> None:

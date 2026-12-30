@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING
 
 from belt import (
     clippy_ladder,
+    decoded,
     findings,
     mise_config,
     offline,
@@ -212,22 +213,22 @@ def format_check(root: str) -> int:
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        errors="backslashreplace",
     )
+    said = decoded.shown_text(done.stdout)
     # Both of rustfmt's config failure modes are WARNINGS that exit 0
     # (measured): an unknown key, and a nightly-only option on a stable
     # toolchain. Either formats to a weaker standard behind a green gate,
     # so the warnings are the check and the exit code is only half of it.
     # Both are read from the one run, and one run can hold both (#2500).
     found: list[str] = []
-    if WARNING.search(done.stdout):
+    if WARNING.search(said):
         found.append(
             "rustfmt warned — an ignored option means a weaker format, silently"
         )
     if done.returncode != 0:
         found.append("formatting differs from the org's — run 'mise run fix:rust'")
     if found:
-        workflow_command.say_lines(done.stdout, stream=sys.stderr)
+        workflow_command.say_lines(said, stream=sys.stderr)
         for message in found:
             findings.finding(root, message)
         return 1

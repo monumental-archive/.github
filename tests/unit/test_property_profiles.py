@@ -2,9 +2,10 @@
 
 Each row plants property files and runs the gate over them, its pytest
 a real in-process one that loads the belt's plugin, so the plugin's
-hook judges what that pytest collected. The last rows run a property
-under the profiles that keep an example database (#3671). The runner's own
-rows, over a stand-in pytest, are test_property_runner.py's.
+hook judges what that pytest collected. The last row runs a property
+under each profile, one of which keeps an example database (#3671). The
+runner's own rows, and those on what the plugin reads of a search's record,
+are test_property_runner.py's.
 """
 
 from __future__ import annotations
@@ -265,7 +266,7 @@ PROPERTY = Path("prop_x.py")
 FAILS = HOLDS.replace("2 * n % 2 == 0", "n < 10")
 
 
-class Replay:
+class Profiled:
     """A property run under one of the belt's profiles, over one storage directory."""
 
     def __init__(
@@ -289,48 +290,30 @@ class Replay:
         PROPERTY.write_text(text)
         self.monkeypatch.delitem(sys.modules, property_runner.PLUGIN, raising=False)
         return self.pytester.runpytest_inprocess(
-            *property_runner.arguments(
-                profile, [PROPERTY], seed=None, count=None, report=None
-            ),
+            *property_runner.arguments(profile, [PROPERTY], seed=None, report=None),
             plugins=[Kept()],
         )
 
 
 @pytest.fixture
-def replay(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> Replay:
+def profiled(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> Profiled:
     """Give a row its runs over one storage directory.
 
     Returns:
         The runs.
 
     """
-    return Replay(pytester, monkeypatch)
-
-
-def test_a_saved_failing_input_is_red_when_replayed(replay: Replay) -> None:
-    """The fuzz profile saves the input, and the replay fails with it."""
-    replay.run("fuzz", FAILS).assert_outcomes(failed=1)
-    done = replay.run("replay", FAILS)
-    done.assert_outcomes(failed=1)
-    done.stdout.re_match_lines([r"E\s+Failing test case: test_holds\($", r"E\s+n=10,$"])
-
-
-def test_a_replay_with_nothing_saved_tries_no_input(replay: Replay) -> None:
-    """A property that fails, and an empty database: green, no input drawn."""
-    done = replay.run("replay", FAILS)
-    assert done.ret == 0
-    done.assert_outcomes(skipped=1)
-    done.stdout.fnmatch_lines(["*Hypothesis has been told to run no test cases*"])
+    return Profiled(pytester, monkeypatch)
 
 
 @pytest.mark.parametrize(
     ("profile", "kept"), [("gate", False), ("audit", False), ("fuzz", True)]
 )
 def test_only_the_guided_pass_keeps_a_failing_input(
-    profile: str, replay: Replay, *, kept: bool
+    profile: str, profiled: Profiled, *, kept: bool
 ) -> None:
     """Each fails for an input it drew, and the fuzz profile alone saves it."""
-    done = replay.run(profile, FAILS)
+    done = profiled.run(profile, FAILS)
     done.assert_outcomes(failed=1)
     done.stdout.re_match_lines([r"E\s+n=10,$"])
-    assert (replay.storage / "examples").exists() is kept
+    assert (profiled.storage / "examples").exists() is kept

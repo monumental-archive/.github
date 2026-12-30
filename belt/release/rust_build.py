@@ -480,7 +480,9 @@ def compile_and_stage(environ: dict[str, str]) -> None:
     epoch = environ.get("SOURCE_DATE_EPOCH")
     if not epoch:
         command = ["log", "-1", "--pretty=%ct"]
-        epoch = tracked.answer("date the last commit", command).decode().strip()
+        epoch = decoded.load_text(
+            tracked.answer("date the last commit", command)
+        ).strip()
     workspace = environ.get("GITHUB_WORKSPACE") or str(Path.cwd())
     rustflags = [
         f"--remap-path-prefix={workspace}=/build",

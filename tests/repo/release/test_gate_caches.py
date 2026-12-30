@@ -75,7 +75,8 @@ Mise's copy of the canon (#3594) is an entry of its own too, in more workflows
 than these: `.github/actions/mise-includes` names it, every job that starts
 mise under the repository's config restores it first and exactly, and the
 `gate` job saves it once its tasks have run. Its rows are the last below, and
-hold that no other workflow has it.
+hold that no other workflow has it, and that the pinned mise keeps what it
+fetches in the directories the action names (#3820).
 
 The planted rows each break one property on the real file and assert the
 message that names it.
@@ -90,15 +91,16 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, gate_shard, tracked, workflow_yaml
+from belt import decoded, gate_shard, identity, tracked, workflow_yaml
 from tests.repo import support as repo_support
 from tests.repo.release import test_job_installs as job_installs
 from tests.repo.release.test_job_installs import Job, Step, field, inputs, parsed, table
+from tests.support import shared as support
+from tests.support.workflow_command import read_back
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from tests.support import shared as support
     from tests.support import standins
 
 CANON = repo_support.CANON
@@ -2339,6 +2341,19 @@ def test_the_key_of_the_copy_names_the_system_and_the_mise_configs() -> None:
     assert "uses" not in step
 
 
+def named(out: Path, **given: str) -> str:
+    """Run the action's one step.
+
+    Returns:
+        What it wrote to its outputs, `out`.
+
+    """
+    env = {"PATH": os.environ["PATH"], "KEY": "a-key", "GITHUB_OUTPUT": str(out)}
+    script = field(copy_action(), "run")
+    subprocess.run(["bash", "-c", script], env=env | given, check=True)
+    return out.read_text()
+
+
 CYGPATH = '#!/bin/sh\n[ "$1" = --mixed ] && echo "C:/short$2"\n'
 
 
@@ -2355,18 +2370,63 @@ def test_the_path_of_the_copy_is_mises_default_for_the_system(
 ) -> None:
     """The two directories mise keeps what it fetched in, and the key."""
     store.plant(tmp_path / "cygpath", CYGPATH)
-    out = tmp_path / "out"
-    env = {
-        "PATH": f"{tmp_path}:{os.environ['PATH']}",
-        "HOME": "/home/me",
-        "TEMP": "/temp",
-        "RUNNER_OS": system,
-        "KEY": "a-key",
-        "GITHUB_OUTPUT": str(out),
-    }
-    subprocess.run(["bash", "-c", field(copy_action(), "run")], env=env, check=True)
-    assert out.read_text() == (
+    written = named(
+        tmp_path / "out",
+        PATH=f"{tmp_path}:{os.environ['PATH']}",
+        HOME="/home/me",
+        TEMP="/temp",
+        RUNNER_OS=system,
+    )
+    assert written == (
         "key=a-key\npath<<DIRECTORIES\n"
         f"{directory}/config-includes\n{directory}/remote-git-tasks-cache\n"
         "DIRECTORIES\n"
     )
+
+
+def test_the_pinned_mise_keeps_what_it_fetches_where_the_action_says(
+    tmp_path: Path, track: support.Track
+) -> None:
+    """A name mise no longer uses is red with the pin that moves mise (#3820).
+
+    A repository's config takes a file and the tasks from the canon's address,
+    which git reads from a scratch repository.
+    """
+    canon, repo, cache = (tmp_path / name for name in ("canon", "repo", "cache"))
+    address = f"https://github.com/{identity.repository()}.git"
+    env = support.environment(
+        tmp_path / "home",
+        GIT_CONFIG_COUNT="1",
+        GIT_CONFIG_KEY_0=f"url.file://{canon}.insteadOf",
+        GIT_CONFIG_VALUE_0=address,
+        MISE_CACHE_DIR=str(cache),
+        MISE_TRUSTED_CONFIG_PATHS=str(tmp_path),
+        MISE_YES="1",
+    )
+
+    def run(tree: Path, *command: str) -> str:
+        done = subprocess.run(
+            command, cwd=tree, env=env, capture_output=True, text=True
+        )
+        assert done.returncode == 0, done.stderr
+        return done.stdout
+
+    task = canon / "mise" / "tasks" / "hello"
+    task.parent.mkdir(parents=True)
+    task.write_text('#!/usr/bin/env bash\necho "${INCLUDED}"\n')
+    task.chmod(0o755)
+    (canon / "base.toml").write_text('[env]\nINCLUDED = "from the canon"\n')
+    track(canon)
+    run(canon, "git", "commit", "-q", "--no-gpg-sign", "-m", "planted")
+    at = run(canon, "git", "rev-parse", "HEAD").strip()
+    repo.mkdir()
+    (repo / "mise.toml").write_text(
+        f'include = ["git::{address}//base.toml?ref={at}"]\n'
+        "[settings]\nexperimental = true\n"
+        f'[task_config]\nincludes = ["git::{address}//mise/tasks?ref={at}"]\n'
+    )
+    assert run(repo, support.tool("mise"), "run", "hello") == "from the canon\n"
+    written = named(tmp_path / "out", HOME="/home/me", RUNNER_OS="Linux")
+    names = [PurePosixPath(p).name for p in dict(read_back(written))["path"].split()]
+    assert names
+    assert [name for name in names if not (cache / name).is_dir()] == []

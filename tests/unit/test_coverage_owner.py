@@ -23,6 +23,7 @@ import pytest
 from belt import coverage_owner, coverage_run, findings
 from belt.cargo_env import INCREMENTAL
 from tests.support import shared, standins
+from tests.support.answering import Answer, answering
 from tests.support.processes import dead_pid
 
 if TYPE_CHECKING:
@@ -271,6 +272,18 @@ def test_a_tag_that_is_not_utf8_is_replaced(tag_state: Tag) -> None:
     """Bytes no text decodes are no signature, and never stop the claim."""
     tag_state.target.mkdir(parents=True)
     (tag_state.target / coverage_owner.TAG).write_bytes(b"\xff\xfe\n")
+    coverage_owner.claim(tag_state.target, str(tag_state.run_dir))
+    assert tag_state.tag() == CARGO_TAG
+
+
+@pytest.mark.usefixtures("_as_test")
+def test_a_signature_before_a_lone_carriage_return_is_no_first_line(
+    tag_state: Tag,
+) -> None:
+    """The line goes on to its newline, so the tag is written again (#3679)."""
+    tag_state.target.mkdir(parents=True)
+    held = f"{coverage_owner.SIGNATURE}\r# more\n".encode()
+    (tag_state.target / coverage_owner.TAG).write_bytes(held)
     coverage_owner.claim(tag_state.target, str(tag_state.run_dir))
     assert tag_state.tag() == CARGO_TAG
 
@@ -702,3 +715,10 @@ def test_a_pid_no_process_can_have_is_not_live(tmp_path: Path) -> None:
     named = tmp_path / f"org-coverage-{2**31}"
     named.mkdir()
     assert not coverage_owner.live(str(named))
+
+
+def test_a_clean_shows_words_that_are_not_utf8(tmp_path: Path) -> None:
+    """Cargo's words are one line, a lone carriage return its character (#3679)."""
+    with answering(lambda _: Answer(err=b"a\rb \xff\n")) as tools:
+        coverage_owner.clean(tmp_path, os.environ)
+    assert tools.err == "a\\rb \\xff\n"

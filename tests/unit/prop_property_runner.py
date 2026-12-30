@@ -21,6 +21,7 @@ import contextlib
 import dataclasses
 import html
 import io
+import json
 import os
 import re
 import sys
@@ -96,7 +97,6 @@ def sharded(spec: str) -> bool:
 # The command line every run takes, each part drawn there or left out.
 @given(
     profile=st.sampled_from(sorted(property_runner.LABELS)),
-    count=st.none() | st.integers(0, 16),
     files=st.integers(1, 6),
     seed=st.none() | st.integers(0, 2**64),
     report=st.none() | st.just(Path("reports/x.pytest.xml")),
@@ -104,16 +104,13 @@ def sharded(spec: str) -> bool:
 def test_every_run_takes_the_belt_config_and_its_plugin(
     *,
     profile: str,
-    count: int | None,
     files: int,
     seed: int | None,
     report: Path | None,
 ) -> None:
-    """The belt's own arguments, then a seed, workers and a report where named."""
+    """The belt's own arguments, then a seed and a report where named."""
     names = [Path(f"prop_{i}.py") for i in range(files)]
-    argv = property_runner.arguments(
-        profile, names, seed=seed, count=count, report=report
-    )
+    argv = property_runner.arguments(profile, names, seed=seed, report=report)
     assert argv[:6] == [
         "-c",
         str(tree.MISE / "pytest.toml"),
@@ -126,9 +123,6 @@ def test_every_run_takes_the_belt_config_and_its_plugin(
     want = [f"--hypothesis-profile={profile}", "-q"]
     if seed is not None:
         want += [f"--hypothesis-seed={seed}", "--durations=10"]
-    if count is not None:
-        # At least one worker, at most a file each.
-        want += ["-n", str(min(max(count, 1), files))]
     if report is not None:
         want += ["--junitxml", str(report), "-o", "junit_family=xunit1"]
     assert argv[8:] == [*want, *(str(name) for name in names)]
@@ -221,13 +215,15 @@ class Said:
     """What each part of a run answers."""
 
     refused: list[str]
-    # The statuses of the collection and of the audit's replay.
+    # The statuses of the collection and of the reading of the search's record.
     collected: int
-    replayed: int
+    read: int
+    # What that record holds: the test, the kind of thing, and its words.
+    recorded: list[tuple[str, str, str]]
     # How each file's own process ends, and what it prints.
     ran: list[tuple[int, bytes]]
     # Whether the row keeps the files' times, and how many run at once.
-    recorded: bool
+    timed: bool
     workers: int
     # When the fuzzer ends by itself, if it does, how, and what it saved.
     fuzzed: int | None
@@ -235,6 +231,7 @@ class Said:
     saved: bool
 
 
+TEST = st.from_regex(r"prop_[a-z]{1,3}\.py::test_[a-z]{1,3}", fullmatch=True)
 STATUS = st.sampled_from([0, 0, 0, 1, 5])
 SECONDS = 3
 PROCESS = st.tuples(STATUS | st.just(-9), st.sampled_from([b"", b"said\n", b"\xff\n"]))
@@ -242,17 +239,26 @@ SAID = st.builds(
     Said,
     refused=st.just(list[str]()) | st.lists(LINE, max_size=2),
     collected=STATUS,
-    replayed=STATUS,
+    read=STATUS,
+    recorded=st.lists(
+        st.tuples(
+            TEST,
+            st.sampled_from([*property_runner.SAID]),
+            st.sampled_from(["", "a\n", "a\nb"]),
+        ),
+        max_size=2,
+    ),
     ran=st.lists(PROCESS, min_size=1, max_size=3),
-    recorded=st.booleans(),
+    timed=st.booleans(),
     workers=st.integers(1, 3),
     fuzzed=st.none() | st.integers(0, 2 * SECONDS),
     ends=st.sampled_from([0, 7]),
     saved=st.sampled_from([True, True, False]),
 )
 HELD = Said(
-    [], 0, 0, [(0, b"")], recorded=False, workers=1, fuzzed=None, ends=0, saved=True
+    [], 0, 0, [], [(0, b"")], timed=False, workers=1, fuzzed=None, ends=0, saved=True
 )
+FOUND = ("prop_x.py::test_x", "input", "n=1")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -263,6 +269,8 @@ class Did:
     # The command lines pytest was given in this process, and each file's own.
     here: list[list[str]]
     alone: dict[str, list[str]]
+    # What the search's record was read with, once it was.
+    reads: list[list[str]]
     # How many of those ran at once, for each pool made.
     pools: list[int]
     fuzzer: Fuzzer
@@ -278,16 +286,20 @@ def run_of(profile: str, environ: dict[str, str], said: Said) -> Did:
 
     """
     here: list[list[str]] = []
+    reads: list[list[str]] = []
     pools: list[int] = []
-    statuses = iter([said.collected, said.replayed])
     fuzzer = Fuzzer(said.fuzzed, said.ends, saves=said.saved)
     ends_ = {f"prop_{i}.py": each for i, each in enumerate(said.ran)}
 
     def stand_in(argv: list[str]) -> int:
         here.append(argv)
-        return next(statuses)
+        return said.collected
 
     def process(call: Call) -> Answer:
+        if call.argv[:4] == [sys.executable, "-P", "-c", property_runner.READS]:
+            reads.append(call.argv)
+            Path(call.argv[4]).write_text(json.dumps(said.recorded))
+            return Answer(said.read, b"said\n")
         assert call.argv[:3] == [sys.executable, "-I", "-B"]
         file = call.argv[-1]
         status, printed = ends_[file]
@@ -316,7 +328,7 @@ def run_of(profile: str, environ: dict[str, str], said: Said) -> Did:
             "FUZZ_SECONDS": str(SECONDS),
             shard.VARIABLE: "1/2",
             shard.TASK: "t",
-            shard.REPORTS: str(reports) if said.recorded else "",
+            shard.REPORTS: str(reports) if said.timed else "",
         }
         # What a run sets for what it starts is put back with the environment.
         with (
@@ -333,9 +345,10 @@ def run_of(profile: str, environ: dict[str, str], said: Said) -> Did:
             done = ended(property_runner.LABELS[profile], held)
         kept = [*reports.glob("*")]
         times = shard_times.pytest_report(*kept) if kept else None
-    alone = {call.argv[-1]: call.argv for call in tools.calls}
-    assert len(alone) == len(tools.calls)
-    return Did(done, here, alone, pools, fuzzer, times)
+    own = [call.argv for call in tools.calls if call.argv not in reads]
+    alone = {argv[-1]: argv for argv in own}
+    assert len(alone) == len(own)
+    return Did(done, here, alone, reads, pools, fuzzer, times)
 
 
 # A whole run: what the collection says, the run, and the guided pass.
@@ -344,10 +357,12 @@ def run_of(profile: str, environ: dict[str, str], said: Said) -> Did:
 @example("audit", dataclasses.replace(HELD, saved=False))
 @example("audit", dataclasses.replace(HELD, fuzzed=SECONDS))
 @example("audit", dataclasses.replace(HELD, fuzzed=0))
+@example("audit", dataclasses.replace(HELD, fuzzed=0, recorded=[FOUND, FOUND]))
+@example("audit", dataclasses.replace(HELD, recorded=[FOUND], read=1))
 @example(
     "audit",
     dataclasses.replace(
-        HELD, ran=[(1, b"a\n"), (0, b"b\n"), (-9, b"")], recorded=True, workers=2
+        HELD, ran=[(1, b"a\n"), (0, b"b\n"), (-9, b"")], timed=True, workers=2
     ),
 )
 def test_a_run_holds_only_where_every_part_of_it_did(profile: str, said: Said) -> None:
@@ -371,7 +386,7 @@ def test_a_run_holds_only_where_every_part_of_it_did(profile: str, said: Said) -
     assert "".join(decoded.shown_text(out) for _, out in said.ran) in done.out
     assert did.times == (
         {f"prop_{i}.py": 2.5 for i, (status, _) in enumerate(said.ran) if not status}
-        if said.recorded
+        if said.timed
         else None
     )
     red = [
@@ -383,19 +398,26 @@ def test_a_run_holds_only_where_every_part_of_it_did(profile: str, said: Said) -
     assert held is (not red)
     if profile == "audit":
         red += [f"{label}: seed 7 "] if red else []
-        assert "--hypothesis-profile=replay" in did.here[1]
         assert did.fuzzer.argv[1] == "fuzz"
         # Its budget is spent, or it ended first with a status of its own.
         # At the budget's own second it has ended too, and says its status.
         early = said.fuzzed is not None and said.fuzzed <= SECONDS
-        if said.replayed:
-            red.append(f"{label}: the guided pass's replay exited {said.replayed} ")
+        # What a search that reached no test recorded is never read.
+        assert len(did.reads) == said.saved
+        if said.saved and said.read:
+            red.append(f"{label}: the guided pass's record could not be read")
+            red.append("  said")
+        elif said.saved and said.recorded:
+            for test, kind, told in said.recorded:
+                red.append(f"{label}: {test}: {property_runner.SAID[kind]}")
+                red += [f"  {line}" for line in told.splitlines()]
         elif early:
             ended_first = f"ended before its {SECONDS}s (exit {said.ends})"
             red.append(f"{label}: the guided pass {ended_first}")
         elif not said.saved:
             red.append(f"{label}: the guided pass reached no test in its {SECONDS}s")
-    assert len(did.here) == (2 if profile == "audit" else 1)
+    assert len(did.here) == 1
+    assert profile == "audit" or not did.reads
     assert done.status == (1 if red else 0)
     got = done.err.splitlines()
     assert len(got) == len(red)
