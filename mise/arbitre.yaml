@@ -25,6 +25,7 @@ config-secrets:
 config-variables:
   - GATE_SHARDS
   - GATE_MUTANTS
+  - FUZZ_SECONDS
   - RELEASE_APP_CLIENT_ID
   - PROPOSE_APP_CLIENT_ID
   - AUDIT_APP_CLIENT_ID

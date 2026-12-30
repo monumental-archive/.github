@@ -31,11 +31,13 @@
 # org's answer to instrumentation cost in the deep tests is more
 # seconds, not fewer checks (#445, the --careful ruling). FUZZ_SECONDS
 # is the target's whole budget (#1899), half to each pass, so a Go
-# target fits the same 30-minute runner as a Rust one.
+# target's search takes as long as a Rust one's: 18000 by default, five
+# hours, and a repository names another in its Actions variable of that
+# name (#3807).
 #
 # WHAT THIS IS AND IS NOT, as with the Rust half: a bounded run,
 # one runner per target (FUZZ_TARGET and FUZZ_PACKAGE, #1899), is a
-# smoke test, not a proof. What makes it worth running is where a
+# sample, not a proof. What makes it worth running is where a
 # finding LANDS — the failing input is staged for
 # testdata/fuzz/<Target>/ (the search itself runs in a copy, #3085), and
 # once merged the gate's lint:go-fuzz-seeds replays it from then on.
