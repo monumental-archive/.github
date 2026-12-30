@@ -59,7 +59,7 @@ import pytest
 from hypothesis import assume, example, given
 from hypothesis import strategies as st
 
-from belt import decoded, go_toolchain, mutation_diff
+from belt import decoded, go_toolchain, mutation_diff, workflow_command
 from belt import mutants_go as mg
 from belt.typed_std import group, required
 from tests.support import trees
@@ -838,8 +838,8 @@ def owed(tree: Tree) -> tuple[Counter[str], Counter[str]]:
             f" reach (unreachable): {mg.FORM}"
         )
     return (
-        Counter(f"{LABEL}: {line}" for line in log),
-        Counter(f"{LABEL}: {line}" for line in red),
+        Counter(workflow_command.plain(f"{LABEL}: {line}") for line in log),
+        Counter(workflow_command.plain(f"{LABEL}: {line}") for line in red),
     )
 
 
@@ -909,6 +909,24 @@ def used(tree: Tree, use: str, warnings: list[Warned]) -> tuple[Ended, Machine]:
 # Every use of the leg that judges, over one tree.
 @given(TREE, st.sampled_from(USES), WARNINGS)
 @example(Tree({"a.go": "package p\n"}, [], None, Expected()), "run", [])
+# Text the runner would read a command in.
+@example(
+    Tree(
+        {"a.go": "package p\n\tx++\n"},
+        [
+            mg.Result(
+                mg.Mutant("a.go", 2, 2, "empty_block", "<=", "##[", 11, 12),
+                "SURVIVED",
+                "",
+                "",
+            )
+        ],
+        None,
+        Expected(survived=["a.go:2:2 empty_block <= -> ##["]),
+    ),
+    "run",
+    [],
+)
 def test_the_leg_says_what_every_mutant_came_to(
     tree: Tree, use: str, warnings: list[Warned]
 ) -> None:

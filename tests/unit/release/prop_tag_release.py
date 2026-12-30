@@ -27,7 +27,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded
+from belt import decoded, workflow_command
 from belt.release import tag_release
 from tests.support import answering, git_lists
 from tests.support.ended import Ended, ended
@@ -276,6 +276,13 @@ UNSHAPED = st.text(
     carried=st.booleans(),
     path=st.booleans(),
 )
+@example(
+    version=Version("1.1.0-##[", (1, 1, 0)),
+    controls=("ext/demo.control",),
+    listed=0,
+    carried=True,
+    path=False,
+)
 def test_an_extension_has_its_upgrade_path(
     *,
     version: Version,
@@ -306,7 +313,7 @@ def test_an_extension_has_its_upgrade_path(
     elif controls and carried and later and not reached:
         assert (run.said.status, run.did) == (1, [])
         owed = f"no upgrade path ext/sql/demo--1.0.0--{version.text}.sql"
-        assert owed in run.said.err
+        assert workflow_command.plain(owed) in run.said.err
     else:
         assert (run.said.status, run.did) == (0, ["create", "sign", "push"])
 

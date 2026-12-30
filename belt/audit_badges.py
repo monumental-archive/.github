@@ -341,11 +341,13 @@ def path_of(document: dict[str, object], *keys: str) -> object:
 def number(text: str) -> float:
     """Read a number as awk reads one: its leading numeric part, else 0.
 
+    Its spaces and digits are ASCII's, as awk's are.
+
     Returns:
         The number.
 
     """
-    found = re.match(r"\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?", text)
+    found = re.match(r"\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?", text, re.ASCII)
     return float(found.group(0)) if found else 0.0
 
 

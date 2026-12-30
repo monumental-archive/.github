@@ -208,16 +208,19 @@ GOOD = report("a", "pytest", "", (1, 1), [["p"], ["p"]])
     )
 )
 @example(GOOD)
+@example({**GOOD, "shard": True})
 def test_a_report_is_judged_or_refused(document: object) -> None:
     """A document of any shape: green, defects or the decoder's refusal."""
+    # As JSON: Python's `True` is equal to its 1.
+    good = json.dumps(document) == json.dumps(GOOD)
     with tempfile.TemporaryDirectory() as scratch:
         Path(scratch, f"x{shard.RAN}").write_text(json.dumps(document))
         try:
             with contextlib.redirect_stdout(io.StringIO()):
                 shard.hold(Path(scratch), {"a": 1})
         except decoded.UndecodableError:
-            assert document != GOOD
+            assert not good
         except ExceptionGroup as group:
-            assert document != GOOD
+            assert not good
             kinds = {type(each) for each in group.exceptions}
             assert kinds == {findings.RefusedError}

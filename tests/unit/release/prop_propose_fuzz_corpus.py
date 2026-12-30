@@ -38,7 +38,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings, fuzz_search
+from belt import decoded, findings, fuzz_search
 from belt.release import proposal, propose_fuzz_corpus
 from tests.support import ended as endings
 from tests.support import prop_artifact, prop_held_forge
@@ -315,6 +315,15 @@ class Step:
             for entry in self.laid
         )
 
+    def directories(self) -> set[str]:
+        """Name the directories staged, where no old file can be written.
+
+        Returns:
+            Each one's path.
+
+        """
+        return {entry.path for entry in self.laid if entry.kind == "directory"}
+
     def held(self) -> dict[str, bytes]:
         """Read the candidates, which after a plan are the whole proposal.
 
@@ -453,6 +462,29 @@ def tree_of(files: dict[str, bytes]) -> dict[str, bytes]:
     [{"kind": "rust", "target": "t", "leg": "fuzz-t"}],
     {},
 )
+# A directory staged where an old file goes.
+@example(
+    proposed({}, {"fuzz/corpus/t/a": b""}, {}, None),
+    prop_artifact.Download(
+        "directory", [prop_artifact.Entry("fuzz/corpus/t/a", "directory", b"")]
+    ),
+    [],
+    [{"kind": "rust", "target": "t", "leg": "fuzz-t"}],
+    {},
+)
+# A summary that ends in a carriage return alone, and one that holds a NUL.
+@example(
+    proposed({}, None, {}, None),
+    prop_artifact.Download(
+        "directory", [prop_artifact.Entry("fuzz/corpus/t/a", "file", b"")]
+    ),
+    [
+        prop_artifact.Entry("fuzz-t.md", "file", b"\r"),
+        prop_artifact.Entry("fuzz-u.md", "file", b"\0"),
+    ],
+    [],
+    {},
+)
 def test_what_is_planned_is_what_is_proposed(
     forge: prop_held_forge.Held,
     staged: prop_artifact.Download,
@@ -482,6 +514,7 @@ def test_what_is_planned_is_what_is_proposed(
                 )
                 or forge.struck
                 or cannot_stand(tonight.keys() | old.keys())
+                or step.directories() & old.keys()
             )
             return
         assert not PLAN & unset.keys()
@@ -498,7 +531,7 @@ def test_what_is_planned_is_what_is_proposed(
             assert dict(read_back(step.output.read_text())) == {
                 "writes": OUTPUTS[writes]
             }
-        words = step.words.read_text()
+        words = decoded.text_file(step.words)
         for line in planned.out.splitlines():
             if line.startswith("dropped "):
                 path = line.removeprefix("dropped ").partition(":")[0]

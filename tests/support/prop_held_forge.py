@@ -69,7 +69,7 @@ BROKEN: st.SearchStrategy[Broken | None] = st.none() | st.builds(
     st.sampled_from([0, 1]),
     # The branch moved, no commit, and a commit that is not signed.
     st.sampled_from([STALE, "", "false"])
-    | st.text(st.characters(exclude_characters="\0")),
+    | st.text(st.characters(codec="utf-8", exclude_characters="\0")),
 )
 
 

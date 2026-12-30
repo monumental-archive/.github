@@ -20,10 +20,12 @@ import json
 import re
 import tempfile
 import time
+import types
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
+import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
@@ -295,14 +297,21 @@ COMMITTED: st.SearchStrategy[int | str | None] = st.one_of(
 )
 
 
-@given(st.sets(NUMBERS, max_size=5), st.data())
+@given(
+    st.dictionaries(VERSION, COMMITTED, max_size=5).flatmap(
+        lambda when: st.tuples(
+            st.just(when), st.sets(st.sampled_from([*when, "v0.0.0.0.1"]))
+        )
+    )
+)
+# A successor committed one second ahead of the clock.
+@example(({"v0": 0, "v0.0": -1}, {"v0"}))
 def test_a_stale_version_is_aged_by_its_successor(
-    versions: set[tuple[int, ...]], data: st.DataObject
+    drawn: tuple[dict[str, int | str | None], set[str]],
 ) -> None:
     """The oldest age, the grace, and each version that has no age."""
-    tags = [tag_of(v) for v in sorted(versions)]
-    when = {tag: data.draw(COMMITTED) for tag in tags}
-    asked = data.draw(st.sets(st.sampled_from([*tags, "v0.0.0.0.1"])))
+    when, asked = drawn
+    tags = sorted(when, key=numbers_of)
 
     def answer(call: answering.Call) -> answering.Answer:
         ago = when[call.argv[2].rpartition("/")[2]]
@@ -313,10 +322,12 @@ def test_a_stale_version_is_aged_by_its_successor(
         at = datetime.fromtimestamp(started - ago, UTC)
         return answering.Answer(out=dated(at.strftime(canon_lag.STAMP)))
 
+    # The clock is stopped: a commit ahead of it stays ahead.
     started = int(time.time())
-    with answering.answering(answer):
+    clock = types.SimpleNamespace(time=lambda: float(started))
+    with pytest.MonkeyPatch.context() as patched, answering.answering(answer):
+        patched.setattr(canon_lag, "time", clock)
         measured = canon_lag.measure(CANON, tags, asked)
-    slack = int(time.time()) - started + 1
     ages: list[int] = []
     unread: list[str] = []
     for version in sorted(asked, key=numbers_of):
@@ -334,6 +345,5 @@ def test_a_stale_version_is_aged_by_its_successor(
     assert len(measured.unmeasured) == len(unread)
     for said, want in zip(measured.unmeasured, unread, strict=True):
         assert re.fullmatch(want, said)
-    oldest = max(ages, default=0)
-    assert oldest <= measured.oldest <= oldest + slack
+    assert measured.oldest == max(ages, default=0)
     assert measured.past == (measured.oldest >= canon_lag.GRACE)

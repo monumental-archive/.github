@@ -425,6 +425,7 @@ MESSAGE = st.fixed_dictionaries(
 @example(b'{"executable": 1}')
 @example(b'{"executable": "\\u0000", "target": {"name": "t"}, "package_id": "a"}')
 @example(b"{")
+@example(b'{"target": {"name": "t"}, "package_id": "a", "executable": ""}')
 def test_any_messages_name_programs_or_are_refused(said: bytes) -> None:
     """R: a program is a path cargo named, by a package and a target."""
     found = outcome(lambda: rust_build.programs(said))
@@ -437,5 +438,6 @@ def test_any_messages_name_programs_or_are_refused(said: bytes) -> None:
             assert decoded.is_object(each)
             if each.get("executable") is not None:
                 target = decoded.as_object(each["target"], "target")
-                named[each["package_id"], target["name"]] = each["executable"]
-        assert named == {key: str(path) for key, path in found.items()}
+                path = decoded.as_path(each["executable"], "executable")
+                named[each["package_id"], target["name"]] = path
+        assert named == found

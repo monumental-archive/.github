@@ -97,6 +97,7 @@ PIECE: st.SearchStrategy[Piece] = st.one_of(
 
 @given(st.lists(PIECE, max_size=8), st.none() | st.lists(PIECE, max_size=3))
 @example([("a\nb", "a\nb"), ("\\0-", "\x00-"), ("c", "c")], None)
+@example([("\\r", "\r"), ("\\n", "\n")], None)
 def test_each_escape_is_what_printf_writes(
     pieces: list[Piece], dropped: list[Piece] | None
 ) -> None:
@@ -184,7 +185,8 @@ def workflow(lines: list[str], *, literal: bool) -> tuple[bytes, list[str]]:
     head = "jobs:\n  a:\n    steps:\n      - run: "
     if literal:
         body = "".join(f"\n          {line}".rstrip(" ") for line in lines)
-        return f"{head}|{body}\n".encode(), hits(WORKFLOW, 5, lines)
+        # The indent is stated: a first line indented further would set it.
+        return f"{head}|2{body}\n".encode(), hits(WORKFLOW, 5, lines)
     text = json.dumps("\n".join(lines))
     return f"{head}{text}\n".encode(), hits(WORKFLOW, 4, lines, one=True)
 
@@ -200,6 +202,12 @@ def workflow(lines: list[str], *, literal: bool) -> tuple[bytes, list[str]]:
 )
 @example(scripts={"a.sh": [TRAP]}, steps=None, broken=None, gone=False)
 @example(scripts={}, steps=None, broken=None, gone=True)
+@example(
+    scripts={},
+    steps=(["  # echo ${v,,}", "echo ${v,,}"], True),
+    broken=None,
+    gone=False,
+)
 @example(scripts={"a.sh": []}, steps=None, broken="a.sh", gone=False)
 @example(scripts={"a.sh": []}, steps=(["mapfile x"], True), broken=WORKFLOW, gone=False)
 def test_exactly_the_lines_bash_3_cannot_run(

@@ -390,6 +390,7 @@ NAMES = (NOT_UTF_8, PLANTED, "::x.snapshot.txt")
         {},
     )
 )
+@example(Change(Side(None, {PLANTED: "", NOT_UTF_8: ""}), Side(None, {}), {}))
 def test_an_undeclared_loss_is_red(drawn: Change) -> None:
     """Each loss named once, each thing kept said, and nothing else."""
     got = checked(drawn)
@@ -411,8 +412,10 @@ def test_an_undeclared_loss_is_red(drawn: Change) -> None:
     )
     assert got.status == (1 if lost else 0)
     named = [line for line in got.err.split("\n")[:-1] if ": red — " not in line]
-    for line, want in zip(sorted(named), sorted(lost), strict=True):
-        assert line.startswith(workflow_command.plain(f"{TASK}: {want}"))
+    # In the order of the printed lines, which an escape moves.
+    wanted = sorted(workflow_command.plain(f"{TASK}: {line}") for line in lost)
+    for line, want in zip(sorted(named), wanted, strict=True):
+        assert line.startswith(want)
 
 
 # A metadata document's fields, each of its own shape or of another.

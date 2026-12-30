@@ -126,6 +126,18 @@ RECORD = st.fixed_dictionaries(FIELDS)
 
 
 @given(st.lists(RECORD, max_size=4))
+@example([
+    {
+        "file": "a.prop.test.ts",
+        "test": "path",
+        "runs": 0,
+        "seed": 0,
+        "interrupted": False,
+        "examples": "",
+        "failed": False,
+        "path": None,
+    }
+])
 def test_every_record_is_read_whole_and_in_one_order(
     records: list[dict[str, object]],
 ) -> None:
@@ -139,7 +151,11 @@ def test_every_record_is_read_whole_and_in_one_order(
     assert keys == sorted(keys)
     for record in got:
         assert f": {record.runs} runs, seed {record.seed}," in record.line()
-        assert ("path: " in record.replay()) is (record.path is not None)
+        path = "" if record.path is None else f", path: {json.dumps(record.path)}"
+        assert record.replay() == (
+            f"failed: {record.file}: {record.test}: replay with"
+            f" {{ seed: {record.seed}{path} }}"
+        )
 
 
 @given(
