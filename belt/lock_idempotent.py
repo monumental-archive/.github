@@ -10,10 +10,10 @@ that of the `mise.toml` beside it, `mise.<env>.lock` that of the
 one run, with every environment they name in MISE_ENV, so no tool is
 resolved twice. They are copied to a scratch tree with their configs, the
 files of the tree those include (#3459) and the tracked files under
-`.mise/locks/` there, the trees of its `npm:` tools (#3280), and `mise
-lock` runs THERE, never in the tree. mise keeps a tree it finds and
-resolves again one it does not, which any newer dependency would then
-move. The run sees an empty MISE_CONFIG_DIR, and MISE_LOCKED=0, since the
+`.mise/locks/` there, the trees of its `npm:` and `pipx:` tools (#3280,
+#3618), and `mise lock` runs THERE, never in the tree. mise keeps a tree
+it finds and resolves again one it does not, which any newer dependency
+would then move. The run sees an empty MISE_CONFIG_DIR, and MISE_LOCKED=0, since the
 config's own `locked` would lock it otherwise (#3336). Each fresh lock is
 compared byte for byte with the committed one.
 

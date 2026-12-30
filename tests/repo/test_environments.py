@@ -407,29 +407,62 @@ def ran(tmp_path: Path, env: support.Env) -> Callable[[str], tuple[int, str]]:
     return run
 
 
-@pytest.mark.parametrize(
-    ("task", "tool"), [("lint:reuse", "reuse"), ("lint:yaml", "yamllint")]
-)
-def test_a_tree_without_the_pypi_file_is_red_naming_it(
-    task: str,
-    tool: str,
-    tmp_path: Path,
-    track: support.Track,
-    ran: Callable[[str], tuple[int, str]],
-) -> None:
-    """Mise says nothing of the file a tree lacks, so the lint does (#3589)."""
+@pytest.fixture
+def judged(tmp_path: Path, track: support.Track) -> Path:
+    """Plant a repository that takes the belt and no environment, at `repo`.
+
+    Returns:
+        The tree.
+
+    """
     tree = tmp_path / "repo"
     for name, text in JUDGED.items():
         (tree / name).parent.mkdir(parents=True, exist_ok=True)
         (tree / name).write_text(text)
     (tree / "mise.toml").write_text(repo_support.delivered())
     track(tree)
+    return tree
+
+
+@pytest.fixture
+def take_pypi(
+    judged: Path, plant: repo_support.Plant, track: support.Track
+) -> Callable[[], None]:
+    """Give a row the step that adds the `pypi` environment to its tree.
+
+    With the file come its lock and the trees that names, as in a repository:
+    mise finds a tool installed from a tree by its lock alone (#3618).
+
+    Returns:
+        The step.
+
+    """
+
+    def take() -> None:
+        locked = ("mise.pypi.lock", ".mise/locks/mise.pypi/")
+        names = repo_support.tracked(repo_support.CANON, *locked)
+        own = f'include = ["{INCLUDE / "pypi.toml"}"]\n'
+        plant(judged, names, {"mise.pypi.toml": own})
+        track(judged)
+
+    return take
+
+
+@pytest.mark.parametrize(
+    ("task", "tool"), [("lint:reuse", "reuse"), ("lint:yaml", "yamllint")]
+)
+def test_a_tree_without_the_pypi_file_is_red_naming_it(
+    task: str,
+    tool: str,
+    take_pypi: Callable[[], None],
+    ran: Callable[[str], tuple[int, str]],
+) -> None:
+    """Mise says nothing of the file a tree lacks, so the lint does (#3589)."""
     status, said = ran(task)
     assert status == 1, said
     lacks = f"{tool} is of the pypi environment, which this tree lacks"
     assert f"{task}: {lacks}\n  {support.lacks('pypi')}\n" in said
-    (tree / "mise.pypi.toml").write_text(f'include = ["{INCLUDE / "pypi.toml"}"]\n')
-    track(tree)
+    take_pypi()
     status, said = ran(task)
     assert status == 0, said
 

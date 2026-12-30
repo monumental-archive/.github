@@ -8,6 +8,7 @@ start a real mise under what is written are tests/repo/test_gate_config.py's.
 
 from __future__ import annotations
 
+import re
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -159,11 +160,25 @@ def test_an_environment_the_repository_tracks_is_written_and_no_other(
     for lock in locks:
         assert (written.directory / lock).read_bytes() == (ROOT / lock).read_bytes()
     assert {path.name for path in written.directory.iterdir()} == {
+        ".mise",
         *locks,
         *(lock.replace(".lock", ".toml") for lock in locks),
         "miserc.toml",
         "mise.linux.toml",
     }
+
+
+def test_the_locks_trees_are_beside_them(written: Written) -> None:
+    """Each by the path its lock names, the canon's bytes; twice as well (#3618)."""
+    assert written.run({"mise.toml": "", "mise.pypi.toml": ""}) == 0
+    assert written.run({}) == 0
+    lock = (written.directory / "mise.pypi.lock").read_text()
+    trees = re.findall(r'(?m)^uv = \{ path = "([^"]+)"', lock)
+    assert len(trees) == lock.count("[[tools.")
+    for tree in trees:
+        for name in ("uv.lock", "pyproject.toml"):
+            held = (written.directory / tree / name).read_bytes()
+            assert held == (ROOT / tree / name).read_bytes()
 
 
 def test_an_environments_file_git_does_not_track_is_not_one(written: Written) -> None:

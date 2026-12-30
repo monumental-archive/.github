@@ -3,9 +3,11 @@
 - `environments` (T): the names of a tree's configs, the root's left out.
 - `asked` (V): a mise that ends 0 says nothing, and any other status is a
   refusal in its words.
-- `tree_of` (V): an entry's tree is its `aube` table's `path`, a string.
-- `main` (V): it passes exactly where mise takes the locks, every pinned npm
-  tool's entry names a tree, and git tracks each file of it that is there;
+- `files_of` (V): an entry's tree is the `path`, a string, of the table its
+  backend's layout names.
+- `main` (V): it passes exactly where mise takes the locks, every pinned
+  `npm:` or `pipx:` tool's entry names its backend's tree, and git tracks each
+  file of it that is there;
   each of the three that fails is said, whichever others do.
 - `main` (R): any two TOML documents are a verdict or a refusal by file.
 
@@ -69,43 +71,71 @@ def test_a_mise_that_is_not_started_is_the_refusal(why: OSError) -> None:
     assert (refused.value.subject, str(refused.value)) == ("mise", why.strerror)
 
 
-# A lock entry of any shape, one with a table for its tree among them.
-ENTRY: st.SearchStrategy[dict[str, object]] = prop_toml.document("aube") | (
-    st.fixed_dictionaries({"aube": prop_toml.document("path")})
-)
+# What `mise lock` names a tree by in an entry, and what it writes there.
+FILES = {
+    "aube": ("aube-lock.yaml", "package.json"),
+    "uv": ("uv.lock", "pyproject.toml"),
+}
+# Which of the two each backend that has a tree takes.
+KEYS = {"npm": "aube", "pipx": "uv", "pypi": "uv"}
 
 
-@given(ENTRY)
-@example({"aube": {"path": "a\0b"}})
+@st.composite
+def entries(draw: st.DrawFn) -> tuple[str, dict[str, object]]:
+    """Draw a backend, and a lock entry of any shape.
+
+    Returns:
+        The backend, and the entry; one with a table for its tree among them.
+
+    """
+    key = KEYS[backend := draw(st.sampled_from(sorted(KEYS)))]
+    shaped: st.SearchStrategy[dict[str, object]] = st.fixed_dictionaries({
+        key: prop_toml.document("path")
+    })
+    return backend, draw(prop_toml.document(*FILES) | shaped)
+
+
+@given(entries())
+@example(("npm", {"aube": {"path": "a\0b"}}))
+@example(("pipx", {"uv": {"path": "a\0b"}}))
+@example(("pipx", {"aube": {"path": "a"}}))
 def test_the_tree_of_an_entry_is_the_path_its_table_holds(
-    entry: dict[str, object],
+    drawn: tuple[str, dict[str, object]],
 ) -> None:
     """None for an entry of any other shape; a string that is no path is refused."""
-    aube = entry.get("aube")
-    path = aube.get("path") if decoded.is_object(aube) else None
+    backend, entry = drawn
+    key = KEYS[backend]
+    layout = toolbelt_lock.LAYOUTS[f"{backend}:"]
+    table = entry.get(key)
+    path = table.get("path") if decoded.is_object(table) else None
     if isinstance(path, str) and "\0" in path:
-        with pytest.raises(decoded.UndecodableError, match=r"^x\.aube\.path is not a"):
-            toolbelt_lock.tree_of(entry, "x")
+        said = rf"^x\.{key}\.path is not a"
+        with pytest.raises(decoded.UndecodableError, match=said):
+            toolbelt_lock.files_of(entry, layout, "x")
         return
-    want = Path(path) if isinstance(path, str) else None
-    assert toolbelt_lock.tree_of(entry, "x") == want
+    want = [Path(path) / name for name in FILES[key]] if isinstance(path, str) else []
+    assert toolbelt_lock.files_of(entry, layout, "x") == want
 
 
 # A tool drawn: its key, whether the config pins it, its lock entry's backend,
-# and its tree: "tracked", "untracked", "absent", or None for an entry with no
-# `aube`.
-Tool = tuple[bool, str | None, str | None]
+# what the entry names a tree by, and that tree: "tracked", "untracked",
+# "absent", or None for an entry that names none.
+Tool = tuple[bool, str | None, str, str | None]
 TOOLS = st.dictionaries(
-    st.sampled_from(["npm:x", "prettier", "rust"]),
+    st.sampled_from(["npm:x", "pipx:x", "prettier", "yamllint", "rust"]),
     st.tuples(
         st.booleans(),
-        st.sampled_from([None, "npm:y", "core:rust"]),
+        st.sampled_from([None, "npm:y", "pipx:y", "pypi:y", "core:rust"]),
+        st.sampled_from(sorted(FILES)),
         st.sampled_from([None, "tracked", "untracked", "absent"]),
     ),
 )
 
 
-PINNED: dict[str, Tool] = {"npm:x": (True, None, "tracked")}
+PINNED: dict[str, Tool] = {
+    "npm:x": (True, None, "aube", "tracked"),
+    "yamllint": (True, "pypi:yamllint", "uv", "tracked"),
+}
 
 
 @given(
@@ -125,16 +155,16 @@ def test_each_thing_a_locked_install_lacks_is_said(
     failing: str | None,
 ) -> None:
     """A refusal of mise's hides none of the lint's own."""
-    pins = {tool: "1" for tool, (pinned, _, _) in tools.items() if pinned}
+    pins = {tool: "1" for tool, (pinned, *_) in tools.items() if pinned}
     entries: dict[str, object] = {}
     files: dict[str, dict[str, str]] = {"tracked": {}, "untracked": {}, "absent": {}}
-    for n, (tool, (_, backend, tree)) in enumerate(tools.items()):
+    for n, (tool, (_, backend, key, tree)) in enumerate(tools.items()):
         entry: dict[str, object] = {"version": "1"}
         if backend is not None:
             entry["backend"] = backend
         if tree is not None:
-            entry["aube"] = {"path": f".mise/locks/{n}"}
-            for name in toolbelt_lock.TREE:
+            entry[key] = {"path": f".mise/locks/{n}"}
+            for name in FILES[key]:
                 files[tree][f".mise/locks/{n}/{name}"] = "x\n"
         entries[tool] = [entry]
     lock = config.replace(".toml", ".lock")
@@ -154,17 +184,24 @@ def test_each_thing_a_locked_install_lacks_is_said(
         assert status == (1 if held == "tracked" else 0)
         assert "no tool" in (err if held == "tracked" else out)
         return
-    npm = [
+    # Each pinned tool whose backend has a tree, and what names it there.
+    owing = {
+        tool: KEYS[of]
+        for tool, (pinned, backend, _, _) in tools.items()
+        if pinned
+        and held != "absent"
+        and (of := (backend or tool).partition(":")[0]) in KEYS
+    }
+    unhashed = [
         tool
-        for tool, (pinned, backend, _) in tools.items()
-        if pinned and held != "absent" and (backend or tool).startswith("npm:")
+        for tool, key in owing.items()
+        if tools[tool][3] is None or tools[tool][2] != key
     ]
-    unhashed = [tool for tool in npm if tools[tool][2] is None]
     loose = [
         f"  .mise/locks/{n}/{name}"
         for n, tool in enumerate(tools)
-        if tool in npm and tools[tool][2] == "untracked"
-        for name in toolbelt_lock.TREE
+        if tool in owing and tool not in unhashed and tools[tool][3] == "untracked"
+        for name in FILES[owing[tool]]
     ]
     loose += [f"  {lock}"] * (held == "untracked")
     said = decoded.lines(err)

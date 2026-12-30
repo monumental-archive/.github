@@ -83,11 +83,12 @@ runs:
         # Installed beside the base (#3460).
         MISE_ENV: ${{ inputs.environments }}
         # Nothing here comes from a package index (#3580): a job that signs
-        # takes this action, and such an install is locked by a version and
-        # no checksum. A tool of one of these backends in a file this step
-        # reads ends the install, naming it. They are the backends mise's
-        # docs name as a language's package manager (`pypi` is `pipx:` too),
-        # and `asdf`, which the setting this replaces in mise.toml disables.
+        # takes this action, and the lock holds no provenance for such an
+        # install, and for some of these backends no checksum either (#3618).
+        # A tool of one of them in a file this step reads ends the install,
+        # naming it. They are the backends mise's docs name as a language's
+        # package manager (`pypi` is `pipx:` too), and `asdf`, which the
+        # setting this replaces in mise.toml disables.
         MISE_DISABLE_BACKENDS: asdf,cargo,dotnet,gem,go,npm,pypi,spm
       with:
         version: 2026.12.22

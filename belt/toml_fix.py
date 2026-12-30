@@ -1,8 +1,8 @@
 """fix:toml: taplo rewrites the tracked TOML to the org's format.
 
 The task's file has the rule; this is its body
-(#2706). Reads the tracked TOML outside vendor/, the files lint:toml
-judges (belt/toml_lint.py), and hands them to `taplo fmt` at the
+(#2706). Reads the tracked TOML lint:toml judges, outside vendor/ and
+`.mise/locks/` (belt/toml_lint.py), and hands them to `taplo fmt` at the
 delivered config, `mise/taplo-org.toml` in the package's own tree. No
 TOML tracked is the task's skip (#2765).
 

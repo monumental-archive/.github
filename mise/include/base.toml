@@ -37,9 +37,10 @@ min_version = "2026.12.22"
 # The org's seven-day release-age floor, extended to Python.
 #
 # `minimum_release_age = "168h"` above governs how mise resolves a tool's
-# own version. It does NOT reach inside a `pipx:` install: mise shells out
-# to `uv tool install <pkg>==<ver>`, and uv then resolves the package's
-# whole transitive closure with no floor at all. Standing up reuse pulled
+# own version. It did NOT reach inside a `pipx:` install: mise shelled out
+# to `uv tool install <pkg>==<ver>`, and uv then resolved the package's
+# whole transitive closure with no floor at all. uv resolves it now when
+# `mise lock` writes the tool's tree (#3618). Standing up reuse pulled
 # six further packages that way — license-expression, markupsafe,
 # python-debian, python-magic, tomlkit, charset-normalizer — each of which
 # could have been published minutes earlier. The org's stated supply-chain
@@ -154,8 +155,8 @@ gh = "2.108.0"
 # fail-closed: biome hard-errors on an unknown key.
 # Written as the explicit github backend with its tag prefix, never
 # the `biome` short name: that name resolves to aqua AND npm, and an
-# npm resolution records version only in the lock — no checksum, no
-# attestation. Not `aqua:` either: biome tags its releases
+# npm resolution records no attestation in the lock, and in one older
+# than format 5 no checksum. Not `aqua:` either: biome tags its releases
 # `@biomejs/biome@<version>`, aqua's registry holds that prefix where
 # Renovate cannot read it, and the pin froze unseen for four months
 # (#2491); `version_prefix` here is read by mise and Renovate alike.

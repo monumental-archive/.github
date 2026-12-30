@@ -2,8 +2,8 @@
 
 What a locked install would refuse is red at the pull request, in the
 words of the real mise, which every row starts (#3548), and so is an
-`npm:` tool whose dependencies the lock does not hold (#3280): those rows
-read the lock `mise lock` wrote for one.
+`npm:` or `pipx:` tool whose dependencies the lock does not hold (#3280,
+#3618): those rows read the lock `mise lock` wrote for one of each.
 `belt toolbelt-lock` (belt/toolbelt_lock.py) is the check; every
 row plants a real git tree, because `git ls-files` says which config and
 lock are the tree's, calls its `main` in this process, and asserts the
@@ -56,6 +56,19 @@ RELEASE = """\
 """
 COSIGN = '[tools]\n"aqua:sigstore/cosign" = "3.1.7"\n'
 REFUSED = f"{TASK}: `mise lock --check` refuses the locks"
+# What `mise lock` wrote for a small `pipx:` tool (tests/testdata/SOURCE.md),
+# each file by its own name.
+PIPX = Path(__file__).parents[1] / "testdata" / "mise-2026.12.22-pipx-yamllint-1.38.0"
+PIPX_TOOL = "pipx:yamllint"
+PIPX_CONFIG = f'[tools]\n"{PIPX_TOOL}" = "1.38.0"\n'
+PIPX_TREE = ".mise/locks/pipx-yamllint/1.38.0"
+UV_LOCK = f"{PIPX_TREE}/uv.lock"
+PYPROJECT = f"{PIPX_TREE}/pyproject.toml"
+PIPX_FILES = {
+    "mise.lock": "lock.txt",
+    UV_LOCK: "uv-lock.txt",
+    PYPROJECT: "pyproject.txt",
+}
 
 
 @pytest.fixture
@@ -382,8 +395,21 @@ def test_a_lock_with_no_tools_holds_none(
     assert problems(err) == ["jq@1.8.2 is not in the lockfile"]
 
 
+def pipx_locked() -> dict[str, str]:
+    """Read the config of the recorded `pipx:` tool, its lock and its tree.
+
+    Returns:
+        Each file's text, by its path.
+
+    """
+    read = {
+        path: (PIPX / recorded).read_text() for path, recorded in PIPX_FILES.items()
+    }
+    return {"mise.toml": PIPX_CONFIG, **read}
+
+
 def unheld(tools: str) -> str:
-    """Spell the finding for npm tools whose lock entry has no tree.
+    """Spell the finding for tools whose lock entry has no tree.
 
     Returns:
         The finding's lines, joined.
@@ -391,8 +417,8 @@ def unheld(tools: str) -> str:
     """
     return (
         f"{TASK}: mise.lock holds no dependency tree for: {tools}\n"
-        "  an npm: tool's version pins none of the packages it installs. Run\n"
-        "  `mise lock --upgrade`, then commit mise.lock and .mise/locks/"
+        "  a version pins none of the packages such a tool installs. Run\n"
+        "  `mise lock --upgrade`, then commit each lock it writes and .mise/locks/"
     )
 
 
@@ -494,10 +520,88 @@ def test_each_entry_of_an_npm_tool_needs_its_tree(
 def test_a_tool_of_another_backend_needs_no_tree(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A `pipx:` entry can hold no hash (#82): its version is all it is asked."""
-    entry = '[[tools."pipx:reuse"]]\nversion = "6.2.0"\nbackend = "pipx:reuse"\n'
-    tree.plant({"mise.toml": '[tools]\n"pipx:reuse" = "6.2.0"\n', "mise.lock": entry})
+    """A `cargo:` entry holds a version alone in every format (#3618)."""
+    name = "cargo:cargo-mutants"
+    entry = f'[[tools."{name}"]]\nversion = "27.1.0"\nbackend = "{name}"\n'
+    tree.plant({"mise.toml": f'[tools]\n"{name}" = "27.1.0"\n', "mise.lock": entry})
     assert lint(capfd) == (0, [f"{TASK}: 1 tools locked in mise.lock"], [])
+
+
+def test_a_pipx_tool_with_its_tree_tracked_passes(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """What `mise lock` wrote, all of it tracked (#3618)."""
+    tree.plant(pipx_locked())
+    assert lint(capfd) == (0, [f"{TASK}: 1 tools locked in mise.lock"], [])
+
+
+@pytest.mark.parametrize(
+    ("pin", "backend"),
+    [
+        pytest.param(PIPX_TOOL, f'backend = "{PIPX_TOOL}"\n', id="pipx"),
+        pytest.param(PIPX_TOOL, "", id="no-backend"),
+        pytest.param("yamllint", 'backend = "pypi:yamllint"\n', id="short-name"),
+    ],
+)
+def test_a_pipx_tool_with_no_tree_is_refused(
+    tree: Tree, capfd: pytest.CaptureFixture[str], pin: str, backend: str
+) -> None:
+    """In a lock older than format 5 mise takes it, so the lint's rule alone reds."""
+    held = f'[[tools."{pin}"]]\nversion = "1.38.0"\n{backend}'
+    tree.plant({"mise.toml": f'[tools]\n"{pin}" = "1.38.0"\n', "mise.lock": held})
+    assert lint(capfd) == (1, [], unheld(pin).splitlines())
+
+
+def test_a_pipx_entry_that_lost_its_tree_reds_in_a_new_format_too(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The `uv` line taken out of a lock of format 5: mise's red, and the lint's."""
+    files = pipx_locked()
+    files["mise.lock"] = re.sub(r"(?m)^uv = .*\n", "", files["mise.lock"])
+    tree.plant(files)
+    status, out, err = lint(capfd)
+    named = unheld(PIPX_TOOL).splitlines()
+    assert (status, out, err[0], err[-len(named) :]) == (1, [], REFUSED, named)
+    (said,) = problems(err)
+    assert "has no uv dependency graph" in said
+
+
+@pytest.mark.parametrize(
+    "untracked",
+    [
+        pytest.param([UV_LOCK], id="uv-lock"),
+        pytest.param([PYPROJECT], id="pyproject"),
+        pytest.param([UV_LOCK, PYPROJECT], id="both"),
+    ],
+)
+def test_a_pipx_tree_git_does_not_track_reds_by_file(
+    tree: Tree, capfd: pytest.CaptureFixture[str], untracked: list[str]
+) -> None:
+    """On disk and not tracked: no other clone holds it, so it is named (#3618)."""
+    files = pipx_locked()
+    (tree.root / PIPX_TREE).mkdir(parents=True)
+    tree.plant(files, {path: files.pop(path) for path in untracked})
+    assert lint(capfd) == (1, [], [UNTRACKED, *(f"  {path}" for path in untracked)])
+
+
+def test_an_environments_lock_is_upgraded_under_its_environment(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A plain `mise lock` writes the root's lock alone, so the command says whose."""
+    held = f'[[tools."{PIPX_TOOL}"]]\nversion = "1.38.0"\n'
+    tree.plant({"mise.pypi.toml": PIPX_CONFIG, "mise.pypi.lock": held})
+    assert lint(capfd) == (
+        1,
+        [],
+        [
+            f"{TASK}: mise.pypi.lock holds no dependency tree for: {PIPX_TOOL}",
+            "  a version pins none of the packages such a tool installs. Run",
+            (
+                "  `MISE_ENV=pypi mise lock --upgrade`, then commit each lock it"
+                " writes and .mise/locks/"
+            ),
+        ],
+    )
 
 
 def test_a_locked_npm_tool_the_config_does_not_pin_is_not_judged(
@@ -568,11 +672,11 @@ def test_a_lock_entry_for_another_version_reds(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A pin that moved while its lock stayed behind."""
-    pin = '[tools]\n"pipx:reuse" = "6.3.0"\n'
+    pin = '[tools]\n"cargo:cargo-mutants" = "27.2.0"\n'
     tree.plant({"mise.toml": pin, "mise.lock": LOCK})
     status, out, err = lint(capfd)
     assert (status, out, err[0]) == (1, [], REFUSED)
-    assert problems(err) == ["pipx:reuse@6.3.0 is not in the lockfile"]
+    assert problems(err) == ["cargo:cargo-mutants@27.2.0 is not in the lockfile"]
 
 
 @pytest.mark.parametrize(
