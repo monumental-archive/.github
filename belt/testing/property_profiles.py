@@ -220,9 +220,10 @@ def recorded(args: list[str]) -> list[Recorded]:
     A failure in the state fixed is none: the fuzzer tries a saved one
     again, and moves it there once the code holds. A failing input is saved
     before its observation, so a search ended between the two leaves an
-    input alone, which is given as the choices that make it. The fuzzer never
-    tries such a one again, so it is given once and taken out: kept, it
-    would be red in every later search, whatever the code had become (#3808).
+    input alone, which is given as the choices that make it. The fuzzer passes
+    over such a failure at the start of a search, so it is moved to the test's
+    corpus, which the fuzzer does try there (#3808): the next search records
+    it whole while the code fails, and drops it once the code holds.
 
     Returns:
         Each failing input, shrunk or not yet, with its reason and its
@@ -240,6 +241,7 @@ def recorded(args: list[str]) -> list[Recorded]:
                 if seen is None:
                     facts.append(Recorded(test, "choices", repr(choices)))
                     held.failures(state=state).delete(key, choices)
+                    held.corpus.save(key, choices)
                 else:
                     why = (seen.status_reason, seen.metadata.traceback)
                     told = "\n".join(filter(None, (seen.representation, *why)))

@@ -10,7 +10,8 @@ these are the properties.
 - Invariance (V): what is read of a search's record is each failing input
   and each test the fuzzer could not run, and no failure it has marked
   fixed (#3806); read again, it is the same but for an input given as its
-  choices alone, which no search tries again (#3808).
+  choices alone, which is in its test's corpus by then, where the next
+  search tries it (#3808).
 """
 
 from __future__ import annotations
@@ -309,8 +310,14 @@ def test_the_record_is_every_failure_but_the_fixed(
     database = HypofuzzDatabase(InMemoryExampleDatabase())
     targets: list[types.SimpleNamespace] = []
     want: list[list[str]] = []
+    moved: dict[bytes, list[tuple[int, ...]]] = {}
     for i, (failures, fatal) in enumerate(tests):
         nodeid, key = f"prop_x.py::t{i}", bytes([i]) * 48
+        moved[key] = [
+            choices
+            for state, choices, said in failures
+            if said is None and state is not FailureState.FIXED
+        ]
         targets.append(
             types.SimpleNamespace(nodeid=nodeid, database_key=key, database=database)
         )
@@ -343,3 +350,5 @@ def test_the_record_is_every_failure_but_the_fixed(
     again = [each for each in want if each[1] != "choices"]
     for read, told_of in zip(got, (want, again), strict=True):
         assert sorted(map(repr, read)) == sorted(map(repr, told_of))
+    for key, inputs in moved.items():
+        assert sorted(database.corpus.fetch(key)) == sorted(inputs)

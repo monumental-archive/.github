@@ -890,15 +890,9 @@ def test_a_test_the_fuzzer_could_not_run_is_red(
 
 
 def test_a_failure_no_second_try_gives_is_red(
-    fuzzed: Fuzzed,
-    plugin: types.ModuleType,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    fuzzed: Fuzzed, plugin: types.ModuleType
 ) -> None:
-    """By its input, or by its choices where the search ended before the rest.
-
-    HypoFuzz saves an input's choices first, and what they gave second.
-    """
+    """By its input: HypoFuzz keeps it, and does not mark it fixed."""
     PLANTED.write_text(ONCE)
     args = fuzzed.search(lambda: bool(fuzzed.holding('"phase": "failed"')))
     [once] = plugin.recorded(args)
@@ -909,18 +903,43 @@ def test_a_failure_no_second_try_gives_is_red(
         f"AssertionError at {Path.cwd() / PLANTED}:9",
     ]
     assert lines[-1] == "prop_planted.py:9: AssertionError"
+
+
+def test_a_failure_saved_without_its_observation_is_tried_again(
+    fuzzed: Fuzzed,
+    plugin: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Red, moved to the corpus, and an ordinary failure after the next search.
+
+    HypoFuzz saves an input's choices first and what they gave second, and
+    passes over a failure that has the first alone. The next search's code
+    fails for that one input, which none of its literals is, so what it
+    records it has from the corpus.
+    """
+    code = Path("code_under_test.py")
+    PLANTED.write_text(CALLS)
+    code.write_text("def holds(n):\n    return n < 1000\n")
+    args = fuzzed.search(lambda: bool(fuzzed.holding('"phase": "failed"')))
     for path in fuzzed.holding('"failed"', '"representation"'):
         path.unlink()
     in_this_process(monkeypatch, lambda args: plugin.record(*args))
     assert property_runner.found([PLANTED], fuzzed.storage / "recorded.json") == 1
     assert capfd.readouterr().err == (
-        f"{FUZZ_LABEL}: prop_planted.py::test_once: the search found an input that"
-        " fails it, and ended before it saved more than its choices — commit it as"
-        " an @example row with its fix:\n"
-        "  ()\n"
+        f"{FUZZ_LABEL}: prop_planted.py::test_calls: the search found an input that"
+        " fails it, and ended before it saved its account, only the choices that"
+        " make it — the next search tries it again:\n"
+        "  (1000,)\n"
     )
-    # The fuzzer tries no such input again, so none is left to a later search.
     assert plugin.recorded(args) == []
+    [target] = plugin.collect_tests(args).fuzz_targets
+    assert (1000,) in target.database.corpus.fetch(target.database_key)
+    code.write_text("def holds(n):\n    return n ^ 5 != 1005\n")
+    fuzzed.search(lambda: bool(fuzzed.holding('"failed"', "n=1000,")))
+    assert {(each.test, each.kind) for each in plugin.recorded(args)} == {
+        ("prop_planted.py::test_calls", "input")
+    }
 
 
 @pytest.mark.parametrize(

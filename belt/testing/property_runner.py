@@ -178,8 +178,8 @@ SAID = {
         " its fix:"
     ),
     "choices": (
-        "the search found an input that fails it, and ended before it saved more"
-        " than its choices — commit it as an @example row with its fix:"
+        "the search found an input that fails it, and ended before it saved its"
+        " account, only the choices that make it — the next search tries it again:"
     ),
     "unrun": "the search could not run it:",
 }
