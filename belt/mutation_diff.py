@@ -10,10 +10,10 @@ stand, against the change's base (belt/queue_head.py's `base`): in the
 gate that is the head commit, in a clone it holds an uncommitted edit
 too. So the lines it names are the lines the tool reads. It is read
 five ways, as each leg selects: the diff itself (`patch`,
-cargo-mutants), the lines it adds (`added`, StrykerJS, and the records of
-the Go leg, whose gomu reads the change's lines from git itself, #3237),
-the files it adds a line to or takes one from (`edited`, StrykerJS's
-comments, #3154), the files it changes (`changed`, whether a leg has any
+cargo-mutants), the lines it adds (`added`, the records of the Go leg,
+whose gomu reads the change's lines from git itself, #3237), the files it
+adds a line to or takes one from, with those lines (`edited`, StrykerJS's
+lines and its comments, #3154), the files it changes (`changed`, whether a leg has any
 work) and the functions it touches in a Python file (`functions`, mutmut).
 
 A FUNCTION IS TOUCHED WHEN ITS TEXT DIFFERS (#3089) from the text it had

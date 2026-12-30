@@ -755,9 +755,12 @@ of the code would each repeat most of the suite. Every runner mutates
 the same lines under its own share of the test files, and none of them
 judges: one job, `gate (typescript mutants)`, reads every runner's
 result and gives the one verdict, and it is red where a runner left
-none. A change takes the runners its `[mutants]` count names. Where that
-is more than one, a job before them lists the mutants the change's lines
-hold, and none of the runners starts where there are none (#3115).
+none. A change to any file of a kind StrykerJS can parse, a test file
+among them, takes the runners its `[mutants]` count names: which files the
+`mutate` list holds is StrykerJS's to say, and it is not installed where
+the runners are planned (#3724). Where the count is more than one, a job
+before them lists the mutants the change's lines hold, and none of the
+runners starts where there are none (#3115).
 
 A `// Stryker disable` comment that hides no mutant is red by its file and
 line ([#3154]): weekly, and in the gate in each file the change adds a

@@ -1,0 +1,96 @@
+{
+  "whole": {
+    "mutate": ["src/**/*.{ts,tsx}", "!src/**/*.test.ts"],
+    "among": null,
+    "received": "Content-Length: 53\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"version\":\"0.4.0\"}}Content-Length: 5062\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"files\":{\"src/01.ts\":{\"mutants\":[{\"id\":\"0\",\"location\":{\"end\":{\"column\":2,\"line\":6},\"start\":{\"column\":54,\"line\":1}},\"mutatorName\":\"BlockStatement\",\"replacement\":\"{}\"},{\"id\":\"1\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"ConditionalExpression\",\"replacement\":\"true\"},{\"id\":\"2\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"ConditionalExpression\",\"replacement\":\"false\"},{\"id\":\"3\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"EqualityOperator\",\"replacement\":\"a >= b\"},{\"id\":\"4\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"EqualityOperator\",\"replacement\":\"a <= b\"},{\"id\":\"5\",\"location\":{\"end\":{\"column\":4,\"line\":4},\"start\":{\"column\":14,\"line\":2}},\"mutatorName\":\"BlockStatement\",\"replacement\":\"{}\"},{\"id\":\"6\",\"location\":{\"end\":{\"column\":17,\"line\":3},\"start\":{\"column\":12,\"line\":3}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"a - b\"}]},\"src/1.ts\":{\"mutants\":[{\"id\":\"7\",\"location\":{\"end\":{\"column\":2,\"line\":6},\"start\":{\"column\":54,\"line\":1}},\"mutatorName\":\"BlockStatement\",\"replacement\":\"{}\"},{\"id\":\"8\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"ConditionalExpression\",\"replacement\":\"true\"},{\"id\":\"9\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"ConditionalExpression\",\"replacement\":\"false\"},{\"id\":\"10\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"EqualityOperator\",\"replacement\":\"a >= b\"},{\"id\":\"11\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"EqualityOperator\",\"replacement\":\"a <= b\"},{\"id\":\"12\",\"location\":{\"end\":{\"column\":4,\"line\":4},\"start\":{\"column\":14,\"line\":2}},\"mutatorName\":\"BlockStatement\",\"replacement\":\"{}\"},{\"id\":\"13\",\"location\":{\"end\":{\"column\":17,\"line\":3},\"start\":{\"column\":12,\"line\":3}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"a - b\"}]},\"src/one.ts\":{\"mutants\":[{\"id\":\"14\",\"location\":{\"end\":{\"column\":2,\"line\":6},\"start\":{\"column\":54,\"line\":1}},\"mutatorName\":\"BlockStatement\",\"replacement\":\"{}\"},{\"id\":\"15\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"ConditionalExpression\",\"replacement\":\"true\"},{\"id\":\"16\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"ConditionalExpression\",\"replacement\":\"false\"},{\"id\":\"17\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"EqualityOperator\",\"replacement\":\"a >= b\"},{\"id\":\"18\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"EqualityOperator\",\"replacement\":\"a <= b\"},{\"id\":\"19\",\"location\":{\"end\":{\"column\":4,\"line\":4},\"start\":{\"column\":14,\"line\":2}},\"mutatorName\":\"BlockStatement\",\"replacement\":\"{}\"},{\"id\":\"20\",\"location\":{\"end\":{\"column\":17,\"line\":3},\"start\":{\"column\":12,\"line\":3}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"a - b\"}]},\"src/sub/two.tsx\":{\"mutants\":[{\"id\":\"21\",\"location\":{\"end\":{\"column\":2,\"line\":6},\"start\":{\"column\":54,\"line\":1}},\"mutatorName\":\"BlockStatement\",\"replacement\":\"{}\"},{\"id\":\"22\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"ConditionalExpression\",\"replacement\":\"true\"},{\"id\":\"23\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"ConditionalExpression\",\"replacement\":\"false\"},{\"id\":\"24\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"EqualityOperator\",\"replacement\":\"a >= b\"},{\"id\":\"25\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"EqualityOperator\",\"replacement\":\"a <= b\"},{\"id\":\"26\",\"location\":{\"end\":{\"column\":4,\"line\":4},\"start\":{\"column\":14,\"line\":2}},\"mutatorName\":\"BlockStatement\",\"replacement\":\"{}\"},{\"id\":\"27\",\"location\":{\"end\":{\"column\":17,\"line\":3},\"start\":{\"column\":12,\"line\":3}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"a - b\"}]},\"src/{01..03}.ts\":{\"mutants\":[{\"id\":\"28\",\"location\":{\"end\":{\"column\":2,\"line\":6},\"start\":{\"column\":54,\"line\":1}},\"mutatorName\":\"BlockStatement\",\"replacement\":\"{}\"},{\"id\":\"29\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"ConditionalExpression\",\"replacement\":\"true\"},{\"id\":\"30\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"ConditionalExpression\",\"replacement\":\"false\"},{\"id\":\"31\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"EqualityOperator\",\"replacement\":\"a >= b\"},{\"id\":\"32\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"EqualityOperator\",\"replacement\":\"a <= b\"},{\"id\":\"33\",\"location\":{\"end\":{\"column\":4,\"line\":4},\"start\":{\"column\":14,\"line\":2}},\"mutatorName\":\"BlockStatement\",\"replacement\":\"{}\"},{\"id\":\"34\",\"location\":{\"end\":{\"column\":17,\"line\":3},\"start\":{\"column\":12,\"line\":3}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"a - b\"}]}}}}",
+    "log": "Stryker server started on stdio channel\n14:37:41 (31489) WARN comments {\"lines\":[],\"path\":\"/probe/src/01.ts\"}\n14:37:41 (31489) WARN comments {\"lines\":[],\"path\":\"/probe/src/1.ts\"}\n14:37:41 (31489) WARN comments {\"lines\":[],\"path\":\"/probe/src/one.ts\"}\n14:37:41 (31489) WARN comments {\"lines\":[],\"path\":\"/probe/src/sub/two.tsx\"}\n14:37:41 (31489) WARN comments {\"lines\":[1],\"path\":\"/probe/src/types.ts\"}\n14:37:41 (31489) WARN comments {\"lines\":[],\"path\":\"/probe/src/{01..03}.ts\"}\n"
+  },
+  "named": {
+    "mutate": ["src/**/*.{ts,tsx}", "!src/**/*.test.ts"],
+    "among": ["src/types.ts", "src/one.test.ts"],
+    "received": "Content-Length: 53\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"version\":\"0.4.0\"}}Content-Length: 46\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"files\":{}}}",
+    "log": "Stryker server started on stdio channel\n14:53:52 (47761) WARN comments {\"lines\":[1],\"path\":\"/probe/src/types.ts\"}\n"
+  },
+  "range": {
+    "mutate": ["src/{01..03}.ts"],
+    "among": null,
+    "received": "Content-Length: 53\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"version\":\"0.4.0\"}}Content-Length: 1041\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"files\":{\"src/01.ts\":{\"mutants\":[{\"id\":\"0\",\"location\":{\"end\":{\"column\":2,\"line\":6},\"start\":{\"column\":54,\"line\":1}},\"mutatorName\":\"BlockStatement\",\"replacement\":\"{}\"},{\"id\":\"1\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"ConditionalExpression\",\"replacement\":\"true\"},{\"id\":\"2\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"ConditionalExpression\",\"replacement\":\"false\"},{\"id\":\"3\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"EqualityOperator\",\"replacement\":\"a >= b\"},{\"id\":\"4\",\"location\":{\"end\":{\"column\":12,\"line\":2},\"start\":{\"column\":7,\"line\":2}},\"mutatorName\":\"EqualityOperator\",\"replacement\":\"a <= b\"},{\"id\":\"5\",\"location\":{\"end\":{\"column\":4,\"line\":4},\"start\":{\"column\":14,\"line\":2}},\"mutatorName\":\"BlockStatement\",\"replacement\":\"{}\"},{\"id\":\"6\",\"location\":{\"end\":{\"column\":17,\"line\":3},\"start\":{\"column\":12,\"line\":3}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"a - b\"}]}}}}",
+    "log": "Stryker server started on stdio channel\n14:37:43 (31659) WARN comments {\"lines\":[],\"path\":\"/probe/src/01.ts\"}\n"
+  },
+  "nothing": {
+    "mutate": ["none/*.ts"],
+    "among": null,
+    "received": "Content-Length: 53\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"version\":\"0.4.0\"}}Content-Length: 46\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"files\":{}}}",
+    "log": "Stryker server started on stdio channel\n14:37:44 (31759) WARN ProjectReader Glob pattern \"none/*.ts\" did not result in any files.\n14:37:44 (31759) WARN ProjectReader Warning: No files found for mutation with the given glob expressions. As a result, a dry-run will be performed without actually modifying anything. If you intended to mutate files, please check and adjust the configuration. Current glob pattern(s) used: \"none/*.ts\". To enable file mutation, consider configuring the `mutate` property in your configuration file or using the --mutate option via the command line.\n"
+  },
+  "entries": {
+    "mutate": [
+      "./src/a[*]b.ts:1:17-1:22",
+      "./src/a[?]b.ts:1:17-1:22",
+      "./src/[[]id].ts:1:17-1:22",
+      "./src/[(]group).ts:1:17-1:22",
+      "./src/[{]1..3}.ts:1:17-1:22",
+      "./src/a!b.ts:1:17-1:22",
+      "./src/one.ts:1:17-1:22",
+      "./!a.ts:1:17-1:22",
+      "./#a.ts:1:17-1:22"
+    ],
+    "among": null,
+    "received": "Content-Length: 53\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"version\":\"0.4.0\"}}Content-Length: 1555\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"files\":{\"!a.ts\":{\"mutants\":[{\"id\":\"0\",\"location\":{\"end\":{\"column\":23,\"line\":1},\"start\":{\"column\":18,\"line\":1}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"1 - 2\"}]},\"#a.ts\":{\"mutants\":[{\"id\":\"1\",\"location\":{\"end\":{\"column\":23,\"line\":1},\"start\":{\"column\":18,\"line\":1}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"1 - 2\"}]},\"src/(group).ts\":{\"mutants\":[{\"id\":\"2\",\"location\":{\"end\":{\"column\":23,\"line\":1},\"start\":{\"column\":18,\"line\":1}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"1 - 2\"}]},\"src/[id].ts\":{\"mutants\":[{\"id\":\"3\",\"location\":{\"end\":{\"column\":23,\"line\":1},\"start\":{\"column\":18,\"line\":1}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"1 - 2\"}]},\"src/a!b.ts\":{\"mutants\":[{\"id\":\"4\",\"location\":{\"end\":{\"column\":23,\"line\":1},\"start\":{\"column\":18,\"line\":1}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"1 - 2\"}]},\"src/a*b.ts\":{\"mutants\":[{\"id\":\"5\",\"location\":{\"end\":{\"column\":23,\"line\":1},\"start\":{\"column\":18,\"line\":1}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"1 - 2\"}]},\"src/a?b.ts\":{\"mutants\":[{\"id\":\"6\",\"location\":{\"end\":{\"column\":23,\"line\":1},\"start\":{\"column\":18,\"line\":1}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"1 - 2\"}]},\"src/one.ts\":{\"mutants\":[{\"id\":\"7\",\"location\":{\"end\":{\"column\":23,\"line\":1},\"start\":{\"column\":18,\"line\":1}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"1 - 2\"}]},\"src/{1..3}.ts\":{\"mutants\":[{\"id\":\"8\",\"location\":{\"end\":{\"column\":23,\"line\":1},\"start\":{\"column\":18,\"line\":1}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"1 - 2\"}]}}}}",
+    "log": "Stryker server started on stdio channel\n14:53:26 (47577) WARN comments {\"lines\":[],\"path\":\"/probe/!a.ts\"}\n14:53:26 (47577) WARN comments {\"lines\":[],\"path\":\"/probe/#a.ts\"}\n14:53:26 (47577) WARN comments {\"lines\":[],\"path\":\"/probe/src/(group).ts\"}\n14:53:26 (47577) WARN comments {\"lines\":[],\"path\":\"/probe/src/[id].ts\"}\n14:53:26 (47577) WARN comments {\"lines\":[],\"path\":\"/probe/src/a!b.ts\"}\n14:53:26 (47577) WARN comments {\"lines\":[],\"path\":\"/probe/src/a*b.ts\"}\n14:53:26 (47577) WARN comments {\"lines\":[],\"path\":\"/probe/src/a?b.ts\"}\n14:53:26 (47577) WARN comments {\"lines\":[],\"path\":\"/probe/src/one.ts\"}\n14:53:26 (47577) WARN comments {\"lines\":[],\"path\":\"/probe/src/{1..3}.ts\"}\n"
+  },
+  "src/a*b.ts": {
+    "mutate": ["*.ts", "src/**/*.ts"],
+    "among": ["src/a*b.ts"],
+    "received": "Content-Length: 53\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"version\":\"0.4.0\"}}Content-Length: 213\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"files\":{\"src/a*b.ts\":{\"mutants\":[{\"id\":\"0\",\"location\":{\"end\":{\"column\":23,\"line\":1},\"start\":{\"column\":18,\"line\":1}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"1 - 2\"}]}}}}",
+    "log": "Stryker server started on stdio channel\n14:53:20 (47513) WARN comments {\"lines\":[],\"path\":\"/probe/src/a*b.ts\"}\n"
+  },
+  "src/a?b.ts": {
+    "mutate": ["*.ts", "src/**/*.ts"],
+    "among": ["src/a?b.ts"],
+    "received": "Content-Length: 53\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"version\":\"0.4.0\"}}Content-Length: 213\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"files\":{\"src/a?b.ts\":{\"mutants\":[{\"id\":\"0\",\"location\":{\"end\":{\"column\":23,\"line\":1},\"start\":{\"column\":18,\"line\":1}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"1 - 2\"}]}}}}",
+    "log": "Stryker server started on stdio channel\n14:53:20 (47518) WARN comments {\"lines\":[],\"path\":\"/probe/src/a?b.ts\"}\n"
+  },
+  "src/[id].ts": {
+    "mutate": ["*.ts", "src/**/*.ts"],
+    "among": ["src/[id].ts"],
+    "received": "Content-Length: 53\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"version\":\"0.4.0\"}}Content-Length: 214\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"files\":{\"src/[id].ts\":{\"mutants\":[{\"id\":\"0\",\"location\":{\"end\":{\"column\":23,\"line\":1},\"start\":{\"column\":18,\"line\":1}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"1 - 2\"}]}}}}",
+    "log": "Stryker server started on stdio channel\n14:53:21 (47529) WARN comments {\"lines\":[],\"path\":\"/probe/src/[id].ts\"}\n"
+  },
+  "src/(group).ts": {
+    "mutate": ["*.ts", "src/**/*.ts"],
+    "among": ["src/(group).ts"],
+    "received": "Content-Length: 53\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"version\":\"0.4.0\"}}Content-Length: 217\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"files\":{\"src/(group).ts\":{\"mutants\":[{\"id\":\"0\",\"location\":{\"end\":{\"column\":23,\"line\":1},\"start\":{\"column\":18,\"line\":1}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"1 - 2\"}]}}}}",
+    "log": "Stryker server started on stdio channel\n14:53:22 (47547) WARN comments {\"lines\":[],\"path\":\"/probe/src/(group).ts\"}\n"
+  },
+  "src/{1..3}.ts": {
+    "mutate": ["*.ts", "src/**/*.ts"],
+    "among": ["src/{1..3}.ts"],
+    "received": "Content-Length: 53\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"version\":\"0.4.0\"}}Content-Length: 216\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"files\":{\"src/{1..3}.ts\":{\"mutants\":[{\"id\":\"0\",\"location\":{\"end\":{\"column\":23,\"line\":1},\"start\":{\"column\":18,\"line\":1}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"1 - 2\"}]}}}}",
+    "log": "Stryker server started on stdio channel\n14:53:23 (47557) WARN comments {\"lines\":[],\"path\":\"/probe/src/{1..3}.ts\"}\n"
+  },
+  "src/a!b.ts": {
+    "mutate": ["*.ts", "src/**/*.ts"],
+    "among": ["src/a!b.ts"],
+    "received": "Content-Length: 53\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"version\":\"0.4.0\"}}Content-Length: 213\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"files\":{\"src/a!b.ts\":{\"mutants\":[{\"id\":\"0\",\"location\":{\"end\":{\"column\":23,\"line\":1},\"start\":{\"column\":18,\"line\":1}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"1 - 2\"}]}}}}",
+    "log": "Stryker server started on stdio channel\n14:53:23 (47559) WARN comments {\"lines\":[],\"path\":\"/probe/src/a!b.ts\"}\n"
+  },
+  "src/one.ts": {
+    "mutate": ["*.ts", "src/**/*.ts"],
+    "among": ["src/one.ts"],
+    "received": "Content-Length: 53\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"version\":\"0.4.0\"}}Content-Length: 213\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"files\":{\"src/one.ts\":{\"mutants\":[{\"id\":\"0\",\"location\":{\"end\":{\"column\":23,\"line\":1},\"start\":{\"column\":18,\"line\":1}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"1 - 2\"}]}}}}",
+    "log": "Stryker server started on stdio channel\n14:53:24 (47568) WARN comments {\"lines\":[],\"path\":\"/probe/src/one.ts\"}\n"
+  },
+  "!a.ts": {
+    "mutate": ["*.ts", "src/**/*.ts"],
+    "among": ["!a.ts"],
+    "received": "Content-Length: 53\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"version\":\"0.4.0\"}}Content-Length: 208\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"files\":{\"!a.ts\":{\"mutants\":[{\"id\":\"0\",\"location\":{\"end\":{\"column\":23,\"line\":1},\"start\":{\"column\":18,\"line\":1}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"1 - 2\"}]}}}}",
+    "log": "Stryker server started on stdio channel\n14:53:25 (47570) WARN comments {\"lines\":[],\"path\":\"/probe/!a.ts\"}\n"
+  },
+  "#a.ts": {
+    "mutate": ["*.ts", "src/**/*.ts"],
+    "among": ["#a.ts"],
+    "received": "Content-Length: 53\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"version\":\"0.4.0\"}}Content-Length: 208\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"files\":{\"#a.ts\":{\"mutants\":[{\"id\":\"0\",\"location\":{\"end\":{\"column\":23,\"line\":1},\"start\":{\"column\":18,\"line\":1}},\"mutatorName\":\"ArithmeticOperator\",\"replacement\":\"1 - 2\"}]}}}}",
+    "log": "Stryker server started on stdio channel\n14:53:26 (47573) WARN comments {\"lines\":[],\"path\":\"/probe/#a.ts\"}\n"
+  }
+}

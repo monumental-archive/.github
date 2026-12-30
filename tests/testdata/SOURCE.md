@@ -191,7 +191,10 @@
   - `exchange.json`: the bytes `stryker serve stdio` read (`sent`) and
     wrote (`received`), each as one JSON string, since a message's
     header ends in CRLF: `configure`, then `discover` for
-    `src/grade.ts` lines 5 to 7, `src/site.ts` and `src/types.ts`.
+    `src/grade.ts` lines 5 to 7, `src/site.ts` and `src/types.ts`. Sent
+    again on 2026-12-30 with `./` before each path (#3724), from the
+    sources the reports hold and an interface; the answer was the same
+    to the byte.
     `refused` is what it wrote where `configFilePath` was `none.json`.
   - `vitest-list.json`: `vitest list --filesOnly --json`.
   - `typescript-<k>-of-4.json`: what `belt mutants-typescript gate` kept
@@ -202,6 +205,31 @@
     every test, `stryker run stryker.config.json --inPlace --mutate
     <the five files> --concurrency 2 --reporters
     json,progress-append-only`.
+- `stryker-10.1.1-population/exchange.json`, 2026-12-30 (#3724): what
+  `stryker serve stdio` 10.1.1 answered `discover` about one scratch
+  project's `mutate` list, on node 24.12.0 and macOS arm64, unedited but
+  for the project's own directory, written `/probe` in `log`. The
+  project: `npm install --save-exact @stryker-mutator/core@10.1.1
+  @stryker-mutator/vitest-runner@10.1.1 vitest@5.1.2`;
+  `stryker.config.json`
+  `{"testRunner":"vitest","plugins":["@stryker-mutator/vitest-runner"],"mutate":["src/**/*.{ts,tsx}","!src/**/*.test.ts"]}`;
+  one function of an `if` in each of `src/one.ts`, `src/sub/two.tsx`,
+  `src/01.ts`, `src/1.ts`, `src/{01..03}.ts`, `src/one.test.ts` and
+  `src/.hid/three.ts`; and `src/types.ts`, an interface under a
+  `// Stryker disable next-line all`. Each exchange has the `mutate`
+  list it ran under, the files named (`among`, null for none), the bytes
+  the server wrote (`received`) and what it logged (`log`), a line for
+  each file from the belt's plugin, `comments`. `whole` names no file;
+  `named` names two; `range` and `nothing` run under another list.
+  The rest are of a second project, the same but for its
+  list, `*.ts` and `src/**/*.ts`, and its files, each
+  `export const n = 1 + 2;`: `src/a*b.ts`, `src/a?b.ts`, `src/[id].ts`,
+  `src/(group).ts`, `src/{1..3}.ts`, `src/a!b.ts`, `src/one.ts`, `!a.ts`
+  and `#a.ts`, and beside them `a.ts`, `src/axb.ts`, `axxb`, `i`,
+  `group`, `1` and `ab`, most of which the same names match as globs: a
+  listing asked for each of the first nine, under its own name, spelled by
+  `stryker_discover.literal`, and `entries`, whose `mutate` list is a
+  range of each.
 - `stryker-10.2.0-probe/`, 2026-12-24 (#3121): what StrykerJS 10.2.0
   made of two scratch projects, on node 24.12.0 and macOS arm64,
   unedited beyond the whitespace biome formats JSON to and three paths:
