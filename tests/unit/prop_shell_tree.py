@@ -12,6 +12,7 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import json
+import re
 from typing import NamedTuple
 
 from hypothesis import example, given
@@ -126,13 +127,16 @@ def reading(source: bytes, name: str) -> shell_tree.Script | findings.RefusedErr
 
 @given(SHELL | st.binary(max_size=30), FILE)
 @example(b"if", "a\udcff")
+@example(b"\x80", "1")
 @example(b"$(" * 300 + b"x" + b")" * 300, "x")
 def test_any_bytes_are_read_or_refused_by_name(source: bytes, name: str) -> None:
     """F."""
     got = reading(source, name)
     if isinstance(got, findings.RefusedError):
         assert got.subject == name
-        assert not str(got).startswith(name)
+        # shfmt's words start at the line and column, its `<name>:` taken off.
+        if isinstance(got, shell_tree.UnparsedError):
+            assert re.match(r"\d+:\d+: ", str(got))
         return
     said = {c.line for c in got.commands} | got.comments.keys()
     assert said <= set(range(1, source.count(b"\n") + 2))

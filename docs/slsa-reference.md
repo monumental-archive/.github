@@ -354,8 +354,10 @@ alongside a level, for controls that do not fit a track:
   platforms** trusted by the VSA issuer.
 
 The second has a direct consequence for this org: `repro-check` rebuilds
-on the same platform from the same pinned workflow SHA — deliberately, because
-skew-proofing is what makes a mismatch mean *nondeterminism*. A
+on the same platform from the same pinned workflow SHA, which it has by
+running at the release's own tag (#3855) — deliberately, because
+skew-proofing is what makes a mismatch mean *nondeterminism*, or a later
+runner image, and never a newer workflow. A
 same-platform rebuild is a real integrity control and it can **never**
 earn `SLSA_BUILD_REPRODUCED`. Nothing here should ever label it so.
 

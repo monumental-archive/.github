@@ -249,6 +249,8 @@ def test_a_workflow_with_no_inputs_is_its_master(tree: Tree, name: str) -> None:
             {"smoke-test": "echo $default-branch"},
         ),
         ("level.yml", 'tracks = "source"\n', {"tracks": "source"}),
+        ("level.yml", f"tracks = {2**53 - 1}\n", {"tracks": 2**53 - 1}),
+        ("level.yml", f"tracks = {1 - 2**53}\n", {"tracks": 1 - 2**53}),
         (
             "publish.yml",
             'classes = "rust-crate"\nmint-doi = true\npg-majors = 18\n',
@@ -1008,6 +1010,16 @@ def test_no_values_file_is_refused(tree: Tree) -> None:
                 'workflows."level.yml".tracks is not a string, a whole number or a'
                 " boolean"
             ),
+        ),
+        *(
+            (
+                f'{EMPTY}[workflows."level.yml"]\ntracks = {number}\n',
+                (
+                    'workflows."level.yml".tracks is past 9007199254740991, the last'
+                    " whole number GitHub passes exactly; write it as a string"
+                ),
+            )
+            for number in (2**53, -(2**53))
         ),
         (
             f'{EMPTY}[workflows."scorecard.yml"]\nx = 1\n',

@@ -67,7 +67,7 @@ PIN = st.from_regex(r"[0-9a-f]{40} # v[0-9]\.[0-9]\.[0-9]", fullmatch=True)
 # An input's value; the last two are what a master has a hole for.
 INPUT = (
     st.text(max_size=100)
-    | st.integers()
+    | st.integers(-canon_files.EXACT, canon_files.EXACT)
     | st.booleans()
     | st.just("echo $default-branch")
     | PIN.map("uses: monumental-archive/.github/x@{}".format)
@@ -323,7 +323,11 @@ def holds(document: dict[str, object]) -> bool:
             name in takes()
             and decoded.is_object(table)
             and table.keys() <= takes()[name].keys()
-            and all(isinstance(value, str | int) for value in table.values())
+            and all(
+                isinstance(value, str)
+                or (isinstance(value, int) and abs(value) <= canon_files.EXACT)
+                for value in table.values()
+            )
             and {key for key, required in takes()[name].items() if required}
             <= table.keys()
             for name, table in tables.items()

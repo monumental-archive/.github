@@ -41,6 +41,7 @@ from tests.support.prop_fuzz_finds import (
     one_at_a_time,
 )
 from tests.support.prop_log import LINE, LINES, log, text
+from tests.support.workflow_command import printed
 
 TASK = {"MISE_TASK_NAME": "audit:fuzz", "ORG_FINDINGS": ""}
 VALUE = st.text(st.characters(exclude_characters="\0", exclude_categories=["Cs"]))
@@ -152,6 +153,7 @@ def test_a_stage_is_made_where_it_is_named_or_refused(named: str | None) -> None
     st.integers(-15, 255),
     st.none() | st.lists(st.floats(0, 5000), min_size=7, max_size=7),
 )
+@example([b"##["], 0, None)
 def test_a_run_s_output_is_its_log_line_by_line(
     lines: list[bytes], status: int, steps: list[float] | None
 ) -> None:
@@ -176,7 +178,9 @@ def test_a_run_s_output_is_its_log_line_by_line(
             f"{int(at - times[0])} {line}"
             for at, line in zip(times[1:], said, strict=False)
         ]
-    assert written == tools.out == "".join(f"{line}\n" for line in said)
+    # The log keeps a line as it was said; the job's own log escapes it.
+    assert written == "".join(f"{line}\n" for line in said)
+    assert tools.out == printed(written)
 
 
 # A stamped line of a Rust search, and the second of its new coverage.
@@ -349,14 +353,16 @@ def test_a_go_failure_is_quoted_to_the_line_that_closes_it(lines: list[str]) -> 
     """From the first `--- FAIL: ` at a line's start."""
     opens = [at for at, line in enumerate(lines) if line.startswith("--- FAIL: ")]
     closes = [at for at, line in enumerate(lines) if line.startswith("FAIL")]
-    printed = "".join(f"{line}\n" for line in lines)
-    assert fuzz_search.failure_lines_go(printed) == quote(lines, opens, closes)
+    said = "".join(f"{line}\n" for line in lines)
+    assert fuzz_search.failure_lines_go(said) == quote(lines, opens, closes)
 
 
 @given(
     st.lists(LINE.map(text), max_size=4),
     st.sampled_from([None, "", "summary.md", "a/b/summary.md", "file/x.md", "."]),
 )
+@example(["::"], None)
+@example(["##["], "summary.md")
 def test_a_summary_is_printed_and_kept_where_it_is_named(
     lines: list[str], named: str | None
 ) -> None:
@@ -368,15 +374,15 @@ def test_a_summary_is_printed_and_kept_where_it_is_named(
         with answering(lambda _: Answer(), **TASK, **given_) as tools:
             for line in lines:
                 fuzz_search.summary(line)
-        printed = "".join(f"{line}\n" for line in lines)
-        assert tools.out == printed
+        said = "".join(f"{line}\n" for line in lines)
+        assert tools.out == printed(said)
         if named in {"file/x.md", "."}:
             red = f"audit:fuzz: could not write the summary to {path}\n"
             assert tools.err == red * len(lines)
         else:
             assert tools.err == ""
             if path and lines:
-                assert Path(path).read_text() == printed
+                assert Path(path).read_text() == said
 
 
 # The names a proposal adds below the corpus, and git's mode of each. No

@@ -30,10 +30,11 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import git_decoy as gd
+from belt import workflow_command
 from tests.support.ended import ended
 from tests.support.git_decoy import made
 from tests.support.shared import USAGE
@@ -230,16 +231,6 @@ class Leak:
         return lines
 
 
-def logged(line: str) -> str:
-    """Model what belt/findings.py prints of a carriage return and a lost byte.
-
-    Returns:
-        The line, each as its escape.
-
-    """
-    return line.replace("\r", "\\r").replace("\udcff", "\\udcff")
-
-
 HEADS = BRANCH.map("refs/heads/h{}".format)
 LEAK = st.builds(
     Leak,
@@ -312,6 +303,7 @@ def ran(planted: Path, script: str) -> tuple[int, list[str]]:
 
 
 @given(LEAK, st.integers(min_value=0, max_value=125))
+@example(dataclasses.replace(NOTHING, subject="##["), 0)
 def test_a_leak_is_named_whole(planted: Path, leak: Leak, status: int) -> None:
     """Exactly what the leak changed, and 1; the command's own status for none."""
     main = (planted / ".git" / "HEAD").read_text().strip().removeprefix("ref: ")
@@ -321,7 +313,7 @@ def test_a_leak_is_named_whole(planted: Path, leak: Leak, status: int) -> None:
         assert (got, said) == (status, [])
         return
     assert got == 1
-    wanted = {f"  {logged(line)}" for line in leak.said(main)}
+    wanted = {workflow_command.plain(f"  {line}") for line in leak.said(main)}
     assert said[0].startswith(f"test: {gd.MESSAGE}, running: sh -c ")
     assert len(said) == len(set(said))
     assert set(said[1:-1]) == wanted

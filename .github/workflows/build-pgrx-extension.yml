@@ -58,7 +58,7 @@ name: build-pgrx-extension
         type: string
         default: ""
       ref:
-        # forwarding: discretionary — only the repro-check comparator rebuilds at a foreign ref
+        # forwarding: discretionary — only the repro-check comparator names the ref it rebuilds
         description: >
           Ref of the caller repository to build; empty means the
           triggering commit. Exists for the reproducibility audit.

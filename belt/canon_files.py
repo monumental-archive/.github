@@ -120,6 +120,10 @@ SETTINGS = ".config/mise/conf.d/canon.toml"
 RELEASE = re.compile(r"^  release:\n(?:    .*\n)+", re.MULTILINE)
 FIX = "mise run fix:canon-files"
 
+# GitHub reads a workflow's number as a double (actions/runner's NumberToken),
+# which holds every whole number up to this one and not every one past it.
+EXACT = 2**53 - 1
+
 # A master's calling job: its `uses:` line, the shared workflow it names,
 # and the `with:` block under it. A master is the canon's own text, two
 # spaces to a level, so only a job's `uses:` is four in.
@@ -239,6 +243,11 @@ def _inputs(name: str, table: object, known: dict[str, str]) -> dict[str, object
         if not isinstance(value, str | int):
             raise decoded.UndecodableError(
                 f"{where}.{key} is not a string, a whole number or a boolean"
+            )
+        if isinstance(value, int) and abs(value) > EXACT:
+            raise decoded.UndecodableError(
+                f"{where}.{key} is past {EXACT}, the last whole number GitHub"
+                " passes exactly; write it as a string"
             )
     for key, required in takes.items():
         if required and key not in inputs:

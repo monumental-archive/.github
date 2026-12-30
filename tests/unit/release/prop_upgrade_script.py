@@ -220,7 +220,8 @@ def others(name: str) -> st.SearchStrategy[Other]:
         st.sampled_from([
             ("INSERT", "INTO", name, "VALUES (1)"),
             ("ALTER", "TABLE", name, "ADD b INT"),
-            ("DO", f"$$ BEGIN PERFORM {name}; END $$"),
+            # A tag no name holds: `$$` in one would end the body.
+            ("DO", f"$do$ BEGIN PERFORM {name}; END $do$"),
         ]),
     )
     return st.one_of(named, replayed, opaque)

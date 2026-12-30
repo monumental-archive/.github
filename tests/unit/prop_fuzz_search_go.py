@@ -82,7 +82,8 @@ class Package:
             True where it does.
 
         """
-        return not self.listing and "\ufffd" in text(log(self.noise))
+        noise = log(self.noise)
+        return not self.listing and text(noise).encode() != noise
 
 
 ROOT = "/repo"
@@ -133,6 +134,8 @@ def packages(
     None,
     None,
 )
+# The replacement character itself, which is UTF-8.
+@example({".": (0, {"a": ("", 0, [], [b"> \xef\xbf\xbd"], 0)})}, None, None)
 @example({".": (0, {"a": ("\0", 0, ["FuzzA"], [], 0)})}, None, None)
 @example({".": (0, {"a": ("\0", 0, ["FuzzA"], [], 1)})}, None, None)
 def test_the_targets_are_those_go_lists_and_places(

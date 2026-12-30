@@ -52,7 +52,7 @@ criterion would notice; the audit's red is what says the form is owed.
 | Criterion | Answer | Evidence |
 | --- | --- | --- |
 | `access_continuity` | Met | [continuity.md](continuity.md) — succession + break-glass |
-| `build_repeatable` | Met wherever the publish stub declares any class | the repro gate blocks every release on a bit-for-bit rebuild (#118); the scheduled repro-check re-verifies published history from cold. **This includes `source-archive`** — see the trap below. N/A only for a continuous repo that publishes nothing |
+| `build_repeatable` | Met wherever the publish stub declares any class | the repro gate blocks every release on a bit-for-bit rebuild (#118); the scheduled repro-check rebuilds the latest release from cold, by the workflow its own tag holds (#3855). **This includes `source-archive`** — see the trap below. N/A only for a continuous repo that publishes nothing |
 | `test_statement_coverage80` | Met per repo once its `.coverage-floor` ≥ 80; the floor is derived (`min(90, measured - 2)`, never falling, #652, #1786), so it holds without anyone maintaining it. For the canon, **Met since 2026-11-18 (#1331)**: 94.9% of its Python statements, each leg under a floor of its own (#2143) — see the coverage section below | canonical `coverage:check` ratchet in the gate, Rust, Go, Python and TypeScript legs, gated on `.coverage-floor` so a repo with no measurable corpus skips clean |
 | `signed_releases` | Met | Sigstore evidence bundle on every release |
 | `version_semver` / `version_tags` | Met | `stele derive version` + App-minted `v*` tags |

@@ -13,7 +13,8 @@ generated evidence manifests:
 - T: what the step writes to `GITHUB_OUTPUT` reads back, as the runner
   reads it, as the release's own checksums, tag and version, and as its
   manifest exactly where that types its entries, whatever any of them
-  holds; a release that is refused, and a `gh` that fails, write nothing.
+  holds; a run on no tag asks `gh` nothing, and a release that is
+  refused and a `gh` that fails write nothing.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -143,6 +144,8 @@ def dumped(value: object) -> str:
     return json.dumps(value, indent=2) + "\n"
 
 
+# What a variable of the environment can hold.
+HELD = st.text(st.characters(codec="utf-8", exclude_characters="\0"), max_size=6)
 ASSET = LIST.map(str.encode) | st.sampled_from([b"\xff\n", b""])
 PUBLISHED = st.one_of(
     TYPED.map(dumped).map(str.encode),
@@ -173,24 +176,24 @@ def text_of(raw: bytes) -> str:
 
 # T: the runner reads back what the release holds.
 @given(
-    st.one_of(TAG, TAG, st.text(st.characters(codec="utf-8"), max_size=6)),
+    st.sampled_from(["tag", "tag", "tag", "branch"]) | HELD,
+    st.one_of(TAG, TAG, HELD),
     st.one_of(LIST.map(str.encode), LIST.map(str.encode), st.none() | ASSET),
     PUBLISHED,
-    st.sampled_from([0, 0, 0, 4]),
 )
-@example("v1.0\nversion=9", b"a  b\n", None, 0)
-@example("v1.0", b"", None, 0)
-@example("v1.0", b"a  b", None, 0)
-@example("v1.0", b"CHECKSUMS_EOF\n", None, 0)
+@example("tag", "v1.0\nversion=9", b"a  b\n", None)
+@example("tag", "v1.0", b"", None)
+@example("tag", "v1.0", b"a  b", None)
+@example("tag", "v1.0", b"CHECKSUMS_EOF\n", None)
+@example("branch", "v1.0", b"a  b\n", None)
 def test_the_outputs_read_back(
-    tag: str, checksums: bytes | None, manifest: bytes | None, viewed: int
+    kind: str, tag: str, checksums: bytes | None, manifest: bytes | None
 ) -> None:
     """Whole, or not at all."""
     assets = {"checksums.txt": checksums, "evidence-manifest.json": manifest}
 
     def answer(call: Call) -> Answer:
-        if call.argv[1:3] == ["release", "view"]:
-            return Answer(viewed, f"{tag}\n".encode())
+        assert call.argv[1:4] == ["release", "download", tag]
         held = assets[call.after("--pattern")]
         if held is None:
             return Answer(1)
@@ -201,7 +204,11 @@ def test_the_outputs_read_back(
         tempfile.TemporaryDirectory() as tmp,
         pytest.MonkeyPatch.context() as patched,
         answering(
-            answer, GITHUB_REPOSITORY="o/r", GITHUB_OUTPUT=str(Path(tmp) / "output")
+            answer,
+            GITHUB_REF_TYPE=kind,
+            GITHUB_REF_NAME=tag,
+            GITHUB_REPOSITORY="o/r",
+            GITHUB_OUTPUT=str(Path(tmp) / "output"),
         ) as tools,
     ):
         patched.chdir(tmp)
@@ -209,19 +216,21 @@ def test_the_outputs_read_back(
         status = outcome(lambda: resolve.main([]))
         if isinstance(status, findings.RefusedError):
             assert not output.exists()
+            assert kind == "tag" or not tools.calls
             return
         if status:
-            assert status == (viewed or 1)
+            assert status == 1
             assert not output.exists()
             return
         values = read_back(output.read_bytes().decode())
+    assert kind == "tag"
     assert re.match(r"v[0-9]", tag)
     assert checksums
     typed = manifest is not None and types(manifest)
     assert values == [
         ("checksums", text_of(checksums).removesuffix("\n")),
         ("manifest", text_of(manifest or b"").rstrip("\n") if typed else ""),
-        ("tag", tag.strip()),
-        ("version", tag.strip().removeprefix("v")),
+        ("tag", tag),
+        ("version", tag.removeprefix("v")),
     ]
     assert ("types its entries" in tools.out) == typed

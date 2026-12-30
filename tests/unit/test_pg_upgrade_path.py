@@ -804,6 +804,14 @@ def test_the_version_is_after_cargo_s_last_hash_or_at(
         assert pg_upgrade_path.crate_version("crate") == CURRENT
 
 
+def test_the_version_is_after_the_last_mark_of_every_line(
+    cargo_saying: Callable[[str], None],
+) -> None:
+    """Never pieces of two lines put together."""
+    cargo_saying("printf 'one\\nx@1.3.2\\n'")
+    assert pg_upgrade_path.crate_version("crate") == CURRENT
+
+
 def test_a_failed_cargo_resolves_no_version(
     cargo_saying: Callable[[str], None],
 ) -> None:

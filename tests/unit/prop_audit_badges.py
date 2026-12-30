@@ -125,9 +125,11 @@ def test_a_number_is_its_leading_part(before: str, value: float, after: str) -> 
 
 
 @given(st.text(max_size=12) | st.from_regex(r"[-+]?[0-9]{1,3}e[0-9]{3}"))
+# A separator Python calls a space and awk does not.
+@example("\x1f0")
 def test_any_text_is_a_number(text: str) -> None:
     """A text that starts with none is 0; none ends in an exception."""
-    if re.match(r"\s*[-+]?\.?\d", text) is None:
+    if re.match(r"\s*[-+]?\.?\d", text, re.ASCII) is None:
         assert ab.number(text) == 0
     else:
         assert isinstance(ab.number(text), float)
