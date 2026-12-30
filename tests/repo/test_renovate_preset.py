@@ -647,9 +647,7 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 TREE = f"git::https://github.com/{CANON}.git//mise"
 INCLUDES = f"""\
 include = ["{TREE}/include/base.toml?ref={SHA}"] # v7.0.0
-
-[task_config]
-includes = [
+task_config.includes = [
   "mise-tasks",
   "{TREE}/tasks?ref={SHA}", # v7.0.1
   "{TREE}/tasks?ref={SHA}",
@@ -746,6 +744,11 @@ def test_the_mise_manager_reads_the_canons_included_tools() -> None:
     for path in held:
         assert re.search(regex, path.relative_to(repo_support.CANON).as_posix()), path
     assert re.search(regex, "sub/mise/include/rust.toml") is None
+
+
+def test_a_go_module_update_is_tidied() -> None:
+    """For every repository with a `go.mod`, so none states it (#3860)."""
+    assert preset()["postUpdateOptions"] == ["gomodTidy"]
 
 
 def test_the_lock_commits_author_is_ignored() -> None:

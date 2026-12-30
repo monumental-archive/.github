@@ -81,8 +81,11 @@ shared lives here and nowhere else. Five layers:
    are a file of their own in every repository and here,
    `.config/mise/conf.d/canon.toml`, written from its master in
    `scaffold/` by `fix:canon-files` and held equal by its lint, which
-   refuses one of those settings in any other mise config (#3598); the
-   template is filled in `mise.linux.toml`, which mise reads on Linux
+   refuses one of those settings in any other mise config (#3598). The
+   same task writes the includes, down to a marker line in `mise.toml`
+   and in each `mise.<env>.toml` the repository tracks, at the gate
+   stub's commit and version; below it is the repository's own (#3860).
+   The template is filled in `mise.linux.toml`, which mise reads on Linux
    alone (#3462). The canon includes the belt from its own tree, by
    local path. In the gate a belt task is of one of two kinds, said by
    its own file (#3550). One that starts only tools the belt pins takes
@@ -186,14 +189,13 @@ shared lives here and nowhere else. Five layers:
    `security/` (the enforced org security configuration), `settings/`
    (repo baseline, merge queue and the refs each environment admits +
    check/apply script), `scaffold/` (the files something OUTSIDE the
-   belt reads, so a belt-delivered config is deliberately absent from it)
-   with
-   `workflow-templates/`: the masters `fix:canon-files` writes a
-   repository's copies from, with the values in its tracked
-   `.github/canon.toml` (#3344), beside the stubs a new repository
-   copies once, and
-   `default.json` (the org Renovate preset; this repo's own config is
-   `renovate.json`).
+   belt reads, so a belt-delivered config is deliberately absent from
+   it) with `workflow-templates/`: the masters `fix:canon-files` writes
+   a repository's copies from, the canon's part of its mise configs and
+   its `renovate.json` among them (#3860), with the values in its
+   tracked `.github/canon.toml` (#3344) and the pin of its gate stub,
+   beside the stubs a new repository copies once, and `default.json`
+   (the org Renovate preset; this repo's own config is `renovate.json`).
 
 ## Rules that must not be broken
 

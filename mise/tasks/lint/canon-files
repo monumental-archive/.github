@@ -16,6 +16,10 @@
 # deliver: a release that changed a master is red here until `mise run
 # fix` is run on that branch, and one that changed none is green.
 #
+# The gate stub's canon pin is where a belt include in a mise config and
+# the preset of renovate.json take their commit and version from (#3860), so
+# one that names another is red here too.
+#
 # What the masters hold is theirs to say, each line's reason beside it
 # (workflow-templates/, scaffold/); which files, and what of a
 # repository's own each keeps, is belt/canon_files.py's.

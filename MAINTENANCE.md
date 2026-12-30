@@ -95,11 +95,18 @@ tracked file, `.github/canon.toml`: the default branch's name, and a
 table for each workflow the repository runs, named for its master in
 `workflow-templates/` and holding the `with:` inputs it passes, with the
 repository's comments on them. The canon pin stays where Renovate moves
-it, on the gate stub's `uses:` line, and every other workflow is written
-at that pin. What a repository may add to such a file is said in the
-file: its own sections below the marker in `.editorconfig`, everything
-outside the code-standard section in `CLAUDE.md`. Nobody edits the rest
-by hand.
+it, on the gate stub's `uses:` line, and every other workflow, each
+include of the belt in `mise.toml` and the `mise.<env>.toml` files, and
+the preset's version in `renovate.json` are written at that pin (#3860).
+What a repository may add to such a file is said in the file: its own
+part below the marker in `.editorconfig` and in the mise configs,
+everything outside the code-standard section in `CLAUDE.md`. Nobody edits
+the rest by hand. `renovate.json` takes no addition: a rule one kind of
+repository needs is the preset's.
+
+The canon's part of a mise config is root keys alone, a table's key
+written dotted (`task_config.includes`), so nothing a repository writes
+below the marker falls into a table of the canon's.
 
 **A stub states what the caller grants, passes and gets back. It makes
 no claim about how the callee works (#884).** A sentence in it about
@@ -188,7 +195,8 @@ use.
 Renovate can change a version. It cannot run a `fix:*` task or edit a
 file. A canon release that changes a file the consumer renders (the
 badge block, `CITATION.cff`) or a master `lint:canon-files` holds a
-repository to (a workflow stub, `.editorconfig`) therefore turns
+repository to (a workflow stub, `.editorconfig`, the canon's part of
+`mise.toml`) therefore turns
 Renovate's pins-only bump red in every repository: the lint at the new
 pin compares the old file with the new derivation. Measured on v1.64.3,
 which changed the rendered badge block and reddened seven bumps

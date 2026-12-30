@@ -1,16 +1,18 @@
 """`belt scaffold-assembly` on a canon a row makes (#777, #2191, #2706, #2803).
 
 Each row makes a small canon: a scaffold/ of a few stubs, every declined
-one and every master the writer renders, and a LICENSE, tracked. A stub
-`mise` is first on PATH, and the caller's git signs every commit with a
-gpg that fails. The stub logs each call with where it ran and the
-environment it met, keeps a copy of the assembled repository when it is
-asked for the task list, writes a workflow when fix:canon-files is run,
-and fails a task the row names red after saying twenty-five lines, laid
-out as mise 2026.12.20's `--output summary` prints them and reported as
-its `--report-file` does (#3545). Every row but the report's runs the
-command's `main` in this process. The task's own file, over the canon's
-own scaffold/, is tests/repo/test_scaffold_assembly.py's.
+one and every master the writer renders, the gate stub's master and a
+LICENSE, tracked. A stub `mise` is first on PATH, and the caller's git
+signs every commit with a gpg that fails. The stub logs each call with
+where it ran and the environment it met, clones what it is told the
+belt's address is when it is asked for the task list, writes a workflow
+when fix:canon-files is run, keeps a copy of the assembled repository at
+the next run, and fails a task the row names red after saying
+twenty-five lines, laid out as mise 2026.12.20's `--output summary`
+prints them and reported as its `--report-file` does (#3545). Every row
+but the report's runs the command's `main` in this process. The task's
+own file, over the canon's own scaffold/, is
+tests/repo/test_scaffold_assembly.py's.
 """
 
 from __future__ import annotations
@@ -25,7 +27,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import canon_files, decoded, launcher, own_config, scaffold_assembly
+from belt import (
+    canon_files,
+    decoded,
+    findings,
+    launcher,
+    own_config,
+    scaffold_assembly,
+)
 from tests.support import shared as support
 from tests.support.answering import Answer, Call, answering
 
@@ -47,10 +56,13 @@ STUBS = {
     "docs/guides/new-guide.md.stub": "docs/guides/new-guide.md",
     "mise-tasks/test": "mise-tasks/test",
 }
-# The two lines of scaffold/mise.toml that name the belt, at a pin the
-# repository writes in, and at this canon's own tree once assembled.
-BELT = "git::https://github.com/o/.github.git//mise/{}?ref=<sha>"
-CONFIG = f'include = ["{BELT.format("include/base.toml")}"]\n"{BELT.format("tasks")}"\n'
+ADDRESS = "https://github.com/monumental-archive/.github.git"
+# A line of a mise config that names the belt, at a pin the repository
+# writes in: a master's, and once assembled.
+BELT = f'"git::{ADDRESS}//mise/include/{{}}.toml?ref={{}}", # {{}}\n'
+CONFIGS = {"mise.toml": "base", "mise.rust.toml": "rust"}
+GATE = ".github/workflows/ci.yml"
+CALL = "    uses: monumental-archive/.github/.github/workflows/ci.yml@{} # {}\n"
 LICENCE = "the canon's licence\n"
 LOCK = "the canon's lock\n"
 LOCKED = ".mise/locks/npm-x/1.0.0/aube-lock.yaml"
@@ -70,7 +82,7 @@ PROBE = {
     "src/mts/helper.mts": scaffold_assembly.HELPER,
     "src/mts/index.mts": scaffold_assembly.INDEX,
 }
-ASSEMBLED = f"{TASK}: 6 stub(s) assembled into a scratch repository"
+ASSEMBLED = f"{TASK}: 7 stub(s) assembled into a scratch repository"
 GREEN = f"{TASK}: 2 fixer(s) then 3 gate task(s), all green"
 # The only git variables a call meets: every input git takes from the
 # machine shut, and who commits in the scratch tree.
@@ -99,12 +111,14 @@ import json, os, shutil, subprocess, sys
 from pathlib import Path
 here = Path(__file__).parent
 args = sys.argv[1:]
-met = ("MISE_COLOR", "MISE_CONFIG_DIR", "MISE_OFFLINE", "MISE_TRUSTED", "GIT_")
+met = ("MISE_C", "MISE_GIX", "MISE_LIBGIT2", "MISE_OFFLINE", "MISE_TRUSTED", "GIT_")
 with (here / "calls").open("a") as calls:
     env = {k: v for k, v in os.environ.items() if k.startswith(met)}
     calls.write(json.dumps({"args": args, "cwd": os.getcwd(), "env": env}) + "\\n")
 if args == ["tasks", "ls", "--hidden", "--json"]:
-    shutil.copytree(".", here / "assembled")
+    shutil.copy(".github/workflows/ci.yml", here / "gate")
+    address = "https://github.com/monumental-archive/.github.git"
+    subprocess.run(["git", "clone", "-q", address, here / "belt"], check=True)
     print("stub mise: listing", file=sys.stderr)
     print((here / "listing").read_text())
     sys.exit(int((here / "status").read_text()))
@@ -117,11 +131,12 @@ if (here / "broken").exists():
         Path(report.removeprefix("--report-file=")).write_text(text)
     sys.exit(4)
 tasks = " ".join(args[4:]).split(" ::: ")
+if "fix:canon-files" not in tasks and not (here / "assembled").exists():
+    shutil.copytree(".", here / "assembled")
 if "fix:canon-files" in tasks:
     # The writer finds the stubs tracked, and nothing written yet.
     if b"deny.toml" not in subprocess.check_output(["git", "ls-files"]):
         sys.exit("stub mise: the tree is not tracked")
-    Path(".github/workflows").mkdir(parents=True)
     Path(".github/workflows/ci.yml").write_text(
         "name: the gate a new repository is written\\n"
     )
@@ -217,15 +232,15 @@ class Canon:
             if words[0] == "run"
         ]
 
-    def git(self, *argv: str) -> str:
-        """Ask git of the copy of the assembled repository.
+    def git(self, *argv: str, tree: str = "assembled") -> str:
+        """Ask git of the copy of the assembled repository, or of the belt.
 
         Returns:
             What git printed.
 
         """
         return subprocess.run(
-            ["git", "-C", str(self.bin / "assembled"), *argv],
+            ["git", "-C", str(self.bin / tree), *argv],
             env=support.environment(),
             capture_output=True,
             text=True,
@@ -253,11 +268,15 @@ def canon(
         "mise.lock": LOCK,
         "mise.rust.lock": LOCK,
         LOCKED: LOCK,
-        "scaffold/mise.toml": CONFIG,
+        "workflow-templates/ci.yml": CALL.format("a" * 40, "v1.2.3"),
         **{f"scaffold/{name}": f"{name}\n" for name in STUBS},
         **{f"scaffold/{name}": f"{name}\n" for name in scaffold_assembly.DECLINED},
         **{f"scaffold/{name}": f"{name}\n" for name in canon_files.RENDERED},
         f"scaffold/{canon_files.STATEMENT}": "<repo>\n",
+        **{
+            f"scaffold/{name}": BELT.format(belt, "<sha>", "vX.Y.Z")
+            for name, belt in CONFIGS.items()
+        },
     }
     for name, text in files.items():
         path = made.tree / name
@@ -353,12 +372,13 @@ def test_every_call_to_mise_is_in_the_scratch_tree_under_this_belt(
     scratch.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(scratch))
     assert run()[0] == 0
-    calls = canon.calls()
-    cwd = calls[0]["cwd"]
+    listing, *calls = canon.calls()
+    cwd = listing["cwd"]
     assert isinstance(cwd, str)
     assert Path(cwd).name == "repository"
     assert Path(cwd).parent.parent == scratch
     env = {
+        "MISE_CACHE_DIR": str(Path(cwd).parent / "cache"),
         "MISE_COLOR": "0",
         "MISE_CONFIG_DIR": str(Path(cwd).parent / "conf"),
         "MISE_OFFLINE": "1",
@@ -367,11 +387,21 @@ def test_every_call_to_mise_is_in_the_scratch_tree_under_this_belt(
     }
     report = f"--report-file={Path(cwd).parent / 'ended.json'}"
     started = ["run", "--continue-on-error", "--output=summary", report]
+    # The first is told where the belt's address is, and may ask.
+    belt = {
+        "GIT_CONFIG_COUNT": "3",
+        "GIT_CONFIG_KEY_2": f"url.file://{Path(cwd).parent}/canon.insteadOf",
+        "GIT_CONFIG_VALUE_2": ADDRESS,
+        "MISE_GIX": "false",
+        "MISE_LIBGIT2": "false",
+        "MISE_OFFLINE": "0",
+    }
+    asked = ["tasks", "ls", "--hidden", "--json"]
+    assert listing == {"args": asked, "cwd": cwd, "env": env | belt}
     assert calls == [
         {"args": args, "cwd": cwd, "env": env}
         for args in (
             [*started, WRITER],
-            ["tasks", "ls", "--hidden", "--json"],
             [*started, "fix:one", ":::", "fix:two"],
             [*started, "lint:one", ":::", "lint:three", ":::", "lint:two"],
         )
@@ -384,21 +414,41 @@ def test_the_assembled_repository_is_the_stubs_and_the_probe(
 ) -> None:
     """Each stub at its path, `.stub` stripped, the probe's files, no master.
 
-    But the settings, which mise starts none of the belt's tasks without
-    (#3598). Its `mise.toml` names the belt in this canon's own tree (#3459).
+    But the settings and the mise configs, which mise starts none of the
+    belt's tasks without (#3598, #3860). Each config names the belt at one
+    commit, the gate stub's.
     """
     assert run()[0] == 0
     assembled = canon.bin / "assembled"
     expected = {path: f"{stub}\n" for stub, path in STUBS.items()} | PROBE
-    here = f"{canon.tree}/mise"
-    expected["mise.toml"] = f'include = ["{here}/include/base.toml"]\n"{here}/tasks"\n'
+    sha = canon.git("rev-parse", "HEAD", tree="belt").strip()
+    assert (canon.bin / "gate").read_text() == CALL.format(sha, "v0.0.0")
+    for name, belt in CONFIGS.items():
+        expected[name] = BELT.format(belt, sha, "v0.0.0")
     listed = canon.git("ls-files").splitlines()
     assert {name: (assembled / name).read_text() for name in listed} == expected
     assert os.access(assembled / "mise-tasks/test", os.X_OK)
     assert list((assembled / "node_modules").iterdir()) == []
 
 
-def test_a_cached_lints_sandbox_opens_the_canons_tree(
+def test_the_belt_is_the_canons_tracked_files_as_they_are_on_disk(
+    canon: Canon, run: Callable[[], tuple[int, str, str]], track: support.Track
+) -> None:
+    """Changed and not committed; one an ignore file names too; no stray (#3860)."""
+    (canon.tree / ".gitignore").write_text("*.lock\n")
+    track(canon.tree)
+    (canon.tree / "LICENSE").write_text("changed\n")
+    (canon.tree / "stray").write_text("x\n")
+    assert run()[0] == 0
+    names = canon.git("ls-files", tree="belt").splitlines()
+    tracked = ["git", "-C", str(canon.tree), "ls-files"]
+    listed = subprocess.check_output(tracked, env=support.environment(), text=True)
+    assert names == listed.splitlines()
+    assert "mise.lock" in names
+    assert (canon.bin / "belt/LICENSE").read_text() == "changed\n"
+
+
+def test_a_cached_lints_sandbox_opens_what_mise_fetched(
     canon: Canon, run: Callable[[], tuple[int, str, str]], track: support.Track
 ) -> None:
     """A local config lists it first, over the master's, and git tracks none."""
@@ -408,7 +458,8 @@ def test_a_cached_lints_sandbox_opens_the_canons_tree(
     assert run()[0] == 0
     assert "mise.linux.local.toml" not in canon.git("ls-files").splitlines()
     text = (canon.bin / "assembled/mise.linux.local.toml").read_text()
-    assert text == f'allow_read = [\n  "{canon.tree}",\n  "a",\n]\n'
+    cache = decoded.as_object(canon.calls()[0]["env"], "env")["MISE_CACHE_DIR"]
+    assert text == f'allow_read = [\n  "{cache}",\n  "a",\n]\n'
 
 
 def test_the_scratch_commit_is_the_probes(
@@ -437,7 +488,7 @@ def test_the_callers_ignore_file_leaves_no_stub_out(
         (canon.home / name).write_text(f"[core]\n\texcludesFile = {named}\n")
     assert run()[0] == 0
     assert set(canon.git("ls-files").splitlines()) == {
-        "mise.toml",
+        *CONFIGS,
         *STUBS.values(),
         *PROBE,
     }
@@ -506,32 +557,33 @@ def test_an_inherited_git_variable_is_scrubbed(
     assert (status, err) == (0, "")
     for call in canon.calls():
         met = decoded.as_object(call["env"], "env")
-        assert {name for name in met if name.startswith("GIT_")} == GIT.keys()
+        git = {name for name in met if name.startswith("GIT_")}
+        assert git - {"GIT_CONFIG_KEY_2", "GIT_CONFIG_VALUE_2"} == GIT.keys()
     assert "package.json" in canon.git("ls-files").splitlines()
     assert (git_dir / "index").read_bytes() == index
     # The caller's tree was tracked, never committed: still no commit.
     assert not list((git_dir / "refs/heads").iterdir())
 
 
-@pytest.mark.parametrize("name", ["scaffold/deny.toml", "LICENSE", "mise.lock"])
 def test_a_file_that_cannot_be_read_is_red(
-    canon: Canon, run: Callable[[], tuple[int, str, str]], name: str
+    canon: Canon, run: Callable[[], tuple[int, str, str]]
 ) -> None:
-    """A tracked file gone from disk: red by name, mise never asked."""
-    (canon.tree / name).unlink()
-    assert run() == (1, "", f"{TASK}: {name} is tracked but unreadable here\n")
+    """A tracked file gone from disk: red, in rsync's words, mise never asked."""
+    (canon.tree / "LICENSE").unlink()
+    status, out, err = run()
+    assert (status, out) == (1, "")
+    assert "LICENSE" in err
+    said = f"{TASK}: the canon's tracked files could not be copied"
+    assert err.splitlines()[-1] == said
     assert canon.calls() == []
 
 
-def test_a_commit_git_refuses_is_red(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
+def test_a_commit_git_refuses_is_red(tmp_path: Path) -> None:
     """An empty scratch tree, which git has nothing to commit in: red."""
     steps = ["init", "-q"], ["commit", "-q", "-m", "x"], ["never", "run"]
-    assert launcher.ended(lambda: scaffold_assembly.git(tmp_path, *steps)) == 1
-    assert capfd.readouterr().err == (
-        f"{TASK}: the scratch repository could not be committed\n"
-    )
+    said = "^the scratch repository could not be committed$"
+    with pytest.raises(findings.RefusedError, match=said):
+        scaffold_assembly.git(tmp_path, *steps)
 
 
 def test_a_red_writer_stops_before_the_commit(
@@ -560,7 +612,7 @@ def test_a_mise_that_cannot_list_is_red_by_its_words(
         f"{TASK}: 'mise tasks ls --hidden --json' failed (exit 3): stub mise: listing\n"
     )
     assert out.splitlines()[0] == ASSEMBLED
-    assert canon.ran() == [[WRITER]]
+    assert canon.ran() == []
 
 
 def test_a_run_mise_ends_before_any_task_is_red_by_its_words(

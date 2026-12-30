@@ -2,21 +2,22 @@
 # belt's: it collects the test, build and lint:* tasks defined here.
 #
 # The belt is taken at the canon commit this repository's gate stub pins
-# (.github/workflows/ci.yml): lint:canon-pins holds the three to one
-# commit, and each to the version beside it, which Renovate reads. Its
-# tools are locked in this repository's mise.lock, so a change of commit
-# is followed by `mise lock`.
+# (.github/workflows/ci.yml): `mise run fix` writes that commit and its
+# version in both lines, and Renovate moves them with the stub. The
+# belt's tools are locked in this repository's mise.lock, so a change of
+# commit is followed by `mise lock`.
 include = [
   "git::https://github.com/monumental-archive/.github.git//mise/include/base.toml?ref=<sha>", # vX.Y.Z
 ]
 
 # The belt's tasks, then this repository's: where two define one name,
 # the later wins.
-[task_config]
-includes = [
+task_config.includes = [
   "git::https://github.com/monumental-archive/.github.git//mise/tasks?ref=<sha>", # vX.Y.Z
   "mise-tasks",
 ]
+
+# The canon writes what is above this line; what is below is this repository's.
 
 # The base's pins alone: what every task of this repository may start. A
 # language's own pins sit in the environment file of the work that starts

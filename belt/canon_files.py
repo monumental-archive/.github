@@ -34,6 +34,17 @@ holds two placeholders, the repository's name and its licence, and a
 `repository.release` that only a repository with a table for
 `release.yml` keeps.
 
+THE MISE CONFIGS that include the belt (#3860) are `mise.toml`, and a
+`mise.<env>.toml` where the repository tracks one that has a master. The
+canon's part of each is what its master has above MARKER, root keys alone,
+so that nothing the repository writes below falls into a table of the
+canon's. What the master has below MARKER is guidance for a new
+repository, written only where the file is empty or not there.
+
+THE PIN of the belt's includes, commit and version, and the version of the
+preset `renovate.json` extends, are the gate stub's too: the one the tree
+holds, or the one this writes there. With neither, the master's stand.
+
 THE SETTINGS, SETTINGS, are what the canon decides of a repository's mise
 config, a file of mise's own beside the repository's `mise.toml` (#3598).
 mise gives every other config of the tree rank over it and says nothing, so
@@ -75,7 +86,7 @@ import textwrap
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path, PurePath
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from belt import (
     citation,
@@ -83,6 +94,7 @@ from belt import (
     findings,
     gate_cache_key,
     identity,
+    mise_config,
     project_licence,
     selections,
     tracked,
@@ -94,7 +106,7 @@ from belt.publish_stub import inner
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator
+    from collections.abc import Callable, Iterable, Iterator, Mapping
 
 EXIT_RED = 1
 VALUES = ".github/canon.toml"
@@ -114,12 +126,16 @@ FIX = "mise run fix:canon-files"
 CALL = re.compile(
     r"^(    uses: (\S+)@.*\n)(?:    with:\n(?:      .*\n)+)?", re.MULTILINE
 )
-# The canon version lefthook.yml's remote names.
-VERSION = re.compile(r"ref: v[\w.+-]+")
-# The line of `.editorconfig` the canon's part ends at.
+# A canon version, and the one lefthook.yml's remote names.
+VERSIONED = r"v[\w.+-]+"
+VERSION = re.compile(rf"ref: {VERSIONED}")
+# The line the canon's part of a file ends at, where the rest is the
+# repository's.
 MARKER = (
     "# The canon writes what is above this line; what is below is this repository's."
 )
+# How a master of a mise config ends a line that includes the belt.
+UNPINNED = '?ref=<sha>", # vX.Y.Z'
 # CLAUDE.md's section, to the next heading of its level or above.
 SECTION = re.compile(r"^## Code standard$(?:\n(?!##? ).*)*\n?", re.MULTILINE)
 
@@ -263,7 +279,14 @@ def held(path: str) -> str:
         return ""
 
 
-def whole(master: str, _held: str) -> str:
+class Held(NamedTuple):
+    """A file as the repository holds it."""
+
+    path: str
+    text: str  # empty where there is none
+
+
+def whole(master: str, _held: Held) -> str:
     """Render a file that is its master.
 
     Returns:
@@ -273,7 +296,7 @@ def whole(master: str, _held: str) -> str:
     return master
 
 
-def versioned(master: str, held: str) -> str:
+def versioned(master: str, held: Held) -> str:
     """Render lefthook.yml, its master at the canon version it names.
 
     Renovate moves that version a release after the gate stub's pin, so
@@ -284,15 +307,17 @@ def versioned(master: str, held: str) -> str:
         where that names none.
 
     """
-    found = VERSION.search(held)
+    found = VERSION.search(held.text)
     return master if found is None else VERSION.sub(found[0], master)
 
 
-def marked(master: str, held: str) -> str:
-    """Render .editorconfig, its master and then the repository's own.
+def marked(master: str, held: Held) -> str:
+    """Render a file that is the canon's down to MARKER, then the repository's.
 
     Returns:
-        The master, the marker, and what the held file has below its own.
+        What the master has above the marker, or all of it where it has
+        none; the marker; and what the held file has below its own, or the
+        master's where there is no file.
 
     Raises:
         UnderivedError: the held file has no marker, so nothing says
@@ -300,17 +325,19 @@ def marked(master: str, held: str) -> str:
 
     """
     # The marker may be the file's last line, with no line break after it.
-    _, marker, own = f"{held}\n".partition(f"{MARKER}\n")
-    if held and not marker:
+    _, marker, own = f"{held.text}\n".partition(f"{MARKER}\n")
+    if held.text and not marker:
         raise UnderivedError(
-            "has no line that says where the repository's own sections start",
-            ["put this one above them, or at the end where it has none:", MARKER],
-            subject=".editorconfig",
+            "has no line that says where the repository's own part starts",
+            ["put this one above it, or at the end where it has none:", MARKER],
+            subject=held.path,
         )
-    return f"{master}\n{MARKER}\n{own.removesuffix('\n')}"
+    canons, _, guidance = master.partition(f"\n{MARKER}\n")
+    kept = own.removesuffix("\n") if held.text else guidance
+    return f"{canons}\n{MARKER}\n{kept}"
 
 
-def sectioned(master: str, held: str) -> str:
+def sectioned(master: str, held: Held) -> str:
     """Render CLAUDE.md, whose one section is the canon's.
 
     Returns:
@@ -318,20 +345,22 @@ def sectioned(master: str, held: str) -> str:
         it had none; the master where there is no file.
 
     """
-    if not held:
+    text = held.text
+    if not text:
         return master
     # The master is a title and the section.
     _, _, section = master.partition("\n\n")
-    found = SECTION.search(held)
+    found = SECTION.search(text)
     if found is None:
-        return f"{held}\n{section}"
-    rest = held[found.end() :]
-    return held[: found.start()] + section + ("\n" + rest if rest else "")
+        return f"{text}\n{section}"
+    rest = text[found.end() :]
+    return text[: found.start()] + section + ("\n" + rest if rest else "")
 
 
 # Each file that is not a workflow, and how it is rendered from its master
-# and the text the repository holds.
-RENDERED: dict[str, Callable[[str, str], str]] = {
+# and what the repository holds. An environment's mise config is one more
+# where the repository tracks it (`environments`).
+RENDERED: dict[str, Callable[[str, Held], str]] = {
     SETTINGS: whole,
     ".editorconfig": marked,
     ".github/CODEOWNERS": whole,
@@ -339,6 +368,8 @@ RENDERED: dict[str, Callable[[str, str], str]] = {
     "CLAUDE.md": sectioned,
     "lefthook.yml": versioned,
     "mise.linux.toml": whole,
+    "mise.toml": marked,
+    "renovate.json": whole,
 }
 # Those the canon's own tree takes too (#3598): what the canon decides of a
 # tree's mise config, since mise runs the canon as it runs any repository.
@@ -346,23 +377,60 @@ RENDERED: dict[str, Callable[[str, str], str]] = {
 CANONS = (SETTINGS, ".miserc.toml", "mise.linux.toml")
 
 
-def pin(canon: str) -> str | None:
-    """Read the canon pin the tree's gate stub holds.
+def named(workflow: str, canon: str) -> str | None:
+    """Read the canon pin of a workflow that is a gate stub.
 
     Returns:
-        What follows the `@`: the sha and its version comment; None in a
-        tree that tracks no gate stub.
+        What follows the `@`: the sha and its version comment; None for any
+        other workflow.
 
     """
-    line = re.compile(
+    found = re.search(
         rf"^ *uses: {re.escape(canon)}/\.github/workflows/ci\.ya?ml@(.+)$",
+        workflow,
         re.MULTILINE,
     )
-    for path in selections.files("workflows"):
-        found = line.search(held(path))
-        if found is not None:
-            return found[1]
-    return None
+    return None if found is None else found[1]
+
+
+def pin(workflows: Iterable[str], canon: str) -> str | None:
+    """Read the pin of the first gate stub among some workflows' texts.
+
+    Returns:
+        Its pin; None where none of them is one.
+
+    """
+    return next(filter(None, (named(text, canon) for text in workflows)), None)
+
+
+def at(master: str, canon: str, pinned: str | None) -> str:
+    """Write the tree's pin where a master takes the belt or the preset.
+
+    Returns:
+        The master, each include at the pin's commit and version and the
+        preset at its version; as it is where there is no pin.
+
+    """
+    if pinned is None:
+        return master
+    sha, _, version = pinned.partition(" # ")
+    text = master.replace(UNPINNED, f'?ref={sha}", # {version}')
+    preset = rf"(github>{re.escape(canon)}#){VERSIONED}"
+    return re.sub(preset, rf"\g<1>{version}", text)
+
+
+def environments() -> list[str]:
+    """List the environments' mise configs that the canon writes here.
+
+    Returns:
+        Each the repository tracks and the canon has a master for.
+
+    """
+    return [
+        path
+        for path in mise_config.tree_configs()
+        if path not in RENDERED and (SCAFFOLD / path).is_file()
+    ]
 
 
 def stub(name: str, master: str, values: Values, canon: str, pinned: str | None) -> str:
@@ -437,8 +505,10 @@ def statement(values: Values) -> str:
     return text if "release.yml" in values.workflows else RELEASE.sub("", text)
 
 
-def rendered(paths: Iterable[str]) -> dict[str, str | UnderivedError]:
-    """Render some of the files that are not a workflow.
+def rendered(
+    renders: Mapping[str, Callable[[str, Held], str]], canon: str, pinned: str | None
+) -> dict[str, str | UnderivedError]:
+    """Render files that are not a workflow, each by its function.
 
     Returns:
         Each file's outcome by its path.
@@ -446,9 +516,13 @@ def rendered(paths: Iterable[str]) -> dict[str, str | UnderivedError]:
     """
     return {
         path: outcome(
-            partial(RENDERED[path], (SCAFFOLD / path).read_text(), held(path))
+            partial(
+                render,
+                at((SCAFFOLD / path).read_text(), canon, pinned),
+                Held(path, held(path)),
+            )
         )
-        for path in paths
+        for path, render in renders.items()
     }
 
 
@@ -460,14 +534,20 @@ def renderings(values: Values) -> dict[str, str | UnderivedError]:
 
     """
     canon = identity.repository()
-    pinned = pin(canon)
+    pinned = pin(map(held, selections.files("workflows")), canon)
     known = masters()
     stubs = {
         f"{WORKFLOWS}{name}": stub(name, known[name], values, canon, pinned)
         for name in values.workflows
     }
     stated = outcome(partial(statement, values))
-    return {**rendered(RENDERED), **({STATEMENT: stated} if stated else {}), **stubs}
+    others = {**RENDERED, **dict.fromkeys(environments(), marked)}
+    return {
+        # In a tree with no gate stub yet, the pin of the one written here.
+        **rendered(others, canon, pinned or pin(stubs.values(), canon)),
+        **({STATEMENT: stated} if stated else {}),
+        **stubs,
+    }
 
 
 def wanted() -> dict[str, str | UnderivedError]:
@@ -479,7 +559,8 @@ def wanted() -> dict[str, str | UnderivedError]:
 
     """
     if identity.is_canon():
-        return rendered(CANONS)
+        canons = {path: RENDERED[path] for path in CANONS}
+        return rendered(canons, identity.repository(), None)
     return renderings(values())
 
 

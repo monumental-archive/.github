@@ -15,7 +15,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import canon_files, identity, launcher, project_licence, workflow_yaml
+from belt import (
+    canon_files,
+    decoded,
+    identity,
+    launcher,
+    mise_config,
+    project_licence,
+    workflow_yaml,
+)
 from belt.tree import ROOT
 from tests.support import shared as support
 
@@ -55,6 +63,8 @@ OTHERS = [
     "CLAUDE.md",
     "lefthook.yml",
     "mise.linux.toml",
+    "mise.toml",
+    "renovate.json",
 ]
 EMPTY = 'default-branch = "trunk"\n\n[workflows]\n'
 GATE = 'default-branch = "trunk"\n\n[workflows."ci.yml"]\n'
@@ -217,7 +227,11 @@ def test_a_workflow_with_no_inputs_is_its_master(tree: Tree, name: str) -> None:
     assert text.startswith(head)
     kept = canon_files.CALL.sub(r"\1", master(name))
     assert "---\n" + text.removeprefix(head) == kept.replace("$default-branch", "trunk")
-    assert tree.run("lint") == (0, f"{LINT}: 8 file(s) are the canon's rendering\n", "")
+    assert tree.run("lint") == (
+        0,
+        f"{LINT}: 10 file(s) are the canon's rendering\n",
+        "",
+    )
 
 
 @pytest.mark.parametrize(
@@ -318,11 +332,12 @@ def test_a_tracked_stub_gone_from_disk_is_passed_over(tree: Tree) -> None:
 def test_a_repository_with_none_of_them_gets_each(tree: Tree) -> None:
     """Every file written and named, the second run writing none."""
     tree.plant(VALUES, EMPTY)
-    last = f"{FIX}: 7 file(s) are the canon's rendering\n"
+    last = f"{FIX}: 9 file(s) are the canon's rendering\n"
     wrote = "".join(f"{FIX}: wrote {name}\n" for name in OTHERS)
     assert tree.run("fix") == (0, wrote + last, "")
     assert tree.run("fix") == (0, last, "")
     for name in OTHERS:
+        # The one master the marker is not written in.
         if name != ".editorconfig":
             assert tree.read(name) == scaffold(name)
     marker = canon_files.MARKER
@@ -355,15 +370,15 @@ def test_an_editorconfig_with_no_marker_is_left_and_the_others_written(
 ) -> None:
     """Nothing says which lines are the repository's: that file alone is left."""
     why = (
-        ".editorconfig: has no line that says where the repository's own sections"
-        " start\n"
-        "  put this one above them, or at the end where it has none:\n"
+        ".editorconfig: has no line that says where the repository's own part"
+        " starts\n"
+        "  put this one above it, or at the end where it has none:\n"
         f"  {canon_files.MARKER}\n"
     )
     tree.plant(VALUES, EMPTY)
     tree.plant(".editorconfig", held)
     first, _, *others = (f"{FIX}: wrote {name}\n" for name in OTHERS)
-    last = f"{FIX}: 6 file(s) are the canon's rendering\n"
+    last = f"{FIX}: 8 file(s) are the canon's rendering\n"
     said = "".join([first, f"{FIX}: {why}", *others, last])
     assert tree.run("fix") == (0, said, "")
     assert tree.read(".editorconfig") == held
@@ -377,14 +392,160 @@ def test_an_editorconfig_with_no_marker_is_left_and_the_others_written(
     )
 
 
-def test_renovate_json_is_neither_written_nor_read(tree: Tree) -> None:
-    """Neither written where there is none, nor read where there is one."""
+# What the canon writes of a repository's own config (#3860).
+INCLUDE = f"git::https://github.com/{CANON}.git//mise/include"
+TASKS = f"git::https://github.com/{CANON}.git//mise/tasks"
+STUB = of(f"{CANON}/.github/workflows/ci.yml")
+MISE = f"""\
+include = [
+  "{INCLUDE}/base.toml?ref={{sha}}", # {{version}}
+]
+task_config.includes = [
+  "{TASKS}?ref={{sha}}", # {{version}}
+  "mise-tasks",
+]
+
+{canon_files.MARKER}
+"""
+
+
+def includes(name: str) -> tuple[list[str], list[str]]:
+    """Read what a mise config includes, as mise decodes it.
+
+    Returns:
+        The entries of its `include`, and those of its task includes.
+
+    """
+    config = mise_config.read(Path(name))
+    return config.include, config.task_includes
+
+
+def test_the_includes_are_written_from_the_gate_stubs_pin(tree: Tree) -> None:
+    """Another commit than the stub's is red, and the fixer writes the stub's."""
+    tree.plant(".github/workflows/ci.yml", STUB)
+    tree.adopt(GATE)
+    stale = MISE.format(sha="b" * 40, version="v1.2.2")
+    tree.plant("mise.toml", stale)
+    status, _, err = tree.run("lint")
+    assert status == 1
+    assert err.startswith(
+        f"{LINT}: mise.toml: is not the canon's rendering of it: run mise run"
+        " fix:canon-files\n"
+    )
+    assert tree.run("fix")[0] == 0
+    assert [line for line in tree.read("mise.toml").splitlines() if CANON in line] == [
+        f'  "{INCLUDE}/base.toml?ref={SHA}", # v1.2.3',
+        f'  "{TASKS}?ref={SHA}", # v1.2.3',
+    ]
+    assert tree.run("lint")[0] == 0
+
+
+def test_the_first_run_pins_the_includes_at_the_stub_it_writes(
+    tree: Tree,
+) -> None:
+    """One run: the pin is the gate stub's that it writes, the master's own."""
+    tree.adopt(GATE)
+    pinned = canon_files.named(master("ci.yml"), CANON)
+    assert pinned is not None
+    sha, _, version = pinned.partition(" # ")
+    assert f'{TASKS}?ref={sha}", # {version}\n' in tree.read("mise.toml")
+    assert f"github>{CANON}#{version}" in tree.read("renovate.json")
+    assert tree.run("lint")[0] == 0
+
+
+@pytest.mark.parametrize(
+    "own",
+    [
+        pytest.param("", id="nothing"),
+        pytest.param('min_version = "2026.12.1"\n', id="a root key"),
+        pytest.param('\n# Ours.\n[env]\nA = "b"  # c\n\n\n', id="a table"),
+        pytest.param('x = 1\n[tasks.a]\nmise_env = "rust"', id="no last line break"),
+    ],
+)
+def test_what_a_mise_config_has_below_the_marker_is_kept(tree: Tree, own: str) -> None:
+    """Byte for byte, and mise includes what it did."""
+    tree.plant(".github/workflows/ci.yml", STUB)
+    held = MISE.format(sha=SHA, version="v1.2.3") + own
+    tree.plant("mise.toml", held)
+    before = includes("mise.toml")
+    tree.adopt(GATE)
+    text = tree.read("mise.toml")
+    above, _, below = text.partition(f"{canon_files.MARKER}\n")
+    assert below == own
+    assert above != held.partition(canon_files.MARKER)[0]
+    assert includes("mise.toml") == before
+    mine = decoded.load_toml(own.encode())
+    whole = decoded.load_toml(text.encode())
+    assert {key: whole[key] for key in mine} == mine
+    assert whole.keys() - mine.keys() == {"include", "task_config"}
+
+
+def test_an_environments_config_is_written_where_it_is_tracked(tree: Tree) -> None:
+    """An empty one gets its master whole; no other is written, nor one of its own."""
+    tree.plant(".github/workflows/ci.yml", STUB)
+    tree.plant("mise.rust.toml", "")
+    tree.plant("mise.pypi.toml", f'{canon_files.MARKER}\n[tools]\na = "1"\n')
+    tree.plant("mise.own.toml", "[tools]\n")
+    (tree.root / "mise.go.toml").write_text("")
+    tree.plant(VALUES, GATE)
+    assert tree.run("fix")[0] == 0
+    pinned = f'?ref={SHA}", # v1.2.3'
+    assert tree.read("mise.rust.toml") == scaffold("mise.rust.toml").replace(
+        '?ref=<sha>", # vX.Y.Z', pinned
+    )
+    assert includes("mise.pypi.toml") == ([f"{INCLUDE}/pypi.toml?ref={SHA}"], [])
+    assert tree.read("mise.pypi.toml").endswith(
+        f'\n{canon_files.MARKER}\n[tools]\na = "1"\n'
+    )
+    assert tree.read("mise.own.toml") == "[tools]\n"
+    assert not tree.read("mise.go.toml")
+    assert not (tree.root / "mise.sql.toml").exists()
+
+
+def test_every_environments_master_is_the_canons_to_its_marker() -> None:
+    """Root keys alone above it: a table there would take the repository's keys."""
+    paths = sorted(canon_files.SCAFFOLD.glob("mise.*.toml"))
+    names = [path.name for path in paths if path.name not in canon_files.RENDERED]
+    assert {"mise.pgrx.toml", "mise.rust.toml"} <= {*names}
+    for name in ("mise.toml", *names):
+        above, marker, _ = scaffold(name).partition(f"\n{canon_files.MARKER}\n")
+        assert marker, name
+        assert not [line for line in above.splitlines() if line.startswith("[")], name
+
+
+@pytest.mark.parametrize("name", ["mise.toml", "mise.rust.toml"])
+def test_a_mise_config_with_no_marker_is_refused_by_name(tree: Tree, name: str) -> None:
+    """The line to add is named, and the file is left as it is."""
+    held = '[tools]\nrust = "1.90.0"\n'
+    tree.plant(name, held)
     tree.adopt(EMPTY)
-    assert not (tree.root / "renovate.json").exists()
-    (tree.root / "renovate.json").write_bytes(b"\xff")
-    tree.git("add", "-A")
-    assert tree.run("fix")[0] == tree.run("lint")[0] == 0
-    assert (tree.root / "renovate.json").read_bytes() == b"\xff"
+    assert tree.read(name) == held
+    assert tree.run("lint") == (
+        1,
+        "",
+        (
+            f"{LINT}: {name}: has no line that says where the repository's own"
+            " part starts\n"
+            "  put this one above it, or at the end where it has none:\n"
+            f"  {canon_files.MARKER}\n"
+        ),
+    )
+
+
+def test_renovate_json_is_the_master_at_the_pins_version(tree: Tree) -> None:
+    """A key of the repository's own is red, and the fixer takes it out."""
+    tree.plant(".github/workflows/ci.yml", STUB)
+    tree.adopt(GATE)
+    own = '{\n  "extends": [],\n  "postUpdateOptions": ["gomodTidy"]\n}\n'
+    tree.plant("renovate.json", own)
+    status, _, err = tree.run("lint")
+    assert status == 1
+    assert err.startswith(f"{LINT}: renovate.json: is not the canon's rendering of it:")
+    assert tree.run("fix")[0] == 0
+    assert decoded.load_json(tree.read("renovate.json").encode()) == {
+        "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+        "extends": [f"github>{CANON}#v1.2.3"],
+    }
 
 
 def test_the_version_lefthook_names_is_kept(tree: Tree) -> None:
@@ -492,8 +653,9 @@ def test_a_setting_the_canon_sets_is_refused_in_another_config(
     """Red by file and key in any config at the root; any other key is its own."""
     if canons:
         tree.plant(identity.DECLARATION, "")
+    # Below the marker of a config the canon writes a part of.
+    tree.plant(config, f"{canon_files.MARKER}\n{text}")
     tree.adopt(EMPTY)
-    tree.plant(config, text)
     status, _, err = tree.run("lint")
     said = (
         f"{LINT}: {config}: [settings] sets {named}, which the canon decides\n"
@@ -505,9 +667,9 @@ def test_a_setting_the_canon_sets_is_refused_in_another_config(
 
 def test_a_config_git_does_not_track_sets_nothing(tree: Tree) -> None:
     """One of the machine's own, and a tracked one gone from disk."""
-    tree.plant("mise.toml", "[settings]\nlocked = false\n")
+    tree.plant(".config/mise.toml", "[settings]\nlocked = false\n")
     tree.adopt(EMPTY)
-    (tree.root / "mise.toml").unlink()
+    (tree.root / ".config/mise.toml").unlink()
     (tree.root / "mise.local.toml").write_text("[settings]\nlocked = false\n")
     assert tree.run("lint")[0] == 0
 
@@ -524,8 +686,8 @@ def test_a_config_whose_settings_cannot_be_read_is_refused(
 ) -> None:
     """By its file."""
     tree.adopt(EMPTY)
-    tree.plant("mise.toml", text)
-    assert tree.run("lint") == (1, "", f"{LINT}: mise.toml: {said}\n")
+    tree.plant(".config/mise.toml", text)
+    assert tree.run("lint") == (1, "", f"{LINT}: .config/mise.toml: {said}\n")
 
 
 # The security statement.
@@ -588,7 +750,11 @@ def test_the_security_statement_names_the_repository(tree: Tree) -> None:
         "<SPDX expression>", "0BSD"
     )
     assert "<" not in text
-    assert tree.run("lint") == (0, f"{LINT}: 9 file(s) are the canon's rendering\n", "")
+    assert tree.run("lint") == (
+        0,
+        f"{LINT}: 11 file(s) are the canon's rendering\n",
+        "",
+    )
     (tree.root / STATEMENT).unlink()
     assert tree.run("lint")[0] == 1
 
@@ -652,7 +818,7 @@ def test_an_undecided_statement_is_left_and_the_others_written(
     tree.plant(VALUES, EMPTY)
     said = f"{STATEMENT}: cannot be rendered: {why}"
     wrote = "".join(f"{FIX}: wrote {name}\n" for name in OTHERS)
-    last = f"{FIX}: 7 file(s) are the canon's rendering\n"
+    last = f"{FIX}: 9 file(s) are the canon's rendering\n"
     assert tree.run("fix") == (0, f"{wrote}{FIX}: {said}{last}", "")
     assert not (tree.root / STATEMENT).exists()
     tree.git("add", "-A")
@@ -683,7 +849,7 @@ def test_a_stale_comment_in_a_stub_is_red_and_the_fixer_rewrites_it(
     ]
     assert tree.run("fix") == (
         0,
-        f"{FIX}: wrote {path}\n{FIX}: 8 file(s) are the canon's rendering\n",
+        f"{FIX}: wrote {path}\n{FIX}: 10 file(s) are the canon's rendering\n",
         "",
     )
     assert tree.read(path) == rendered
@@ -785,7 +951,7 @@ def test_a_workflow_with_no_master_is_left_alone(tree: Tree, text: str) -> None:
     tree.plant(".github/workflows/own.yml", text)
     tree.adopt(EMPTY)
     assert tree.read(".github/workflows/own.yml") == text
-    assert tree.run("lint") == (0, f"{LINT}: 7 file(s) are the canon's rendering\n", "")
+    assert tree.run("lint") == (0, f"{LINT}: 9 file(s) are the canon's rendering\n", "")
 
 
 # The values file, refused by name.
