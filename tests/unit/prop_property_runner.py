@@ -5,7 +5,7 @@ The example rows over the runner and its stand-in pytest are
 
 - Judgment (J): a run holds only where the collection and every file's
   own process did, and the audit's seed is the one given or a fresh one,
-  said (#3663).
+  said, or refused before anything runs (#3663, #3774).
 - Refusal (R): any argument list that names no profile and a file is
   a usage error, exit 2, never a traceback.
 - Invariance (V): for any n, the shards 1/n to n/n partition the files:
@@ -22,6 +22,7 @@ import dataclasses
 import html
 import io
 import os
+import re
 import sys
 import tempfile
 import time
@@ -399,13 +400,20 @@ def test_a_run_holds_only_where_every_part_of_it_did(profile: str, said: Said) -
 @example("²")
 @example(LONG)
 def test_the_audits_seed_is_the_one_given_or_a_fresh_one(named: str | None) -> None:
-    """Printed before anything runs, and handed to the run; never the gate's."""
+    """Printed before anything runs, and handed to the run; never the gate's.
+
+    One no run could have drawn ends the audit before any of it (#3774).
+    """
     environ = {} if named is None else {property_seed.VARIABLE: named}
     did = run_of("audit", environ, HELD)
+    if named and not (re.fullmatch(r"[0-9]{1,20}", named) and int(named) < 2**64):
+        assert (did.done.status, did.done.out) == (support.USAGE, "")
+        assert (did.here, did.alone, did.pools) == ([], {}, [])
+        return
     [words] = did.alone.values()
     [seed] = [word for word in words if word.startswith("--hypothesis-seed=")]
     number = seed.partition("=")[2]
-    if named is not None and named.isdecimal() and named != LONG:
+    if named:
         assert int(number) == int(named)
     first = f"seed {number} (reproduce: {property_seed.VARIABLE}={number})\n"
     assert did.done.out.partition(": ")[2].startswith(first)
