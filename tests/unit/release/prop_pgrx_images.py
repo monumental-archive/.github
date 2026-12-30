@@ -15,8 +15,9 @@ The properties of `test_pgrx_images.py`'s fixed rows (#1556):
   library and the extension of this major, and the notices under the
   control file's name, nothing else. It refuses, by the first
   architecture that is wrong and by what it lacks, a tarball that is
-  absent, cut short, without one of its directories, with a notice that
-  links to nothing or without one control file (#3656).
+  absent, cut short, with a link for a directory of notices or anywhere
+  in one, whatever it points at (#3783), without one of its directories
+  or without one control file (#3656).
 - V: `prove` refuses, before any docker call, a record with no digest, a
   base that is absent or unpinned and a staged tree without one
   extension; else it builds and runs each recipe the major has, and ends
@@ -149,10 +150,48 @@ def places(pg: str) -> dict[str, str]:
     }
 
 
+class Link(NamedTuple):
+    """A link among a tarball's notices: its path there, and its target."""
+
+    path: str
+    target: str
+
+    def beside(self) -> dict[str, bytes]:
+        """Name the file and the directory it may point at.
+
+        Returns:
+            Each file's bytes, by its path in the tarball.
+
+        """
+        here = Path(self.path).parent
+        return {f"{here / 'beside.txt'}": b"file", f"{here / 'beside/text'}": b"text"}
+
+
+# What a link points at: a file and a directory beside it, the directory
+# that holds it, itself, nothing.
+TARGETS = ("beside.txt", "beside", ".", "COPYING", "gone")
+LINK = st.builds(
+    Link,
+    st.sampled_from([
+        f"{tree}/{place}"
+        for tree in ("LICENSES", "THIRD-PARTY-LICENSES")
+        for place in ("COPYING", "half@1.8.3/COPYING")
+    ]),
+    st.sampled_from([*TARGETS, ".."]),
+) | st.sampled_from(["LICENSES", "THIRD-PARTY-LICENSES"]).flatmap(
+    # The directory of notices itself. Above it is outside the tarball,
+    # which the extraction refuses.
+    lambda tree: st.builds(
+        Link, st.just(tree), st.sampled_from([*TARGETS, tree, "pkgroot"])
+    )
+)
+
+
 class Tarball(NamedTuple):
     """One architecture's tarball, by what is wrong with it."""
 
     state: str
+    link: Link | None
     lacks: set[str]
     controls: list[str]
     library: bytes
@@ -183,6 +222,8 @@ class Tarball(NamedTuple):
             f"{places(pg)[part]}/{path}": data
             for part, files in self.files().items()
             if part not in self.lacks
+            # A directory of notices that is a link holds no file.
+            if self.link is None or part != self.link.path
             for path, data in files.items()
         }
         members["pkgroot/usr/lib/postgresql/9/lib/old.so"] = b"old"
@@ -190,8 +231,9 @@ class Tarball(NamedTuple):
         links = (
             {} if "lib" in self.lacks else {f"{places(pg)['lib']}/demo.so.1": "demo.so"}
         )
-        if self.state == "dangling" and "LICENSES" not in self.lacks:
-            links["LICENSES/COPYING"] = "gone.txt"
+        if self.link is not None:
+            members |= self.link.beside()
+            links[self.link.path] = self.link.target
         whole = archives.packed(members, links)
         return whole[: len(whole) // 2] if self.state == "cut" else whole
 
@@ -206,11 +248,11 @@ class Tarball(NamedTuple):
             return f"missing {shown}"
         if self.state == "cut":
             return "Compressed file ended"
+        if self.link is not None:
+            return f"{shown}: {self.link.path} is a link;"
         for part in PARTS:
             if part in self.lacks:
                 return f"{shown} has no {places(pg)[part]}"
-        if self.state == "dangling":
-            return f"{shown}: LICENSES/COPYING is a link to nothing"
         if len(self.controls) == 1:
             return ""
         return "extension control file"
@@ -239,7 +281,8 @@ class Tarball(NamedTuple):
 
 TARBALL = st.builds(
     Tarball,
-    st.sampled_from(["whole", "whole", "whole", "absent", "cut", "dangling"]),
+    st.sampled_from(["whole", "whole", "whole", "absent", "cut"]),
+    st.none() | st.none() | LINK,
     st.sets(st.sampled_from(PARTS), max_size=1) | st.just(set[str]()),
     st.just(["demo"]) | st.lists(WORD, unique=True, max_size=2),
     st.binary(max_size=8),

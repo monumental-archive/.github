@@ -689,44 +689,55 @@ def test_workers_are_the_named_count_else_the_cores_at_most_eight(
     assert property_runner.workers(environ) == count
 
 
-def widest(bits: int) -> int:
-    """Stand in for `random.getrandbits`: the largest value of `bits` bits.
+def greatest(bound: int) -> int:
+    """Stand in for `random.randrange`: the greatest number it draws.
 
     Returns:
-        Every one of the bits set.
+        The number before the bound.
 
     """
-    return (1 << bits) - 1
+    return bound - 1
 
 
-@pytest.mark.parametrize(
-    "environ",
-    [{}, {"ORG_PROPERTY_SEED": "²"}, {"ORG_PROPERTY_SEED": LONG}],
-    ids=["none", "no digit", "long"],
-)
 def test_an_audit_with_no_seed_draws_64_bits_and_prints_them(
-    environ: dict[str, str],
     labelled: Callable[[str], None],
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
     search: Search,
 ) -> None:
-    """No seed, or one that is no number: 64 bits drawn, printed, handed on.
-
-    `²` is a digit `int()` refuses (#2422), as it does LONG.
-    """
-    monkeypatch.setattr(random, "getrandbits", widest)
+    """No seed: 64 bits drawn, printed, handed on."""
+    monkeypatch.setattr(random, "randrange", greatest)
     stub = Pytest((0, []), (0, []))
     labelled("audit")
-    status = property_runner.run(
-        "audit", [Path("prop_x.py")], environ, pytest_main=stub
-    )
+    status = property_runner.run("audit", [Path("prop_x.py")], {}, pytest_main=stub)
     seed = (1 << 64) - 1
     said = f"{AUDIT_LABEL}: seed {seed} (reproduce: ORG_PROPERTY_SEED={seed})\n"
     held = f"{AUDIT_LABEL}: 1 file(s) held\n"
     assert (status, capfd.readouterr().out) == (0, said + held + GUIDED)
     assert len(search.calls) == 1
     assert f"--hypothesis-seed={seed}" in search.alone.calls[0]
+
+
+@pytest.mark.parametrize("given", ["seven", "²", LONG], ids=["word", "digit", "long"])
+def test_an_audit_with_a_seed_that_is_no_number_is_refused(
+    given: str, capfd: pytest.CaptureFixture[str], search: Search
+) -> None:
+    """A usage error before anything is said, collected or run (#3774)."""
+    stub = Pytest()
+    with pytest.raises(findings.RefusedError) as refused:
+        property_runner.run(
+            "audit",
+            [Path("prop_x.py")],
+            {"ORG_PROPERTY_SEED": given},
+            pytest_main=stub,
+        )
+    assert refused.value.status == property_runner.EXIT_USAGE
+    assert str(refused.value) == (
+        "ORG_PROPERTY_SEED must be an integer from 0 to 18446744073709551615,"
+        f" got '{given}'"
+    )
+    assert capfd.readouterr().out == ""
+    assert (stub.calls, search.alone.calls, search.calls) == ([], [], [])
 
 
 class Ran:

@@ -246,16 +246,55 @@ def test_a_member_named_image_is_not_shipped(workspace: Path, stray: str) -> Non
 
 
 @pytest.mark.parametrize("notices", ["LICENSES", "THIRD-PARTY-LICENSES"])
-def test_a_notice_that_links_to_nothing_is_refused(
-    workspace: Path, capfd: pytest.CaptureFixture[str], notices: str
+@pytest.mark.parametrize(
+    ("link", "target"),
+    [
+        ("gone", "nope"),
+        ("self", "self"),
+        ("loop", "."),
+        ("up", ".."),
+        ("file", "beside.txt"),
+        ("directory", "beside"),
+        ("beside/deeper", ".."),
+    ],
+)
+def test_a_notice_that_is_a_link_is_refused_whatever_it_points_at(
+    workspace: Path,
+    capfd: pytest.CaptureFixture[str],
+    notices: str,
+    link: str,
+    target: str,
 ) -> None:
-    """A notice that is not there would not ship: refused, the link named (#3656)."""
+    """What writes the notices writes no link: refused, the link named (#3783)."""
     shown = plant("17", "amd64")
-    link = f"{notices}/half/COPYING"
-    (workspace / shown).write_bytes(archives.packed(cell("17"), {link: "gone.txt"}))
+    members = {
+        **cell("17"),
+        f"{notices}/beside.txt": b"a file",
+        f"{notices}/beside/text": b"a directory's",
+    }
+    (workspace / shown).write_bytes(
+        archives.packed(members, {f"{notices}/{link}": target})
+    )
     assert stage("17") == 1
     assert capfd.readouterr().err == (
-        f"::error::pgrx-images: {shown}: {link} is a link to nothing\n"
+        f"::error::pgrx-images: {shown}: {notices}/{link} is a link;"
+        " notices are files and directories alone\n"
+    )
+
+
+@pytest.mark.parametrize("notices", ["LICENSES", "THIRD-PARTY-LICENSES"])
+@pytest.mark.parametrize("target", ["pkgroot", ".", "nope"])
+def test_a_directory_of_notices_that_is_a_link_is_refused(
+    workspace: Path, capfd: pytest.CaptureFixture[str], notices: str, target: str
+) -> None:
+    """The directory itself is held as what it holds is (#3783)."""
+    shown = plant("17", "amd64")
+    members = {k: v for k, v in cell("17").items() if not k.startswith(f"{notices}/")}
+    (workspace / shown).write_bytes(archives.packed(members, {notices: target}))
+    assert stage("17") == 1
+    assert capfd.readouterr().err == (
+        f"::error::pgrx-images: {shown}: {notices} is a link;"
+        " notices are files and directories alone\n"
     )
 
 
