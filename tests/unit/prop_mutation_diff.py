@@ -91,6 +91,7 @@ SETTINGS = {
     "color.status": "always",
     "core.quotePath": "false",
     "diff.algorithm": "patience",
+    "diff.autoRefreshIndex": "false",
     "diff.context": "4",
     "diff.external": "false",
     "diff.interHunkContext": "9",
@@ -176,6 +177,9 @@ def track(root: Path, tree: Tree) -> None:
             place.write_bytes(entry.content)
             place.chmod(0o755 if entry.kind == "program" else 0o644)
     trees.git(root, "add", "-A")
+    # git knows a file by its time first, and each one's has moved since.
+    for path in tree:
+        os.utime(root / path, (0, 0), follow_symlinks=False)
 
 
 def lines_of(content: bytes) -> list[bytes]:

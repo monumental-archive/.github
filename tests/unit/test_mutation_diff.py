@@ -1,9 +1,11 @@
 """What a change touched, belt/mutation_diff.py (#2977).
 
 Every row plants a real git history and reads it through the module, so
-the diff and the paths come from git, never a stand-in.
+the diff and the paths come from git; one row stands in for a git that a
+write overtook, which no tree can plant.
 """
 
+import os
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -240,6 +242,45 @@ def test_a_line_that_is_not_utf8_is_a_line(change: Change) -> None:
     base = change.commit()
     (change.root / "a.ts").write_bytes(b"x\ncaf\xe9\n")
     assert mutation_diff.added(base) == {"a.ts": [range(2, 3)]}
+
+
+def test_names_and_parts_that_do_not_pair_are_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A file written back while git ran: no line goes to another file."""
+    named = b":100644 100644 1 0 M\0a\0:100644 100644 2 0 M\0b\0\0"
+    part = b"diff --git a/b b/b\n--- a/b\n+++ b/b\n@@ -0,0 +1 @@\n+x\n"
+    monkeypatch.setattr(mutation_diff, "touched", lambda *_: named + part)
+    with pytest.raises(ValueError, match=r"^zip\(\) argument 2 is shorter"):
+        mutation_diff.added("base")
+
+
+def test_a_file_only_touched_is_not_in_the_change(change: Change) -> None:
+    """Its time moved and git was told not to look: still no change (#3660)."""
+    change.write("a.ts", "one\n")
+    change.write("b.ts", "one\n")
+    base = change.commit()
+    change.write("b.ts", "one\ntwo\n")
+    os.utime(change.root / "a.ts", (0, 0))
+    change.git("config", "--global", "diff.autoRefreshIndex", "false")
+    assert mutation_diff.changed(base) == ["b.ts"]
+    assert mutation_diff.edited(base) == {"b.ts": [range(2, 3)]}
+
+
+def test_the_trees_attributes_alone_say_what_has_lines(change: Change) -> None:
+    """A user's own hide no file; the tree's give one with NULs its lines."""
+    change.write(".gitattributes", "b.ts diff\n")
+    base = change.commit()
+    mine = change.root.parent / "attributes"
+    mine.write_text("*.ts -diff\n")
+    change.git("config", "--global", "core.attributesFile", str(mine))
+    change.write("a.ts", "one\n")
+    change.write("b.ts", "one\n\0\0\n")
+    change.write("c.ts", "\0\0\n")
+    assert mutation_diff.edited(base) == {
+        "a.ts": [range(1, 2)],
+        "b.ts": [range(1, 3)],
+    }
 
 
 def test_a_file_that_became_a_link_is_one_file(change: Change) -> None:
