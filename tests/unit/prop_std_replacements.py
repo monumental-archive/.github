@@ -3,10 +3,9 @@
 The properties of `test_std_replacements.py`'s fixed rows (#3665), over
 generated cargo-deny lines, cargo and cargo-deny answered in this process:
 
-- Conservation (C): each diagnostic of severity `error` that names a
-  replaced crate is a finding and
-  each ERROR log line a refusal, in order, wherever they stand among
-  lines of any other kind.
+- Conservation (C): each diagnostic that names a replaced crate is a
+  finding and each ERROR log line a refusal, in order, wherever they
+  stand among lines of any other kind.
 - Refusal (R): output that is not lines of that shape is refused on the
   lock, and never ends in a traceback.
 - Conservation (C): every workspace is walked past a red one, and the
@@ -87,8 +86,8 @@ def read(lines: list[Line]) -> std_replacements.Scan:
     return std_replacements.Scan(
         tuple(
             m
-            for kind, level, m, code in lines
-            if (kind, level, code) == ("diagnostic", "error", std_replacements.CODE)
+            for kind, _, m, code in lines
+            if (kind, code) == ("diagnostic", std_replacements.CODE)
         ),
         tuple(m for kind, level, m, _ in lines if (kind, level) == ("log", "ERROR")),
         any(kind == "summary" for kind, *_ in lines),
@@ -97,7 +96,7 @@ def read(lines: list[Line]) -> std_replacements.Scan:
 
 @given(LINES)
 def test_each_line_is_read_by_its_kind(lines: list[Line]) -> None:
-    """Only the two kinds judge, and only at their own level."""
+    """Only the two kinds judge, by the code of one and the level of the other."""
     assert std_replacements.decode(scan(lines)) == read(lines)
 
 

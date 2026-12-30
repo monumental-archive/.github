@@ -23,10 +23,9 @@ holds the lists of its tree alone, and none can turn the check off.
 THE VERDICT IS READ FROM THE JSON, which cargo-deny writes to stderr,
 and never from the exit status: cargo-deny logs a list it could not
 fetch or load and exits 0 all the same (measured, 0.22.3). A diagnostic
-of severity `error` with the check's own code is a finding on the
-workspace's lock; one with another is lint:deny's to say. A `log` line of
-level ERROR is a refusal, and so is a scan with no `summary` line:
-nothing was judged.
+with the check's own code is a finding on the workspace's lock; one with
+another is lint:deny's to say. A `log` line of level ERROR is a refusal,
+and so is a scan with no `summary` line: nothing was judged.
 
 ONE SCAN PER WORKSPACE, lint:deny's walk: every root is scanned past a
 red one, and the task is red when any was.
@@ -86,23 +85,22 @@ def decode(output: bytes) -> Scan:
     A line of another shape raises decoded's UndecodableError.
 
     Returns:
-        The message of each diagnostic of severity `error` that names a
-        replaced crate and of each log line of level ERROR, in order, and
-        whether a summary came.
+        The message of each diagnostic that names a replaced crate and of
+        each log line of level ERROR, in order, and whether a summary came.
 
     """
     lines = [line(source) for source in decoded.lines(output)]
 
-    def messages(kind: str, **wanted: str) -> tuple[str, ...]:
+    def messages(kind: str, key: str, value: str) -> tuple[str, ...]:
         return tuple(
             decoded.as_str(fields.get("message"), "fields.message")
             for each, fields in lines
-            if each == kind and all(fields.get(k) == v for k, v in wanted.items())
+            if each == kind and fields.get(key) == value
         )
 
     return Scan(
-        found=messages("diagnostic", severity="error", code=CODE),
-        errors=messages("log", level="ERROR"),
+        found=messages("diagnostic", "code", CODE),
+        errors=messages("log", "level", "ERROR"),
         finished=any(kind == "summary" for kind, _ in lines),
     )
 

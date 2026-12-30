@@ -38,10 +38,11 @@ def written(document: dict[str, object]) -> str:
         The TOML text, a line for each of its top-level keys.
 
     """
-    lines = (
-        f"{key} = {json.dumps(value, ensure_ascii=False, separators=(',', '='))}\n"
-        for key, value in document.items()
+    encoder = json.JSONEncoder(
+        separators=(",", "="),
+        ensure_ascii=False,  # pragma: no mutate -- None is as false: only truth is read
     )
+    lines = (f"{key} = {encoder.encode(value)}\n" for key, value in document.items())
     return "".join(lines).replace("\x7f", "\\u007f")
 
 

@@ -193,8 +193,8 @@ or down.
 
 **A list that could not be read is red.** cargo-deny logs that failure
 and still exits 0 with `bans ok`, so the exit status is not read. The
-verdict is taken from its JSON: a diagnostic of severity `error` is a
-finding on the workspace's lock, and an `ERROR` log line, or a scan with
+verdict is taken from its JSON: a diagnostic with the check's own code is
+a finding on the workspace's lock, and an `ERROR` log line, or a scan with
 no summary, is a refusal, because nothing was judged.
 
 It is a task apart from `audit:deny`, which is also a release's triage:

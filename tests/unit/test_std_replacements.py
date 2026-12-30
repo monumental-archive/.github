@@ -199,7 +199,7 @@ def test_output_that_is_not_json_is_red(
         ("[]", "the line is not an object"),
         ('{"type":"summary"}', "fields is not an object"),
         (
-            '{"type":"diagnostic","fields":{"severity":"error","code":"replaced-in-std"}}',
+            '{"type":"diagnostic","fields":{"code":"replaced-in-std"}}',
             "fields.message is not a string",
         ),
         (
