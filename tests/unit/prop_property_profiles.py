@@ -15,7 +15,9 @@ these are the properties.
 from __future__ import annotations
 
 import functools
+import tempfile
 import types
+from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple, override
 
 import pytest
@@ -32,6 +34,7 @@ from hypothesis.extra.hypofuzz.database import (
 )
 from hypothesis.internal.conjecture.data import Status
 
+from belt import decoded
 from belt.testing import property_profiles
 
 if TYPE_CHECKING:
@@ -253,6 +256,16 @@ FAILURES = st.lists(
 )
 
 
+def printable(text: str) -> str:
+    """Write each lone surrogate as its escape.
+
+    Returns:
+        The text, as a UTF-8 file can hold it.
+
+    """
+    return text.encode(errors="backslashreplace").decode()
+
+
 def observed(said: tuple[str, str, str | None]) -> Observation:
     """Make what HypoFuzz saves of a failing input.
 
@@ -294,7 +307,7 @@ def test_the_record_is_every_failure_but_the_fixed(
     """V: each named by its test, its input's words whole and printable."""
     database = HypofuzzDatabase(InMemoryExampleDatabase())
     targets: list[types.SimpleNamespace] = []
-    want: list[tuple[str, str]] = []
+    want: list[list[str]] = []
     for i, (failures, fatal) in enumerate(tests):
         nodeid, key = f"prop_x.py::t{i}", bytes([i]) * 48
         targets.append(
@@ -304,21 +317,24 @@ def test_the_record_is_every_failure_but_the_fixed(
             seen = None if said is None else observed(said)
             database.failures(state=state).save(key, choices, seen)
             if state is not FailureState.FIXED:
-                parts = [f"the choices {choices!r}"] if said is None else said
-                want.append((nodeid, "\n".join(part for part in parts if part)))
+                kind = "choices" if said is None else "input"
+                parts = [repr(choices)] if said is None else said
+                told = "\n".join(part for part in parts if part)
+                want.append([nodeid, kind, printable(told)])
         if fatal is not None:
             database.fatal_failures.save(key, FatalFailure(nodeid, fatal))
-            want.append((nodeid, fatal))
-    args = ["prop_x.py"]
+            want.append([nodeid, "unrun", printable(fatal)])
 
     def collect(named: list[str]) -> types.SimpleNamespace:
-        assert named is args
+        assert named == ["prop_x.py"]
         return types.SimpleNamespace(fuzz_targets=targets)
 
-    with pytest.MonkeyPatch.context() as patched:
+    with (
+        pytest.MonkeyPatch.context() as patched,
+        tempfile.TemporaryDirectory() as scratch,
+    ):
         patched.setattr(property_profiles, "collect_tests", collect)
-        got = property_profiles.recorded(args)
-    assert sorted((each.test, "\n".join(each.detail)) for each in got) == sorted(
-        (nodeid, text.encode(errors="backslashreplace").decode().removesuffix("\n"))
-        for nodeid, text in want
-    )
+        out = Path(scratch, "recorded.json")
+        property_profiles.record(str(out), "prop_x.py")
+        got = decoded.as_array(decoded.json_file(out), "the record")
+    assert sorted(map(repr, got)) == sorted(map(repr, want))

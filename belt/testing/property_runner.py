@@ -120,7 +120,6 @@ import pytest
 
 from belt import (
     decoded,
-    finding_records,
     findings,
     fuzz_search,
     property_seed,
@@ -159,6 +158,18 @@ STARTS = (
 )
 # The plugin's reader of a search's record, over its own arguments.
 READS = f"import sys; from {PLUGIN} import record; record(*sys.argv[1:])"
+# What is said of each kind of thing that record holds.
+SAID = {
+    "input": (
+        "the guided pass found an input that fails it — commit it as an @example"
+        " row with its fix:"
+    ),
+    "choices": (
+        "the guided pass found an input that fails it, and ended before it saved"
+        " more than its choices — commit it as an @example row with its fix:"
+    ),
+    "unrun": "the guided pass could not run it:",
+}
 
 
 def refused() -> list[str]:
@@ -275,10 +286,10 @@ def searched(argv: list[str], seconds: int, output: Path) -> int | None:
 def found(files: list[Path], record: Path) -> int:
     """Write what the search recorded against each test as its finding.
 
-    The plugin writes them to `record`, one findings record a line, from a
-    process of its own: it collects the tests, and no test file is imported
-    into this one. `-P` keeps the working directory off the path, as the
-    fuzzer's own command has it.
+    The plugin writes the facts to `record` as JSON, from a process of its
+    own: it collects the tests, and no test file is imported into this one.
+    `-P` keeps the working directory off the path, as the fuzzer's own
+    command has it.
 
     Returns:
         How many findings were written.
@@ -299,14 +310,12 @@ def found(files: list[Path], record: Path) -> int:
             f"the guided pass's record could not be read (exit {done.returncode}):",
             decoded.lines(decoded.shown_text(done.stdout)),
         )
-    red = decoded.lines(record.read_bytes())
-    for line in red:
-        one = finding_records.record(
-            0,  # pragma: no mutate -- the record is this run's own: nothing reads its leg
-            line,
-        )
-        findings.finding(one.subject, one.message, one.detail)
-    return len(red)
+    facts = decoded.as_array(decoded.json_file(record), "the record")
+    for each in facts:
+        parts = decoded.as_array(each, "a fact")
+        test, kind, told = (decoded.as_str(part, "a fact's part") for part in parts)
+        findings.finding(test, SAID[kind], decoded.lines(told))
+    return len(facts)
 
 
 def guided(label: str, files: list[Path]) -> int:
@@ -327,7 +336,7 @@ def guided(label: str, files: list[Path]) -> int:
     ended = searched(fuzzer(files), seconds, output)
     # HypoFuzz's first write, as each worker starts on its tests.
     reached = (storage / "examples").is_dir()
-    if reached and found(files, storage / "recorded.jsonl"):
+    if reached and found(files, storage / "recorded.json"):
         return 1
     if ended is not None:
         short = (
