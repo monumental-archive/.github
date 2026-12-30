@@ -581,14 +581,14 @@ def test_a_running_task_names_the_environment_files_the_tree_lacks(
     assert mise_config.lacking() == [support.lacks(each) for each in lacking]
 
 
-def test_an_environment_with_no_file_names_it_and_the_scaffolds(
+def test_an_environment_with_no_file_names_it_and_how_to_add_it(
     standing: Callable[[str, list[str]], None],
 ) -> None:
-    """Its file, the canon's to copy, and its lock; nothing for one tracked."""
+    """The file, its writer and its lock, in order; nothing for one tracked."""
     standing("", ["mise.rust.toml"])
     said = (
-        "the tree tracks no mise.go.toml, which holds the go tools: copy the"
-        " canon's scaffold/mise.go.toml and run `MISE_ENV=go mise lock`"
+        "the tree tracks no mise.go.toml, which holds the go tools: `git add`"
+        " an empty one, run `mise run fix:canon-files`, then `MISE_ENV=go mise lock`"
     )
     assert mise_config.untracked("go") == [said]
     assert mise_config.untracked("rust") == []

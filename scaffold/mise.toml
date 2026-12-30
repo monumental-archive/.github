@@ -26,10 +26,12 @@ task_config.includes = [
 # installs what a task's environments hold when the task runs, and this
 # table with every task, so a pin here is paid for by every job.
 #
-# Copy mise.pypi.toml, whose tools lint:reuse and lint:yaml start (#3580),
-# and the mise.<env>.toml files of the languages this repository has, and
-# name the environment in the header of each of its own tasks that starts
-# their tools: `#MISE mise_env="rust"`, or `"rust,pgrx"` for two. By hand,
+# Every repository has mise.pypi.toml, whose tools lint:reuse and lint:yaml
+# start (#3580), and the mise.<env>.toml files of its languages. To add
+# one, `git add` an empty file of its name and run `mise run
+# fix:canon-files`, which writes it. Name the environment in the header of
+# each of this repository's own tasks that starts its tools:
+# `#MISE mise_env="rust"`, or `"rust,pgrx"` for two. By hand,
 # `MISE_ENV=rust mise install` installs one, and `MISE_ENV=rust,pgrx mise
 # lock` locks each named, in mise.<env>.lock.
 #
