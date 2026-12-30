@@ -3745,12 +3745,13 @@ covered lines were identical between the two forms.
 other command (#3145). In a tree with `Cargo.toml` it exports
 CARGO_TARGET_DIR as `<target_directory>/llvm-cov-target-<digest>/target`
 (#1877: `<digest>` is the first 16 hex of the sha256 of `rustc -vV`,
-`gate_cache_key.directory_digest`; `target`, so that a packed build goes back
-where it was made, #3384) and then what `cargo llvm-cov show-env --sh`
-prints for it, so the nextest run builds instrumented there; the rust
-leg runs `cargo llvm-cov report` under the same environment and builds
-nothing. The two share one derivation, `belt/coverage_run.py`. Measured
-with cargo-llvm-cov 0.9.1 on release-lab:
+`gate_cache_key.directory_digest`; `target`, so that a packed build goes
+back where it was made, #3384) and then what
+`cargo llvm-cov show-env --sh` prints for it, so the nextest run builds
+instrumented there; the rust leg runs `cargo llvm-cov report` under the
+same environment and builds nothing. The two share one derivation,
+`belt/coverage_run.py`. Measured with cargo-llvm-cov 0.9.1 on
+release-lab:
 
 - The order is the mechanism. With CARGO_TARGET_DIR exported first,
   LLVM_PROFILE_FILE is under it: the task's command wrote 3 profiles
