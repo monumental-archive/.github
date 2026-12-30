@@ -437,7 +437,7 @@ class Window:
             return rc.UNCLASSIFIABLE, "empty diff"
         path = f"d{day}/{edit.path}"
         if edit.kind == "test":
-            return rc.TEST_ADDED, path
+            return rc.TEST_ADDED, shown(path)
         return judged([Edit(path, edit.kind, None, "x\n")])
 
 
@@ -613,10 +613,14 @@ def left(history: histories.History, asked: Asked, root: str) -> Generator[None]
 TESTED = Edit("test_f.py", "test", None, "x\n")
 SUBJECT = Subject("fix: g", fix=True, scope=None, body="")
 FIXED = Window(((SUBJECT, TESTED, None),), None, None)
+# The same, its test's path holding a byte that is no text.
+ODDLY = dataclasses.replace(TESTED, path="d\udcff/test_f.py")
+FIXED_ODDLY = dataclasses.replace(FIXED, commits=((SUBJECT, ODDLY, None),))
 
 
 @given(FORMAT, ASKED)
 @example("sha1", Asked(FIXED, None, "born", "option"))
+@example("sha1", Asked(FIXED_ODDLY, None, "born", "option"))
 def test_the_command_reports_the_window(
     repos: dict[str, histories.History], name: str, asked: Asked
 ) -> None:
