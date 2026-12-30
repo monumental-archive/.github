@@ -73,6 +73,14 @@ gh pr list --state open --limit 200 --json headRefName,files \
 It prints each path that more than one open pull request changes, with
 their branches. A lane with a file in an open pull request builds on it.
 
+Where the batch takes over pull requests that are already open, the
+first act, before the plan, is to take the arm off every one of them
+that is armed or queued and that you have not reviewed, and off any
+layer stacked above them, whichever batch it belongs to (`gh pr merge
+<n> --disable-auto`; GraphQL `dequeuePullRequest` for one in the
+queue). An arm an earlier session set merges what nobody in this batch
+has read, and a stacked arm takes every layer below it along.
+
 ## Blocks
 
 A block is one of three, and no other wording is sent to a lane: "open
@@ -615,8 +623,10 @@ Runtime failures, audit reds and discoveries.
 - To the owner, in your session: outcomes and nothing else. Merged,
   blocked, parked, decided, each linked to where you recorded it. Not a
   running log of each worker's turn, and no question. A turn that
-  changed none of those ends in one line.
-- Every report carries the stack table, one line for each open pull
+  changed none of those ends with nothing said: not "no change", not
+  what you are waiting for, and not the table again. He reads the
+  last report, which still stands.
+- A report carries the stack table, one line for each open pull
   request of the batch: its number, its base, its stack and whether it
   is armed. A pull request whose base is not what its row in the plan
   builds on shows there, and is put right in that turn.

@@ -457,6 +457,11 @@ what. A batch that is already running gets no block.
   regions of a shared file it is in; and each owner click it waits
   on. The session queues its own pull request where a merge queue
   exists.
+- A batch that takes over pull requests already open names each lane's
+  pull request and branch, and says which of them, and which layers
+  above them, are armed or queued: its orchestrator takes those arms
+  off before anything else. Whoever closes the sessions that armed
+  them takes the arms off first.
 - List what is deliberately in no batch, with the reason.
 - Every block names you: its Lanes section says forks go to the triage
   session and gives your session id, the one the app reports for this
