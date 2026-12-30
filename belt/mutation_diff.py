@@ -59,12 +59,13 @@ from typing import TYPE_CHECKING
 from belt import (
     decoded,
     findings,
-    gate_cache_key,
+    inputs,
     python_runs,
     queue_head,
     shard,
     tracked,
     typed_std,
+    workflow_command,
 )
 
 if TYPE_CHECKING:
@@ -367,8 +368,11 @@ def start(count: int, largest: int, runners: int) -> None:
     how many the plan gives the language.
     """
     of = min(max(1, largest // SLICE), runners) if largest else 0
-    gate_cache_key.write_outputs({
-        "count": str(count),
-        "shards": shard.numbers(of),
-        "of": str(of),
-    })
+    workflow_command.assign(
+        Path(inputs.required("GITHUB_OUTPUT")),
+        {
+            "count": str(count),
+            "shards": shard.numbers(of),
+            "of": str(of),
+        },
+    )

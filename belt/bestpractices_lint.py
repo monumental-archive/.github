@@ -84,7 +84,10 @@ def judged(path: str, canon_url: str) -> list[findings.RefusedError]:
         A refusal per problem, in rule order; none when it is clean.
 
     """
-    size = Path(path).stat().st_size
+    try:
+        size = len(Path(path).read_bytes())
+    except OSError as err:
+        return [findings.RefusedError(f"cannot be read: {err.strerror}", subject=path)]
     refused: list[findings.RefusedError] = []
     document: dict[str, object] = {}
     answers: dict[str, str | None] = {}

@@ -1,7 +1,8 @@
 """Rows for the Python producer of the tracked-file list (#1986).
 
 `belt/tracked.py` lists exactly what git tracks (`tracked`), whether
-it tracks one path (`has`, #2013), whether its branch has no commit
+it tracks one path (`has`, #2013), the files to read among them
+(`files` and `modes`, #3704), whether its branch has no commit
 (`unborn`, #2803), whether a ref exists (`ref`, #2803) and any other
 question git answers no to with a status of its own (`asked`, #3063),
 NUL-separated and unquoted: a name with a space or a non-ASCII
@@ -21,6 +22,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import tracked
+from tests.support import trees
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -389,8 +391,14 @@ def test_a_commit_is_named_by_any_revision_of_it(born: Path) -> None:
 
 @pytest.mark.parametrize(
     "revision",
-    ["HEAD^", "0" * 40, "01" * 20, "no-such-name", "HEAD:kept", ""],
-    ids=["a root's parent", "zeros", "absent", "no such name", "a blob", "empty"],
+    [
+        *("HEAD^", "0" * 40, "01" * 20, "no-such-name", "HEAD:kept", ""),
+        *("^HEAD", "--all", "HEAD\n"),
+    ],
+    ids=[
+        *("a root's parent", "zeros", "absent", "no such name", "a blob", "empty"),
+        *("negated", "an option", "a line break"),
+    ],
 )
 def test_a_revision_that_is_no_commit_is_none(revision: str, born: Path) -> None:
     """Every way of there being none, and no refusal (#2803)."""
@@ -441,3 +449,45 @@ def test_no_repository_is_not_an_unborn_branch(
         ),
     ):
         tracked.unborn()
+
+
+def test_the_files_to_read_are_files() -> None:
+    """None gone, linked, a submodule's or untracked, and each with its mode."""
+    with trees.standing(
+        {"a.md": "", "d/é b.md": "", "gone.md": None, "x.txt": ""},
+        untracked={"loose.md": ""},
+        submodules=["sub.md"],
+    ) as root:
+        (root / "link.md").symlink_to("a.md")
+        trees.git(root, "add", "--", "link.md")
+        trees.git(root, "update-index", "--chmod=+x", "--", "a.md")
+        every = ["a.md", "d/é b.md", "gone.md", "link.md", "sub.md"]
+        assert tracked.tracked("*.md") == every
+        assert tracked.files("*.md") == ["a.md", "d/é b.md"]
+        assert tracked.modes("*.md") == {"a.md": "100755", "d/é b.md": "100644"}
+        assert tracked.files() == ["a.md", "d/é b.md", "x.txt"]
+
+
+def test_the_files_of_a_root_are_that_trees(
+    names: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Listed and looked for under the root, not the working directory."""
+    monkeypatch.chdir(tmp_path)
+    assert tracked.files(":!plain.md", root=names) == ["a b.md", "é.md"]
+
+
+@pytest.mark.parametrize("path", ["*", ":/", "docs/*.md", ":!belt", "docs", "docs/"])
+def test_a_pattern_or_a_directory_is_no_tracked_file(path: str) -> None:
+    """Each matches something in the tree, and names no file of it (#3704)."""
+    with trees.standing({"docs/a.md": "", "b.md": ""}):
+        assert tracked.tracked(path)
+        assert not tracked.has(path)
+
+
+def test_a_name_spelled_as_a_pattern_is_that_file() -> None:
+    """A tracked `[a].md` is itself, and not `a.md`."""
+    with trees.standing({"[a].md": "", "b.md": None}, submodules=["sub"]):
+        assert tracked.has("[a].md")
+        assert tracked.has("b.md")
+        assert tracked.has("sub")
+        assert not tracked.has("a.md")

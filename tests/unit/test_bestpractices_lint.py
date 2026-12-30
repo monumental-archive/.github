@@ -21,6 +21,8 @@ import pytest
 
 from belt import bestpractices_lint, findings, identity, launcher
 from tests.support import shared as support
+from tests.support import trees
+from tests.support.ended import ended
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -389,4 +391,21 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
     _out, err = capfd.readouterr()
     assert err.splitlines()[-1] == (
         "belt bestpractices-lint: error: unrecognized arguments: .bestpractices.json"
+    )
+
+
+def test_a_tracked_file_that_is_gone_is_refused_by_name() -> None:
+    """Deleted and not staged: never passed over, and the next is judged (#3704)."""
+    with trees.standing({".bestpractices.json": None, "x/.bestpractices.json": "[]"}):
+        said = ended("lint:bestpractices", lambda: bestpractices_lint.main([]))
+    assert (said.status, said.out, said.err.splitlines()) == (
+        1,
+        "",
+        [
+            (
+                "lint:bestpractices: .bestpractices.json: cannot be read:"
+                " No such file or directory"
+            ),
+            "lint:bestpractices: x/.bestpractices.json is not a JSON object",
+        ],
     )

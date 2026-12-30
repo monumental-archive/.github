@@ -277,7 +277,6 @@ def test_a_group_suppression_is_found_on_its_own_line(tmp_path: Path) -> None:
         assert want == rsup.group_suppressed(tmp_path / name)
     (tmp_path / "Cargo.toml").write_text("#![allow(clippy::all)]\n")
     assert not rsup.group_suppressed(tmp_path / "Cargo.toml")
-    assert not rsup.group_suppressed(tmp_path / "gone.rs")
 
 
 # The check: the paths it is handed, findings and remedy on stderr.
@@ -538,14 +537,14 @@ def test_findings_name_each_file_and_the_remedy(
     capfd: pytest.CaptureFixture[str],
     plant: Callable[[dict[str, bytes]], None],
 ) -> None:
-    """Both kinds reported together, a missing path passed over."""
+    """Both kinds reported together, a missing manifest passed over."""
     files = {
         "lib.rs": b"\n#![allow(y)]\n",
         "Cargo.toml": b'[lints.rust]\nx = "allow"\n',
         "main.rs": b"#![allow(z)]\n",
     }
     plant(files)
-    rsup.check(["gone.rs", *files])
+    rsup.check(["gone/Cargo.toml", *files])
     assert capfd.readouterr() == (
         "",
         "lint:rust: suppression clippy's allow_attributes cannot see:\n"

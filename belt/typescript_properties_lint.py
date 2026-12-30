@@ -298,7 +298,7 @@ def lint_findings(files: list[str]) -> list[str]:
     for name in files:
         try:
             text = decoded.text_file(Path(name))
-        except (OSError, decoded.UndecodableError) as err:
+        except decoded.UndecodableError as err:
             found.append(f"{name}: {err}")
             continue
         path = PurePath(name)
@@ -319,7 +319,7 @@ def sources() -> list[str] | Skip:
     """
     if "fast-check" not in properties.lock_pins():
         return Skip("no fast-check in a tracked lockfile")
-    return tracked.tracked(properties.NOT_VENDORED, *SOURCES) or Skip(
+    return tracked.files(properties.NOT_VENDORED, *SOURCES) or Skip(
         "no TypeScript or JavaScript tracked"
     )
 

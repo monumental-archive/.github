@@ -202,18 +202,9 @@ def handed_text(file: Path, what: str) -> str:
         raise findings.RefusedError(msg)
     try:
         return decoded.text_file(file)
-    except OSError:
+    except decoded.UnreadableError:
         msg = f"{file} cannot be read; nothing is committed"
         raise findings.RefusedError(msg) from None
-
-
-def write_outputs(outputs: Path, **said: bool) -> None:
-    """Append step outputs, each `<name>=true|false`.
-
-    Step outputs, never job ones: a matrix job's are last-writer-wins.
-    """
-    with outputs.open("a") as output:
-        output.writelines(f"{name}={str(yes).lower()}\n" for name, yes in said.items())
 
 
 def blobs(repo: str, commit: str) -> dict[str, str]:
@@ -469,13 +460,15 @@ def propose(at: Job, proposal: Proposal) -> None:
         withdraw(at, proposal.branch)
         return
     rebuild(at, base, proposal, files)
-    words = ("--title", proposal.title, "--body", proposal.body)
+    words = ("--title", decoded.markdown_text(proposal.title), "--body-file", "-")
+    body = decoded.markdown_text(proposal.body).encode()
     existing = open_pull(at.repo, at.default, proposal.branch)
     # No checkout here, so no git remote for gh to read the repository
     # from: every pull-request call names it.
     if existing:
-        run("pr", "edit", existing, "--repo", at.repo, *words)
+        run("pr", "edit", existing, "--repo", at.repo, *words, stdin=body)
         print(f"updated PR #{existing}")
     else:
         where = ("--head", proposal.branch, "--base", at.default)
-        print(f"opened {run('pr', 'create', '--repo', at.repo, *where, *words)}")
+        opened = run("pr", "create", "--repo", at.repo, *where, *words, stdin=body)
+        print(f"opened {opened}")

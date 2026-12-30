@@ -123,13 +123,12 @@ def drift(live: Live) -> str:
         Every difference, `; `-joined; empty when there is none.
 
     """
-    live_patterns = " ".join(sorted(live.patterns))
-    own = [p for p in patterns() if p not in GITHUB_OWNED]
-    belt_patterns = " ".join(sorted(own))
+    listed = sorted(live.patterns)
+    own = sorted(p for p in patterns() if p not in GITHUB_OWNED)
     differs: list[str] = []
-    if live_patterns != belt_patterns:
+    if listed != own:
         differs.append(
-            f"patterns differ — live: [{live_patterns}] belt: [{belt_patterns}]"
+            f"patterns differ — live: [{' '.join(listed)}] belt: [{' '.join(own)}]"
         )
     if live.github_owned is not True:
         differs.append(

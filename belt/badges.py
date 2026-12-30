@@ -121,7 +121,7 @@ def read(path: str) -> str:
     """
     try:
         return decoded.text_file(Path(path))
-    except FileNotFoundError:
+    except decoded.AbsentError:
         return ""
 
 
@@ -565,7 +565,7 @@ def continuous_image(tree: Tree) -> str:
     policy = ROOT / stele_findings.POLICY
     try:
         document = decoded.json_file(policy)
-    except (OSError, decoded.UndecodableError) as error:
+    except decoded.UndecodableError as error:
         raise UnderivedError(str(error), subject=str(policy)) from None
     found: object = document
     for key in ("evidence", "continuous"):
@@ -763,6 +763,11 @@ def statics(tree: Tree, refused: list[UnderivedError]) -> list[str]:
                 )
             )
             continue
+        try:
+            decoded.as_path(path, f"static shield '{claim}': its file")
+        except decoded.UndecodableError as error:
+            refused.append(UnderivedError(str(error)))
+            continue
         if not has(path):
             refused.append(
                 UnderivedError(
@@ -814,7 +819,7 @@ def derive() -> list[str]:
 
     """
     config = project_licence.reuse()
-    workflows = selections.selected("workflows", root=Path.cwd())
+    workflows = selections.files("workflows", root=Path.cwd())
     made = {path: calls(path) for path in workflows}
     refused: list[UnderivedError] = []
     tree = Tree(

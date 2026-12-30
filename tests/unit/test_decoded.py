@@ -271,6 +271,12 @@ def test_shown_text_writes_a_byte_that_is_not_utf8_as_its_escape() -> None:
     assert said == "gh: Not Found \u2014 \\xff\nx\ry\n"
 
 
+def test_a_nul_is_written_as_markdown_reads_it() -> None:
+    """U+FFFD in its place, and every other character as it is."""
+    kept = "a\r\n\t\x1b\u2028<b>\ufffd\U0001f600"
+    assert decoded.markdown_text(f"\0{kept}\0") == f"\ufffd{kept}\ufffd"
+
+
 def test_a_syntax_error_keeps_json_s_message() -> None:
     """The decoder's own text, which says where."""
     assert refused(b"[") == "Expecting value: line 1 column 2 (char 1)"
@@ -468,12 +474,31 @@ def test_a_file_that_decodes_is_its_document(
     "read",
     [decoded.toml_file, decoded.json_file, decoded.text_file, decoded.xml_file],
 )
-def test_a_missing_file_is_the_system_s_error(read: FileReader, tmp_path: Path) -> None:
-    """Whether the file is there is the caller's question (#3116)."""
+def test_a_file_that_is_not_there_is_refused_by_its_own_kind(
+    read: FileReader, tmp_path: Path
+) -> None:
+    """In the system's own words, for a caller to whom it is an answer (#3712)."""
     path = tmp_path / "document"
-    with pytest.raises(FileNotFoundError) as caught:
+    with pytest.raises(decoded.AbsentError) as caught:
         read(path)
-    assert caught.value.filename == str(path)
+    said = f"[Errno 2] No such file or directory: '{path}'"
+    assert (caught.value.subject, str(caught.value)) == (str(path), said)
+    assert isinstance(caught.value.why, FileNotFoundError)
+
+
+@pytest.mark.parametrize(
+    "read",
+    [decoded.toml_file, decoded.json_file, decoded.text_file, decoded.xml_file],
+)
+def test_a_file_that_cannot_be_read_is_refused(
+    read: FileReader, tmp_path: Path
+) -> None:
+    """A directory: there, so not the absent kind (#3712)."""
+    with pytest.raises(decoded.UnreadableError) as caught:
+        read(tmp_path)
+    said = f"[Errno 21] Is a directory: '{tmp_path}'"
+    assert (caught.value.subject, str(caught.value)) == (str(tmp_path), said)
+    assert not isinstance(caught.value, decoded.AbsentError)
 
 
 def test_a_document_round_trips_through_the_loader() -> None:

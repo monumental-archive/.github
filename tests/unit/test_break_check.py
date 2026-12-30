@@ -979,7 +979,7 @@ def test_a_line_is_flushed_as_it_is_said(
     assert out.at == [f"{LABEL}: measuring core against HEAD^1\n"]
 
 
-def member(name: str, features: object = None, *, member_id: str = "") -> object:
+def member(name: str, features: object = None, *, member_id: object = "") -> object:
     """Write one package record of a metadata document.
 
     Returns:
@@ -1029,6 +1029,14 @@ def member(name: str, features: object = None, *, member_id: str = "") -> object
             },
             ["a", "b"],
             id="each member of the name, as jq lists them",
+        ),
+        pytest.param(
+            {
+                "packages": [member("core", {"a": []}, member_id=["core"])],
+                "workspace_members": [{}, "core"],
+            },
+            [],
+            id="an id that is a list",
         ),
     ],
 )

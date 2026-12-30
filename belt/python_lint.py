@@ -55,8 +55,8 @@ def inputs() -> list[str] | Skip:
         where there is no Python and none of those files configures ruff.
 
     """
-    python = selections.selected("python")
-    configs = selections.selected("ruff-configs")
+    python = selections.files("python")
+    configs = selections.files("ruff-configs")
     if (
         python
         or any(Path(config).name != "pyproject.toml" for config in configs)

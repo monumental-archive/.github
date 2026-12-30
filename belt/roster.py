@@ -61,7 +61,7 @@ def members(root: Path) -> set[str]:
             decoded.as_str(decoded.as_object(member, "a member").get("repo"), "repo")
             for member in listed
         }
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise findings.RefusedError(
             f"no readable .population.repositories[].repo: {err}",
             subject=POLICY,

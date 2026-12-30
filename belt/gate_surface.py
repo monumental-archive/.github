@@ -65,7 +65,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, typed_std
+from belt import decoded, findings, pg_major, typed_std
 from belt.release import matrix
 from belt.tree import ROOT
 
@@ -240,13 +240,14 @@ def majors(pkg: Package) -> list[int]:
     Returns:
         The majors, ascending, or an empty list when this is not a pgrx
         extension — which takes BOTH the dependency and the features,
-        because either alone is a guess.
+        because either alone is a guess. A `pgNN` whose number no major
+        can be is belt/pg_major.py's refusal.
 
     """
     if "pgrx" not in pkg.dependencies:
         return []
     found = [
-        int(typed_std.required(hit, 1))
+        pg_major.major(typed_std.required(hit, 1), feature)
         for feature in pkg.features
         if (hit := MAJOR.match(feature))
     ]
@@ -432,6 +433,8 @@ def served(crate: Crate, want: str, mapping: Path) -> list[str]:
     """
     try:
         matrix.pgrx_extension(mapping, want)
+    except decoded.UnreadableError as bad:
+        return [f"{mapping}: cannot be read ({bad})"]
     except findings.RefusedError as refusal:
         # A mapping that does not decode carries its file as the subject.
         said = f"{refusal.subject}: {refusal}" if refusal.subject else str(refusal)
@@ -441,6 +444,4 @@ def served(crate: Crate, want: str, mapping: Path) -> list[str]:
             "canon at a release that still serves that major"
         )
         return [refused]
-    except OSError as bad:
-        return [f"{mapping}: cannot be read ({bad})"]
     return []

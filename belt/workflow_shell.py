@@ -31,6 +31,10 @@ DEBT = Path("security/workflow-shell-debt.txt")
 # says so.
 DEBT_FIELDS = 4
 ISSUE_RE = re.compile(r"#\d+")
+# A line count as an entry spells it: ASCII digits, since int() takes `٣` and
+# every script's others (#1555 was `²`), and no more of them than a file has
+# lines, since int() refuses a number thousands of digits long.
+COUNT_RE = re.compile(r"[0-9]{1,9}")
 
 
 class Entry(NamedTuple):
@@ -56,9 +60,7 @@ def parse_entry(raw: str, lineno: int) -> Entry | str:
             f"tab-separated — this line has {len(fields)} field(s)"
         )
     file, step, count, note = fields
-    # ASCII only: str.isdecimal takes `٣` and the other decimal digits
-    # no count spells (#1555 was `²`, which isdigit took and int() refused).
-    if not (count.isascii() and count.isdecimal()) or int(count) <= CEILING:
+    if not COUNT_RE.fullmatch(count) or int(count) <= CEILING:
         return f"'{count}' is not a line count over the {CEILING}-line ceiling"
     if not note.startswith("#") or not ISSUE_RE.search(note):
         return "the note is a `#` comment naming an issue"
