@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#MISE description="Every package a release compiles in has its licence text to give, asked before the merge"
+#MISE dir="{{cwd}}"
+#MISE mise_env="rust,go"
+# gate: repository-toolchain
+#
+# A build refuses a release whose artifact compiles in a package with no
+# licence text (docs/release.md, "An artifact carries the licences of what
+# is in it"), and that was first asked after the merge, or after the tag
+# (#3853). This asks it on the pull request, of every target of every class
+# .github/canon.toml declares, by the functions the builds call.
+#
+# Not cached: it starts cargo or go, which fetch by the lock the packages
+# of every target declared. The body is belt/notices_owed.py.
+set -euo pipefail
+python -I "${MISE_TASK_DIR:?}/../../.." notices-owed

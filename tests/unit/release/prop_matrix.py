@@ -30,7 +30,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded, launcher
-from belt.release import matrix
+from belt.release import matrix, targets
 from belt.workflow_command import escape_data
 from tests.support.workflow_command import runner_in
 
@@ -48,11 +48,11 @@ def escaped(text: str) -> str:
     return escape_data(text.encode(errors="backslashreplace").decode())
 
 
-CLASS = st.sampled_from(sorted(matrix.TARGETS))
+CLASS = st.sampled_from(sorted(targets.TARGETS))
 MAJOR = st.integers(10, 99).map(str)
 # A field nobody tabled: no comma, newline or space (those are the
 # splitter's), and not a known target.
-KNOWN = {t for runners, _ in matrix.TARGETS.values() for t in runners}
+KNOWN = {t for runners, _ in targets.TARGETS.values() for t in runners}
 
 
 def untabled(field: str) -> bool:
@@ -119,7 +119,7 @@ def expected(stdout: str) -> list[object]:
 @given(CLASS, st.data())
 def test_targets(cls: str, data: st.DataObject) -> None:
     """Every requested target is a leg, in the order requested."""
-    runners = sorted(matrix.TARGETS[cls][0])
+    runners = sorted(targets.TARGETS[cls][0])
     fields = data.draw(st.permutations(runners)).copy()
     fields = fields[: data.draw(st.integers(1, len(fields)))]
     request = spaced(data, fields)
@@ -169,7 +169,7 @@ def test_majors(majors: list[str], data: st.DataObject) -> None:
 @example("go-binary", "-:", None)
 def test_unknown_target(cls: str, stranger: str, data: st.DataObject | None) -> None:
     """Known fields around it do not hide it."""
-    runners, hint = matrix.TARGETS[cls]
+    runners, hint = targets.TARGETS[cls]
     known = sorted(runners)
     before = data.draw(st.lists(st.sampled_from(known), max_size=2)) if data else []
     after = data.draw(st.lists(st.sampled_from(known), max_size=2)) if data else []

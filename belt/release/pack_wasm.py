@@ -38,10 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from belt import archives, decoded, findings, inputs, pinned, workflow_command
-from belt.release import notices, notices_rust, wasm_inventory_plan
-
-# What `wasm-pack build` compiles the crate for.
-TARGET = "wasm32-unknown-unknown"
+from belt.release import notices, notices_rust, targets, wasm_inventory_plan
 
 # The directories of licence texts the package carries beside its code.
 NOTICES = (notices.OWN, notices.THIRD_PARTY)
@@ -217,7 +214,7 @@ def shipments(crate_dir: str) -> list[notices.Shipment]:
 
     """
     crate = wasm_inventory_plan.the_package(wasm_inventory_plan.packages(crate_dir))
-    return [notices.Shipment([crate], TARGET)]
+    return [notices.Shipment([crate], targets.WASM_TARGET)]
 
 
 def pack() -> dict[str, str]:

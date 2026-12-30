@@ -1349,7 +1349,11 @@ root of its source, or under a directory of such a name there, or is the
 source code (`licenses.rs`) is none: both are carried and do not count.
 
 **A package with none of its own** refuses the release, by name and
-version, until the repository being released tracks its text:
+version, until the repository being released tracks its text. It is
+learned on the pull request that brings the package in, before any
+release: `lint:notices` asks the builds' own functions for each target of
+each class `.github/canon.toml` declares, and names every package that has
+none (#3853). The remedy:
 
 1. Copy the licence file from the package's own repository, at the
    version the lock resolves, to
@@ -1373,6 +1377,9 @@ version that is tracked, until the directory follows it. A licence the
 canon holds no text for refuses it too: its SPDX text is added to
 `mise/licence-texts/` here, from
 [spdx/license-list-data](https://github.com/spdx/license-list-data).
+`lint:notices` names that too. The standard library's notices, and musl's,
+are the build's alone to ask for: they are read from the toolchain that
+builds the target, which a clone does not hold.
 
 ### Binaries build on native hardware too
 

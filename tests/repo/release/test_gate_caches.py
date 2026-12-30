@@ -2255,7 +2255,7 @@ def test_a_copy_where_a_job_is_to_clone_is_named(workflow: str, job_id: str) -> 
 
 
 def test_the_gate_saves_the_copy_once_its_tasks_have_run() -> None:
-    """On a push that missed, from what mise says it keeps, and nowhere else."""
+    """On a push that missed, and nowhere else; what it keeps, every run holds."""
     saves = [
         (path.name, job_id, i)
         for path in WORKFLOWS.glob("*.yml")
@@ -2270,16 +2270,12 @@ def test_the_gate_saves_the_copy_once_its_tasks_have_run() -> None:
     ids = [field(step, "id") for step in steps]
     held = ids.index("includes-kept")
     assert ids.index("includes-cache") < ids.index("gate") < held < at
-    assert flat(field(steps[held], "if")) == (
-        "${{ env.ORG_GATE_CACHE_SAVE == 'true' && matrix.first"
-        " && steps.includes-cache.outputs.cache-hit != 'true' }}"
-    )
+    assert field(steps[held], "if") == "${{ matrix.first }}"
     assert table(steps[held], "env") == {"DIRECTORIES": COPY_PATH}
-    assert field(steps[held], "run") == (
-        'mise run belt -- gate-cache-key includes "${DIRECTORIES}"'
-    )
-    assert field(steps[at], "if") == (
+    assert field(steps[held], "run") == "mise run belt -- gate-cache-key includes"
+    assert flat(field(steps[at], "if")) == (
         "${{ env.ORG_GATE_CACHE_SAVE == 'true'"
+        " && steps.includes-cache.outputs.cache-hit != 'true'"
         " && steps.includes-kept.outputs.kept == 'true' }}"
     )
     assert inputs(steps[at]) == {"path": COPY_PATH, "key": COPY_SAVED_KEY}

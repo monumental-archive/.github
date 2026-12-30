@@ -66,7 +66,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from belt import decoded, findings, pg_major, typed_std
-from belt.release import matrix
+from belt.release import matrix, targets
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -315,7 +315,7 @@ def items(inputs: dict[str, str], key: str) -> set[str]:
         Each item; none when the stub does not state the key.
 
     """
-    return set(matrix.split(inputs[key])) if key in inputs else set()
+    return set(targets.split(inputs[key])) if key in inputs else set()
 
 
 def published(inputs: dict[str, str], surface: list[Crate]) -> set[str]:

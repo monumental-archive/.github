@@ -26,9 +26,11 @@
 # from which mise runs the belt's tasks, and the included files it read from
 # it. mise prints its cache directory and has no command for the two names, so
 # a row of tests/repo/release/test_gate_caches.py holds those to what the
-# pinned mise writes. Before the entry is saved, `belt gate-cache-key includes`
-# is red on a directory outside mise's cache directory, and on one that is not
-# there in a repository that includes the canon by address (#3820).
+# pinned mise writes. ci.yml's `gate` job hands the output `path` as it stands,
+# one directory a line, to `belt gate-cache-key includes` in the environment
+# variable DIRECTORIES (#3859). On every run, once the gate has run, that is red
+# on a directory outside mise's cache directory, and on one that is not there in
+# a repository that includes the canon by address (#3820).
 #
 # WHAT THE ENTRY SPENDS is what the gate's tool cache does (ci.yml, "Restore
 # the tool cache"): mise does not fetch a copy it holds again, so a poisoned

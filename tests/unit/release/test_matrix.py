@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, findings, gate_table, launcher
-from belt.release import matrix
+from belt.release import matrix, targets
 
 if TYPE_CHECKING:
     from tests.support.workflow_command import Runner
@@ -232,7 +232,7 @@ def test_each_known_target_runs_on_its_runner(
 
 def test_the_tables_hold_exactly_the_canon_targets() -> None:
     """A table row with no runner row above is a target with no test."""
-    tables = {cls: set(matrix.TARGETS[cls][0]) for cls in matrix.TARGETS}
+    tables = {cls: set(targets.TARGETS[cls][0]) for cls in targets.TARGETS}
     rows: dict[str, set[str]] = {}
     for cls, target, _ in RUNNERS:
         rows.setdefault(cls, set()).add(target)
