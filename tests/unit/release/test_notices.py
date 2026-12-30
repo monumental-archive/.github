@@ -132,7 +132,8 @@ def test_what_packages_owe_is_refused_together(
     repo({})
     package = notices.Package("a", "1.0.0", texts.unpacked(tmp_path / "a", "README"))
     group = pytest.RaisesGroup(findings.RefusedError)
-    with pytest.RaisesGroup(group, group) as every:
+    words = "^licence texts owed for packages$"
+    with pytest.RaisesGroup(group, group, match=words) as every:
         notices.owe([package], {"MIT", "LicenseRef-Planted"}, tmp_path / "out")
     at = "THIRD-PARTY-LICENSES/a@1.0.0/"
     lacking = "ships no licence file, and this repository tracks none for it"

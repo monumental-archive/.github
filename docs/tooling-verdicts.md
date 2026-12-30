@@ -597,19 +597,20 @@ They see nothing else: an inner `#![allow(…)]`, plain or under
 belt's own command (measured, #1857; a `[lints.rust]` allow silences
 rustc's lint today, since `-D warnings` raises only warn-level lints).
 So `lint:rust` refuses those forms itself, over tracked files:
-`rust_suppressions.py` lexes the sources and reads every `Cargo.toml`
-with `tomllib`. What is left is `#[expect]`, which errors the moment it
-stops being needed, except in two cases the same module refuses. Where
-the ladder allows its lint, it never errors (#3215, above). Where it
-stands on a module or a crate, one site fulfils it as well as a hundred
-do, so it hides each site added under it, and the org had removed the
-form by hand four times (#3230). That is an inner attribute at the top
-of a file or an inline module and an outer one on a `mod`, for any lint,
-plain or under `cfg_attr`; the expectation goes on the item, with a
-reason true of that item. The task also refuses crate-level suppression
-of a whole group by name. All four are policing rather than
-construction, and are named as such: no clippy setting bounds an
-expectation's scope.
+`rust_suppressions.py` takes the sources' attributes from
+`belt/rust_source.py`, the belt's one reader of them (#3838), and reads
+every `Cargo.toml` with `tomllib`. What is left is `#[expect]`, which
+errors the moment it stops being needed, except in two cases the same
+module refuses. Where the ladder allows its lint, it never errors
+(#3215, above). Where it stands on a module or a crate, one site fulfils
+it as well as a hundred do, so it hides each site added under it, and
+the org had removed the form by hand four times (#3230). That is an
+inner attribute at the top of a file or an inline module and an outer
+one on a `mod`, for any lint, plain or under `cfg_attr`; the expectation
+goes on the item, with a reason true of that item. The task also refuses
+crate-level suppression of a whole group by name. All four are policing
+rather than construction, and are named as such: no clippy setting
+bounds an expectation's scope.
 
 **rustfmt, and why its maximum is smaller than it looks** (#445). The
 format half of `lint:rust`, sharing the task with clippy on the
@@ -1077,15 +1078,18 @@ byte-identical config in two locations, measured on monumental-archive:
 93 where the truth is 20, because it was hunting for `package.json` in
 the canon. All 17 of biome's type-aware rules were dead the whole time.
 
-So biome's config is now **generated inside the tree for the length of
-one run**, in a folder at its top that a line in the clone's
-`.git/info/exclude` ignores (`belt/scratch.py`): correct anchoring, no
-residue, and nothing for a repo to `.gitignore`. It was at the root
-itself until a cached lint, whose sources are the files git does not
-ignore, failed when the file vanished under it (#3584). Not a repo-root
+So biome's config is now **generated inside the tree and kept there**,
+at `.belt/biome-org.generated.json`, which a line in the clone's
+`.git/info/exclude` ignores (`belt/scratch.py`): correct anchoring, and
+nothing for a repo to `.gitignore`. It was at the root itself until a
+cached lint, whose sources are the files git does not ignore, failed when
+the file vanished under it (#3584), and then in a folder made for each
+run until one task's folder vanished under another task's biome, which
+scans the whole tree and judged nothing (#3858). So it has one place and
+stays, and a run writes it only where its bytes differ. Not a repo-root
 `biome.json` that `extends` the belt's copy — that anchors correctly
 too, but a repo's own config merges ON TOP and can switch an org rule
-off (proven), and a config that exists only during the run has no
+off (proven), and a kept file that every run composes afresh has no
 repo-side surface to lower. Since #695 the repo root may track a
 `biome.json` again, but it carries the repo's DOMAINS and nothing else
 and is merged in by the belt rather than read by biome — a nested or
@@ -1097,7 +1101,7 @@ measured identical from both locations; the rest carry no paths at all.
 
 The boundary, stated once: **who reads the file, whose content it is,
 and whether the tool reads it as data.** Eleven configs are delivered —
-clippy, rustfmt, arbitre, typos, ruff, biome (generated per run, per
+clippy, rustfmt, arbitre, typos, ruff, biome (generated in the tree, per
 above), yamllint, rumdl, sqlfluff, committed, and cargo-deny's policy,
 composed per run with the repo's own lists (#3861). Two stay repo-side
 for content rather than readership: `deny.toml` holds those lists, which
@@ -2334,23 +2338,24 @@ So the two halves are split by who can honestly state them. The repo
 writes `biome.json` carrying `linter.domains` and nothing else, values
 `"all"` and nothing else, over the domains that are identity;
 `belt/biome_config.py` merges it with the org's rules and writes every
-`"none"` itself. A repo cannot write `"none"`, cannot name `project`,
-`types` or `test`, cannot carry a rule or an `overrides` block, and
-cannot stay silent about a framework its own package.json declares —
-that last one is the hole this mechanism would otherwise open, since
-silence would turn react's rules off for a React repo.
+`"none"` itself. A repo cannot write `"none"`, cannot name a domain that
+is the org's or no domain of biome's, cannot carry a rule or an
+`overrides` block, and cannot stay silent about a framework its own
+package.json declares — that last one is the hole this mechanism would
+otherwise open, since silence would turn react's rules off for a React
+repo.
 
 Which domains are identity is biome's metadata, not a judgement: each
-one is auto-enabled by a dependency, and `project` and `types`
-have no dependency trigger at all. `test` does and is still org-fixed,
-for the one reason worth arguing: a repo testing under `node:test`
-declares no runner package, and making `test` claimable would hand it a
-way to have no test rules and look conformant. `mise/biome-domains.tsv`
-records the table; `lint:biome-domains` re-derives every row
-from `biome explain` in the canon's own gate, and `audit:biome-rules`
-holds the domain LIST against the stable rules of the published
-schema, because a domain one of them carries and the table lacks would
-stay on everywhere.
+one is auto-enabled by a dependency, and the org's domains have no
+dependency trigger, `test` excepted. `test` has one and is still
+org-fixed, for the one reason worth arguing: a repo testing under
+`node:test` declares no runner package, and making `test` claimable
+would hand it a way to have no test rules and look conformant.
+`mise/biome-domains.tsv` records the table; `lint:biome-domains`
+re-derives every row from `biome explain` in the canon's own gate, and
+`audit:biome-rules` holds the domain LIST against the stable rules of
+the published schema, because a domain one of them carries and the
+table lacks would stay on everywhere.
 
 The generated config is what biome is run against, so the declaration
 never reaches the tool even if it lies: proven by planting a `biome.json`

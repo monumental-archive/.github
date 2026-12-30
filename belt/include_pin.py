@@ -11,7 +11,7 @@ moved its include to another tree would choose those. Read here, from a tree
 no pull request chooses, what a gate run trusts is the stub's commit alone.
 
 The configs are every one mise reads at the root, tracked
-(gate_cache_key.MISE_TOML), read as data: mise is not started in the caller's tree.
+(mise_config.MISE_TOML), read as data: mise is not started in the caller's tree.
 Between them they include the belt's tools (`mise/include/base.toml`) and
 its tasks (`mise/tasks`), each at `ref`, and nothing from any other remote:
 of two includes that define one name the later wins. So the tasks come from
@@ -30,7 +30,6 @@ from pathlib import Path
 
 from belt import (
     findings,
-    gate_cache_key,
     identity,
     inputs,
     mise_config,
@@ -77,7 +76,7 @@ def main(argv: list[str]) -> int:
             "include-pin: the canon includes the belt from its own tree"
         )
         return 0
-    configs = tracked(*gate_cache_key.MISE_TOML)
+    configs = tracked(*mise_config.MISE_TOML)
     entries = [
         (name, entry)
         for name in configs

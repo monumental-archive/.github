@@ -273,13 +273,17 @@ what you checked.
 
 Local checks: never run `mise run ci`, a leg, or a whole suite
 locally. `git add` new files first (belt linters read tracked files
-only), then run only the tests and lints the change touches: its own
-test files, and each lint:* or fix:* for the file types in the diff.
-Fix what they find. Run every linter and the formatter over your
-files, not the tree, and quote each as clean, format included. Then
-commit, push with `git push --no-verify`, and fix forward on the pull
-request's own gate. Commit hooks still run. Heavy runs belong on a
-runner, never on this machine.
+only), then run the unit test file of each module you changed, and
+each lint:* or fix:* for the file types in the diff, one command at a
+time: no `-n`, and nothing in the background. `lint:python-types`
+reads the whole tree, so run it once, before the push. Never run a
+whole property file here: run the one property you changed or are
+fixing, by name, and let the gate run the rest. From `tests/repo`,
+run only a row you changed. Fix what they find. Run every linter and
+the formatter over your files, not the tree, and quote each as clean,
+format included. Then commit, push with `git push --no-verify`, and
+fix forward on the pull request's own gate. Commit hooks still run.
+Heavy runs belong on a runner, never on this machine.
 
 Commits: every commit is SSH-signed and signed off (`git commit -S
 -s`; never type the trailer by hand). Nothing is committed through
@@ -650,9 +654,10 @@ Runtime failures, audit reds and discoveries.
   runs one at a time and a new dispatch cancels one that is already
   waiting, so read a run that is pending or running instead of
   dispatching beside it.
-- Heavy runs (a whole mutation run, a full suite) belong on a runner,
-  never on the shared machine. A targeted `cargo mutants --file … --re
-  …` that an issue's Done when names is the exception.
+- Heavy runs (a whole mutation run, a full suite, a whole property file)
+  belong on a runner, never on the shared machine. A targeted `cargo
+  mutants --file … --re …` that an issue's Done when names is the
+  exception.
 
 ## Reporting
 

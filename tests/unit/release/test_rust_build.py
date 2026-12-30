@@ -735,6 +735,14 @@ def test_the_stage_is_filled_for_the_packages_that_ship(
     ]
 
 
+def test_the_stage_of_a_package_named_is_filled_for_it_alone(build: Build) -> None:
+    """One that no release builds unnamed, as an image's crate may be."""
+    document = workspace(TOOL, CHECKS, default=("tool",))
+    run = build({"PACKAGE": "checks"}, document=document, bins="check-image")
+    assert run.status == 0, run.stderr
+    assert [shipment.packages for _, shipment, _ in run.filled] == [["checks"]]
+
+
 def test_a_refused_licence_ends_it_before_the_compile(
     build: Build, monkeypatch: pytest.MonkeyPatch
 ) -> None:

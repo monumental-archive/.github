@@ -81,8 +81,8 @@ from belt import (
     citation,
     decoded,
     findings,
-    gate_cache_key,
     identity,
+    mise_config,
     project_licence,
     selections,
     tracked,
@@ -596,7 +596,7 @@ def overriding() -> None:
     The configs are every other one mise reads at the root, tracked.
     """
     decided = settings(str(SCAFFOLD / SETTINGS))
-    for path in tracked.tracked(*gate_cache_key.MISE_TOML, f":!{SETTINGS}"):
+    for path in tracked.tracked(*mise_config.MISE_TOML, f":!{SETTINGS}"):
         both = decided & settings(path)
         if both:
             findings.finding(

@@ -3,7 +3,7 @@
 Each row plants a tracked tree, steps into it and calls `belt biome`'s
 `main` in this process, with the belt's own biome and tsc or a stand-in
 biome first on PATH, then asserts the status, every line said, and that
-the generated config is gone after the run: the skip, the nested config
+the generated config is the one file the belt keeps: the skip, the nested config
 refused, a file-wide suppression,
 every refusal said in one run, a tsconfig tsc refuses and tsc missing
 (both ending the generator), a generator finding, the clean and red
@@ -150,13 +150,17 @@ class Tree:
     def run(self, mode: str) -> int:
         """Run the command as the task file does, under the task's name.
 
+        What the belt keeps in the tree after it is biome's config, or
+        nothing where the run ended before there was one.
+
         Returns:
             Its status.
 
         """
         self.as_task(biome.TASKS[mode])
         status = launcher.ended(lambda: biome.main([mode]))
-        assert not list(self.root.glob(".belt-*")), "the generated config was left"
+        left = {path.relative_to(self.root) for path in self.root.glob(".belt*/*")}
+        assert left <= {Path(".belt", biome.CONFIG)}
         return status
 
 

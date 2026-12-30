@@ -2,15 +2,13 @@
 
 The properties of `test_rust_suppressions.py`'s fixed rows (#1857):
 
-- Invariance (V): over a source drawn line by line from attributes and
-  from decoys (the text `#![allow(` or `#[expect(` inside a line
-  comment, a doc comment, a block comment, a string, a raw string, a
-  reason), `attributes` reads exactly the attributes, inner and outer,
-  at their lines and as written, and never a decoy;
+- Invariance (V): over a source drawn line by line from attributes, some
+  with the text `allow(` or `expect(` inside a reason or a doc string,
   `inner_allows` finds exactly the inner ones that allow, plain or
   under `cfg_attr`; `wide_expectations` exactly the inner ones that
   expect; and `unheld_expectations` exactly the expectations, inner or
-  outer, of a lint the ladder allows.
+  outer, of a lint the ladder allows. What is an attribute at all is
+  prop_rust_source.py's.
 - Invariance (V): over an expectation on an item drawn from modules and
   others, ahead of it or opening its body, with any comments and
   attributes between the two and any items around them,
@@ -32,6 +30,7 @@ from hypothesis import strategies as st
 
 from belt import decoded
 from belt import rust_suppressions as rsup
+from belt.rust_source import attributes
 from tests.support import prop_toml, trees
 from tests.support.ended import ended
 
@@ -40,17 +39,6 @@ ALLOWED = ("clippy::float_arithmetic", "clippy::multiple_crate_versions")
 LINT = st.sampled_from([*HELD, *ALLOWED])
 LEVEL = st.sampled_from(["allow", "warn", "deny", "forbid"])
 NAME = st.from_regex(r"[a-z][a-z_]{0,8}", fullmatch=True)
-# Lines that hold no attribute.
-DECOYS = (
-    "// #![allow({0})]",
-    "//! #![allow({0})]",
-    "/// #[expect({0})]",
-    "/* #![allow({0}) /* nested */ #[expect({0})] */",
-    'const S: &str = "#![allow({0})] \\" #[expect({0})]";',
-    'const R: &str = r##"#![allow({0})] "#[expect({0})]"##;',
-    "// \f\x85\u2028\r #[expect({0})]",
-    "fn f<'a>(x: &'a [char]) -> [char; 2] {{ ['#', '['] }}",
-)
 # Attributes, each a whole line.
 ALLOWS = ("#![allow({0})]", "#![cfg_attr(test, allow({0}))]")
 EXPECTS = (
@@ -71,7 +59,7 @@ BETWEEN = (
 MODULES = ("mod a", "pub mod r#mod", "pub(crate) mod a", "pub(in crate::b) mod a")
 ITEMS = ("fn a()", "impl a", "pub fn r#mod(b: [u8; 2])", "extern", "trait mod_a")
 AROUND = ("", "mod b;", "mod b {}", "fn b() {}", "use b::{c, d};")
-LINES = st.sampled_from([*DECOYS, *ALLOWS, *EXPECTS, *OTHERS])
+LINES = st.sampled_from([*ALLOWS, *EXPECTS, *OTHERS])
 Line = tuple[str, str]
 Manifest = tuple[str, list[str]]
 
@@ -124,18 +112,14 @@ def written(lines: list[Line], forms: tuple[str, ...]) -> list[tuple[int, str, s
     ]
 
 
-# Exactly the attributes, and of them the suppressions clippy cannot see.
+# Of the attributes, exactly the suppressions clippy cannot see.
 @given(source)
-@example([(DECOYS[0], "x"), (ALLOWS[0], "x")])
+@example([(ALLOWS[0], "x")])
 @example([(EXPECTS[2], ALLOWED[0]), (EXPECTS[0], HELD[1]), (OTHERS[0], ALLOWED[1])])
-def test_every_attribute_and_no_decoy(lines: list[Line]) -> None:
-    """Each attribute at its line; every decoy passed over."""
+def test_every_suppression_clippy_cannot_see(lines: list[Line]) -> None:
+    """Each by the check it is for, at its line and as written."""
     text = "".join(f"{form.format(lint)}\n" for form, lint in lines)
-    read = rsup.attributes(text)
-    assert [(each.line, each.said) for each in read] == [
-        (n, line) for n, line, _ in written(lines, (*ALLOWS, *EXPECTS, *OTHERS))
-    ]
-    assert all(each.inner == each.said.startswith("#!") for each in read)
+    read = attributes(text)
     assert [(each.line, each.said) for each in rsup.inner_allows(read)] == [
         (n, line) for n, line, _ in written(lines, ALLOWS)
     ]
@@ -165,7 +149,7 @@ def test_an_expectation_is_wide_on_a_module_alone(
         [before, "#[expect(x)]", *between, f"{item} {{", "}", after],
         [before, f"{item} {{", *opened, "#![expect(x)]", "}", after],
     ):
-        found = rsup.wide_expectations(rsup.attributes("\n".join(lines)))
+        found = rsup.wide_expectations(attributes("\n".join(lines)))
         assert bool(found) == (item in MODULES)
 
 
@@ -263,15 +247,3 @@ def test_a_manifest_of_any_shape_is_read(
         for key in rsup.manifest_allows(decoded.load_toml(text.encode())):
             assert key.startswith(("[lints.", "[workspace.lints."))
             assert key.endswith(' = "allow"')
-
-
-# Text that opens and closes comments, literals and brackets at random.
-@given(st.text("#![]/*\"r'\\ (){}ab\n\f\u2028\r;", max_size=60))
-@example("#![allow(")
-@example("/* /* */ #[a]")
-def test_any_text_is_answered(text: str) -> None:
-    """Every attribute read opens on its line, and the scan ends."""
-    lines = text.split("\n")
-    for each in rsup.attributes(text):
-        assert each.said.startswith("#")
-        assert "#" in lines[each.line - 1]

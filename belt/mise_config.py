@@ -56,6 +56,51 @@ if TYPE_CHECKING:
 
     from belt.mise_tasks import Task
 
+# The mise configs a repository can carry (#1406, #3158), as pathspecs:
+# the ones jdx/mise-action v5.2.7 reads for its own cache key
+# (src/config-hash.ts MISE_CONFIG_FILE_PATTERNS, in its order), then the
+# files the canon includes from its own tree (#3459).
+MISE_CONFIGS = (
+    ".config/mise/conf.d/*.toml",
+    ".config/mise/conf.d/*/mise*.toml",
+    ".config/mise/config.toml",
+    ".config/mise/config.lock",
+    ".config/mise/config.*.toml",
+    ".config/mise/config.*.lock",
+    ".config/mise/mise.toml",
+    ".config/mise/mise.*.toml",
+    ".config/mise/mise.lock",
+    ".config/mise/mise.*.lock",
+    ".config/mise.toml",
+    ".config/mise.lock",
+    ".config/mise.*.toml",
+    ".config/mise.*.lock",
+    ".mise/conf.d/*.toml",
+    ".mise/conf.d/*/mise*.toml",
+    ".mise/config.toml",
+    ".mise/config.lock",
+    ".mise/config.*.toml",
+    ".mise/config.*.lock",
+    "mise/conf.d/*.toml",
+    "mise/conf.d/*/mise*.toml",
+    "mise/config.toml",
+    "mise/config.lock",
+    "mise/config.*.toml",
+    "mise/config.*.lock",
+    ".mise.toml",
+    ".mise.lock",
+    ".mise.*.toml",
+    ".mise.*.lock",
+    "mise.toml",
+    "mise.lock",
+    "mise.*.toml",
+    "mise.*.lock",
+    ".tool-versions",
+    "mise/include/*.toml",
+)
+# The configs mise reads at a repository's root (#3459): an include in any
+# of them is one mise takes.
+MISE_TOML = tuple(p for p in MISE_CONFIGS if p.endswith(".toml"))
 # Where a repository defines its tasks: its root config, and the files
 # in its root task directory.
 ROOT_CONFIG = "mise.toml"

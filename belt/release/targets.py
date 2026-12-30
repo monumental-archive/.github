@@ -251,11 +251,8 @@ def declared(language: Language) -> list[str]:
         Each once, in the order declared.
 
     """
-    return list(
-        dict.fromkeys(
-            target
-            for one in stated()
-            if LANGUAGE.get(one.cls) == language
-            for target in of_class(one)
-        )
-    )
+    found: list[str] = []
+    for one in stated():
+        if LANGUAGE.get(one.cls) == language:
+            found += [target for target in of_class(one) if target not in found]
+    return found

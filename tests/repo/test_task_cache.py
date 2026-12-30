@@ -279,7 +279,7 @@ def test_a_file_newly_tracked_its_content_as_before_runs_it_again(own: Trees) ->
 def test_a_belt_run_file_is_no_source_of_a_cached_lint(
     own: Trees, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A task beside the lint writes a file for its run, and the lint is skipped.
+    """A task beside the lint keeps a file in the tree, and the lint is skipped.
 
     lint:typos declares every file git does not ignore (#3584). A file at
     the tree's top is one: with it there the lint runs again.
@@ -290,10 +290,9 @@ def test_a_belt_run_file_is_no_source_of_a_cached_lint(
     assert first.status == 0, first.text
     assert RAN in first.text
     monkeypatch.chdir(own.canon)
-    with scratch.folder() as run:
-        (run / "config.json").write_text("{}\n")
-        assert not own.git(own.canon, "status", "--porcelain")
-        again = own.lint(own.canon, "lint:typos")
+    scratch.kept("config.json", b"{}\n")
+    assert not own.git(own.canon, "status", "--porcelain")
+    again = own.lint(own.canon, "lint:typos")
     assert again.status == 0, again.text
     assert SKIPPED in again.text
     (own.canon / "config.json").write_text("{}\n")

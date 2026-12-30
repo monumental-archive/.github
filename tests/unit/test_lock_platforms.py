@@ -821,6 +821,23 @@ def test_a_field_with_nothing_in_it_is_no_target() -> None:
         lock_platforms.targets_of(Path("wf"), inputs, {})
 
 
+def test_each_binary_class_of_a_call_is_resolved() -> None:
+    """A stub that names both has the targets of both, each by its source."""
+    inputs: dict[str, object] = {
+        "classes": "rust-binary,go-binary",
+        "binary-targets": "x86_64-apple-darwin",
+    }
+    defaults: dict[str, object] = {"go-targets": "linux-arm64"}
+    assert lock_platforms.targets_of(Path("wf"), inputs, defaults) == [
+        ("macos-x64", "x86_64-apple-darwin", "wf (rust-binary: binary-targets)"),
+        (
+            "linux-arm64",
+            "linux-arm64",
+            "wf (go-binary: go-targets, the canon default)",
+        ),
+    ]
+
+
 def test_no_classes_is_no_target() -> None:
     """A publish call naming no class builds nothing on a target runner."""
     assert lock_platforms.targets_of(Path("wf"), {}, {}) == []
