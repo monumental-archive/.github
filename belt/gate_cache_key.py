@@ -116,10 +116,10 @@ every tracked file the cargo manifests, lockfiles, toolchain files and
 mise configs (mise_config.MISE_CONFIGS) match, each as
 `<path>\0<sha256>\n`, paths sorted. A `mise.toml` is digested whole
 here: the canon commit it includes the belt at names the flags and
-variables that reach cargo. Tracked only (`tracked()`, #1986): an untracked Cargo.toml builds nothing in CI. The
-workflow puts `inputs` after `digest` in the key and leaves the fallback
-prefix at `digest`, so a pull request still falls back to any entry the
-same compiler filled.
+variables that reach cargo. Tracked only (`tracked()`, #1986): an
+untracked Cargo.toml builds nothing in CI. The workflow puts `inputs`
+after `digest` in the key and leaves the fallback prefix at `digest`, so
+a pull request still falls back to any entry the same compiler filled.
 
 THE KEY NAMES THE TOOLCHAIN, NOT THE IMAGE'S BUILD NUMBER (#2066). The
 image is in the key because a build reads from it: cargo does not
