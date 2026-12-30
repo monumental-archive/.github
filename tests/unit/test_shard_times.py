@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, shard, shard_times
+from belt.testing import property_runner
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -315,6 +316,21 @@ def test_the_python_property_runner_s_times_are_collected(tmp_path: Path) -> Non
         "tests/test_arguments.py",
         "tests/test_findings.py",
     ]
+
+
+def test_a_property_shard_of_two_processes_times_both_files(tmp_path: Path) -> None:
+    """Two pytest reports the runner joined read as one: each file's time (#3780)."""
+    stem = "test_p.1-of-2.python-properties.7"
+    plant(tmp_path, stem, "python-properties", "test:p")
+    source = RECORDED / "pytest-9.2.0-xunit1.xml"
+    twin = tmp_path / "twin.xml"
+    twin.write_bytes(source.read_bytes().replace(b"tests/", b"more/"))
+    property_runner.join([source, twin], tmp_path / f"{stem}.pytest.xml")
+    alone = shard_times.pytest_report(source)
+    assert shard_times.collect(tmp_path) == {
+        "test:p": alone
+        | {f.replace("tests/", "more/"): taken for f, taken in alone.items()}
+    }
 
 
 def test_the_typescript_properties_owe_no_times() -> None:

@@ -29,7 +29,14 @@ from typing import Protocol
 
 import pytest
 
-from belt import decoded, launcher, python_properties, shard, workflow_yaml
+from belt import (
+    decoded,
+    launcher,
+    python_properties,
+    shard,
+    shard_times,
+    workflow_yaml,
+)
 from tests.repo import support as repo_support
 from tests.support import shared as support
 
@@ -218,7 +225,9 @@ def test_a_failing_property_is_red_with_its_example(run: Run) -> None:
     assert "FAILED prop_bad.py::test_small - assert 10 < 10\n" in done.stdout
     assert "Failing test case: test_small(" in done.stdout
     assert "    n=10,\n" in done.stdout
-    assert done.stderr == ("test:python-properties: pytest exited 1; failures above\n")
+    assert done.stderr == (
+        "test:python-properties: prop_bad.py: pytest exited 1; its output is above\n"
+    )
 
 
 def test_a_file_with_no_property_is_refused(run: Run) -> None:
@@ -238,6 +247,49 @@ def test_a_test_restating_a_bound_is_refused(run: Run) -> None:
         "test:python-properties: prop_own.py::test_few sets its own bounds"
         " (max_examples=3); the belt's profile owns them"
     ) in done.stderr
+
+
+# A property that keeps what it drew, and the test after it that writes it
+# to the file PLANT_DREW names. The strategies are the three Hypothesis
+# also draws from the literals of every local module its process loaded.
+DRAWS = """\
+import os
+from pathlib import Path
+
+from hypothesis import given, strategies as st
+
+DREW = []
+
+
+@given(st.text(), st.integers(), st.binary())
+def test_draws(text, number, data):
+    DREW.append((text, number, data))
+
+
+def test_kept():
+    Path(os.environ["PLANT_DREW"]).write_text(ascii(DREW))
+"""
+# A property file that loads a module of the belt's, full of literals.
+LOADS = f"import belt.citation\n\n{HOLDS}"
+
+
+def test_a_file_draws_the_same_alone_and_beside_another(
+    run: Run, tmp_path: Path
+) -> None:
+    """A property's inputs are its own file's, whatever ran before it (#3780)."""
+    drew: list[str] = []
+    for beside in ({}, {"prop_a.py": LOADS}):
+        kept = tmp_path / f"drew-{len(beside)}"
+        done = run(
+            {**beside, "prop_draws.py": DRAWS},
+            tool_dir=real_tool_dir(),
+            env={"PLANT_DREW": str(kept), "ORG_TEST_WORKERS": "1"},
+        )
+        assert done.returncode == 0, done.stdout + done.stderr
+        drew.append(kept.read_text())
+    alone, second = drew
+    assert alone.count("(") > 1
+    assert alone == second
 
 
 SHARD_FILES = {"a/prop_one.py": HOLDS, "b/prop_two.py": HOLDS, "prop_three.py": HOLDS}
@@ -263,7 +315,7 @@ def test_a_shard_runs_its_dealt_files(run: Run, tmp_path: Path) -> None:
     assert done.returncode == 0, done.stderr
     assert done.stdout.startswith("test:python-properties: shard 2/2, 2 of 3 file(s)\n")
     assert "a/prop_one.py: 1\nb/prop_two.py: 1\n" in done.stdout
-    assert "2 passed" in done.stdout
+    assert done.stdout.count("1 passed") == 2
     assert done.stdout.endswith("test:python-properties: 2 file(s) held\n")
 
 
@@ -314,8 +366,8 @@ def test_an_empty_shard_says_so_and_passes(run: Run) -> None:
 
 
 # A property file whose test meets its siblings' before its first
-# example, once per process, and leaves its process's pid in the
-# directory PLANT_MEET names, so a row can tell one process from four.
+# example, and leaves its process's pid in the directory PLANT_MEET
+# names, so a row can count the processes: one a file (#3780).
 # It waits until PLANT_PARTIES pid files are there. Run in turn, the
 # first can never meet the rest: past PLANT_CEILING seconds it fails,
 # and marks the rendezvous broken so the files after it fail at once.
@@ -412,12 +464,12 @@ def fan_out(tmp_path: Path) -> FanOut:
 
 
 def test_four_files_run_side_by_side(fan_out: FanOut, run: Run) -> None:
-    """Four files that wait for each other all finish, in four workers."""
+    """Four files that wait for each other all finish, in four processes."""
     meet = fan_out.meet(WORKERS, ORG_TEST_WORKERS="8")
     done = run(FOUR, tool_dir=real_tool_dir(), env=meet)
     assert done.returncode == 0, done.stdout + done.stderr
     assert len(pids(meet)) == WORKERS, done.stdout
-    assert "4 passed" in done.stdout
+    assert done.stdout.count("1 passed") == WORKERS
     assert done.stdout.endswith("test:python-properties: 4 file(s) held\n")
 
 
@@ -427,30 +479,78 @@ def test_files_run_in_turn_never_meet(fan_out: FanOut, run: Run) -> None:
     done = run(FOUR, tool_dir=real_tool_dir(), env=meet)
     assert done.returncode == 1, done.stdout + done.stderr
     assert "RuntimeError: rendezvous timed out: 1 of 4 after 2 s" in done.stdout
-    assert "4 failed" in done.stdout
-    assert len(pids(meet)) == 1, done.stdout
+    assert done.stdout.count("1 failed") == len(FOUR)
+    assert done.stderr == "".join(
+        f"test:python-properties: {name}: pytest exited 1; its output is above\n"
+        for name in FOUR
+    )
 
 
-def test_one_worker_runs_every_file_in_one_worker_process(
+def test_one_worker_runs_each_file_in_its_own_process(
     fan_out: FanOut, run: Run
 ) -> None:
-    """ORG_TEST_WORKERS=1: one pid, every file held."""
+    """ORG_TEST_WORKERS=1: a pid a file, every file held."""
     meet = fan_out.meet(1, ORG_TEST_WORKERS="1")
     done = run(FOUR, tool_dir=real_tool_dir(), env=meet)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert len(pids(meet)) == 1, done.stdout
+    assert len(pids(meet)) == len(FOUR), done.stdout
     assert done.stdout.endswith("test:python-properties: 4 file(s) held\n")
 
 
-def test_a_named_shard_runs_on_one_worker(fan_out: FanOut, run: Run) -> None:
-    """ORG_SHARD=1/2 with workers to spare: one worker, its two files."""
-    meet = fan_out.meet(1, ORG_TEST_WORKERS="8", ORG_SHARD="1/2")
+def test_a_shard_of_two_files_is_two_processes_and_times_both(
+    fan_out: FanOut, run: Run, tmp_path: Path
+) -> None:
+    """ORG_SHARD=1/2: a process a file, one report, and each file's time."""
+    reports = tmp_path / "reports"
+    meet = fan_out.meet(
+        1,
+        ORG_TEST_WORKERS="8",
+        ORG_SHARD="1/2",
+        ORG_SHARD_TASK=GATE,
+        ORG_SHARD_REPORTS=str(reports),
+    )
     done = run(FOUR, tool_dir=real_tool_dir(), env=meet)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert len(pids(meet)) == 1, done.stdout
     assert done.stdout.startswith("test:python-properties: shard 1/2, 2 of 4 file(s)\n")
-    assert "2 passed" in done.stdout
+    assert done.stdout.count("1 passed") == 2
     assert done.stdout.endswith("test:python-properties: 2 file(s) held\n")
+    mine = ["a/prop_a.py", "c/prop_c.py"]
+    assert len(pids(meet)) == len(mine), done.stdout
+    (report,) = shard.load(reports)
+    assert (report["population"], report["ran"]) == (sorted(FOUR), mine)
+    assert sorted(shard_times.collect(reports)[GATE]) == mine
+
+
+DIES = f"""\
+import os
+
+{HOLDS}
+
+def test_dies():
+    os._exit(7)
+"""
+
+
+def test_a_file_whose_process_dies_is_named_and_the_rest_run(
+    run: Run, tmp_path: Path
+) -> None:
+    """The first file ends its own process: red by name, the second timed."""
+    done = run(
+        {"a/prop_dies.py": DIES, "b/prop_ok.py": HOLDS, "c/prop_x.py": HOLDS},
+        tool_dir=real_tool_dir(),
+        env={
+            "ORG_SHARD": "1/2",
+            "ORG_SHARD_TASK": GATE,
+            "ORG_SHARD_REPORTS": str(tmp_path / "reports"),
+        },
+    )
+    assert done.returncode == 1
+    assert "1 passed" in done.stdout
+    assert done.stderr == (
+        "test:python-properties: a/prop_dies.py: pytest exited 7; its output is above\n"
+    )
+    timed = shard_times.collect(tmp_path / "reports")
+    assert list(timed[GATE]) == ["c/prop_x.py"]
 
 
 def test_one_of_one_is_the_whole_run(fan_out: FanOut, run: Run) -> None:

@@ -36,7 +36,7 @@ def on_venv(path: PurePosixPath, tracked: frozenset[str]) -> bool:
         package.
 
     """
-    if path.suffix != ".py":
+    if not path.name.endswith(".py"):
         return False
     if path.name == CONFTEST or path.name.startswith(TEST_PREFIXES):
         return True
