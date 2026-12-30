@@ -19,7 +19,7 @@ generated repository declarations, manifests and nursery tables:
   the first that is no JSON is refused by its tsconfig's name.
 - Invariance (V): every project is asked for its files where any project is
   Node, and none is where none is; a document of another shape read before a
-  Node project is found is refused by its tsconfig's name (.github#3659).
+  Node project is found is refused by its tsconfig's name (.github#3785).
 - Invariance (V): noNodejsModules is off for a file exactly when some
   project lists it and every project that lists it is Node, in
   whichever tsconfig and whichever spelling tsc printed (#2490).
