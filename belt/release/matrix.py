@@ -1,11 +1,11 @@
 """Derive a release job's matrix from its request: one tested derivation (#1385).
 
 Five plan steps each derived a matrix in their own shell. This is the one
-derivation, a mode per workflow, and the target tables live here, once:
-a new target is one table row with a test. A target names the platform
-that builds it, mise's own lock platform name, and its runner is that
-platform's image in mise/gate-shards.toml, the image the gate tests on
-(#3381).
+derivation, a mode per workflow. The target tables are
+belt/release/targets.py's: a new target is one table row with a test. A
+target names the platform that builds it, mise's own lock platform name,
+and its runner is that platform's image in mise/gate-shards.toml, the
+image the gate tests on (#3381).
 
     belt matrix targets CLASS REQUEST     build-go-binary.yml (go-binary)
                                         build-rust-binary.yml (rust-binary)
@@ -38,60 +38,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from belt import decoded, findings, gate_table, inputs, workflow_command
-
-# The canon's targets, one table per class that builds per target, each
-# to the platform that builds it, with the hint the refusal of an unknown
-# target carries. The musl targets build on glibc ubuntu, so theirs is
-# the plain `linux-*` platform mise resolves there.
-TARGETS = {
-    "go-binary": (
-        {
-            "linux-amd64": "linux-x64",
-            "linux-arm64": "linux-arm64",
-            "darwin-amd64": "macos-x64",
-            "darwin-arm64": "macos-arm64",
-        },
-        "canon targets only (<goos>-<goarch>)",
-    ),
-    "rust-binary": (
-        {
-            "x86_64-unknown-linux-musl": "linux-x64",
-            "aarch64-unknown-linux-musl": "linux-arm64",
-            "x86_64-apple-darwin": "macos-x64",
-            "aarch64-apple-darwin": "macos-arm64",
-            "x86_64-pc-windows-msvc": "windows-x64",
-        },
-        "canon targets only",
-    ),
-}
+from belt.release.targets import IMAGE_TARGETS, TARGETS, split
 
 # Every pgrx extension major builds on both arches, amd64 first.
 PGRX_ARCHES = {"amd64": "linux-x64", "arm64": "linux-arm64"}
 
-# The rust-binary target an image of each arch ships its binary for: the
-# image is built where that target is.
-IMAGE_TARGETS = {
-    "amd64": "x86_64-unknown-linux-musl",
-    "arm64": "aarch64-unknown-linux-musl",
-}
-
 MAPPING_NAME = "docker/pgrx-base-images.toml"
-
-
-def split(request: str) -> list[str]:
-    """Split a request the way `IFS=',' read -ra` split it, spaces removed.
-
-    Returns:
-        The requested fields, in order.
-
-    """
-    line = request.replace(" ", "").partition("\n")[0]
-    if not line:
-        return []
-    fields = line.split(",")
-    if not fields[-1]:
-        fields.pop()
-    return fields
 
 
 def compact(value: object) -> str:

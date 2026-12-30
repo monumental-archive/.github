@@ -24,17 +24,11 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt.release import notices, notices_rust
+from belt.release import notices, notices_rust, targets
 from belt.release.pgrx import inventory_plan
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
-
-# The target each arch's container compiles for: its own, on Debian.
-TARGETS = {
-    "amd64": "x86_64-unknown-linux-gnu",
-    "arm64": "aarch64-unknown-linux-gnu",
-}
 
 
 def shipments(crate_dir: Path, majors: Iterable[str]) -> list[notices.Shipment]:
@@ -48,7 +42,7 @@ def shipments(crate_dir: Path, majors: Iterable[str]) -> list[notices.Shipment]:
     return [
         notices.Shipment([crate], target, f"pg{major}")
         for major in majors
-        for target in TARGETS.values()
+        for target in targets.PGRX_TARGETS.values()
     ]
 
 
@@ -72,7 +66,7 @@ def main(argv: list[str]) -> int:
         prog="belt cell-notices",
         description="Fill one pgrx-extension cell's licence notices",
     )
-    arches: list[str] = list(TARGETS)
+    arches: list[str] = list(targets.PGRX_TARGETS)
     parser.add_argument("--crate-dir", required=True, type=Path)
     parser.add_argument("--pg", required=True)
     parser.add_argument("--arch", required=True, choices=arches)
@@ -84,7 +78,7 @@ def main(argv: list[str]) -> int:
     (shipment,) = (
         cell
         for cell in shipments(args.crate_dir, [args.pg])
-        if cell.target == TARGETS[args.arch]
+        if cell.target == targets.PGRX_TARGETS[args.arch]
     )
     try:
         notices.fill(notices_rust.rust, shipment, args.stage)

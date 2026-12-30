@@ -24,7 +24,6 @@ from typing import TYPE_CHECKING, Protocol
 import pytest
 
 from belt import findings, launcher, lock_platforms
-from belt.release import matrix
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -786,86 +785,6 @@ def test_a_red_lock_leaves_the_next_judged(
     )
 
 
-# The readers in process: what each one gives, and what is refused.
-def publish(tmp_path: Path, inputs: str) -> Path:
-    """Write a canon publish.yml whose `workflow_call` declares `inputs`.
-
-    Returns:
-        Its path.
-
-    """
-    path = tmp_path / "publish.yml"
-    path.write_text(f'"on":\n  workflow_call:\n{inputs}')
-    return path
-
-
-TARGET_INPUTS = (
-    "    inputs:\n"
-    "      binary-targets:\n"
-    "        default: x86_64-apple-darwin # the one\n"
-    "      go-targets:\n"
-    "        type: string\n"
-    "        default: 'darwin-arm64'\n"
-)
-
-
-def test_the_canon_defaults_are_read(tmp_path: Path) -> None:
-    """Each input's default as YAML holds it, and no key for one with none."""
-    more = (
-        "      dry-run:\n        default: false\n"
-        "      classes:\n        required: true\n"
-    )
-    got = lock_platforms.canon_defaults(publish(tmp_path, TARGET_INPUTS + more))
-    assert got == {
-        "binary-targets": "x86_64-apple-darwin",
-        "go-targets": "darwin-arm64",
-        "dry-run": False,
-    }
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        pytest.param('"on":\n  push:\n', id="no workflow_call"),
-        pytest.param('"on":\n  workflow_call:\n', id="no inputs"),
-        pytest.param("name: publish\n", id="no on"),
-        pytest.param(
-            '"on":\n  workflow_call:\n  workflow_dispatch:\n' + TARGET_INPUTS,
-            id="inputs of another trigger",
-        ),
-    ],
-)
-def test_a_workflow_that_takes_no_input_has_no_default(
-    tmp_path: Path, text: str
-) -> None:
-    """Another trigger's are not a caller's to leave out."""
-    path = tmp_path / "publish.yml"
-    path.write_text(text)
-    assert lock_platforms.canon_defaults(path) == {}
-
-
-@pytest.mark.parametrize(
-    "value", ["a", "a,b", "a, b", " a,b,", "a,,b", ",a", ",", "a\nb", "a,b\nc,d"]
-)
-def test_the_check_and_the_build_split_one_value_alike(value: str) -> None:
-    """What the build would refuse or leave out is judged as it reads it."""
-    assert lock_platforms.fields(value, "w") == matrix.split(value)
-
-
-@pytest.mark.parametrize(
-    "value", ["", "  ", "\na", "${{ x }}", "a,${{ x }}", None, True, 18, ["a"]]
-)
-def test_what_names_no_list_is_refused(value: object) -> None:
-    """Nothing named, an expression, or no string: refused, by name."""
-    with pytest.raises(findings.RefusedError) as refused:
-        lock_platforms.fields(value, "w")
-    assert (str(refused.value), refused.value.detail, refused.value.status) == (
-        f"{TARGETS} — w: {value!r} is not a comma-separated string",
-        DECLARE,
-        2,
-    )
-
-
 @pytest.mark.parametrize(
     ("inputs", "named"),
     [
@@ -900,25 +819,6 @@ def test_a_field_with_nothing_in_it_is_no_target() -> None:
     }
     with pytest.raises(findings.RefusedError, match="target '' has no known"):
         lock_platforms.targets_of(Path("wf"), inputs, {})
-
-
-def test_the_targets_of_a_class_name_their_platforms() -> None:
-    """Each once, by the build's own table; one it lacks is refused."""
-    declared = "darwin-arm64, linux-amd64,darwin-arm64"
-    assert lock_platforms.targets("go-binary", declared, "wf") == {
-        "darwin-arm64": "macos-arm64",
-        "linux-amd64": "linux-x64",
-    }
-    with pytest.raises(findings.RefusedError) as refused:
-        lock_platforms.targets("rust-binary", declared, "wf")
-    assert (str(refused.value), refused.value.detail, refused.value.status) == (
-        (
-            f"{TARGETS} — wf: rust-binary target 'darwin-arm64' has no known"
-            " runner platform"
-        ),
-        DECLARE,
-        2,
-    )
 
 
 def test_no_classes_is_no_target() -> None:

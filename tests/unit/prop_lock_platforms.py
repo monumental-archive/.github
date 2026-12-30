@@ -1,12 +1,8 @@
 """lock_platforms.py's readers, on targets and configs nobody wrote down.
 
 The properties of `test_lock_platforms.py`'s fixed rows (#1548), over
-generated target lists and tool configs:
+generated tool configs:
 
-- Invariance (V): a list of targets reads as the same targets in every
-  form YAML writes a string in (#3431).
-- Refusal (R): `fields` reads any string as the build does, or refuses
-  it by name.
 - Invariance (V): an `os` restriction excludes exactly the platforms
   it does not name, and only where it is the locked version's.
 - Round trip (T): each pin of a config is a row, and each lock entry its
@@ -21,61 +17,19 @@ the ordinary suite (`mise run test`) never imports this file.
 import contextlib
 import json
 import operator
-import tempfile
-from pathlib import Path
 
-import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, findings, publish_stub
+from belt import decoded
 from belt import lock_platforms as lp
-from belt.release import matrix
+from belt.release import targets
 from tests.support import prop_toml, trees
 from tests.support import shared as support
 from tests.support.ended import ended
 
 VALUE = st.from_regex(r"[a-z0-9][a-z0-9_.,-]{0,20}", fullmatch=True)
 PUBLISH = "monumental-archive/.github/.github/workflows/publish.yml@0123abcd # v1.0.0"
-
-
-# One list, in every form YAML writes a string in.
-FORMS = (
-    "{0}",
-    "'{0}'",
-    '"{0}" # why',
-    "\n        {0}",
-    ">-\n        {0}",
-    ">\n        {0}",
-    "|\n        {0}",
-    "|-\n        {0}",
-)
-
-
-@given(st.lists(VALUE, min_size=1, max_size=5), st.sampled_from(FORMS))
-def test_a_list_reads_the_same_in_every_form(names: list[str], form: str) -> None:
-    """The fields the build reads, whatever the style."""
-    listed = ",".join(f"t-{name}" for name in names)
-    text = (
-        f"jobs:\n  publish:\n    uses: {PUBLISH}\n    with:\n"
-        f"      binary-targets: {form.format(listed)}\n"
-    )
-    with tempfile.TemporaryDirectory() as scratch:
-        path = Path(scratch) / "release.yml"
-        path.write_text(text)
-        ((value,),) = [call.values() for call in publish_stub.publish_calls(path)]
-    assert lp.fields(value, "w") == matrix.split(listed)
-
-
-@given(st.text(max_size=60))
-def test_any_string_is_read_as_the_build_reads_it_or_refused(value: str) -> None:
-    """A refusal, ending 2, where nothing is named or an expression is."""
-    if matrix.split(value) and "${{" not in value:
-        assert lp.fields(value, "w") == matrix.split(value)
-        return
-    with pytest.raises(findings.RefusedError) as refused:
-        lp.fields(value, "w")
-    assert refused.value.status == 2
 
 
 OS = st.sampled_from(["linux", "macos", "windows"])
@@ -190,8 +144,8 @@ DECLARED = st.one_of(
     st.none(),
     st.lists(
         st.sampled_from([
-            *matrix.TARGETS["rust-binary"][0],
-            *matrix.TARGETS["go-binary"][0],
+            *targets.TARGETS["rust-binary"][0],
+            *targets.TARGETS["go-binary"][0],
             "plan9-mips",
         ]),
         min_size=1,
@@ -239,17 +193,17 @@ def owed(classes: list[str], declared: dict[str, str | None]) -> set[str] | None
         key = CLASSES[name]
         if key is None:
             continue
-        known, _ = matrix.TARGETS[name]
+        known, _ = targets.TARGETS[name]
         value = declared[key]
         # publish.yml's own default: every target of the class but Windows'.
-        targets = (
+        named = (
             value.split(",")
             if value
             else [t for t, on in known.items() if on != "windows-x64"]
         )
-        if not {*targets} <= {*known}:
+        if not {*named} <= {*known}:
             return None
-        platforms |= {known[target] for target in targets}
+        platforms |= {known[target] for target in named}
     return platforms
 
 
@@ -317,7 +271,7 @@ def test_a_platform_a_build_runs_on_and_a_tool_is_not_locked_for_is_red(
         return
     if platforms is None:
         assert (status, out) == (2, "")
-        assert lp.TARGETS in err
+        assert targets.UNREADABLE in err
         return
     missing = {
         key: sorted(

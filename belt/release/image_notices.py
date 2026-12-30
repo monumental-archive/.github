@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import cargo_workspace, decoded, fetch_images, findings, inputs
-from belt.release import matrix, notices, rust_build, wasm_inventory_plan
+from belt.release import notices, rust_build, targets, wasm_inventory_plan
 
 if TYPE_CHECKING:
     import subprocess
@@ -81,7 +81,7 @@ def shipments(binary_crate: str) -> list[notices.Shipment]:
     if len(names) != 1:
         raise findings.RefusedError(f"binary-crate resolves to {len(names)} packages")
     return rust_build.shipments(
-        cargo_workspace.workspace(), names[0], matrix.IMAGE_TARGETS.values()
+        cargo_workspace.workspace(), names[0], targets.IMAGE_TARGETS.values()
     )
 
 

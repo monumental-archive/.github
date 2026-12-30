@@ -20,8 +20,8 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import findings, notices_owed, workflow_yaml
-from belt.notices_owed import Declared, Language
-from belt.release import matrix, notices
+from belt.notices_owed import Declared
+from belt.release import notices, targets
 from tests.support import prop_toml, trees
 from tests.support.answering import Answer, Call, answering
 from tests.support.outcome import outcome
@@ -81,14 +81,14 @@ def stated(**inputs: st.SearchStrategy[str]) -> st.SearchStrategy[Inputs]:
     )
 
 
-def targets(cls: str) -> st.SearchStrategy[str]:
+def lists(cls: str) -> st.SearchStrategy[str]:
     """Draw a list of a class's targets, as a caller writes one.
 
     Returns:
         The strategy.
 
     """
-    known = sorted(matrix.TARGETS[cls][0])
+    known = sorted(targets.TARGETS[cls][0])
     listed = st.lists(st.sampled_from(known), min_size=1, unique=True)
     return st.builds(str.join, st.sampled_from([",", ", "]), listed)
 
@@ -100,8 +100,8 @@ RELEASE = st.builds(
     lambda classes, inputs: inputs | {"classes": ",".join(classes)},
     st.lists(st.sampled_from(CLASSES), min_size=1, unique=True),
     stated(**{
-        "binary-targets": targets("rust-binary"),
-        "go-targets": targets("go-binary"),
+        "binary-targets": lists("rust-binary"),
+        "go-targets": lists("go-binary"),
         "binary-crate": CRATE,
     }).map(lambda inputs: inputs | {"crate-dir": "crates/glue"}),
 )
@@ -124,7 +124,7 @@ DEFAULTS = {
 }
 
 
-def ships(cls: str, table: Inputs) -> list[tuple[Language, str, str, str]]:
+def ships(cls: str, table: Inputs) -> list[tuple[targets.Language, str, str, str]]:
     """Work out what a class ships of the planted repository.
 
     Returns:
@@ -163,7 +163,7 @@ def test_every_shipment_the_tables_declare_is_read_once(
 ) -> None:
     """V, in the order the tables' classes are in, the release's first."""
     tables = {"publish.yml": release, "continuous.yml": stream}
-    want: dict[tuple[Language, str, str, str], None] = {}
+    want: dict[tuple[targets.Language, str, str, str], None] = {}
     if release is not None:
         for cls in str(release["classes"]).split(","):
             want |= dict.fromkeys(ships(cls, release))

@@ -15,7 +15,7 @@ import pytest
 
 from belt import canon_files, notices_owed
 from belt.notices_owed import Declared
-from belt.release import notices, notices_rust
+from belt.release import notices, notices_rust, targets
 from tests.support import trees
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import Ended, ended
@@ -330,6 +330,11 @@ def test_each_shipment_is_declared_with_its_language() -> None:
 
         with answering(answer, real=["git", "yq"]):
             found = notices_owed.declared()
+            aimed = {name: targets.declared(name) for name in notices_owed.OWED}
+    assert aimed == {
+        language: [s.target for of, s in found if of == language]
+        for language in notices_owed.OWED
+    }
     assert found == [
         Declared("go", notices.Shipment(["example.com/a"], "linux-amd64")),
         Declared("rust", notices.Shipment(["tool"], APPLE)),

@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Protocol
 import pytest
 
 from belt import decoded, findings, launcher
-from belt.release import matrix, notices, notices_rust, rust_build
+from belt.release import notices, notices_rust, rust_build, targets
 from tests.support.answering import Answer, Call, answering
 from tests.unit.release import stubs
 
@@ -604,7 +604,9 @@ def test_an_msvc_target_links_with_brepro(build: Build) -> None:
     )
 
 
-@pytest.mark.parametrize("target", sorted({*matrix.TARGETS["rust-binary"][0]} - {MSVC}))
+@pytest.mark.parametrize(
+    "target", sorted({*targets.TARGETS["rust-binary"][0]} - {MSVC})
+)
 def test_no_other_target_s_flags_hold_brepro(build: Build, target: str) -> None:
     """The argument is the MSVC linker's alone."""
     run = build({"TARGET": target})

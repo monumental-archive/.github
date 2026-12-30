@@ -8,12 +8,10 @@ the repository declares, its `THIRD-PARTY-LICENSES/` and the canon's
 `mise/licence-texts/`. So the gate asks it on the pull request, by the
 functions the build asks it with.
 
-WHAT SHIPS is `declared`. The tables of `.github/canon.toml` for
-`publish.yml` and `continuous.yml` hold the inputs the repository passes,
-and an input left out takes the default the canon's workflow of that name
-declares. Each class's own module turns its inputs into shipments, one for
-each target, the ones its build fills the notices of. A repository with no
-`.github/canon.toml` declares none.
+WHAT SHIPS is `declared`. belt/release/targets.py reads each class the
+repository's `.github/canon.toml` names, with its inputs, and each class's
+own module turns them into shipments, one for each target, the ones its
+build fills the notices of. A repository with no such file declares none.
 
 WHAT IS OWED is `belt.release.notices.own` and each language's `owed`,
 written to a temporary directory and thrown away. The toolchain's own
@@ -33,7 +31,7 @@ import subprocess
 import tempfile
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from belt import (
     canon_files,
@@ -41,7 +39,6 @@ from belt import (
     decoded,
     findings,
     launcher,
-    lock_platforms,
     tracked,
     workflow_command,
 )
@@ -54,6 +51,7 @@ from belt.release import (
     notices_rust,
     pack_wasm,
     rust_build,
+    targets,
 )
 from belt.release.pgrx import cell_notices
 from belt.skipped import skipped
@@ -61,12 +59,8 @@ from belt.skipped import skipped
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
-type Language = Literal["rust", "go"]
-
-# The workflows that ship, by the name of the canon's file and the table.
-SHIPPING = ("publish.yml", "continuous.yml")
 # Each language's own part of the notices, that of the packages.
-OWED: dict[Language, Callable[[notices.Shipment, Path], None]] = {
+OWED: dict[targets.Language, Callable[[notices.Shipment, Path], None]] = {
     "rust": notices_rust.owed,
     "go": notices_go.owed,
 }
@@ -75,11 +69,11 @@ OWED: dict[Language, Callable[[notices.Shipment, Path], None]] = {
 class Declared(NamedTuple):
     """A shipment the repository declares, and the language it is built from."""
 
-    language: Language
+    language: targets.Language
     shipment: notices.Shipment
 
 
-def ships(cls: str, inputs: dict[str, object], where: str) -> list[Declared]:
+def ships(one: targets.Stated) -> list[notices.Shipment]:
     """Say what a class ships of the repository here, given its inputs.
 
     An input no shipment can be read from is its reader's refusal.
@@ -92,54 +86,44 @@ def ships(cls: str, inputs: dict[str, object], where: str) -> list[Declared]:
 
     def directory(name: str) -> str:
         # Held to be a path, and as it was written: blank says there is none.
-        decoded.as_path(inputs[name], f"{where} {name}")
-        return str(inputs[name])
+        decoded.as_path(one.inputs[name], f"{one.where} {name}")
+        return str(one.inputs[name])
 
-    match cls:
+    match one.cls:
         case "go-binary":
-            targets = lock_platforms.targets(cls, inputs["go-targets"], where)
-            return [Declared("go", s) for s in build_go_commands.shipments(targets)]
+            return build_go_commands.shipments(targets.of_class(one))
         case "rust-binary":
-            targets = lock_platforms.targets(cls, inputs["binary-targets"], where)
-            found = rust_build.shipments(cargo_workspace.workspace(), None, targets)
+            document = cargo_workspace.workspace()
+            return rust_build.shipments(document, None, targets.of_class(one))
         case "oci-image":
-            found = image_notices.shipments(directory("binary-crate"))
+            return image_notices.shipments(directory("binary-crate"))
         case "wasm-npm":
-            found = pack_wasm.shipments(directory("crate-dir"))
+            return pack_wasm.shipments(directory("crate-dir"))
         case "pgrx-extension":
             # One major is a whole number to TOML, and a string to the workflow.
-            majors = matrix.requested_majors(str(inputs["pg-majors"]))
+            majors = matrix.requested_majors(str(one.inputs["pg-majors"]))
             crate = Path(directory("extension-crate-dir"))
-            found = cell_notices.shipments(crate, majors)
+            return cell_notices.shipments(crate, majors)
         case _:
-            found = []
-    return [Declared("rust", shipment) for shipment in found]
+            return []
 
 
 def declared() -> list[Declared]:
     """Read every shipment the repository's `.github/canon.toml` declares.
 
-    A file that cannot be read is `canon_files.values`'s refusal.
+    What cannot be read of it is `targets.stated`'s refusal.
 
     Returns:
         Each once, in the order declared: a stream and a release may ship
         one image.
 
     """
-    if not tracked.has(canon_files.VALUES):
-        return []
-    tables = canon_files.values().workflows
     found: list[Declared] = []
-    for name in SHIPPING:
-        if name not in tables:
-            continue
-        workflow = lock_platforms.PUBLISH.with_name(name)
-        inputs = lock_platforms.canon_defaults(workflow) | tables[name]
-        where = f"{canon_files.VALUES} {name}"
-        # continuous.yml takes no classes: it is the image's own.
-        classes = inputs.get("classes", "oci-image")
-        for cls in lock_platforms.fields(classes, f"{where} classes"):
-            found += [s for s in ships(cls, inputs, where) if s not in found]
+    for one in targets.stated():
+        for shipment in ships(one):
+            each = Declared(targets.LANGUAGE[one.cls], shipment)
+            if each not in found:
+                found.append(each)
     return found
 
 
