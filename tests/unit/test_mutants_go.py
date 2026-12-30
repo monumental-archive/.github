@@ -976,12 +976,13 @@ def test_a_missing_gomu_is_red_with_its_install(planted: Planted) -> None:
 
 
 def test_a_mise_shim_naming_no_binary_is_red(planted: Planted) -> None:
-    """`mise which gomu` printing nothing leaves no binary to run."""
+    """`mise which gomu` printing nothing after a start leaves none to run."""
     planted.env["PATH"] = f"{planted.mise}{os.pathsep}{planted.env['PATH']}"
     planted.env["PLANT_REAL_GOMU"] = ""
     got = planted.run_leg()
     assert got.returncode == 1
     assert got.stderr == (
+        "mise ERROR shim refused: version\n"
         f"{LABEL}: gomu missing — the belt pins it lazy; install it by name:\n"
         "    MISE_ENV=go mise install go:github.com/sivchari/gomu/cmd/gomu\n"
     )

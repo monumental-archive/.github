@@ -195,9 +195,10 @@ def test_a_shim_is_resolved_to_the_binary(run: Run) -> None:
 
 
 def test_a_shim_naming_no_binary_is_refused(run: Run) -> None:
-    """A shim whose `mise which` names nothing is red, unrun."""
+    """A shim whose start leaves `mise which` naming nothing is red, no audit run."""
     done = run(gobco="shim", real_gobco=False)
     want = (
+        "mise ERROR shim refused: -version\n"
         f"{TASK}: gobco missing — the belt pins it lazy; install it by name:\n{REMEDY}"
     )
     assert (done["status"], done["out"], done["err"], done["calls"]) == (
