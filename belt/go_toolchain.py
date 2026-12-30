@@ -284,7 +284,7 @@ def toolchain(name: str) -> Toolchain:
         raise GoRefusedError(f"go resolves to {resolved}, not {go}")
     running = told(go, "GOVERSION")
     if unfit(go, tool, running):
-        lazy_tools.install(name, force=True)
+        lazy_tools.rebuild(name)
         tool = lazily(name)
     if why := unfit(go, tool, running):
         raise GoRefusedError(why, [REBUILD, *lazy_tools.remedy(name, force=True)])

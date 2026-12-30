@@ -1855,9 +1855,10 @@ jobs:
           MISE_ENV: rust,pgrx
         run: mise run belt -- gate-cache-key cargo
 
-      # The belt pins cargo-mutants `lazy`, and no command starts it before
-      # the cache is saved, so it is asked for by itself (belt/lazy_tool.py):
-      # built from source, once for every runner that restores the entry.
+      # The belt pins cargo-mutants `lazy`, so mise builds it when it is first
+      # started, and nothing else starts it before the cache is saved. This
+      # starts its version command (belt/lazy_tool.py): built from source,
+      # once for every runner that restores the entry.
       - name: Build cargo-mutants for the runners
         if: ${{ steps.tool-cache.outputs.cache-hit != 'true' }}
         env:
@@ -2286,8 +2287,9 @@ jobs:
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
-      # From source, by the repository's own go. No command of this job
-      # starts it, so it is asked for by itself (belt/lazy_tool.py).
+      # From source, by the repository's own go, when it is first started.
+      # Nothing else of this job starts it, so this starts its version
+      # command (belt/lazy_tool.py).
       - name: Build gomu with this repository's own go
         if: ${{ steps.tool-cache.outputs.cache-hit != 'true' }}
         env:
