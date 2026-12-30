@@ -9,6 +9,7 @@ yamllint and arbitre is tests/repo/test_canon_files.py's.
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -451,7 +452,6 @@ def test_the_first_run_pins_the_includes_at_the_stub_it_writes(
     assert pinned is not None
     sha, _, version = pinned.partition(" # ")
     assert f'{TASKS}?ref={sha}", # {version}\n' in tree.read("mise.toml")
-    assert f"github>{CANON}#{version}" in tree.read("renovate.json")
     assert tree.run("lint")[0] == 0
 
 
@@ -552,20 +552,82 @@ def test_a_mise_config_with_no_marker_is_refused_by_name(tree: Tree, name: str) 
     )
 
 
-def test_renovate_json_is_the_master_at_the_pins_version(tree: Tree) -> None:
-    """A key of the repository's own is red, and the fixer takes it out."""
+# A repository's renovate.json (#3884).
+def test_a_repository_keeps_its_own_renovate_rules(tree: Tree) -> None:
+    """Every byte, and the version its preset is at, whatever the gate's pin."""
+    held = (
+        '{ "packageRules": [\n'
+        '    {"matchPackageNames": ["postgres"], "dependencyDashboardApproval": true}\n'
+        f'  ],\n  "extends": ["config:base", "github>{CANON}#v0.9.0"] }}'
+    )
+    tree.plant(".github/workflows/ci.yml", STUB)
+    tree.plant("renovate.json", held)
+    tree.adopt(GATE)
+    assert tree.read("renovate.json") == held
+    assert tree.run("lint")[0] == 0
+
+
+def test_a_repository_with_no_renovate_json_gets_the_master(tree: Tree) -> None:
+    """At the master's version: Renovate moves it, and not the gate's pin."""
     tree.plant(".github/workflows/ci.yml", STUB)
     tree.adopt(GATE)
-    own = '{\n  "extends": [],\n  "postUpdateOptions": ["gomodTidy"]\n}\n'
-    tree.plant("renovate.json", own)
-    status, _, err = tree.run("lint")
-    assert status == 1
-    assert err.startswith(f"{LINT}: renovate.json: is not the canon's rendering of it:")
-    assert tree.run("fix")[0] == 0
-    assert decoded.load_json(tree.read("renovate.json").encode()) == {
-        "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-        "extends": [f"github>{CANON}#v1.2.3"],
-    }
+    assert tree.read("renovate.json") == scaffold("renovate.json")
+    assert tree.run("lint")[0] == 0
+
+
+@pytest.mark.parametrize(
+    "held",
+    [
+        pytest.param("{}\n", id="no extends"),
+        pytest.param('{"extends": ["config:base", 1]}\n', id="another preset"),
+        pytest.param(f'{{"extends": ["github>{CANON}"]}}\n', id="no version"),
+        pytest.param(f'{{"extends": ["github>{CANON}#main"]}}\n', id="a branch"),
+        pytest.param(f'{{"extends": ["github>{CANON}:x#v1.2.3"]}}\n', id="a file"),
+        pytest.param(
+            f'{{"packageRules": [{{"extends": ["github>{CANON}#v1.2.3"]}}]}}\n',
+            id="in a rule",
+        ),
+    ],
+)
+def test_a_renovate_json_without_the_canons_preset_is_refused_by_name(
+    tree: Tree, held: str
+) -> None:
+    """The line to add is named, and the file is left as it is."""
+    (preset,) = re.findall(r'"github>[^"]+"', scaffold("renovate.json"))
+    why = (
+        "renovate.json: does not extend the canon's preset\n"
+        "  add this to its `extends`:\n"
+        f"  {preset}\n"
+    )
+    tree.plant("renovate.json", held)
+    tree.plant(VALUES, EMPTY)
+    status, out, err = tree.run("fix")
+    assert (status, err) == (0, "")
+    assert f"{FIX}: {why}{FIX}: 8 file(s) are the canon's rendering\n" in out
+    assert tree.read("renovate.json") == held
+    tree.git("add", "-A")
+    assert tree.run("lint") == (1, "", f"{LINT}: {why}")
+
+
+@pytest.mark.parametrize(
+    ("held", "said"),
+    [
+        ("{", "Expecting property name enclosed in double quotes: line 1 column 2"),
+        ("[]\n", "the document is not an object\n"),
+        ('{"extends": "x"}\n', "extends is not a list\n"),
+    ],
+)
+def test_a_renovate_json_that_cannot_be_read_is_refused(
+    tree: Tree, held: str, said: str
+) -> None:
+    """By its file, in either half, and nothing is written."""
+    tree.plant(VALUES, EMPTY)
+    tree.plant("renovate.json", held)
+    for half in ("fix", "lint"):
+        status, out, err = tree.run(half)
+        assert (status, out) == (1, "")
+        assert err.startswith(f"{half}:canon-files: renovate.json: {said}")
+    assert not (tree.root / ".miserc.toml").exists()
 
 
 def test_the_version_lefthook_names_is_kept(tree: Tree) -> None:

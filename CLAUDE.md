@@ -193,10 +193,12 @@ shared lives here and nowhere else. Five layers:
    check/apply script), `scaffold/` (the files something OUTSIDE the
    belt reads, so a belt-delivered config is deliberately absent from
    it) with `workflow-templates/`: the masters `fix:canon-files` writes
-   a repository's copies from, the canon's part of its mise configs and
-   its `renovate.json` among them (#3860), with the values in its
-   tracked `.github/canon.toml` (#3344) and the pin of its gate stub,
-   beside the stubs a new repository copies once, and `default.json`
+   a repository's copies from, the canon's part of its mise configs
+   among them (#3860), with the values in its tracked
+   `.github/canon.toml` (#3344) and the pin of its gate stub, and a
+   `renovate.json` that is the repository's own and held only to extend
+   the org preset (#3884), beside the stubs a new repository copies
+   once, and `default.json`
    (the org Renovate preset; this repo's own config is `renovate.json`).
 
 ## Rules that must not be broken
