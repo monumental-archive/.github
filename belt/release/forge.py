@@ -61,7 +61,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, pinned, workflow_command
+from belt import decoded, findings, inputs, pinned, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -229,11 +229,12 @@ def planned_head(repo: str, sha: str) -> str:
         The head: the commit the run planned from.
 
     Raises:
-        RefusedError: the head could not be read.
+        RefusedError: the head could not be read. A `repo` that is not
+            `owner/name` is the reader's refusal.
         MovedError: the branch has moved; its reason has been said.
 
     """
-    owner, name = repo.split("/")
+    owner, name = inputs.repository(repo)
     query = (
         f'{{ repository(owner: "{owner}", name: "{name}")'
         " { defaultBranchRef { target { oid } } } }"

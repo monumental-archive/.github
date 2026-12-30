@@ -948,6 +948,12 @@ def test_each_input_is_required(repo: Repo, name: str, message: str) -> None:
     assert not repo.calls()
 
 
+def test_a_repository_of_another_shape_is_refused(repo: Repo) -> None:
+    """It is named, never a traceback, and nothing is asked (#3723)."""
+    repo.fails("'stele' is not a repository's owner/name", GITHUB_REPOSITORY="stele")
+    assert not repo.calls()
+
+
 def test_an_unset_input_is_raised_as_the_refusal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

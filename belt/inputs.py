@@ -14,11 +14,14 @@ the workflow or task file that states the name:
 - a step does not state it, or the code has a fallback for it: it is
   optional, and read with `.get`.
 
+A repository's name, `GITHUB_REPOSITORY` in most steps, is taken apart
+by `repository` alone (#3723).
+
 Imported, never run; stdlib only.
 """
 
 import os
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from belt import findings
 
@@ -84,3 +87,28 @@ def stated(
             sentence(name, why), annotate=annotate, status=status
         )
     return value
+
+
+class Repository(NamedTuple):
+    """A repository's name, in its two halves."""
+
+    owner: str
+    name: str
+
+
+def repository(text: str, *, annotate: bool = False) -> Repository:
+    """Take a repository's `owner/name` apart.
+
+    Returns:
+        Its two halves, neither of them empty.
+
+    Raises:
+        findings.RefusedError: the text is not two halves around one slash.
+
+    """
+    owner, _, name = text.partition("/")
+    if not owner or not name or "/" in name:
+        raise findings.RefusedError(
+            f"{text!r} is not a repository's owner/name", annotate=annotate
+        )
+    return Repository(owner, name)

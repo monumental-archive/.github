@@ -85,7 +85,8 @@ def vex(env: Mapping[str, str]) -> int:
 
     The documents' base is SBOM_BASENAME, or the repository's name, a
     leading dot dropped either way, as the inventories were named. An
-    input not set is the reader's refusal.
+    input not set, or a repository that is not `owner/name`, is the
+    reader's refusal.
 
     Returns:
         stele's exit status.
@@ -93,7 +94,7 @@ def vex(env: Mapping[str, str]) -> int:
     """
     version = inputs.required("VERSION", env=env)
     repo = inputs.required("GITHUB_REPOSITORY", env=env)
-    _, repository = repo.split("/")
+    repository = inputs.repository(repo).name
     base = (env.get("SBOM_BASENAME") or repository).removeprefix(".")
     return subprocess.run([
         pinned.tool("stele"),

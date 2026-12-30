@@ -206,9 +206,17 @@ def test_any_answer_for_a_blob_is_read_or_refused(said: str) -> None:
 def test_the_open_pull_request_is_asked_for_by_its_two_branches(
     default: str, branch: str, repo: str
 ) -> None:
-    """Whatever the names hold, the address asks for those and no others."""
+    """Whatever the names hold, the address asks for those and no others.
+
+    A repository with no owner is asked for nowhere.
+    """
     with served("17\n") as asked:
-        assert proposal.open_pull(repo, default, branch) == "17"
+        got = outcome(lambda: proposal.open_pull(repo, default, branch))
+    if "/" not in repo:
+        assert isinstance(got, findings.RefusedError)
+        assert not asked.calls
+        return
+    assert got == "17"
     url = urlsplit(asked.calls[0].argv[2])
     assert url.path == f"repos/{repo}/pulls"
     assert not url.fragment

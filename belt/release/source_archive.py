@@ -73,7 +73,8 @@ def entries(shipped: Path) -> int:
 def build() -> str:
     """Build, rebuild, compare and count.
 
-    An input not set is the reader's refusal.
+    An input not set, or a repository that is not `owner/name`, is the
+    reader's refusal.
 
     Returns:
         The notice line for the step's log.
@@ -84,7 +85,7 @@ def build() -> str:
 
     """
     version = inputs.required("VERSION")
-    _, repository = inputs.required("GITHUB_REPOSITORY").split("/")
+    repository = inputs.repository(inputs.required("GITHUB_REPOSITORY")).name
     base = f"{repository.removeprefix('.')}-{version}"
     dist = Path("dist")
     dist.mkdir(exist_ok=True)

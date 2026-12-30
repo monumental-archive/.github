@@ -252,6 +252,16 @@ def test_a_vex_input_not_set_is_refused(
     assert not stele.log.exists()
 
 
+@pytest.mark.parametrize("basename", ["", "edtf"])
+def test_a_repository_of_another_shape_is_refused(stele: Stele, basename: str) -> None:
+    """Before stele runs, whatever the documents are named by (#3723)."""
+    with pytest.raises(
+        findings.RefusedError, match=r"^'repo' is not a repository's owner/name$"
+    ):
+        derive_release.vex({**vex_env(basename), "GITHUB_REPOSITORY": "repo"})
+    assert not stele.log.exists()
+
+
 def test_an_undecided_advisory_fails_the_step(stele: Stele) -> None:
     """Stele refuses the VEX: its status is the step's."""
     stele.says("", STELE_FAILED)
