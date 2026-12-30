@@ -41,8 +41,8 @@ from belt.tree import MISE
 
 POLICY = MISE / "deny-org.toml"
 # The policy's two lines to fill.
-TARGETS = "targets = <targets>\n"
-SCRIPTS = "allow-build-scripts = <none>\n"
+TARGETS = 'targets = "<targets>"\n'
+SCRIPTS = 'allow-build-scripts = "<none>"\n'
 # What a repository's file may hold, each an array of tables.
 ALLOWED = "bans.build.allow-build-scripts"
 LISTS = (
