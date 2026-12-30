@@ -6,7 +6,8 @@ generated `cargo pgrx schema` output:
 - Idempotence (I): normalising a normalised surface changes nothing.
 - Invariance (V): the order of statements, pgrx's source-location
   comments, block comments and whitespace never change the surface;
-  changing one statement's text always does.
+  changing one statement's text, inside a quote or out of it, always
+  does.
 - Refusal (R): `surface` reads any bytes and answers with a surface or
   the one refusal, carrying its words, never a traceback.
 - Invariance (V): `check` finds nothing exactly when a snapshot is
@@ -30,7 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
-from hypothesis import example, given
+from hypothesis import assume, example, given
 from hypothesis import strategies as st
 
 from belt import findings, pgrx_env, pgrx_postgres
@@ -43,15 +44,23 @@ from tests.support.prop_cargo_metadata import WORKSPACES, Package, Workspace
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-WORD = st.from_regex(r"[A-Za-z0-9_(),'\"]{1,8}", fullmatch=True)
+# What a quote holds: what means something outside one.
+HELD = st.text("aB ,;()[]'\"-/*$=\n", max_size=8)
+# A word of a statement, one token or a bracket closed. ATOMIC opens a
+# body that holds semicolons, and this property writes none.
+WORD = st.one_of(
+    st.from_regex(r"[A-Za-z0-9_]{1,8}", fullmatch=True).filter(
+        lambda word: word.lower() != "atomic"
+    ),
+    HELD.map(lambda held: "'" + held.replace("'", "''") + "'"),
+    HELD.map(lambda held: '"' + held.replace('"', '""') + '"'),
+    HELD.map(lambda held: f"$a${held.replace('$', '')}$a$"),
+    HELD.map(lambda held: "f(a, '" + held.replace("'", "''") + "')"),
+)
 STATEMENT = st.lists(WORD, min_size=1, max_size=5)
-GAP = st.sampled_from([" ", "\n", "\t", "  \n  "])
-COMMENT = st.sampled_from([
-    "",
-    "-- src/lib.rs:33\n",
-    "/* generated */",
-    "/*\n multi\n*/",
-])
+COMMENTS = ["-- it's; src/lib.rs:33\n", "/* it's /* nested; */ ( */", "/*\n multi\n*/"]
+GAP = st.sampled_from([" ", "\n", "\t", "  \n  ", *COMMENTS])
+COMMENT = st.sampled_from(["", *COMMENTS])
 
 
 def draw_spelt(draw: st.DrawFn, statements: list[list[str]]) -> str:
@@ -76,13 +85,23 @@ spelt = st.composite(draw_spelt)
 
 
 # The surface is the set of statements, nothing else.
-@given(st.text(max_size=300))
+@given(
+    st.text(max_size=300)
+    | st.lists(
+        st.sampled_from([
+            *("a", " ", ";", "\n", "\r", "-", "--", "/", "*", "/*", "*/", "\\"),
+            *("'", '"', "E'", "U&", "$", "$a$", "(", ")", "BEGIN ATOMIC ", "END"),
+        ]),
+        max_size=25,
+    ).map("".join)
+)
 @example("a /* x */ - - b;")
 @example("/--x\n*;")
 def test_twice_is_once(text: str) -> None:
-    """A normalised surface is its own normal form."""
-    once = ps.normalise(text)
-    assert ps.normalise(once) == once
+    """A normalised surface is its own normal form, or none is made."""
+    with contextlib.suppress(findings.RefusedError):
+        once = ps.normalise(text)
+        assert ps.normalise(once) == once
 
 
 @given(st.data(), st.lists(STATEMENT, min_size=1, max_size=6))
@@ -101,9 +120,12 @@ def test_spelling_does_not_matter(
 def test_a_changed_statement_changes_it(
     data: st.DataObject, statements: list[list[str]], word: str
 ) -> None:
-    """Appending a word to one statement is a different surface."""
+    """A word more, or another in one's place, is a different surface."""
     changed = [list(s) for s in statements]
-    changed[data.draw(st.integers(0, len(changed) - 1))].append(word)
+    one = data.draw(st.sampled_from(changed))
+    at = data.draw(st.integers(0, len(one)))
+    assume(one[at:] != [word, *one[at + 1 :]])
+    one[at : at + 1] = [word]
     assert ps.normalise(data.draw(spelt(statements))) != ps.normalise(
         data.draw(spelt(changed))
     )
@@ -113,6 +135,7 @@ def test_a_changed_statement_changes_it(
 @given(st.binary(max_size=200))
 @example(b"\xff;")
 @example(b"-- only a comment\n")
+@example(b"SELECT 'a;")
 def test_surface_answers_any_bytes(data: bytes) -> None:
     """A non-empty surface, or the refusal naming the generated schema."""
     with tempfile.TemporaryDirectory() as scratch:
@@ -130,14 +153,15 @@ def test_surface_answers_any_bytes(data: bytes) -> None:
             assert got.endswith(";\n")
 
 
-# A file's bytes, or none there: a surface, a comment, or no text.
+# A file's bytes, or none there: a surface, a comment, no text, or a
+# text that ends inside a statement.
+UNREAD = (None, b"\xff;", b"CREATE FUNCTION f(a TEXT DEFAULT ';")
 BYTES = st.sampled_from([
-    None,
     b"CREATE FUNCTION f();\n",
     b"-- src/lib.rs:3\nCREATE  FUNCTION f();",
     b"CREATE FUNCTION g();\n",
     b"-- only a comment\n",
-    b"\xff;",
+    *UNREAD,
 ])
 
 
@@ -148,7 +172,7 @@ def read(data: bytes | None) -> str | None:
         The surface; None where they are none.
 
     """
-    if data is None or data == b"\xff;":
+    if data is None or data in UNREAD:
         return None
     return ps.normalise(data.decode()) or None
 
@@ -167,7 +191,7 @@ def test_nothing_is_found_when_the_two_are_one(
             lambda call: git_lists.holds(call, tracked=not tracked)
         ) as tools:
             found = ps.check(str(generated), str(recorded))
-    unread = bool(tracked) or snapshot is None or snapshot == b"\xff;"
+    unread = bool(tracked) or snapshot in UNREAD
     surface = read(raw)
     if unread or surface is None:
         assert len(found) == unread + (surface is None)
