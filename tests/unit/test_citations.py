@@ -183,6 +183,23 @@ def test_each_document_that_is_no_file_is_refused_by_name(
     assert org.asked == []
 
 
+def test_a_deleted_document_and_no_gh_are_both_named(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One missing input hides no other (#3704)."""
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
+    with trees.standing({**CANON, "docs/gone.md": None}):
+        monkeypatch.setattr("shutil.which", support.answers_none)
+        status = launcher.ended(lambda: citations.main([]))
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    heads = [line for line in err.splitlines() if not line.startswith("  ")]
+    assert heads == [
+        f"{TASK}: docs/gone.md: cannot be read: No such file or directory",
+        f"{TASK}: gh is not on PATH",
+    ]
+
+
 def test_only_a_deleted_document_is_not_an_absent_docs(
     capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
