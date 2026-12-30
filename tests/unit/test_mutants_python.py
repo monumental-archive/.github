@@ -26,13 +26,13 @@ import json
 import os
 import shlex
 import signal
-from itertools import starmap
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
 from belt import (
+    decoded,
     findings,
     launcher,
     mutants_python,
@@ -40,6 +40,7 @@ from belt import (
     pytest_run,
     shard,
 )
+from belt.python_source import Comment
 from belt.skipped import Skip
 from belt.tree import MISE
 from tests.support import sessions
@@ -202,6 +203,25 @@ def test_the_refusals_are_raised_as_one_group_named_for_the_leg(
     assert group.message == "audit:mutants: python"
     assert [str(refusal) for refusal in group.exceptions] == [
         "mutants/ is tracked; mutmut writes its copy there"
+    ]
+
+
+def test_a_file_that_is_not_utf8_is_refused_beside_the_others(
+    tmp_path: Path, mutants_leg: support.Enter, track: support.Track
+) -> None:
+    """Its pragmas cannot be read, and the tracked copy is said too (#3834)."""
+    (tmp_path / "mutants").mkdir()
+    (tmp_path / "mutants" / "stale.txt").write_text("a copy\n")
+    root = support.package_tree(
+        tmp_path, "calc", support.CALC, support.CALC_TESTS, track=track
+    )
+    (root / "pkg" / "calc.py").write_bytes(b"# \xff\n")
+    mutants_leg(root)
+    with pytest.RaisesGroup(decoded.UndecodableError, findings.RefusedError) as raised:
+        mutants_python.prepare()
+    assert [str(refusal) for refusal in raised.value.exceptions] == [
+        "not UTF-8: byte 2 cannot be decoded",
+        "mutants/ is tracked; mutmut writes its copy there",
     ]
 
 
@@ -1389,10 +1409,10 @@ def total(a: int, b: int) -> int:
     return first + b  # pragma: no mutate -- the sum
 """
 SITES = (
-    ("pkg/m.py", 1, "# pragma: no mutate -- a constant", ""),
-    ("pkg/m.py", 6, "# pragma: no mutate -- a size", "Box.size"),
-    ("pkg/m.py", 10, "# pragma: no mutate -- the first", "total"),
-    ("pkg/m.py", 11, "# pragma: no mutate -- the sum", "total"),
+    (1, "# pragma: no mutate -- a constant", ""),
+    (6, "# pragma: no mutate -- a size", "Box.size"),
+    (10, "# pragma: no mutate -- the first", "total"),
+    (11, "# pragma: no mutate -- the sum", "total"),
 )
 # The module's four pragmas, in its order.
 type Four = tuple[
@@ -1411,7 +1431,12 @@ def four() -> Four:
         The constant's, the method's and the function's two.
 
     """
-    constant, size, first, total = starmap(mutants_python.Pragma, SITES)
+    constant, size, first, total = (
+        mutants_python.Pragma(
+            "pkg/m.py", Comment(line, HELD.index(words), words), function
+        )
+        for line, words, function in SITES
+    )
     return constant, size, first, total
 
 
@@ -1504,11 +1529,11 @@ def test_files_are_bared_of_the_pragmas_asked_about_alone(
     other.write_text("Y = 2  # pragma: no mutate -- a constant\n")
     _, size, first, _ = four
     beside = mutants_python.Pragma(
-        str(other), 1, "# pragma: no mutate -- a constant", ""
+        str(other), Comment(1, 7, "# pragma: no mutate -- a constant"), ""
     )
     assert mutants_python.bared([beside, size, first]) == {
         str(other): "Y = 2  \n",
-        holding: HELD.replace(size.comment, "").replace(first.comment, ""),
+        holding: HELD.replace(size.comment.words, "").replace(first.comment.words, ""),
     }
 
 
@@ -1560,11 +1585,13 @@ def asked(
 
     def bared(dropped: list[mutants_python.Pragma]) -> dict[str, str]:
         made.append(dropped)
-        return {pragma.comment: "" for pragma in dropped}
+        return {pragma.comment.words: "" for pragma in dropped}
 
     def generated(venv: str, sources: dict[str, str]) -> list[str]:
         assert venv == VENV
-        gained = [name for pragma, name in hidden.items() if pragma.comment in sources]
+        gained = [
+            name for pragma, name in hidden.items() if pragma.comment.words in sources
+        ]
         return [f"pkg.m.x_total__mutmut_{n}" for n in (1, 2, 3)] + gained
 
     monkeypatch.setattr(mutants_python, "bared", bared)

@@ -281,7 +281,7 @@ def test_a_pragma_that_hides_no_mutant_is_red_and_no_other_is(
     )
     assert "survived" not in out
     # The hidden mutant is the call's one argument, on the line below it.
-    assert mutants_python.held("pkg/pragmas.py")[0].line == 6
+    assert mutants_python.held("pkg/pragmas.py")[0].comment.line == 6
 
 
 BASELINE_RED = (

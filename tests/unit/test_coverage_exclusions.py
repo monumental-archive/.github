@@ -281,6 +281,15 @@ def test_a_carriage_return_that_stands_alone_ends_no_line(
     assert [found.line for found in ce.scan(str(path))] == [2]
 
 
+def test_a_pragma_after_a_lone_carriage_return_is_an_exclusion(
+    tmp_path: Path,
+) -> None:
+    """coverage.py reads one there and excludes its line (#3834)."""
+    path = tmp_path / "a.py"
+    path.write_bytes(f"a = 1\r{PRAGMA} cover\nb = 2\n".encode())
+    assert ce.scan(str(path)) == [ce.Finding(str(path), 1, "python: pragma no cover")]
+
+
 @pytest.mark.parametrize(("name", "body", "rule"), MARKERS)
 def test_a_crlf_file_is_read_as_an_lf_one(
     tmp_path: Path, name: str, body: str, rule: str

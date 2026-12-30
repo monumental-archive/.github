@@ -12,7 +12,7 @@ tracks none skips clean (#2706). Exits 1 on any finding.
 
 Where a marker counts, by language:
 
-- Python: a comment token only, read with `tokenize`, so a marker
+- Python: a comment only, read with belt/python_source.py, so a marker
   quoted in a string literal (a test fixture's text) is not a finding.
   A file that does not tokenize is read line by line instead, with
   quoted text removed first.
@@ -22,13 +22,12 @@ Where a marker counts, by language:
 """
 
 import argparse
-import io
 import re
 import tokenize
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import decoded, findings, tracked, workflow_command
+from belt import decoded, findings, python_source, tracked, workflow_command
 from belt.skipped import skipped
 
 PYTHON = frozenset({".py", ".pyi"})
@@ -134,7 +133,7 @@ def by_line(path: str, text: str, rules: tuple[Rule, ...]) -> list[Finding]:
 
 
 def python(path: str, text: str) -> list[Finding]:
-    """Match Python comment tokens only.
+    """Match Python comments only.
 
     Returns:
         The findings, in line order.
@@ -142,11 +141,10 @@ def python(path: str, text: str) -> list[Finding]:
     """
     out: list[Finding] = []
     try:
-        for token in tokenize.generate_tokens(io.StringIO(text).readline):
-            if token.type == tokenize.COMMENT:
-                name = match(PYTHON_RULES, token.string)
-                if name is not None:
-                    out.append(Finding(path, token.start[0], name))
+        for comment in python_source.comments(text):
+            name = match(PYTHON_RULES, comment.words)
+            if name is not None:
+                out.append(Finding(path, comment.line, name))
     except tokenize.TokenError, SyntaxError:
         return by_line(path, text, PYTHON_RULES)
     return out

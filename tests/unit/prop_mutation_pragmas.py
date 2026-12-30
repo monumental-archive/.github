@@ -6,9 +6,10 @@ generated modules:
 - Invariance (V): a pragma is reported exactly when it is a comment,
   at the line it is written on; the same text inside a string, a
   triple-quoted string across lines included, never is.
-- Invariance (V): `without` takes one pragma's comment off and leaves
-  every line in its place: the module's other pragmas are found where they
-  were, and the source is what it was but for that comment (#3660).
+- Invariance (V): `without` takes any of the pragmas' comments off and
+  leaves every line in its place, whatever ends it: the module's other
+  pragmas are found on the lines they were, and the source is what it was
+  but for those comments (#3660, #3834).
 - Invariance (V): `main` names each pragma of a region's form and each with
   no reason, at its line, and nothing else, and is red where it names one.
 - Refusal (R): `main` answers any file with 0, or 1 and the file
@@ -21,7 +22,7 @@ the ordinary suite (`mise run test`) never imports this file.
 import tempfile
 from pathlib import Path
 
-from hypothesis import assume, example, given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded
@@ -72,35 +73,38 @@ def test_exactly_the_comment_lines(picks: list[int]) -> None:
     with tempfile.TemporaryDirectory() as scratch:
         path = written(Path(scratch) / "m.py", ("\n".join(lines) + "\n").encode())
         found = mp.pragmas(path)
-    found_lines = [line for line, _ in found]
+    found_lines = [comment.line for comment in found]
     assert found_lines == expected, lines
-    for _, text in found:
-        assert text.startswith("#")
+    for comment in found:
+        assert comment.words.startswith("#")
 
 
-# A module whose lines end as drawn, read as the leg reads one: LF alone.
-@given(
-    st.lists(st.sampled_from(range(len(PIECES))), min_size=1, max_size=8),
-    st.sampled_from(["\n", "\r\n"]),
-    st.data(),
-)
-def test_a_pragma_taken_off_leaves_the_rest(
-    picks: list[int], end: str, data: st.DataObject
+# A module whose lines end as drawn, a lone carriage return among the ends.
+@given(st.lists(st.sampled_from(PIECES), max_size=8), st.data())
+def test_pragmas_taken_off_leave_the_rest(
+    pieces: list[tuple[list[str], list[int]]], data: st.DataObject
 ) -> None:
-    """The comment goes, and no line and no other pragma moves."""
-    lines = [line for pick in picks for line in PIECES[pick][0]]
+    """Any of the comments go, and no line and no other pragma moves."""
+    text = bare = ""
+    drops: list[bool] = []
+    for lines, marks in pieces:
+        for n, line in enumerate(lines):
+            end = data.draw(st.sampled_from(["\n", "\r\n", "\r"]))
+            text += line + end
+            kept = line
+            if n in marks:
+                drops.append(data.draw(st.booleans()))
+                kept = line[: line.rindex("#")] if drops[-1] else line
+            bare += kept + end.replace("\r\n", "\n")
     with tempfile.TemporaryDirectory() as scratch:
-        path = written(Path(scratch) / "m.py", end.join([*lines, ""]).encode())
+        path = written(Path(scratch) / "m.py", text.encode())
         found = mp.pragmas(path)
-        source = decoded.text_file(path)
-        assume(found)
-        line, comment = data.draw(st.sampled_from(found))
-        bare = mp.without(source, line, comment)
+        dropped = [one for one, drop in zip(found, drops, strict=True) if drop]
+        assert mp.without(decoded.text_file(path), dropped) == bare
         after = mp.pragmas(written(path, bare.encode()))
-    assert after == [one for one in found if one != (line, comment)]
-    were, are = source.split("\n"), bare.split("\n")
-    assert were[line - 1] == are[line - 1] + comment
-    assert [*were[: line - 1], *were[line:]] == [*are[: line - 1], *are[line:]]
+    assert [(one.line, one.words) for one in after] == [
+        (one.line, one.words) for one in found if one not in dropped
+    ]
 
 
 # What follows `no mutate`, and whether it is the line form with its reason.

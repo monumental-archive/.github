@@ -40,6 +40,7 @@ from belt import (
     pytest_run,
     session,
 )
+from belt.python_source import Comment
 from belt.skipped import Skip
 from tests.support import trees
 from tests.support.answering import Answer, answering
@@ -469,7 +470,11 @@ def test_a_generation_lists_the_files_without_the_pragmas_dropped(
         for path, drops in held.items()
     }
     dropped = [
-        mutants_python.Pragma(path, line, COMMENT, "")
+        mutants_python.Pragma(
+            path,
+            Comment(line, "\n".join(sources[path][:line]).rindex(COMMENT), COMMENT),
+            "",
+        )
         for path, drops in held.items()
         for line, drop in enumerate(drops, 1)
         if drop
