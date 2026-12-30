@@ -73,6 +73,7 @@ from belt import (
     gate_cache_key,
     gate_surface,
     inputs,
+    pg_major,
     pgrx_env,
     pgrx_postgres,
     pinned,
@@ -254,7 +255,7 @@ def pinned_versions(env: Mapping[str, str], declared: Sequence[int]) -> list[str
     """
     versions = pins(env)
     try:
-        majors = [pgrx_postgres.major_of(version) for version in versions]
+        majors = [pg_major.major_of(version) for version in versions]
     except decoded.UndecodableError as bad:
         raise findings.RefusedError(
             f"the {pgrx_postgres.PACKAGE} pin {bad}", subject=PINS
@@ -770,7 +771,7 @@ def cell_major(env: Mapping[str, str]) -> int:
     tool, _, version = label.rpartition("@")
     if tool == pgrx_postgres.PACKAGE:
         with contextlib.suppress(decoded.UndecodableError):
-            return pgrx_postgres.major_of(version)
+            return pg_major.major_of(version)
     raise findings.RefusedError(
         f"{MATRIX} '{label}' names no pinned Postgres",
         [f"{LABEL} runs this task once for each one the repository pins"],
