@@ -1,9 +1,9 @@
 """The belt's Hypothesis profiles and its collection refusals (#1332, #2177).
 
 The pytest plugin `belt property-runner` runs every property file
-under (`-p belt.testing.property_profiles`): each file's own process,
-every pytest-xdist worker and every HypoFuzz worker imports it before
-any file, so the profiles are registered wherever a property runs.
+under (`-p belt.testing.property_profiles`): each file's own process
+and every HypoFuzz worker imports it before any file, so the profiles
+are registered wherever a property runs.
 They live here and nowhere else, so no repository sets its own bounds:
 
 - `gate`: `derandomize=True`, so each test's seed is derived from the
@@ -17,9 +17,6 @@ They live here and nowhere else, so no repository sets its own bounds:
 - `fuzz`: the audit's guided pass (#3671), under HypoFuzz, which needs a
   database: Hypothesis's default one, `examples` in the storage directory
   the runner made for this run.
-- `replay`: that database again and no new input, so a test fails for a
-  failing input the guided pass saved and for nothing else. A test with
-  none saved is a skip, in Hypothesis's words "told to run no test cases".
 
 No profile has a deadline or the `too_slow` health check: both measure
 wall time, and wall time on a shared runner is not a property of the code.
@@ -35,17 +32,35 @@ An address differs in every process, and so would a seed made from one
 container: `dict[str, X]`, with `X` imported under `TYPE_CHECKING`. A
 `type` alias prints its own name.
 
-Only pytest imports this module: one imported before pytest starts
-would be a module pytest's assertion rewriting has already missed,
+The guided pass's verdict is read here too (#3806). `recorded` collects
+the tests as the search did, with HypoFuzz's own collection, and asks its
+database, through the two modules its dashboard reads, for what the search
+recorded against each. The keys are the fuzzer's, so none has to agree
+with them. `record` writes the answer for the runner, which starts it in a
+process of its own and says it as findings.
+
+This module imports nothing of the belt. Hypothesis draws some inputs from
+the literals of every local module its process has loaded (#3780), and
+every process that runs a property loads this one, so a belt module
+imported here would change what every repository's tests draw. HypoFuzz's
+two are installed packages, which Hypothesis does not read.
+
+Only pytest imports this module into a run: one imported before pytest
+starts would be a module pytest's assertion rewriting has already missed,
 which the delivered configuration's `filterwarnings = error` reds.
+HypoFuzz's collection passes over that one warning by itself.
 """
 
 from __future__ import annotations
 
+import json
 import re
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, NamedTuple
 
-from hypothesis import HealthCheck, Phase, is_hypothesis_test, settings
+from hypothesis import HealthCheck, is_hypothesis_test, settings
+from hypothesis.extra.hypofuzz.collection import collect_tests
+from hypothesis.extra.hypofuzz.database import FailureState
 from hypothesis.internal.reflection import get_signature
 
 if TYPE_CHECKING:
@@ -86,11 +101,6 @@ settings.register_profile(
     database=settings.get_profile("default").database,
     deadline=None,
     suppress_health_check=SUPPRESSED,
-)
-settings.register_profile(
-    "replay",
-    settings.get_profile("fuzz"),
-    phases=(Phase.reuse, Phase.shrink, Phase.explain),
 )
 
 
@@ -192,3 +202,59 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         func: object = getattr(item, "obj", None)
         found.append((item.nodeid.partition("::")[0], item.nodeid, func))
     REFUSED[:] = refusals(found, profile)
+
+
+class Recorded(NamedTuple):
+    """One thing a search recorded against a test."""
+
+    test: str
+    # `input` for a failing input, `choices` for one saved with nothing said
+    # of it yet, `unrun` for a test the fuzzer could not run.
+    kind: str
+    told: str
+
+
+def recorded(args: list[str]) -> list[Recorded]:
+    """Read what a search recorded against each test its arguments name.
+
+    A failure in the state fixed is none: the fuzzer tries a saved one
+    again, and moves it there once the code holds. A failing input is saved
+    before its observation, so a search ended between the two leaves an
+    input alone, which is given as the choices that make it.
+
+    Returns:
+        Each failing input, shrunk or not yet, with its reason and its
+        traceback, then what kept the fuzzer from running a test, in the
+        order the tests were collected.
+
+    """
+    facts: list[Recorded] = []
+    for target in collect_tests(args).fuzz_targets:
+        nodeid: object = target.nodeid
+        test, key, held = str(nodeid), target.database_key, target.database
+        for state in (FailureState.SHRUNK, FailureState.UNSHRUNK):
+            for choices in held.failures(state=state).fetch(key):
+                seen = held.failure_observations(state=state).fetch(key, choices)
+                if seen is None:
+                    facts.append(Recorded(test, "choices", repr(choices)))
+                else:
+                    why = (seen.status_reason, seen.metadata.traceback)
+                    told = "\n".join(filter(None, (seen.representation, *why)))
+                    facts.append(Recorded(test, "input", told))
+        fatal = held.fatal_failures.fetch(key)
+        if fatal is not None:
+            facts.append(Recorded(test, "unrun", fatal.traceback))
+    return facts
+
+
+def record(out: str, *args: str) -> None:
+    """Write what `recorded` reads to a file, as JSON: a list for each.
+
+    A lone surrogate is written as its escape: the belt's JSON reader takes
+    no text that holds one.
+    """
+    facts = [
+        (test, kind, told.encode(errors="backslashreplace").decode())
+        for test, kind, told in recorded([*args])
+    ]
+    Path(out).write_text(json.dumps(facts))

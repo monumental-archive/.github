@@ -12,7 +12,7 @@ The runner of `test:python-properties` (the gate) and
 - `audit`: a random seed, printed before anything runs and taken from
   ORG_PROPERTY_SEED when set; a larger `max_examples`; no example
   database, no deadline.
-- `fuzz` and `replay`: the two halves of the audit's guided pass, below.
+- `fuzz`: the audit's guided pass, below.
 
 EVERY FILE RUNS IN A PROCESS OF ITS OWN (#3780), under both profiles.
 Hypothesis draws some inputs from the literals of every local module its
@@ -29,16 +29,21 @@ HypoFuzz, which is part of Hypothesis, runs the same files on every core
 and steers by the branches each input reached (`hypothesis fuzz`). It has
 no end of its own, so its session is ended at FUZZ_SECONDS, five hours
 where the repository names no other (belt/fuzz_search.py's `budget`, the
-one the Rust and Go searches read), and it reports nothing: it saves each
-failing input in Hypothesis's example database, in this run's scratch
-directory. One more pytest run, under the `replay` profile, tries what was
-saved and nothing else, so its verdict is the search's. A fuzzer that ended
-before its budget searched less than it was asked to, and is red where the
-replay does not say why; so is one that spent its budget before it reached
-a test, which saved nothing at all. What the fuzzer and the tests under it
-print is kept in a file of the scratch directory, and printed above those
-two findings alone (#3725): a property may write to stderr for every input
-tried.
+one the Rust and Go searches read), and it reports nothing: it records each
+failing input, and each test it could not run, in Hypothesis's example
+database, in this run's scratch directory. The pass's verdict is that
+record, and no input is tried a second time (#3806): Hypothesis's own run
+looks a test that is not parametrized up under another key than the
+fuzzer's, and finds nothing. A process of its own collects the tests as the
+search did and reads what the database holds for each (`recorded` in
+belt/testing/property_profiles.py).
+A failure the fuzzer tried again and has marked fixed is none. A fuzzer
+that ended before its budget searched less than it was asked to, and is red
+where the record names no failure; so is one that spent its budget before
+it reached a test, which recorded nothing at all. What the fuzzer and the
+tests under it print is kept in a file of the scratch directory, and
+printed above those two findings alone (#3725): a property may write to
+stderr for every input tried.
 
 No profile has a deadline or the `too_slow` health check: both
 measure wall time, and wall time on a shared runner is not a property of
@@ -87,10 +92,9 @@ stored times: its seed is random, so an earlier time says nothing.
 Unsharded, as many processes run at once as there are workers (#1741):
 ORG_TEST_WORKERS sets their count, at most eight by default, and 1 runs
 the files in turn. A named shard has one worker: the shards already
-spread the files over runners. The guided pass's replay alone hands the
-count to pytest-xdist: it draws nothing new. No test runs in this
-process (#2621): the launcher judges it by the findings it wrote, and a
-test may write one as the thing it tests.
+spread the files over runners. No test runs in this process (#2621): the
+launcher judges it by the findings it wrote, and a test may write one as
+the thing it tests.
 
 Usage:
   belt property-runner gate|audit FILE...
@@ -152,6 +156,20 @@ STARTS = (
     "import sys; sys.path.insert(0, sys.argv.pop(1));"
     " import pytest; sys.exit(pytest.main())"
 )
+# The plugin's reader of a search's record, over its own arguments.
+READS = f"import sys; from {PLUGIN} import record; record(*sys.argv[1:])"
+# What is said of each kind of thing that record holds.
+SAID = {
+    "input": (
+        "the guided pass found an input that fails it — commit it as an @example"
+        " row with its fix:"
+    ),
+    "choices": (
+        "the guided pass found an input that fails it, and ended before it saved"
+        " more than its choices — commit it as an @example row with its fix:"
+    ),
+    "unrun": "the guided pass could not run it:",
+}
 
 
 def refused() -> list[str]:
@@ -188,20 +206,16 @@ def arguments(
     files: list[Path],
     *,
     seed: int | None,
-    count: int | None,
     report: Path | None,
 ) -> list[str]:
     """Build the pytest command line one run takes.
 
-    A collection, and a file's own process, name no count: they run in
-    the process given them. The guided pass's replay names one and always
-    goes to workers: at least one, at most a file each, since xdist reads
-    `-n 0` as this process. A run that records names its JUnit report,
-    xunit1, as the pytest adapter does.
+    A run that records names its JUnit report, xunit1, as the pytest
+    adapter does.
 
     Returns:
         The arguments: every belt run's, this plugin, the profile, the
-        seed, the workers, the report, then the files.
+        seed, the report, then the files.
 
     """
     args = [
@@ -213,8 +227,6 @@ def arguments(
     ]
     if seed is not None:
         args += [f"--hypothesis-seed={seed}", "--durations=10"]
-    if count is not None:
-        args += ["-n", str(max(1, min(count, len(files))))]
     if report is not None:
         args += ["--junitxml", str(report), "-o", "junit_family=xunit1"]
     return [*args, *(str(f) for f in files)]
@@ -233,14 +245,12 @@ def fuzzer(files: list[Path]) -> list[str]:
         *("fuzz", "--no-dashboard"),
         *("-n", str(os.cpu_count() or 1)),
         "--",
-        *arguments("fuzz", files, seed=None, count=None, report=None),
+        *arguments("fuzz", files, seed=None, report=None),
     ]
 
 
-def searched(argv: list[str], seconds: int, output: Path) -> int | None:
-    """Run the fuzzer until its budget is spent, and end all it started.
-
-    All that it and the tests under it print goes to `output`.
+def environment() -> dict[str, str]:
+    """Give what the search runs in, and the reading of its record.
 
     HypoFuzz sets up a test's fixtures and runs none of pytest's hooks, so
     a repository's hook that clears the job's environment does not run: the
@@ -249,33 +259,74 @@ def searched(argv: list[str], seconds: int, output: Path) -> int | None:
     before it reads `pythonpath`.
 
     Returns:
+        This process's environment, so changed.
+
+    """
+    env = {n: v for n, v in os.environ.items() if not n.startswith("ORG_")}
+    return env | {"PYTHONPATH": str(ROOT)}
+
+
+def searched(argv: list[str], seconds: int, output: Path) -> int | None:
+    """Run the fuzzer until its budget is spent, and end all it started.
+
+    All that it and the tests under it print goes to `output`.
+
+    Returns:
         None when the budget ended it, its exit status when it ended
         before.
 
     """
-    env = {n: v for n, v in os.environ.items() if not n.startswith("ORG_")}
-    env["PYTHONPATH"] = str(ROOT)
     end = time.monotonic() + seconds
-    with session.started(argv, env, None, None, output) as tool:
+    with session.started(argv, environment(), None, None, output) as tool:
         while tool.running() and time.monotonic() < end:
             time.sleep(session.TICK)
         return tool.process.returncode
 
 
-def guided(
-    label: str,
-    files: list[Path],
-    count: int,
-    pytest_main: Callable[[list[str]], int],
-) -> int:
-    """Search the files by coverage, then try every failing input it saved.
+def found(files: list[Path], record: Path) -> int:
+    """Write what the search recorded against each test as its finding.
 
-    What the search printed is shown where it searched less than it was
-    asked to and the replay does not say why, above the finding.
+    The plugin writes the facts to `record` as JSON, from a process of its
+    own: it collects the tests, and no test file is imported into this one.
+    `-P` keeps the working directory off the path, as the fuzzer's own
+    command has it.
 
     Returns:
-        0 when the search reached the tests, ran its budget and saved
-        nothing that fails, 1 otherwise.
+        How many findings were written.
+
+    Raises:
+        findings.RefusedError: the record could not be read.
+
+    """
+    args = arguments("fuzz", files, seed=None, report=None)
+    done = subprocess.run(
+        [sys.executable, "-P", "-c", READS, str(record), *args],
+        env=environment(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    if done.returncode != 0:
+        raise findings.RefusedError(
+            f"the guided pass's record could not be read (exit {done.returncode}):",
+            decoded.lines(decoded.shown_text(done.stdout)),
+        )
+    facts = decoded.as_array(decoded.json_file(record), "the record")
+    for each in facts:
+        parts = decoded.as_array(each, "a fact")
+        test, kind, told = (decoded.as_str(part, "a fact's part") for part in parts)
+        findings.finding(test, SAID[kind], decoded.lines(told))
+    return len(facts)
+
+
+def guided(label: str, files: list[Path]) -> int:
+    """Search the files by coverage, then read what the search recorded.
+
+    What the search printed is shown where it searched less than it was
+    asked to and its record does not say why, above the finding.
+
+    Returns:
+        0 when the search reached the tests, ran its budget and recorded
+        no failure, 1 otherwise.
 
     """
     seconds = fuzz_search.budget()
@@ -283,24 +334,16 @@ def guided(
     storage = Path(os.environ[STORAGE])
     output = storage / "fuzzer.log"
     ended = searched(fuzzer(files), seconds, output)
-    workflow_command.say(f"{label}: replaying what the guided pass saved")
-    status = pytest_main(
-        arguments("replay", files, seed=None, count=count, report=None)
-    )
-    if status != 0:
-        findings.finding(
-            "",
-            f"the guided pass's replay exited {int(status)} — commit each"
-            " falsifying example above as an @example row with its fix",
-        )
+    # HypoFuzz's first write, as each worker starts on its tests.
+    reached = (storage / "examples").is_dir()
+    if reached and found(files, storage / "recorded.json"):
         return 1
     if ended is not None:
         short = (
             f"ended before its {seconds}s (exit {ended}),"
             " and no failing input it saved says why"
         )
-    # HypoFuzz's first write, as each worker starts on its tests.
-    elif not (storage / "examples").is_dir():
+    elif not reached:
         short = f"reached no test in its {seconds}s"
     else:
         workflow_command.say(
@@ -368,7 +411,6 @@ def each(profile: str, files: list[Path], *, seed: int | None, count: int) -> bo
                 profile,
                 [file],
                 seed=seed,
-                count=None,
                 report=report if recorded else None,
             )
             for file, report in zip(files, reports, strict=True)
@@ -418,7 +460,7 @@ def run(
     sys.dont_write_bytecode = True
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     collected = pytest_main([
-        *arguments(profile, files, seed=None, count=None, report=None),
+        *arguments(profile, files, seed=None, report=None),
         "--collect-only",
         "-q",
     ])
@@ -431,8 +473,7 @@ def run(
         raise findings.RefusedError(
             f"pytest could not collect the files (exit {collected})"
         )
-    count = workers(environ)
-    held = each(profile, files, seed=seed, count=count)
+    held = each(profile, files, seed=seed, count=workers(environ))
     if held:
         workflow_command.say(f"{label}: {len(files)} file(s) held")
     elif seed is not None:
@@ -443,7 +484,7 @@ def run(
         )
     failed = int(not held)
     if profile == "audit":
-        return guided(label, files, count, pytest_main) or failed
+        return guided(label, files) or failed
     return failed
 
 
