@@ -15,11 +15,12 @@
 # Then the same files by coverage (#3671): HypoFuzz searches them on
 # every core for FUZZ_SECONDS, 18000 by default as for Rust and Go, five
 # hours, or what the repository's Actions variable of that name says
-# (#3807), and one more pytest run replays each failing input it saved. In
-# a sharded run each shard searches its own files for the whole budget.
+# (#3807), and the task is red for each failing input, and each test it
+# could not run, in the record it leaves (#3806). In a sharded run each
+# shard searches its own files for the whole budget.
 #
 # WHERE A FINDING LANDS: the output prints the seed first and, on a
-# failure of either run, Hypothesis's shrunk falsifying example. That
+# failure of either search, the falsifying example, shrunk. That
 # example is committed as an explicit `@example` row on the property,
 # with its fix, and the gate replays it from then on — the committed
 # corpus keeps it found, as `testdata/fuzz/` does for Go.

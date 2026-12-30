@@ -7,17 +7,30 @@ these are the properties.
   Hypothesis test, exactly the tests that restate a bound, whichever of
   the four they restate and to whatever value (#3663), and exactly those
   whose signature prints an address.
+- Invariance (V): what is read of a search's record is each failing input
+  and each test the fuzzer could not run, and no failure it has marked
+  fixed (#3806).
 """
 
 from __future__ import annotations
 
 import functools
+import types
 from typing import TYPE_CHECKING, NamedTuple, override
 
 import pytest
-from hypothesis import Phase, given, settings
+from hypothesis import given, settings
 from hypothesis import strategies as st
 from hypothesis.database import InMemoryExampleDatabase
+from hypothesis.extra.hypofuzz.database import (
+    FailureState,
+    FatalFailure,
+    HypofuzzDatabase,
+    Observation,
+    ObservationMetadata,
+    ObservationStatus,
+)
+from hypothesis.internal.conjecture.data import Status
 
 from belt.testing import property_profiles
 
@@ -142,7 +155,7 @@ class Planted(pytest.Item):
 
 
 # The plugin's judgment of what was collected, by the hook pytest calls.
-@given(data=st.data(), name=st.sampled_from(["gate", "audit", "fuzz", "replay"]))
+@given(data=st.data(), name=st.sampled_from(["gate", "audit", "fuzz"]))
 def test_exactly_the_files_and_tests_that_break_the_rules(
     request: pytest.FixtureRequest, data: st.DataObject, name: str
 ) -> None:
@@ -187,19 +200,15 @@ def test_exactly_the_files_and_tests_that_break_the_rules(
     assert refused == want
 
 
-def test_the_fuzz_and_replay_profiles_share_one_database() -> None:
-    """The fuzzer's bounds are the audit's; the replay draws no new input."""
-    fuzz, replay = settings.get_profile("fuzz"), settings.get_profile("replay")
+def test_the_fuzz_profile_alone_keeps_a_database() -> None:
+    """The fuzzer's bounds are the audit's, over Hypothesis's own database."""
     kept = settings.get_profile("default").database
-    assert property_profiles.bounds(fuzz) == {
+    assert property_profiles.bounds(settings.get_profile("fuzz")) == {
         "max_examples": property_profiles.AUDIT_EXAMPLES,
         "derandomize": False,
         "database": kept,
         "deadline": None,
     }
-    assert property_profiles.bounds(replay) == property_profiles.bounds(fuzz)
-    assert fuzz.phases == tuple(Phase)
-    assert replay.phases == (Phase.reuse, Phase.shrink, Phase.explain)
 
 
 def test_the_profiles_hold_the_four_bounds() -> None:
@@ -217,3 +226,99 @@ def test_the_profiles_hold_the_four_bounds() -> None:
         "database": None,
         "deadline": None,
     }
+
+
+class Failure(NamedTuple):
+    """One failure a search saved: its state, its choices, and what they gave."""
+
+    state: FailureState
+    choices: tuple[int, ...]
+    # None where the search ended before it was saved.
+    said: tuple[str, str, str | None] | None
+
+
+# Lone surrogates among them, which a test's words can hold.
+WORDS = st.text(
+    st.characters(exclude_characters="\r", exclude_categories=[]), max_size=8
+)
+FAILURES = st.lists(
+    st.builds(
+        Failure,
+        st.sampled_from(FailureState),
+        st.tuples(st.integers()),
+        st.none() | st.tuples(WORDS, WORDS, st.none() | WORDS),
+    ),
+    max_size=4,
+    unique_by=lambda each: each.choices,
+)
+
+
+def observed(said: tuple[str, str, str | None]) -> Observation:
+    """Make what HypoFuzz saves of a failing input.
+
+    Returns:
+        The observation: its input, its reason and its traceback.
+
+    """
+    representation, reason, traceback = said
+    return Observation(
+        type="test_case",
+        status=ObservationStatus.FAILED,
+        status_reason=reason,
+        representation=representation,
+        arguments={},
+        how_generated="",
+        features={},
+        timing={},
+        metadata=ObservationMetadata(
+            traceback=traceback,
+            reproduction_decorator=None,
+            predicates={},
+            backend={},
+            sys_argv=[],
+            os_getpid=0,
+            imported_at=0.0,
+            data_status=Status.INTERESTING,
+        ),
+        property="",
+        run_start=0.0,
+        stability=None,
+    )
+
+
+# A search's record, written by HypoFuzz's own database.
+@given(st.lists(st.tuples(FAILURES, st.none() | WORDS), max_size=3))
+def test_the_record_is_every_failure_but_the_fixed(
+    tests: list[tuple[list[Failure], str | None]],
+) -> None:
+    """V: each named by its test, its input's words whole and printable."""
+    database = HypofuzzDatabase(InMemoryExampleDatabase())
+    targets: list[types.SimpleNamespace] = []
+    want: list[tuple[str, str]] = []
+    for i, (failures, fatal) in enumerate(tests):
+        nodeid, key = f"prop_x.py::t{i}", bytes([i]) * 48
+        targets.append(
+            types.SimpleNamespace(nodeid=nodeid, database_key=key, database=database)
+        )
+        for state, choices, said in failures:
+            seen = None if said is None else observed(said)
+            database.failures(state=state).save(key, choices, seen)
+            if state is not FailureState.FIXED:
+                parts = [f"the choices {choices!r}"] if said is None else said
+                want.append((nodeid, "\n".join(part for part in parts if part)))
+        if fatal is not None:
+            database.fatal_failures.save(key, FatalFailure(nodeid, fatal))
+            want.append((nodeid, fatal))
+    args = ["prop_x.py"]
+
+    def collect(named: list[str]) -> types.SimpleNamespace:
+        assert named is args
+        return types.SimpleNamespace(fuzz_targets=targets)
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(property_profiles, "collect_tests", collect)
+        got = property_profiles.recorded(args)
+    assert sorted((each.test, "\n".join(each.detail)) for each in got) == sorted(
+        (nodeid, text.encode(errors="backslashreplace").decode().removesuffix("\n"))
+        for nodeid, text in want
+    )
