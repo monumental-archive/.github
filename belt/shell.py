@@ -27,7 +27,7 @@ import subprocess
 from pathlib import Path
 from typing import Literal
 
-from belt import findings, shell_tree, tracked
+from belt import decoded, findings, shell_tree, tracked
 from belt.skipped import skipped
 from belt.tree import MISE
 
@@ -77,7 +77,7 @@ def shell_files() -> list[str]:
         text=True,
         check=True,
     )
-    return found.stdout.splitlines()
+    return decoded.lines(found.stdout)
 
 
 def disables(text: bytes, name: str) -> list[int]:

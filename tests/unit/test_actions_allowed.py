@@ -393,3 +393,10 @@ def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None
     assert capfd.readouterr().err.splitlines()[-1] == (
         "belt actions-allowed: error: unrecognized arguments: audit"
     )
+
+
+def test_two_patterns_are_not_one_that_holds_both() -> None:
+    """A pattern with a space in it is not the two it would read as (#3667)."""
+    joined = [f"{OWN[1]} {OWN[0]}", *OWN[2:]]
+    live = actions_allowed.Live(joined, github_owned=True, verified=False)
+    assert actions_allowed.drift(live).startswith("patterns differ")

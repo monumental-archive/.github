@@ -28,7 +28,7 @@ import tokenize
 from pathlib import Path
 from typing import NamedTuple, override
 
-from belt import findings, tracked
+from belt import decoded, findings, tracked
 from belt.skipped import skipped
 
 PYTHON = frozenset({".py", ".pyi"})
@@ -136,7 +136,7 @@ def by_line(path: str, text: str, rules: tuple[Rule, ...]) -> list[Finding]:
 
     """
     out: list[Finding] = []
-    for number, line in enumerate(text.splitlines(), start=1):
+    for number, line in enumerate(decoded.lines(text), start=1):
         name = match(rules, QUOTED.sub('""', line))
         if name is not None:
             out.append(Finding(path, number, name))

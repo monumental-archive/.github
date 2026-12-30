@@ -45,6 +45,7 @@ from belt import decoded, findings, launcher, pinned
 from belt.release import security_release
 from tests.support import shared as support
 from tests.support import standins
+from tests.support.workflow_command import Runner, read_back
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -111,7 +112,13 @@ REAL_TOOLS = ("bash", "env", "cat", "cp", "git")
 FAKES = {
     "gh": """\
         #!/usr/bin/env bash
-        echo "gh $*" >> "${FAKE}/calls"
+        said="gh $*"
+        if [[ ${said} == *"--body-file - "* ]]; then
+          # A body on standard input is logged where the words say to read it.
+          IFS= read -r -d '' body || :
+          said="${said%%--body-file - *}--body-file ${body} ${said#*--body-file - }"
+        fi
+        echo "${said}" >> "${FAKE}/calls"
         if [[ -f ${FAKE}/gh.fail ]]; then exit 1; fi
         case "$1 $2" in
           "pr list") cat "${FAKE}/pr.json" ;;
@@ -634,7 +641,7 @@ def test_a_failed_publish_check_files_its_tail(repo: Repo, task: str) -> None:
     repo.run(FILE_ISSUE="true")
     assert repo.calls().endswith(
         f"gh issue create --repo monumental-archive/stele"
-        f" --title {security_release.ISSUE_TITLE} --body {body}"
+        f" --title {security_release.ISSUE_TITLE} --body-file {body}"
         " --label red-check\n"
     )
 
@@ -961,6 +968,13 @@ def test_each_belt_tool_is_required(repo: Repo, tool: str) -> None:
     repo.fails(f"{tool} is not on PATH\n  {pinned.FIX}")
 
 
+def test_a_reason_cannot_add_an_output(runner: Runner) -> None:
+    """A reason holding a newline and `merge=true` stays the reason (#3708)."""
+    said = {"merge": "false", "reason": "a\nmerge=true"}
+    security_release.emit(said)
+    assert read_back(runner.outputs()) == [*said.items()]
+
+
 def test_a_local_run_writes_no_outputs_file(repo: Repo) -> None:
     """With no GITHUB_OUTPUT the decision is printed and nothing written."""
     status, out, _ = repo.run(GITHUB_OUTPUT=None)
@@ -1007,7 +1021,7 @@ def test_the_issue_names_every_finding_main_still_resolves(repo: Repo) -> None:
         LISTING,
         (
             f"gh issue create --repo monumental-archive/stele --title {title}"
-            f" --body {body} --label red-check\n"
+            f" --body-file {body} --label red-check\n"
         ),
     ]
 

@@ -93,7 +93,9 @@ def findings(path: Path) -> list[tuple[int, str]]:
     try:
         text = decoded.text_file(path)
         return sorted(comment_findings(text) + name_findings(text))
+    except decoded.UnreadableError as e:
+        return [(0, f"cannot be read: {type(e.why).__name__}")]
     except decoded.UndecodableError as e:
         return [(0, str(e))]
-    except (OSError, SyntaxError, tokenize.TokenError) as e:
+    except (SyntaxError, tokenize.TokenError) as e:
         return [(0, f"cannot be read: {type(e).__name__}")]

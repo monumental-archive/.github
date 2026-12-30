@@ -420,9 +420,9 @@ def reported(report: Path) -> dict[str, int]:
     """
     try:
         return report_runs(decoded.json_file(report))
-    except OSError as err:
+    except decoded.UnreadableError as err:
         raise findings.RefusedError(
-            f"no vitest JSON report ({err.__class__.__name__})", subject=str(report)
+            f"no vitest JSON report ({err.why.__class__.__name__})", subject=str(report)
         ) from err
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
@@ -485,7 +485,7 @@ def recorded(source: bytes) -> list[Record]:
 
     """
     out: list[Record] = []
-    for number, line in enumerate(source.splitlines(), 1):
+    for number, line in enumerate(decoded.lines(source), 1):
         where = f"property record {number}"
         fields = decoded.as_object(decoded.load_json(line), where)
         path = fields.get("path")
@@ -565,8 +565,8 @@ def unproven(
 def leaked(listing: Path, files: list[str]) -> list[str]:
     """Name each property file the repository's own vitest run collects.
 
-    A listing that cannot be read raises OSError, and one that is not
-    vitest's raises `decoded.UndecodableError`, each for the caller to
+    A listing that cannot be read raises `decoded.UnreadableError`, and one
+    that is not vitest's `decoded.UndecodableError`, each for the caller to
     name.
 
     Returns:
@@ -680,13 +680,13 @@ def collects_none(
     if listed.returncode != 0:
         raise findings.RefusedError(
             "vitest could not list the files the repository's own config collects:",
-            listed.stdout.splitlines(),
+            decoded.lines(listed.stdout),
         )
     try:
         found = leaked(listing, files)
-    except OSError as err:
+    except decoded.UnreadableError as err:
         raise findings.RefusedError(
-            f"no readable vitest file list ({err.__class__.__name__})",
+            f"no readable vitest file list ({err.why.__class__.__name__})",
             subject=str(listing),
         ) from err
     except decoded.UndecodableError as err:

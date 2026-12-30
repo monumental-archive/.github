@@ -105,12 +105,12 @@ class Graph:
                 not `<name>--<from>--<to>.sql`.
 
         """
-        pattern = re.compile(r"^" + re.escape(name) + r"--(.+?)--(.+)\.sql$")
+        pattern = re.compile(re.escape(name) + r"--(.+?)--(.+)\.sql")
         self.edges: dict[str, list[str]] = collections.defaultdict(list[str])
         self.released: set[str] = set()
         self.targets: set[str] = set()
         for path in paths:
-            match = pattern.match(Path(path).name)
+            match = pattern.fullmatch(Path(path).name)
             if not match:
                 raise ExceptionGroup(
                     TASK,
@@ -161,13 +161,13 @@ def read_record(path: str) -> dict[str, Installable] | None:
     """
     try:
         text = decoded.text_file(Path(path))
-    except FileNotFoundError:
+    except decoded.AbsentError:
         return None
     # The `# key: value` comments; the derivation is two of them.
     keyed: dict[str, str] = {}
     by_extension: dict[str, set[str]] = {}
     problems: list[str] = []
-    for lineno, line in enumerate(text.splitlines(), 1):
+    for lineno, line in enumerate(decoded.lines(text), 1):
         stripped = line.strip()
         if stripped.startswith("#"):
             key, sep, value = stripped.removeprefix("#").partition(":")
@@ -314,6 +314,7 @@ def crate_version(crate_dir: str) -> str:
 
     Returns:
         The version `cargo pkgid` names, or "" when cargo cannot say.
+        An answer that is not UTF-8 is `load_text`'s refusal.
 
     """
     done = subprocess.run(
@@ -324,13 +325,12 @@ def crate_version(crate_dir: str) -> str:
             f"{crate_dir}/Cargo.toml",
         ],
         stdout=subprocess.PIPE,
-        text=True,
     )
     if done.returncode != 0:
         return ""
     # `path+file:///…/crate#1.2.3` or `…#name@1.2.3`: the version is
     # after the last `#` or `@`.
-    return re.sub(r".*[@#]", "", done.stdout.strip())
+    return re.sub(r".*[@#]", "", decoded.load_text(done.stdout).strip())
 
 
 def check() -> None:

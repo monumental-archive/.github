@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -36,7 +37,6 @@ from tests.support.processes import dead_pid
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-    from pathlib import Path
 
 
 # The words a planted refusal carries (#2675).
@@ -266,7 +266,7 @@ def rust_row(row: Row, *, profile: bool = True) -> Path:
     row.tracks("Cargo.toml")
     row.facts()
     row.monkeypatch.setattr(
-        coverage_measure, "rust_surface", Answer(coverage_measure.Surface())
+        coverage_measure, "rust_surface", Answer(coverage_measure.Surface(Path("/w/t")))
     )
     profiles = row.tmp / "profiles"
     profiles.mkdir()
@@ -288,6 +288,16 @@ def test_a_rust_report_with_no_lines_is_refused(row: Row) -> None:
     assert err.endswith(
         f"{LABEL}: could not read a total from the Rust report — a\n{READS_NOTHING}"
     )
+
+
+def test_a_rust_total_that_is_no_number_is_refused(row: Row) -> None:
+    """The line and the report named, and no figure of the rest (#3662)."""
+    rust_row(row, profile=False)
+    (row.run / "rust-lcov.info").write_text("LF:²\nLF:4\nLH:1\n")
+    status, out, err = row.main()
+    report = row.tmp / "reports" / "lcov.info"
+    assert (status, out) == (1, "")
+    assert err == f"{LABEL}: {report}: 'LF:²' is not an lcov LF record\n"
 
 
 def test_the_merged_report_is_read_in_place_of_the_profiles(row: Row) -> None:
@@ -386,15 +396,8 @@ def test_no_target_directory_is_red_by_name(row: Row) -> None:
     """Cargo naming no target directory: nowhere to measure into."""
     row.tracks("Cargo.toml")
     row.monkeypatch.setenv("FUZZ_TOOLCHAIN", NIGHTLY)
-    row.stub("rustup", f"echo {NIGHTLY}\n")
-    row.monkeypatch.setattr(
-        coverage_measure, "rust_surface", Answer(coverage_measure.Surface())
-    )
-    row.monkeypatch.setattr(
-        gate_cache_key,
-        "rustc_verbose",
-        Answer(support.rustc_verbose(NIGHTLY)),
-    )
+    row.stub("rustup", f"echo {NIGHTLY}\necho llvm-tools-x\n")
+    row.stub("cargo", """echo '{"target_directory": ""}'\n""")
     status, out, err = row.main("rust-branches")
     assert status == 1
     assert not out
@@ -413,7 +416,7 @@ def test_a_report_that_is_not_json_is_refused_by_the_loader(row: Row) -> None:
     row.monkeypatch.setattr(
         coverage_measure,
         "rust_surface",
-        Answer(coverage_measure.Surface(target_directory=str(row.tmp / "t"))),
+        Answer(coverage_measure.Surface(target_directory=row.tmp / "t")),
     )
     row.monkeypatch.setattr(
         gate_cache_key,
@@ -452,12 +455,14 @@ def test_majors_are_sorted_once_each_and_names_kept(
     assert surface.majors == ["9", "17", "18"]
     assert surface.names == ["ext", "root"]
     assert surface.dirs == ["crates/ext", "."]
-    assert surface.target_directory == "/w/target"
+    assert str(surface.target_directory) == "/w/target"
 
 
 def test_each_extension_leaves_the_report_its_metacharacters_escaped() -> None:
     """A nested extension by directory, the root one by its targets."""
-    surface = coverage_measure.Surface(dirs=["crates/ext", "crates/a+b", ".", ""])
+    surface = coverage_measure.Surface(
+        Path("/w/t"), dirs=["crates/ext", "crates/a+b", ".", ""]
+    )
     assert coverage_measure.ignored(surface) == [
         "--ignore-filename-regex",
         "^crates/ext/",
@@ -466,35 +471,6 @@ def test_each_extension_leaves_the_report_its_metacharacters_escaped() -> None:
         "--ignore-filename-regex",
         r"^(src|tests|benches|examples)/|^build\.rs$",
     ]
-
-
-def test_lines_found_and_hit_sum_over_every_file(tmp_path: Path) -> None:
-    """LF and LH summed, printed as awk's %.16g did; other lines ignored."""
-    report = tmp_path / "lcov.info"
-    report.write_text("SF:a\nLF:13\nLH:8\nSF:b\nLF:0\nLH:0\nDA:1,1\n")
-    assert coverage_measure.lcov_percent(report) == "61.53846153846154"
-    assert not coverage_measure.lcov_percent(tmp_path / "none")
-
-
-def test_a_count_int_refuses_is_ignored(tmp_path: Path) -> None:
-    """`²` is a digit `int()` refuses: its line is skipped (#2422)."""
-    report = tmp_path / "lcov.info"
-    report.write_text("SF:a\nLF:²\nLF:4\nLH:1\n")
-    assert coverage_measure.lcov_percent(report) == "25"
-
-
-def test_a_count_is_read_with_space_around_it(tmp_path: Path) -> None:
-    """Space around a count is no part of it."""
-    report = tmp_path / "lcov.info"
-    report.write_text("LF: 4 \nLH: 1 \n")
-    assert coverage_measure.lcov_percent(report) == "25"
-
-
-def test_only_line_counts_are_lines(tmp_path: Path) -> None:
-    """Branch and function counts are not lines; one line found is a figure."""
-    report = tmp_path / "lcov.info"
-    report.write_text("LF:1\nLH:1\nBRF:4\nBRH:2\nFNF:3\n")
-    assert coverage_measure.lcov_percent(report) == "100"
 
 
 # pgrx: test:pgrx's measurement's lines are its value; what it prints
@@ -927,6 +903,13 @@ def test_a_query_answers_only_when_its_tool_succeeded(row: Row) -> None:
     assert row.capfd.readouterr() == ("", "")
 
 
+def test_a_query_that_is_not_utf_8_is_refused(row: Row) -> None:
+    """By the byte, never a traceback (#3662)."""
+    row.stub("answers", "printf '\\377\\n'\n")
+    with pytest.raises(decoded.UndecodableError, match="not UTF-8: byte 0"):
+        coverage_measure.quiet(["answers"])
+
+
 def test_no_mise_is_red_by_name(row: Row) -> None:
     """Nothing can say which go is the repository's: red, before any task."""
     row.tracks("go.mod")
@@ -1004,6 +987,15 @@ def test_no_test_task_measures_go_test_itself(row: Row) -> None:
         f"test ./... -coverpkg=./... -coverprofile={profile} -covermode=atomic\n"
         f"tool cover -func={profile}\n"
     )
+
+
+def test_a_profile_that_is_not_utf_8_is_refused(row: Row) -> None:
+    """By the byte, never a traceback (#3662)."""
+    go_row(row, "a/\\377.go:1:\\tF\\t50.0%%\\ntotal:\\t(statements)\\t81.2%%\\n")
+    row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=False))
+    status, out, err = row.main()
+    assert (status, out) == (1, "")
+    assert err.endswith(f"{LABEL}: not UTF-8: byte 2 cannot be decoded\n")
 
 
 def test_a_test_run_that_measured_no_go_is_refused(row: Row) -> None:
@@ -1085,7 +1077,7 @@ def test_the_report_is_rendered_and_read(row: Row) -> None:
     row.monkeypatch.setattr(
         coverage_measure,
         "rust_surface",
-        Answer(coverage_measure.Surface(majors=["17"])),
+        Answer(coverage_measure.Surface(Path("/w/t"), majors=["17"])),
     )
     log = logging_cargo(row, "LF:4\\nLH:3\\n")
     status, out, err = row.main()
@@ -1130,7 +1122,7 @@ def test_the_environment_names_the_label(row: Row) -> None:
     row.tracks("Cargo.toml")
     row.facts()
     row.monkeypatch.setattr(
-        coverage_measure, "rust_surface", Answer(coverage_measure.Surface())
+        coverage_measure, "rust_surface", Answer(coverage_measure.Surface(Path("/w/t")))
     )
     row.stub("cargo", """echo '{"target_directory": ""}'\n""")
     status, out, err = row.main()
@@ -1146,7 +1138,7 @@ def test_an_exports_environment_names_the_label(row: Row) -> None:
     row.tracks("Cargo.toml")
     row.facts()
     row.monkeypatch.setattr(
-        coverage_measure, "rust_surface", Answer(coverage_measure.Surface())
+        coverage_measure, "rust_surface", Answer(coverage_measure.Surface(Path("/w/t")))
     )
     row.stub("cargo", """echo '{"target_directory": ""}'\n""")
     status, out, err = row.main("rust-export")
@@ -1209,7 +1201,7 @@ def test_the_surface_reads_cargos_account(
     surface = coverage_measure.pgrx_surface()
     assert log.read_text() == "metadata --no-deps --format-version 1 --locked\n"
     assert seen == [decoded.load_json(WORKSPACE.encode())]
-    assert surface.target_directory == "/w/target"
+    assert str(surface.target_directory) == "/w/target"
 
 
 @pytest.mark.parametrize("document", ["{}", '{"target_directory": 7}'])
@@ -1244,7 +1236,7 @@ def test_a_workspace_with_no_crates_has_no_extensions(row: Row) -> None:
 
 def test_an_extension_after_one_with_no_directory_is_left_out() -> None:
     """An empty directory is skipped, and the extensions after it still go."""
-    surface = coverage_measure.Surface(dirs=["", "crates/a"])
+    surface = coverage_measure.Surface(Path("/w/t"), dirs=["", "crates/a"])
     assert coverage_measure.ignored(surface) == [
         "--ignore-filename-regex",
         "^crates/a/",
@@ -1313,7 +1305,7 @@ def branches_row(row: Row, report: str) -> Path:
         ' > "${STUB_LOG}"\n'
         'echo "${STUB_REPORT}"\n',
     )
-    surface = coverage_measure.Surface(names=["ext"], target_directory="/w/t")
+    surface = coverage_measure.Surface(names=["ext"], target_directory=Path("/w/t"))
     row.monkeypatch.setattr(coverage_measure, "rust_surface", Answer(surface))
     return log
 
@@ -1494,6 +1486,20 @@ def test_a_file_coverage_cannot_find_is_named(row: Row) -> None:
         " directory;\n"
         "  start the child from the repository root\n"
     )
+
+
+def test_a_file_whose_name_is_not_utf_8_is_named(row: Row) -> None:
+    """Its bytes escaped as the finding writer escapes them (#3662)."""
+    py_row(row)
+    python_run(row)
+    row.stub(
+        "python",
+        "[[ $3 == json ]] && { printf \"No source for code: '/sub/\\377.py'.\\n\";"
+        " exit 1; }\nexit 0\n",
+    )
+    status, out, err = row.main()
+    assert (status, out) == (1, "")
+    assert err.startswith(f"{LABEL}: coverage recorded '/sub/\\xff.py', which no")
 
 
 @pytest.mark.parametrize("planted", ["coverage.rc", "python/.coverage.1"])

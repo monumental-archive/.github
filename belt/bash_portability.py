@@ -11,9 +11,9 @@ logic (#1911). Two halves:
   `readarray`, and `&>>`. Comment lines are passed over, so
   documenting a forbidden form is not a violation; each hit's number is
   its line's in the file (#3488). A `run` value is one belt/run_values.py
-  calls shell: bash or sh, an alias read at its anchor. Nothing else of
-  a workflow or an action is read. One that is no file in the
-  working tree is passed over (`selections.files`).
+  calls shell: bash or sh, a script an alias reuses read once under
+  each. Nothing else of a workflow or an action is read. One that is
+  no file in the working tree is passed over (`selections.files`).
   EXIT traps in the shell files, task files among them (#2189): belt/exit_trap.py,
   its findings its own; a regular file it cannot decode as UTF-8 is
   exit 2, by name.
@@ -178,7 +178,7 @@ def detail(found: str) -> list[str]:
 
     """
     shown = expand(found).partition("\0")[0]
-    return [line for line in shown.split("\n") if line]
+    return [line for line in decoded.lines(shown) if line]
 
 
 def shown(name: str, numbered: list[tuple[int, str]]) -> str:
@@ -202,7 +202,7 @@ def syntax(text: str) -> list[tuple[int, str]]:
     """
     return [
         (number, line)
-        for number, line in enumerate(text.split("\n"), start=1)
+        for number, line in enumerate(decoded.lines(text), start=1)
         if not COMMENT.match(line) and BAD4.search(line)
     ]
 
@@ -256,7 +256,7 @@ def traps(names: list[str]) -> int:
     for name in names:
         try:
             decoded.text_file(Path(name))
-        except (OSError, decoded.UndecodableError) as err:
+        except decoded.UndecodableError as err:
             raise findings.RefusedError(
                 str(err), subject=name, status=EXIT_ERROR
             ) from err
@@ -286,7 +286,7 @@ def shell_files(files: list[str]) -> list[str]:
         if done.returncode != 0:
             raise findings.RefusedError(
                 "could not name the shell files:",
-                os.fsdecode(done.stderr).splitlines(),
+                decoded.lines(os.fsdecode(done.stderr)),
                 subject=FIND[0],
                 status=tool_run.status(done.returncode),
             )

@@ -12,6 +12,7 @@ tests/repo/test_biome_suppressions.py's.
 """
 
 import io
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -455,4 +456,20 @@ def test_every_refusal_is_raised_together(tmp_path: Path) -> None:
         ),
         (findings.RefusedError, bsup.HEAD, "", 1),
         (findings.RefusedError, "suppress one line, or change the config", "", 1),
+    ]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads every file")
+def test_a_file_the_system_may_not_read_is_refused_by_name(tmp_path: Path) -> None:
+    """Its words are the system's, and the next file is still judged (#3712)."""
+    sealed, after = tmp_path / "a.ts", tmp_path / "b.ts"
+    sealed.touch()
+    sealed.chmod(0)
+    after.write_bytes(b"\xff")
+    with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as raised:
+        bsup.check([str(sealed), str(after)])
+    said = [str(refusal) for refusal in raised.value.exceptions]
+    assert said == [
+        f"[Errno 13] Permission denied: '{sealed}'",
+        "not UTF-8: byte 0 cannot be decoded",
     ]

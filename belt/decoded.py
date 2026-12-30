@@ -13,22 +13,33 @@ a document must read the same everywhere. TOML
 refuses the same bytes, its own errors and nesting too deep for its
 pure-Python reader, whose limit is the same everywhere; its `nan` and
 `inf` are TOML and stay. Plain text is the bytes decoded as UTF-8, the
-same bytes refused, and its lines read as `Path.read_text()` reads a
-file, with universal newlines: a CRLF and a lone CR each read as LF.
+same bytes refused, a CRLF read as LF and every other character kept.
 Every file the belt reads as text is read through `text_file`, so a
 file that is not UTF-8 is refused in one wording wherever it is met,
-and a CRLF file reads as it did before (#2638). A failed tool's words,
+and a CRLF file reads as an LF one (#2638). A failed tool's words,
 which the belt repeats and reads nothing from, are `shown_text`'s,
-which refuses nothing (#3685). JSON and TOML are parsed from the decoded
-bytes with their line breaks untouched: each parser judges its own, so
-the lone CR TOML refuses stays refused, and a refusal's position counts
-the document's own characters.
+which refuses nothing (#3685), and what it gives GitHub to show goes
+through `markdown_text` (#3721).
+
+A line ends at a newline and at nothing else, as git, Go and rustc
+count it (#3566): a form feed, a U+2028 or a carriage return that
+stands alone is a character of its line. `lines` splits text so, and
+`ended_lines` the same with each line's end kept: a line the belt
+numbers is git's, and a record of a tool's output is never cut in two.
+Text read beside a tool that ends a line at a lone carriage return too
+is split by that rule, `universal_lines`.
+
+JSON and TOML are parsed from the decoded bytes with their line breaks
+untouched: each parser judges its own, so the lone CR TOML refuses
+stays refused, and a refusal's position counts the document's own
+characters.
 
 Each loader has a reader that takes a path, `json_file`, `toml_file`,
 `text_file` and `xml_file`, whose refusal carries the file as its
-subject (#3116). The loaders take bytes, for what is not a file the
-caller reads: a tool's output, a request's answer, a member of an
-archive.
+subject (#3116). A file that cannot be read is a refusal too, in the
+system's words, and one that is not there a kind of its own (#3712). The
+loaders take bytes, for what is not a file the caller reads: a tool's
+output, a request's answer, a member of an archive.
 
 XML is read for its elements alone (#2664): each element's name and
 attributes, in document order, which is all a test runner's JUnit
@@ -83,6 +94,22 @@ class UndecodableError(findings.RefusedError, ValueError):
     """
 
 
+class UnreadableError(UndecodableError):
+    """A file that cannot be read, in the system's own words (#3712).
+
+    `why` is the system's error, for a caller that says it in part.
+    """
+
+    def __init__(self, path: Path, why: OSError) -> None:
+        """Refuse the file for the system's reason."""
+        super().__init__(str(why), subject=str(path))
+        self.why = why
+
+
+class AbsentError(UnreadableError):
+    """A file that is not there, for a caller to whom that is an answer."""
+
+
 def _utf8(source: bytes) -> str:
     """Decode bytes as UTF-8, or refuse them.
 
@@ -102,17 +129,63 @@ def _utf8(source: bytes) -> str:
 
 
 def load_text(source: bytes) -> str:
-    """Decode bytes as UTF-8 text with universal newlines, or refuse them.
+    """Decode bytes as UTF-8 text, or refuse them.
 
-    The lines are read as `Path.read_text()` reads a file: a CRLF and a
-    lone CR each read as LF. Bytes that are not UTF-8 are refused with
-    the parsers' own `UndecodableError`, raised by `_utf8`.
+    A CRLF reads as LF, and nothing else is folded: a carriage return
+    that stands alone stays in its line, as git and the compilers leave
+    it (#3566). Bytes that are not UTF-8 are refused with the parsers'
+    own `UndecodableError`, raised by `_utf8`.
 
     Returns:
         The text.
 
     """
-    return io.StringIO(_utf8(source), newline=None).read()
+    return _utf8(source).replace("\r\n", "\n")
+
+
+def ended_lines[T: (str, bytes)](text: T) -> list[T]:
+    """Split text at its newlines alone, each line keeping its end.
+
+    Returns:
+        The lines, which joined are the text; none for an empty text.
+
+    """
+    if isinstance(text, str):
+        return io.StringIO(text).readlines()
+    return io.BytesIO(text).readlines()
+
+
+def lines[T: (str, bytes)](text: T) -> list[T]:
+    """Split text at its newlines alone (#3566).
+
+    A carriage return directly before a newline is part of that line's
+    end; one that stands alone is a character of its line.
+
+    Returns:
+        The lines without their ends, no empty one after a final
+        newline; none for an empty text.
+
+    """
+    if isinstance(text, str):
+        return [
+            line.removesuffix("\n") for line in ended_lines(text.replace("\r\n", "\n"))
+        ]
+    return [
+        line.removesuffix(b"\n") for line in ended_lines(text.replace(b"\r\n", b"\n"))
+    ]
+
+
+def universal_lines(source: bytes) -> list[bytes]:
+    """Split bytes at universal newlines: a LF, a CRLF or a lone CR (#3566).
+
+    For bytes another tool reads by that rule, where the belt has to
+    agree with it on what a line is.
+
+    Returns:
+        The lines without their ends, as `lines` gives them.
+
+    """
+    return lines(source.replace(b"\r\n", b"\n").replace(b"\r", b"\n"))
 
 
 def shown_text(source: bytes) -> str:
@@ -127,8 +200,20 @@ def shown_text(source: bytes) -> str:
         The text, its lines read as `load_text` reads them.
 
     """
-    text = source.decode(errors="backslashreplace")
-    return io.StringIO(text, newline=None).read()
+    return source.decode(errors="backslashreplace").replace("\r\n", "\n")
+
+
+def markdown_text(text: str) -> str:
+    """Write a text the belt gives GitHub to show, a body or a title.
+
+    A NUL is U+FFFD, as GitHub's own format has every reader take it (GitHub
+    Flavored Markdown 0.29, section 2.3), and an argument cannot hold one.
+
+    Returns:
+        The text, every other character as it is.
+
+    """
+    return text.replace("\0", "\ufffd")
 
 
 def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -297,12 +382,20 @@ def _file[T](path: Path, load: Callable[[bytes], T]) -> T:
         What `load` returns.
 
     Raises:
+        AbsentError: there is no such file.
+        UnreadableError: it cannot be read for another reason.
         UndecodableError: `load` refused the bytes, in its words; the
             subject is the path.
 
     """
     try:
-        return load(path.read_bytes())
+        source = path.read_bytes()
+    except FileNotFoundError as err:
+        raise AbsentError(path, err) from err
+    except OSError as err:
+        raise UnreadableError(path, err) from err
+    try:
+        return load(source)
     except UndecodableError as err:
         raise UndecodableError(str(err), subject=str(path)) from None
 
@@ -310,8 +403,8 @@ def _file[T](path: Path, load: Callable[[bytes], T]) -> T:
 def json_file(path: Path) -> object:
     """Read a file that is one strict JSON document (#3116).
 
-    A file that cannot be read is the system's `OSError`, which names
-    it: whether the file is there is the caller's question.
+    A file that cannot be read is `_file`'s refusal, which names it. Where
+    a file that is not there is an answer, the caller catches `AbsentError`.
 
     Returns:
         The value, to be narrowed by the caller.
