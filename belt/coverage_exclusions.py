@@ -10,29 +10,42 @@ Reads the tracked files of those languages, outside `vendor/` (#1986),
 and reports, per finding, the file, the line and the rule. A tree that
 tracks none skips clean (#2706). Exits 1 on any finding.
 
-Where a marker counts, by language:
+A marker is a token of its language, and is taken from the belt's one
+reader of that language, so it is found wherever it stands and however it
+is laid out, and one quoted in a string (a test fixture's text) is not a
+finding (#3838). A finding's line is where the token opens. By language:
 
-- Python: a comment only, read with belt/python_source.py, so a marker
-  quoted in a string literal (a test fixture's text) is not a finding.
-  A file that does not tokenize is read line by line instead, with
-  quoted text removed first.
-- Rust: an attribute, `#[...]` or `#![...]`, at the start of a line.
-- TypeScript, JavaScript and Go: a comment, after quoted text on the
-  line is removed.
+- Python: a comment, read by belt/python_source.py. A file that does not
+  tokenize is read by the line, as Go is.
+- Rust: an attribute, `#[...]` or `#![...]`, read by belt/rust_source.py,
+  without the comments and literals inside it.
+- TypeScript and JavaScript: a comment, read by belt/script_source.py.
+- Go: a line, with the text quoted on it removed. Both of its markers are
+  line comments by Go's own rule.
 """
 
 import argparse
 import re
 import tokenize
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, python_source, tracked, workflow_command
+from belt import (
+    decoded,
+    findings,
+    python_source,
+    rust_source,
+    script_source,
+    tracked,
+    workflow_command,
+)
 from belt.skipped import skipped
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 PYTHON = frozenset({".py", ".pyi"})
 RUST = frozenset({".rs"})
-SCRIPT = frozenset({".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"})
 GO = frozenset({".go"})
 # The files the lint reads: every language above, vendored code aside.
 PATHSPECS = (
@@ -70,17 +83,23 @@ PYTHON_RULES = (
         re.compile(r"#\s*pragma[:\s]?\s*no\s*branch", re.IGNORECASE),
     ),
 )
+# Matched on an attribute's code, which opens at its `#`. cargo-llvm-cov
+# sets `coverage`, and `coverage_nightly` beside it on a nightly.
 RUST_RULES = (
-    Rule("rust: coverage(off)", re.compile(r"^\s*#!?\[.*\bcoverage\s*\(\s*off\s*\)")),
+    Rule("rust: coverage(off)", re.compile(r"\bcoverage\s*\(\s*off\s*\)")),
     Rule(
         "rust: cfg(coverage)",
-        re.compile(r"^\s*#!?\[\s*cfg(?:_attr)?\s*\(.*\bcoverage\b"),
+        re.compile(
+            r"\A#\s*!?\s*\[\s*cfg(?:_attr)?\s*\(.*\bcoverage(?:_nightly)?\b", re.DOTALL
+        ),
     ),
 )
+# Matched on a comment's text.
 SCRIPT_RULES = (
-    Rule("script: istanbul ignore", re.compile(r"(?://|/\*)\s*istanbul\s+ignore\b")),
-    Rule("script: c8 ignore", re.compile(r"(?://|/\*)\s*c8\s+ignore\b")),
-    Rule("script: v8 ignore", re.compile(r"(?://|/\*)\s*v8\s+ignore\b")),
+    Rule("script: istanbul ignore", re.compile(r"\bistanbul\s+ignore\b")),
+    Rule("script: c8 ignore", re.compile(r"\bc8\s+ignore\b")),
+    Rule("script: v8 ignore", re.compile(r"\bv8\s+ignore\b")),
+    Rule("script: node:coverage ignore", re.compile(r"\bnode:coverage\s+ignore\b")),
 )
 GO_RULES = (
     Rule(
@@ -117,6 +136,22 @@ def match(rules: tuple[Rule, ...], text: str) -> str | None:
     return None
 
 
+def named(
+    path: str, rules: tuple[Rule, ...], read: Iterable[tuple[int, str]]
+) -> list[Finding]:
+    """Match each piece of a file, given with the line it opens on.
+
+    Returns:
+        A finding for each piece that breaks a rule, in the pieces' order.
+
+    """
+    return [
+        Finding(path, line, name)
+        for line, text in read
+        if (name := match(rules, text)) is not None
+    ]
+
+
 def by_line(path: str, text: str, rules: tuple[Rule, ...]) -> list[Finding]:
     """Match every line, quoted text removed.
 
@@ -124,12 +159,8 @@ def by_line(path: str, text: str, rules: tuple[Rule, ...]) -> list[Finding]:
         The findings, in line order.
 
     """
-    out: list[Finding] = []
-    for number, line in enumerate(decoded.lines(text), start=1):
-        name = match(rules, QUOTED.sub('""', line))
-        if name is not None:
-            out.append(Finding(path, number, name))
-    return out
+    bare = (QUOTED.sub('""', line) for line in decoded.lines(text))
+    return named(path, rules, enumerate(bare, start=1))
 
 
 def python(path: str, text: str) -> list[Finding]:
@@ -139,15 +170,32 @@ def python(path: str, text: str) -> list[Finding]:
         The findings, in line order.
 
     """
-    out: list[Finding] = []
     try:
-        for comment in python_source.comments(text):
-            name = match(PYTHON_RULES, comment.words)
-            if name is not None:
-                out.append(Finding(path, comment.line, name))
+        comments = python_source.comments(text)
     except tokenize.TokenError, SyntaxError:
         return by_line(path, text, PYTHON_RULES)
-    return out
+    return named(path, PYTHON_RULES, ((each.line, each.words) for each in comments))
+
+
+def rust(path: str, text: str) -> list[Finding]:
+    """Match Rust attributes only, by their code.
+
+    Returns:
+        The findings, in the attributes' order.
+
+    """
+    read = rust_source.attributes(text)
+    return named(path, RUST_RULES, ((each.line, each.code) for each in read))
+
+
+def script(path: str, text: str) -> list[Finding]:
+    """Match JavaScript or TypeScript comments only.
+
+    Returns:
+        The findings, in the comments' order.
+
+    """
+    return named(path, SCRIPT_RULES, script_source.script_comments(text))
 
 
 def scan(path: str) -> list[Finding]:
@@ -162,9 +210,9 @@ def scan(path: str) -> list[Finding]:
     if suffix in PYTHON:
         return python(path, text)
     if suffix in RUST:
-        return by_line(path, text, RUST_RULES)
-    if suffix in SCRIPT:
-        return by_line(path, text, SCRIPT_RULES)
+        return rust(path, text)
+    if suffix in script_source.SUFFIXES:
+        return script(path, text)
     if suffix in GO:
         return by_line(path, text, GO_RULES)
     return []

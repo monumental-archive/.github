@@ -2,11 +2,10 @@
 
 The properties of `test_biome_suppressions.py`'s fixed rows (#3658):
 
-- Invariance (V): over a source drawn from comments, and from strings,
-  templates, regexes and divisions that hold a comment's marks,
-  `script_comments` and `plain_comments` read exactly the comments, each
+- Invariance (V): over a source drawn from comments, and from strings
+  that hold a comment's marks, `comments` reads exactly the comments, each
   at its line, and `wide_ignores` names exactly the ones that open with a
-  wide form.
+  wide form. What else a script holds is prop_script_source.py's.
 - Invariance (V): over any text of a language's own marks, every comment
   read is in the text, at the line it is given, and every scan ends.
 - Refusal (R): the command names each wide ignore in the files piped to
@@ -61,22 +60,7 @@ UNENDED = Shape("/* \f\x85\u2028\r */", [(0, " \f\x85\u2028\r ")], [])
 LATER = Shape("/* see @ */", [(0, " see @ ")], [])
 LONGER = Shape("/* @-x */", [(0, " @-x ")], [])
 NARROW = Shape("/* biome-ignore a: b */", [(0, " biome-ignore a: b ")], [])
-CODE = [
-    Shape("a = '/* @ */';", [], []),
-    Shape("a = '\\'// @';", [], []),
-    Shape('a = "// @\\\n// @";', [], []),
-    Shape("a = 'open\n/* @ */;", [(1, " @ ")], [1]),
-    Shape("a = `\n// @ $ \\` \\${ /* @ */`;", [], []),
-    Shape("a = `${b /* @ */}// @`;", [(0, " @ ")], [0]),
-    Shape("a = `${{b: {}} /* @ */}// @`;", [(0, " @ ")], [0]),
-    Shape("a = `${`// @`}\n${1}`; // @", [(1, " @")], [1]),
-    Shape("a = /[/*] @ \\//;", [], []),
-    Shape("return /'/; /* @ */", [(0, " @ ")], [0]),
-    Shape("a = b / c; /* @ */ d / e;", [(0, " @ ")], [0]),
-    Shape("a = (b) / '/* @ */' / c[0] / 2;", [], []),
-    Shape("if (a) { b } /* @ */", [(0, " @ ")], [0]),
-]
-SCRIPT = [LINE, BLOCK, DOC, UNENDED, LATER, LONGER, NARROW, *CODE]
+SCRIPT = [LINE, BLOCK, DOC, UNENDED, LATER, LONGER, NARROW]
 JSON = [
     LINE,
     BLOCK,
@@ -143,7 +127,7 @@ def written(shapes: list[Shape], form: str) -> tuple[str, Comments, Comments]:
 def test_exactly_the_comments_and_the_wide_ignores(
     drawn: tuple[str, list[Shape]], form: str
 ) -> None:
-    """Never the text of a string, a template or a regex."""
+    """Never the text of a string."""
     suffix, shapes = drawn
     text, comments, wide = written(shapes, form)
     path = Path(f"a{suffix}")

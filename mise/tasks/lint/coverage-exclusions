@@ -10,11 +10,13 @@
 # it: the canon itself carried seven such markers, and a pull request
 # added forty more before review caught them (#1522). Red on any marker
 # of the languages the belt measures, by file, line and rule: Python's
-# coverage.py pragmas, Rust's coverage(off) and cfg(coverage), the
-# istanbul, c8 and v8 ignore comments, and Go's coverage build
-# constraint and coverage:ignore. Where a marker counts, per language,
-# is the helper's docstring (belt/coverage_exclusions.py): a marker
-# quoted in a string is text, not an exclusion.
+# coverage.py pragmas, Rust's coverage(off) and cfg(coverage), its
+# nightly name included, the istanbul, c8, v8 and node:coverage ignore
+# comments, and Go's coverage build constraint and coverage:ignore. How
+# each language is read is the helper's docstring
+# (belt/coverage_exclusions.py): a marker counts wherever its attribute
+# or comment stands, and one quoted in a string is text, not an
+# exclusion.
 #
 # No allow-list and no per-site escape: the standard has none, and an
 # excused line is a bought number. Vendored trees are outside it, as for
