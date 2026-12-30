@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded, findings, lock_idempotent
@@ -141,11 +141,15 @@ class Held(NamedTuple):
 
 HELD = st.builds(Held, TEXT, TEXT, st.sampled_from([True, True, False]))
 NAMES = st.sampled_from(["mise.lock", "mise.rust.lock"])
-# Each directory's locks, and whether mise fails on it.
-Drawn = dict[str, tuple[dict[str, Held], bool]]
+# Each directory's locks, and how mise fails on it: not at all, by its status,
+# or by not being started.
+Drawn = dict[str, tuple[dict[str, Held], str]]
 DRAWN: st.SearchStrategy[Drawn] = st.dictionaries(
     st.sampled_from([".", "a", "b/c"]),
-    st.tuples(st.dictionaries(NAMES, HELD, min_size=1), st.booleans()),
+    st.tuples(
+        st.dictionaries(NAMES, HELD, min_size=1),
+        st.sampled_from(["", "", "status", "start"]),
+    ),
     max_size=2,
 )
 
@@ -173,6 +177,8 @@ def ran(drawn: Drawn, dirty: dict[str, str], candidates: str) -> tuple[int, str,
         below = cwd.as_posix().rpartition("/tree")[2].partition("/")[2]
         locks, fails = drawn[below or "."]
         trees.write(Path.cwd(), dirty)
+        if fails == "start":
+            raise PermissionError(13, "Permission denied")
         if fails:
             return Answer(1, b"no registry\n")
         for path in cwd.glob("mise*.lock"):
@@ -194,11 +200,25 @@ SAID = {
 }
 
 
+# A lock that mise writes with a difference outside every entry.
+OUTSIDE = Held("# one\n", "# another\n", config=True)
+# And one whose entry it moves.
+MOVED = Held(
+    prop_toml.written(lock({"rg": ["1"]})),
+    prop_toml.written(lock({"rg": ["2"]})),
+    config=True,
+)
+
+
 @given(
     drawn=DRAWN,
     dirty=st.sampled_from([dict[str, str](), {"stray": "x"}]),
     handed=st.booleans(),
 )
+@example(drawn={".": ({"mise.lock": OUTSIDE}, "")}, dirty={}, handed=True)
+@example(drawn={"a": ({"mise.lock": OUTSIDE}, "start")}, dirty={}, handed=True)
+@example(drawn={"a": ({"mise.lock": OUTSIDE}, "status")}, dirty={}, handed=True)
+@example(drawn={".": ({"mise.lock": MOVED}, "")}, dirty={}, handed=True)
 def test_a_lock_is_green_only_as_mise_writes_it(
     *, drawn: Drawn, dirty: dict[str, str], handed: bool
 ) -> None:
@@ -212,7 +232,7 @@ def test_a_lock_is_green_only_as_mise_writes_it(
             if path.is_file()
         }
     kinds = {
-        Path(top, name).as_posix(): (held, held.kind(fails=fails))
+        Path(top, name).as_posix(): (held, held.kind(fails=bool(fails)))
         for top, (locks, fails) in drawn.items()
         for name, held in locks.items()
     }
@@ -227,9 +247,15 @@ def test_a_lock_is_green_only_as_mise_writes_it(
     assert err.count("tools is not an object") == sum(
         kind == "broken" for _, kind in kinds.values()
     )
-    assert err.count("CANNOT_JUDGE") == len({
-        Path(path).parent for path, (_, kind) in kinds.items() if kind == "failed"
-    })
+    asked = {
+        top: fails
+        for top, (locks, fails) in drawn.items()
+        if any(held.config for held in locks.values())
+    }
+    assert err.count("CANNOT_JUDGE") == sum(f == "status" for f in asked.values())
+    assert err.count("mise: Permission denied") == sum(
+        fails == "start" for fails in asked.values()
+    )
     red = {path for path, (_, kind) in kinds.items() if kind in {"stray", "drifted"}}
     summed = [line for line in decoded.lines(err) if "drifted from today's" in line]
     assert [{*line.split(": ")[-1].split()} for line in summed] == (

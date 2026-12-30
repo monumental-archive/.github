@@ -215,7 +215,7 @@ def test_a_tree_whose_program_does_more_work_is_red(
 def test_the_belts_valgrind_gives_a_program_one_count() -> None:
     """Counted twice as the command counts a case: one number, and not none."""
     program = Path(support.tool("true"))
-    case = speed.Command("a program", [program.name], os.devnull)
+    case = speed.Command("a program", [program.name], Path(os.devnull))
     tree = speed.Tree("this tree", program.parent, 0, Path(os.devnull))
     first, second = speed.counts(case, tree, [], support.tool("valgrind"))
     assert first == second

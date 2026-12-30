@@ -47,7 +47,7 @@ from belt.decoded import (
     is_array,
     load_json,
 )
-from belt.pg_major import digits, major
+from belt.pg_major import digits, major, major_of
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -96,22 +96,6 @@ def entries(listing: object) -> list[Entry]:
             )
         )
     return out
-
-
-def major_of(version: str) -> int:
-    """Take the major a Postgres version is of, the number before its first dot.
-
-    Returns:
-        The major.
-
-    Raises:
-        UndecodableError: the version begins with no canonical number.
-
-    """
-    head = version.partition(".")[0]
-    if head.startswith("0"):
-        raise UndecodableError(f"{version!r} names no Postgres major")
-    return major(head, version)
 
 
 def planned(text: str) -> list[int]:

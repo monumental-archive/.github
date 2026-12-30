@@ -10,16 +10,15 @@ its arguments and answers from the row's files.
 """
 
 import datetime as dt
-import io
 import os
 import sys
-import tarfile
 from typing import TYPE_CHECKING, override
 
 import pytest
 
-from belt import launcher
+from belt import decoded, findings, launcher
 from belt.release.pgrx import previous_release as previous
+from tests.support import archives
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -42,6 +41,7 @@ done
 cp "${STUB_TARBALL}" "${out}"
 """
 REPO = "acme/demo"
+TARBALL = archives.packed({"pkgroot/demo_ext.control": b"x=1"})
 CRATE = "crates/demo-ext"
 CELL = "demo_ext-1.1.0-pg18-linux-amd64.tar.gz"
 LISTING = f"v1.1.0\t{CELL}\nv1.1.0\tchecksums.txt\n"
@@ -125,21 +125,6 @@ def forge(
     return Forge(tmp_path, monkeypatch, store)
 
 
-def a_tarball() -> bytes:
-    """Pack one file under `pkgroot/`.
-
-    Returns:
-        The gzipped archive.
-
-    """
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
-        member = tarfile.TarInfo("pkgroot/demo_ext.control")
-        member.size = 3
-        tar.addfile(member, io.BytesIO(b"x=1"))
-    return buffer.getvalue()
-
-
 @pytest.mark.parametrize(
     ("version", "key"),
     [
@@ -152,6 +137,15 @@ def a_tarball() -> bytes:
 def test_a_version_keys_by_its_core(version: str, key: tuple[int, ...]) -> None:
     """Numerically, the pre-release and build suffixes cut off."""
     assert previous.version_key(version) == key
+
+
+@pytest.mark.parametrize("version", ["", "abc", "v1.2.3", "1..2", "-1.2.3"])
+def test_what_is_no_version_is_refused_by_name(version: str) -> None:
+    """The argument is quoted back, annotated, never a bare ValueError (#3656)."""
+    with pytest.raises(findings.RefusedError) as refused:
+        previous.version_key(version)
+    assert str(refused.value) == f"{version!r} is not a version, X.Y.Z"
+    assert refused.value.annotate
 
 
 def test_the_graph_is_ordered_numerically() -> None:
@@ -303,6 +297,14 @@ def test_the_listing_is_one_paginated_call(forge: Forge) -> None:
     assert forge.calls() == [API_CALL]
 
 
+def test_a_listing_that_is_not_utf_8_is_refused(forge: Forge) -> None:
+    """In the reader's words, never a UnicodeDecodeError (#3656)."""
+    forge.listing.write_bytes(b"v1\t\xff\n")
+    with pytest.raises(decoded.UndecodableError) as refused:
+        previous.listing(REPO)
+    assert str(refused.value) == "not UTF-8: byte 3 cannot be decoded"
+
+
 @pytest.mark.usefixtures("forge")
 def test_a_failed_read_is_gh_s_own_status(
     monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
@@ -352,7 +354,7 @@ def test_fetch_unpacks_the_predecessor_s_cell(
 ) -> None:
     """The cell's tarball of the predecessor's release, unpacked under DEST."""
     forge.graph("demo_ext--1.0.0--1.1.0.sql")
-    forge.tarball(a_tarball())
+    forge.tarball(TARBALL)
     status = previous.main(fetch_args(forge))
     assert (status, capfd.readouterr()) == (0, ("1.1.0\n", ""))
     unpacked = forge.root / "prevroot" / "pkgroot" / "demo_ext.control"

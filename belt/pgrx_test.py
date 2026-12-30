@@ -66,6 +66,7 @@ from typing import TYPE_CHECKING
 from belt import (
     cargo_workspace,
     coverage_floor,
+    coverage_merge,
     coverage_owner,
     coverage_run,
     decoded,
@@ -73,6 +74,7 @@ from belt import (
     gate_cache_key,
     gate_surface,
     inputs,
+    pg_major,
     pgrx_env,
     pgrx_postgres,
     pinned,
@@ -200,9 +202,9 @@ def derive() -> Plan:
         The plan.
 
     Raises:
-        findings.RefusedError: an extension with no directory, or metadata with no
-            target directory, named. A read of cargo's account that fails
-            ends the command at the launcher (#2444).
+        findings.RefusedError: an extension with no directory, named. A read
+            of cargo's account that fails, or a target directory it does
+            not give, ends the command at the launcher (#2444).
 
     """
     document = cargo_workspace.workspace()
@@ -215,10 +217,7 @@ def derive() -> Plan:
                 f"{crate.spec} is a pgrx extension cargo reports no directory for"
             )
         crates.append(crate)
-    try:
-        root = decoded.as_str(document.get("target_directory"), "target_directory")
-    except decoded.UndecodableError as bad:
-        raise findings.RefusedError(f"cargo metadata: {bad}") from bad
+    root = str(coverage_run.target_directory(document))
     declared = tuple(sorted({m for crate in crates for m in crate.majors}))
     return Plan(crates=tuple(crates), declared=declared, root=root)
 
@@ -254,7 +253,7 @@ def pinned_versions(env: Mapping[str, str], declared: Sequence[int]) -> list[str
     """
     versions = pins(env)
     try:
-        majors = [pgrx_postgres.major_of(version) for version in versions]
+        majors = [pg_major.major_of(version) for version in versions]
     except decoded.UndecodableError as bad:
         raise findings.RefusedError(
             f"the {pgrx_postgres.PACKAGE} pin {bad}", subject=PINS
@@ -360,7 +359,7 @@ def measured_env(
     out = {**env, "CARGO_TARGET_DIR": target}
     out |= pgrx_env.major_env(str(run.major), out)
     asked = coverage_run.show_env()
-    shown = subprocess.run(asked, stdout=subprocess.PIPE, text=True, env=out)
+    shown = subprocess.run(asked, stdout=subprocess.PIPE, env=out)
     if shown.returncode != 0:
         raise findings.RefusedError(
             f"{pinned.spelled(asked)} exited {shown.returncode}",
@@ -434,27 +433,6 @@ def suite(run: Run) -> list[str]:
     return [*pgrx(), "test", f"pg{run.major}"]
 
 
-def total(report: Path) -> str:
-    """Total a report's lines found and hit, as the shell's awk did.
-
-    Returns:
-        The percentage, to 16 significant digits; nothing when the
-        report is unreadable or counts no line.
-
-    """
-    found = hit = 0
-    try:
-        for line in decoded.lines(decoded.text_file(report)):
-            record, _, value = line.partition(":")
-            if record == "LF":
-                found += int(value)
-            elif record == "LH":
-                hit += int(value)
-    except ValueError:
-        return ""
-    return f"{hit * 100 / found:.16g}" if found > 0 else ""
-
-
 def figure(run: Run, env: Mapping[str, str], reports: Path) -> str:
     """Report one measured major, after its suite passed.
 
@@ -489,7 +467,7 @@ def figure(run: Run, env: Mapping[str, str], reports: Path) -> str:
             f"{run.leg}: llvm-cov report exited {done.returncode}",
             status=done.returncode,
         )
-    pct = total(report)
+    pct = coverage_merge.lines_percent(report)
     if not pct:
         raise findings.RefusedError(
             f"{run.leg}: could not read a total from the report — a",
@@ -770,7 +748,7 @@ def cell_major(env: Mapping[str, str]) -> int:
     tool, _, version = label.rpartition("@")
     if tool == pgrx_postgres.PACKAGE:
         with contextlib.suppress(decoded.UndecodableError):
-            return pgrx_postgres.major_of(version)
+            return pg_major.major_of(version)
     raise findings.RefusedError(
         f"{MATRIX} '{label}' names no pinned Postgres",
         [f"{LABEL} runs this task once for each one the repository pins"],

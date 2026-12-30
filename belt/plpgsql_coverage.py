@@ -146,6 +146,7 @@ from belt.decoded import (
     json_file,
     lines,
     load_json,
+    shown_text,
 )
 from belt.typed_std import required
 
@@ -384,7 +385,7 @@ def psql(client: tuple[str, ...], conninfo: str) -> bytes:
         capture_output=True,
     )
     if done.returncode != 0:
-        said = done.stderr.decode(errors="replace").strip()
+        said = shown_text(done.stderr).strip()
         raise ReadError(said or f"psql exited {done.returncode}")
     return done.stdout
 
@@ -479,7 +480,7 @@ def gather(client: tuple[str, ...], conninfo: str) -> Report | Failed:
             "pass the client after --, for example:"
             " collect <conninfo> -- docker exec -i <container> psql"
         )
-    except ReadError as exc:
+    except (OSError, ReadError) as exc:
         return Failed(str(exc))
     try:
         document = as_object(load_json(answer), "the document")
