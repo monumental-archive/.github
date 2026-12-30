@@ -11,7 +11,7 @@ its diff and the run red once, and green counts the modules.
 `--fix` runs `go mod tidy` in each module instead. tidy has no
 finding to leave, so any non-zero is a failure, and a failure ends the
 run with go's status: the fixer contract (#2496). It says nothing on
-success.
+success. Where the run is offline, go makes no request (belt/offline.py).
 
 Usage:
   belt go-tidy [--fix]                (in the repository, from its root)
@@ -21,10 +21,11 @@ Exit 0 green or skipped, 1 with a finding, else go's status under
 """
 
 import argparse
+import os
 import subprocess
 from pathlib import Path
 
-from belt import findings, go_modules, pinned
+from belt import findings, go_modules, offline, pinned
 from belt.skipped import Skip, skipped
 
 
@@ -41,8 +42,9 @@ def tidy(directory: str, *args: str) -> int:
         go's status.
 
     """
+    env = os.environ | offline.given(offline.GO)
     return subprocess.run(
-        [pinned.toolchain("go"), "mod", "tidy", *args], cwd=directory
+        [pinned.toolchain("go"), "mod", "tidy", *args], cwd=directory, env=env
     ).returncode
 
 
