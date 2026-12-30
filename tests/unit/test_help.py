@@ -490,8 +490,7 @@ positional arguments:
   {tool,built,includes,cargo}
     tool                name the tool cache (#1406)
     built               say whether the job built a tool (#3460)
-    includes            hold where mise's copy of the canon is, before a save
-                        (#3594)
+    includes            hold where mise keeps its copy of the canon (#3594)
     cargo               digest the compiler and the inputs the cargo caches
                         hold
 
@@ -527,10 +526,7 @@ options:
   -h, --help  show this help message and exit
 """,
     "gate-cache-key includes": """\
-usage: belt gate-cache-key includes [-h] paths
-
-positional arguments:
-  paths       the directories the entry is of, one a line
+usage: belt gate-cache-key includes [-h]
 
 options:
   -h, --help  show this help message and exit
