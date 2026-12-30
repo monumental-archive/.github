@@ -34,11 +34,11 @@ import re
 import subprocess
 from pathlib import PurePosixPath
 
-from belt import decoded, findings, inputs, pinned, typed_std, workflow_command
+from belt import decoded, findings, inputs, pinned, workflow_command
 from belt.release import forge, repro_resolve
 
 # The address of the run `gh workflow run` started, on a line of its own.
-RUN = re.compile(r"^https://\S+/actions/runs/([0-9]+)$", re.MULTILINE | re.ASCII)
+RUN = re.compile(r"^https://\S+/actions/runs/[0-9]+$", re.MULTILINE | re.ASCII)
 
 # The seconds between two reads of the run. A rebuild takes minutes, and
 # `gh`'s own 3 would read the forge some hundreds of times in each.
@@ -74,11 +74,11 @@ def workflow_file(ref: str) -> str:
     return PurePosixPath(ref.partition("@refs/")[0]).name
 
 
-def start(repo: str, file: str, tag: str) -> re.Match[str]:
+def start(repo: str, file: str, tag: str) -> str:
     """Start a workflow at a tag.
 
     Returns:
-        The address of the run `gh` says it started, its id the group.
+        The address of the run `gh` says it started, which ends in its id.
 
     Raises:
         findings.RefusedError: `gh` refused, in its words, or named no run.
@@ -102,15 +102,15 @@ def start(repo: str, file: str, tag: str) -> re.Match[str]:
         raise findings.RefusedError(
             f"{tag} cannot be rebuilt by its own workflow: {words}", annotate=True
         )
-    run = RUN.search(decoded.shown_text(done.stdout))
-    if run is None:
+    named = RUN.search(decoded.shown_text(done.stdout))
+    if named is None:
         raise findings.RefusedError(
             f"{tag}: gh started the rebuild and named no run", annotate=True
         )
-    return run
+    return named[0]
 
 
-def watch(repo: str, tag: str, run: re.Match[str]) -> None:
+def watch(repo: str, tag: str, address: str) -> None:
     """Wait for the run at a tag to end, its jobs shown as they go.
 
     Raises:
@@ -123,7 +123,7 @@ def watch(repo: str, tag: str, run: re.Match[str]) -> None:
             pinned.tool("gh"),
             "run",
             "watch",
-            typed_std.required(run, 1),
+            address.rpartition("/")[2],
             "--repo",
             repo,
             "--exit-status",
@@ -136,12 +136,12 @@ def watch(repo: str, tag: str, run: re.Match[str]) -> None:
         return
     if words := decoded.shown_text(done.stderr).strip():
         raise findings.RefusedError(
-            f"{tag}: the rebuild could not be watched to its end: {run[0]}",
+            f"{tag}: the rebuild could not be watched to its end: {address}",
             [words],
             annotate=True,
         )
     raise findings.RefusedError(
-        f"{tag} did not rebuild to the published bytes by its own workflow: {run[0]}",
+        f"{tag} did not rebuild to the published bytes by its own workflow: {address}",
         annotate=True,
     )
 
@@ -163,7 +163,7 @@ def main(argv: list[str]) -> int:
     repo = inputs.required("GITHUB_REPOSITORY")
     file = workflow_file(inputs.required("GITHUB_WORKFLOW_REF"))
     tag = latest(repo)
-    run = start(repo, file, tag)
-    workflow_command.notice(f"{file} rebuilds {tag}: {run[0]}")
-    watch(repo, tag, run)
+    address = start(repo, file, tag)
+    workflow_command.notice(f"{file} rebuilds {tag}: {address}")
+    watch(repo, tag, address)
     return 0

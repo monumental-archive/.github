@@ -457,21 +457,20 @@ roll-forward.
   next release is what clears it. One that the rebuild "could not be
   watched to its end" is no verdict either: read the run at its address.
 
-  In the run at the tag, the job "Same bytes, or say so loudly" names the
-  release and the class. A finding there that it "could not be compared"
-  is no verdict: read which step failed and start the audit at the tag
-  again (#1262), with `gh workflow run <file> --ref <tag>`. For one that
-  "did not rebuild to the published bytes", read the scope the finding
-  states before you diagnose, because stele's two finding kinds mean
-  different things. A digest that **differs** from the published one is
-  a build input that escaped pinning, or a later runner image, and never
-  a newer canon (#3855). An artifact reported **absent** is one the
-  judged population held and that rebuild did not produce: the
+  In the run at the tag, the job "Same bytes, or say so loudly" names
+  the release and the class. A finding there that it "could not be
+  compared" is no verdict: read which step failed and start the audit at
+  the tag again (#1262), with `gh workflow run <file> --ref <tag>`. For
+  one that "did not rebuild to the published bytes", read the scope the
+  finding states before you diagnose, because stele's two finding kinds
+  mean different things. A digest that **differs** from the published
+  one is a build input that escaped pinning, or a later runner image,
+  and never a newer canon (#3855). An artifact reported **absent** is
+  one the judged population held and that rebuild did not produce: the
   population is the one target the audit rebuilt, never the class's
-  others (#637). Neither is
-  consumer-facing (the published bytes are still the attested ones);
-  diagnose a divergence before the next release. The next green run on
-  the default branch closes the issue.
+  others (#637). Neither is consumer-facing (the published bytes are
+  still the attested ones); diagnose a divergence before the next
+  release. The next green run on the default branch closes the issue.
 
 - **The supported release carries an advisory and main does not remedy
   it** (an issue of that title, labelled `red-check`): the scheduled

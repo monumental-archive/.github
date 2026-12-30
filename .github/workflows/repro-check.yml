@@ -13,12 +13,13 @@
 #
 # A RELEASE IS REBUILT BY THE WORKFLOW ITS OWN TAG HOLDS (#3855). A
 # workflow started at a tag is the file as the tag has it, pinned to the
-# canon that built the release, so the builder and the release are of one
-# canon, and a newer canon that changes an artifact on purpose turns
-# nothing red here. On a branch it refuses before a job builds. A schedule
-# runs on the default branch alone, so there the caller calls
+# canon that built the release, so the builder and the release are of
+# one canon, and a newer canon that changes an artifact on purpose turns
+# nothing red here. On a branch it refuses before a job builds. A
+# schedule runs on the default branch alone, so there the caller calls
 # `repro-latest.yml`, which starts the same file at the latest release's
-# tag, waits for it and is red with it. A caller's file, whole, for a repository of two classes:
+# tag, waits for it and is red with it. A caller's file, whole, for a
+# repository of two classes:
 #
 #   name: audit-repro
 #

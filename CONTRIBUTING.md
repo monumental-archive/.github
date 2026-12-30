@@ -829,9 +829,9 @@ except those whose time is the repository's own code at a size the canon
 does not know: the jobs of the mutation run and the deep tests that
 mutate, fuzz, measure or run property tests, the public API check, a
 repository's own audits, the job that waits while the latest release is
-rebuilt at its tag, and the job that keeps the Release PR, which runs the
-repository's suite where the gate kept no figures. They grow
-with the code, so a limit sized from one run would cut off a healthy one
+rebuilt at its tag, and the job that keeps the Release PR, which runs
+the repository's suite where the gate kept no figures. They grow with
+the code, so a limit sized from one run would cut off a healthy one
 later. GitHub ends any job at six hours, and the report job holds a leg
 that reached it red (#3167).
 
