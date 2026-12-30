@@ -8,6 +8,9 @@ over generated sources in each language it reads:
   spelt; the same text inside a string literal never is, and a
   character that ends a line for Python's own split and not for git
   moves no line.
+- Invariance (V): a Rust attribute that holds a marker is a finding
+  wherever it stands in the code and however it is laid out, on the line
+  it opens (#3838); quoted, it is none.
 - Refusal (R): `scan` reads any bytes under any suffix and answers
   with findings, never a traceback.
 - Invariance (V): the command names every marker of the tracked files it
@@ -48,9 +51,13 @@ python_marker = st.composite(draw_python_marker)
 
 # Per by-line language: a marker comment, and a code line it may follow.
 LINE_MARKERS = {
-    ".rs": (["#[coverage(off)]", "#![cfg_attr(coverage, x)]"], "let x = 1;"),
     ".ts": (
-        ["// istanbul ignore next", "/* c8 ignore start */", "// v8 ignore"],
+        [
+            "// istanbul ignore next",
+            "/* c8 ignore start */",
+            "// v8 ignore",
+            "/* node:coverage ignore next */",
+        ],
         "x();",
     ),
     ".go": (["//go:build !coverage", "// coverage:ignore"], "x := 1"),
@@ -84,11 +91,11 @@ def test_comments_count_strings_do_not(rows: list[tuple[str, str]]) -> None:
     assert found_lines == expected, lines
 
 
-# The other languages: a quoted marker is not a marker.
+# The languages read by the line: a quoted marker is not a marker.
 @given(
     st.sampled_from(sorted(LINE_MARKERS)),
     st.lists(
-        st.tuples(st.sampled_from(["comment", "string", "plain"]), st.integers(0, 2)),
+        st.tuples(st.sampled_from(["comment", "string", "plain"]), st.integers(0, 3)),
         max_size=8,
     ),
 )
@@ -96,7 +103,7 @@ def test_comments_count_strings_do_not(rows: list[tuple[str, str]]) -> None:
 def test_quoted_markers_never_count(suffix: str, rows: list[tuple[str, int]]) -> None:
     """Every marker line is found; the same text quoted is not."""
     markers, code = LINE_MARKERS[suffix]
-    rules = {".rs": ce.RUST_RULES, ".ts": ce.SCRIPT_RULES, ".go": ce.GO_RULES}[suffix]
+    rules = {".ts": ce.SCRIPT_RULES, ".go": ce.GO_RULES}[suffix]
     lines, expected = [], []
     for number, (how, pick) in enumerate(rows, start=1):
         marker = markers[pick % len(markers)]
@@ -110,6 +117,49 @@ def test_quoted_markers_never_count(suffix: str, rows: list[tuple[str, int]]) ->
     found = ce.by_line(f"m{suffix}", "\n".join(lines), rules)
     found_lines = [f.line for f in found]
     assert found_lines == expected, lines
+
+
+# The tokens of a marker, by the rule it breaks. A space is where Rust
+# takes any, so a layout is what stands there.
+ATTRIBUTES = [
+    ("# [ coverage ( off ) ]", "rust: coverage(off)"),
+    ("# ! [ cfg_attr ( coverage_nightly , coverage ( off ) ) ]", "rust: coverage(off)"),
+    ("# [ cfg ( not ( coverage ) ) ]", "rust: cfg(coverage)"),
+    ('# [ cfg ( any ( feature = "a]" , coverage_nightly ) ) ]', "rust: cfg(coverage)"),
+    ("# ! [ cfg_attr ( coverage , x ) ]", "rust: cfg(coverage)"),
+]
+# Code a marker stands in, and the quotes it is text in.
+STANDS = ["", "fn a() {} ", "mod a { fn b() {} ", "/* a */ ", "let c = '\"'; "]
+QUOTES = [('"', '"'), ('r##"', '"##'), ("// ", ""), ("/* ", " */")]
+GAPS = [" ", "\n", "\n    ", "\t", " \r\n"]
+
+
+@given(
+    st.sampled_from(ATTRIBUTES),
+    st.sampled_from(["", "\n", "// \f\x85\u2028\r;\n\n"]),
+    st.sampled_from(STANDS),
+    st.sampled_from(QUOTES),
+    st.data(),
+)
+def test_a_rust_attribute_is_named_wherever_it_stands(
+    drawn: tuple[str, str],
+    above: str,
+    stands: str,
+    quotes: tuple[str, str],
+    data: st.DataObject,
+) -> None:
+    """Named once, on the line it opens; its text in quotes never."""
+    marker, rule = drawn
+    laid = "".join(
+        data.draw(st.sampled_from(GAPS)) if char == " " else char for char in marker
+    )
+    line = above.count("\n") + 1
+    assert ce.rust("m.rs", f"{above}{stands}{laid} x\n") == [
+        ce.Finding("m.rs", line, rule)
+    ]
+    opens, closes = quotes
+    quoted = marker.replace('"', "")
+    assert ce.rust("m.rs", f"{above}a = {opens}{quoted}{closes};\n") == []
 
 
 # Any file, any language: findings, never a traceback.

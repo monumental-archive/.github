@@ -596,19 +596,20 @@ They see nothing else: an inner `#![allow(…)]`, plain or under
 belt's own command (measured, #1857; a `[lints.rust]` allow silences
 rustc's lint today, since `-D warnings` raises only warn-level lints).
 So `lint:rust` refuses those forms itself, over tracked files:
-`rust_suppressions.py` lexes the sources and reads every `Cargo.toml`
-with `tomllib`. What is left is `#[expect]`, which errors the moment it
-stops being needed, except in two cases the same module refuses. Where
-the ladder allows its lint, it never errors (#3215, above). Where it
-stands on a module or a crate, one site fulfils it as well as a hundred
-do, so it hides each site added under it, and the org had removed the
-form by hand four times (#3230). That is an inner attribute at the top
-of a file or an inline module and an outer one on a `mod`, for any lint,
-plain or under `cfg_attr`; the expectation goes on the item, with a
-reason true of that item. The task also refuses crate-level suppression
-of a whole group by name. All four are policing rather than
-construction, and are named as such: no clippy setting bounds an
-expectation's scope.
+`rust_suppressions.py` takes the sources' attributes from
+`belt/rust_source.py`, the belt's one reader of them (#3838), and reads
+every `Cargo.toml` with `tomllib`. What is left is `#[expect]`, which
+errors the moment it stops being needed, except in two cases the same
+module refuses. Where the ladder allows its lint, it never errors
+(#3215, above). Where it stands on a module or a crate, one site fulfils
+it as well as a hundred do, so it hides each site added under it, and
+the org had removed the form by hand four times (#3230). That is an
+inner attribute at the top of a file or an inline module and an outer
+one on a `mod`, for any lint, plain or under `cfg_attr`; the expectation
+goes on the item, with a reason true of that item. The task also refuses
+crate-level suppression of a whole group by name. All four are policing
+rather than construction, and are named as such: no clippy setting
+bounds an expectation's scope.
 
 **rustfmt, and why its maximum is smaller than it looks** (#445). The
 format half of `lint:rust`, sharing the task with clippy on the
