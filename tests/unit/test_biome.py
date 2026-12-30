@@ -80,7 +80,7 @@ SHAPE = [
 ]
 
 
-# What the pinned biome wrote (testdata/SOURCE.md).
+# What biome wrote (testdata/SOURCE.md).
 RECORDED = Path(__file__).parents[1] / "testdata" / "biome-2.6.11"
 
 
