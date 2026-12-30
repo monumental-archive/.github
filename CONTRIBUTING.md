@@ -42,6 +42,12 @@ executable form:
    reads the tasks once from the network and keeps them; after that a
    clone works offline.
 
+   `mise run fix` writes those includes (#3860), in `mise.toml` and in
+   each environment's file, below, at the commit and the version the gate
+   stub pins. They stand above a marker line; what is below it is the
+   repository's own. `renovate.json` it writes whole: a rule a repository
+   needs goes in the org's preset.
+
    The settings mise runs under are the canon's, in a generated file,
    `.config/mise/conf.d/canon.toml` (#3598): `mise run fix` writes it, and
    `lint:canon-files` holds it to the canon's master. mise takes any other

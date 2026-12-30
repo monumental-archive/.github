@@ -5,5 +5,7 @@ include = [
   "git::https://github.com/monumental-archive/.github.git//mise/include/typescript.toml?ref=<sha>", # vX.Y.Z
 ]
 
+# The canon writes what is above this line; what is below is this repository's.
+
 [tools]
 # node = "xx.xx.x"

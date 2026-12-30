@@ -14,24 +14,30 @@ written for two moments: wiring a repository in, and a release going wrong.
    [`workflow-templates/ci.yml`](../workflow-templates/ci.yml) to
    `.github/workflows/ci.yml`, and from [`scaffold/`](../scaffold/)
    `mise.toml` and `.config/mise/conf.d/canon.toml`, each to the path it
-   has there. The workflow and the settings are generated files, copied
-   this once by hand: the canon pin on the workflow's `uses:` line is
-   the one a clone's belt is fetched at, and mise starts no task of the
-   belt's without the settings (#3598). Name the default branch in
-   `canon.toml` and give it a table for each workflow the repository
-   runs (step 2). `git add` them, run the once-per-clone lines of
-   `CONTRIBUTING.md`, requirement 1, then `mise run fix`: it writes
-   every workflow, `.config/mise/conf.d/canon.toml`, `.editorconfig`,
+   has there. These three are generated files, copied this once by hand:
+   the canon pin on the workflow's `uses:` line is the one a clone's
+   belt is fetched at, so write its commit in place of each `<sha>` in
+   `mise.toml`, and mise starts no task of the belt's without the
+   settings (#3598). `git add` an empty `mise.<env>.toml` for each
+   environment the repository needs (`scaffold/README.md`), which `fix`
+   fills. Name the default branch in `canon.toml` and give it a table
+   for each workflow the repository runs (step 2). `git add` them, run
+   `mise lock` and the once-per-clone lines of `CONTRIBUTING.md`,
+   requirement 1, then `mise run fix`: it writes every workflow,
+   `.config/mise/conf.d/canon.toml`, `.editorconfig`,
    `.github/CODEOWNERS`, `.miserc.toml`, `mise.linux.toml`,
-   `lefthook.yml`, `CLAUDE.md`'s code-standard section and, once
-   `REUSE.toml` declares a licence, `SECURITY-INSIGHTS.yml`. An
-   `.editorconfig` the repository already has is left until it holds the
-   line `fix` prints, above the sections that are its own. `git add`
-   what it wrote. From then on `lint:canon-files` holds each to its
-   master: change `canon.toml` and run `mise run fix`, never the file.
+   `lefthook.yml`, `renovate.json`, `mise.toml` and each environment's
+   file down to the marker line (#3860), `CLAUDE.md`'s code-standard
+   section and, once `REUSE.toml` declares a licence,
+   `SECURITY-INSIGHTS.yml`. An `.editorconfig` or a mise config the
+   repository already has is left until it holds the line `fix` prints,
+   above the part that is its own. `git add` what it wrote, and lock the
+   environments, as requirement 1 says. From then on `lint:canon-files`
+   holds each to its master: change `canon.toml` and run `mise run fix`,
+   never the file.
 
    The rest is the repository's own, copied once from
-   [`scaffold/`](../scaffold/): `renovate.json`, and `mise.toml` above.
+   [`scaffold/`](../scaffold/), whose `README.md` has the list.
    A repo with JavaScript or TypeScript also copies `biome.json.stub` to
    the root as `biome.json` and names the frameworks it uses in
    `linter.domains` — the .stub suffix for the same nested-config reason

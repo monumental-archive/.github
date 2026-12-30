@@ -217,8 +217,8 @@ def lacks(environment: str) -> str:
     """
     return (
         f"the tree tracks no mise.{environment}.toml, which holds the"
-        f" {environment} tools: copy the canon's scaffold/mise.{environment}.toml"
-        f" and run `MISE_ENV={environment} mise lock`"
+        f" {environment} tools: `git add` an empty one, run"
+        f" `mise run fix:canon-files`, then `MISE_ENV={environment} mise lock`"
     )
 
 

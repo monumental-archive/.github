@@ -13,22 +13,27 @@ gate stayed green.
   every tracked file under scaffold/ is a stub at the path it takes in
   a new repository, a trailing `.stub` stripped (#2189), unless
   DECLINED names it or it is a master fix:canon-files renders; a stub
-  added to scaffold/ is assembled with no table to edit. The settings the
-  canon decides are such a master and are assembled: mise starts no task of
-  the belt's without them, that fixer included (#3598);
+  added to scaffold/ is assembled with no table to edit. BY_HAND are such
+  masters and are assembled, with the gate stub, as a new repository copies
+  them: mise starts no task of the belt's without them, that fixer
+  included (#3598, #3860). So is each environment's mise config, which that
+  fixer writes only where the repository tracks one;
   the probe's own files (`probe`) are added and the tree is tracked,
   then fix:canon-files writes the files the canon masters from the
   stub's `.github/canon.toml`, as a new repository does (#3442), and
   the tree is committed once: every belt linter reads the tracked files,
   and a later fixer's rewrite is meant to stay out of the index;
-  the belt its mise configs include is THIS COMMIT'S (#3459): each entry
-  names the same path in the canon's own tree, and each lock is the
-  canon's, so a belt change in the branch is what is assembled. A config
-  that pins no tool, as mise.linux.toml, has none (#3462). A local
-  config of the scratch tree's, which git does not track, opens the
-  canon's tree to a cached lint's sandbox: a repository's lint finds the
-  belt among mise's own fetched trees;
-  mise starts once for the fixers and once for the gate's tasks (#3545),
+  the belt its mise configs include is THIS TREE'S (#3459): the canon's
+  tracked files are committed to a second scratch repository (`served`),
+  the gate stub pins that commit, and mise fetches it by the address the
+  masters write, which git is told is that repository's. So a belt change
+  in the branch is what is assembled, delivered as every repository's is
+  (#3860), and each lock is the canon's. A config that pins no tool, as
+  mise.linux.toml, has none (#3462). What mise fetched is in a cache of the
+  scratch directory's, and a local config, which git does not track, opens
+  that to a cached lint's sandbox, as the master opens mise's own;
+  mise starts once to list the tasks, which is when it fetches the belt,
+  then once for the fixers and once for the gate's tasks (#3545),
   offline, so neither it nor a fixer makes a request (#3753): the task's
   header names every environment of theirs, so their tools are installed
   before this runs. It starts in the scratch tree, with every inherited
@@ -46,48 +51,53 @@ gate stayed green.
 Usage:
   belt scaffold-assembly
 
-Run from the canon's top (the task's `dir`): it reads scaffold/,
-LICENSE, the belt and its locks there. Exit 0
-on an all-green run or a skip, 1 on a finding, 2 on a usage error.
-Stdlib only, and git and mise on PATH.
+Run from the canon's top (the task's `dir`): it reads the tracked files
+there. Exit 0 on an all-green run or a skip, 1 on a finding, 2 on a usage
+error.
+Stdlib only, and git, mise and rsync on PATH.
 """
 
 from __future__ import annotations
 
 import argparse
 import os
-import re
 import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
 from belt import (
+    canon_bump,
     canon_files,
     decoded,
     findings,
     gate_cache_key,
     gate_shard,
+    identity,
     mise_config,
     mise_tasks,
     own_config,
     selections,
     tracked,
+    tracked_copy,
     workflow_command,
 )
 from belt.skipped import skipped
 
 SCAFFOLD = "scaffold/"
 STUB = ".stub"
-# How the stub names the belt, at a commit the copier fills in: which path
-# of the canon's tree.
-INCLUDED = re.compile(r"git::https://[^\"]+?\.git//([^\"?]+)\?ref=<sha>")
+# The masters a new repository copies by hand, each to the path it has.
+BY_HAND = frozenset({canon_files.SETTINGS, mise_config.ROOT_CONFIG})
+# The gate stub, copied by hand too, and the version it is pinned at here: no
+# release's, since the commit beside it is none's.
+GATE = "ci.yml"
+UNRELEASED = "v0.0.0"
+# The assembled root config and each environment's (#3460).
+CONFIGS = "mise*.toml"
 # The line a cached lint's template lists what the sandbox opens under, in
 # PLATFORM_CONFIG's master, and the config mise reads over that (#3462).
 ALLOWED = "allow_read = [\n"
 LOCAL = "mise.linux.local.toml"
-# Its root config and each environment's (#3460).
-CONFIGS = "mise*.toml"
 # The fixer that writes the workflows, and the rest of what the canon
 # masters, from the stubs' values.
 WRITER = "fix:canon-files"
@@ -114,9 +124,11 @@ REPORT = """\
     pins no tool beside the belt's
   added by the probe, not the scaffold: stryker.config.json and .coverage-floor
     (a repository shipping TypeScript adopts both, #1910)
-  written by fix:canon-files, not copied: the masters it renders, but for the
-    mise settings it runs under, and the workflows the stub's
-    .github/canon.toml names
+  written by fix:canon-files, not copied: the masters it renders, but for
+    those mise starts no task without, which it writes over: the mise
+    settings, and mise.toml, each mise.<env>.toml and the gate stub, pinned
+    at a commit of this tree; and the workflows the stub's .github/canon.toml
+    names
   not exercised: .tsx and .cts — the scaffold's tsconfig declares no jsx, which
     a .tsx file needs (TS6142), and under verbatimModuleSyntax +
     erasableSyntaxOnly a .cts file can hold no module syntax at all (#868)
@@ -189,15 +201,10 @@ GIT = {
 def take(source: str, dest: Path) -> None:
     """Copy a tracked file of the canon, its mode kept, to `dest`.
 
-    Raises:
-        findings.RefusedError: it cannot be read.
-
+    `served` has read every one before.
     """
     dest.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        shutil.copy(source, dest)
-    except OSError as err:
-        raise findings.RefusedError(f"{source} is tracked but unreadable here") from err
+    shutil.copy(source, dest)
 
 
 def probe(tree: Path) -> None:
@@ -248,23 +255,28 @@ def probe(tree: Path) -> None:
         dest.write_text(text)
 
 
-def assemble(stubs: list[str], tree: Path) -> int:
+def assemble(stubs: list[str], tree: Path, sha: str) -> int:
     """Copy each stub to its path in `tree`, but DECLINED's and most masters.
 
-    The belt each mise config includes becomes this canon's own.
+    The gate stub and each mise config pin the canon at `sha`, as whoever
+    copies them writes it: to list one task, mise reads every environment's.
 
     Returns:
-        How many were assembled.
+        How many were assembled, the gate stub aside.
 
     """
     rendered = {*canon_files.RENDERED, canon_files.STATEMENT}
-    left = DECLINED.keys() | rendered - {canon_files.SETTINGS}
+    left = DECLINED.keys() | rendered - BY_HAND
     taken = [stub for stub in stubs if stub.removeprefix(SCAFFOLD) not in left]
     for stub in taken:
         take(stub, tree / stub.removeprefix(SCAFFOLD).removesuffix(STUB))
-    here = Path.cwd().as_posix()
+    canon = identity.repository()
+    gate = tree / canon_files.WORKFLOWS / GATE
+    take(f"{canon_files.TEMPLATES.name}/{GATE}", gate)
+    gate.write_text(canon_bump.moved(decoded.text_file(gate), canon, UNRELEASED, sha))
+    pin = f"{sha} # {UNRELEASED}"
     for config in tree.glob(CONFIGS):
-        config.write_text(INCLUDED.sub(rf"{here}/\1", decoded.text_file(config)))
+        config.write_text(canon_files.at(decoded.text_file(config), pin))
     return len(taken)
 
 
@@ -286,44 +298,100 @@ def clean() -> dict[str, str]:
     return kept | GIT
 
 
-def git(tree: Path, *steps: list[str]) -> None:
-    """Run git's steps in `tree`, a repository of its own.
-
-    Raises:
-        findings.RefusedError: a step failed.
-
-    """
-    for step in steps:
-        if subprocess.run(["git", *step], cwd=tree, env=clean()).returncode:
-            raise findings.RefusedError("the scratch repository could not be committed")
-
-
-def opened(canon: Path) -> str:
-    """Write the LOCAL of a repository that includes the belt of `canon` by path.
+def git(tree: Path, *command: str) -> str:
+    """Run a git command in `tree`, a repository of its own.
 
     Returns:
-        The master of PLATFORM_CONFIG, whose list also holds that tree.
+        What it printed, its line's end off.
+
+    Raises:
+        findings.RefusedError: it failed.
+
+    """
+    done = subprocess.run(
+        ["git", *command], cwd=tree, env=clean(), stdout=subprocess.PIPE
+    )
+    if done.returncode:
+        raise findings.RefusedError("the scratch repository could not be committed")
+    return decoded.load_text(done.stdout).strip()
+
+
+def served(canon: Path) -> str:
+    """Commit the tracked files of the tree this stands in, at `canon`.
+
+    A file git would ignore is one a repository may track, so none is left
+    out.
+
+    Returns:
+        The commit.
+
+    Raises:
+        findings.RefusedError: a file was not copied, or git refused.
+
+    """
+    canon.mkdir()
+    if tracked_copy.copied(canon):
+        raise findings.RefusedError("the canon's tracked files could not be copied")
+    git(canon, "init", "-q")
+    git(canon, "add", "-A", "-f")
+    git(canon, "commit", "-m", COMMIT)
+    return git(canon, "rev-parse", "HEAD")
+
+
+def fetching(canon: Path) -> dict[str, str]:
+    """Name what has a mise fetch the canon from `canon`, and from nowhere else.
+
+    git reads the address the masters write as that directory's, and mise's
+    own two readers of git, which need not, are off.
+
+    Returns:
+        The variables, over GIT's.
+
+    """
+    given = int(GIT["GIT_CONFIG_COUNT"])
+    return {
+        "GIT_CONFIG_COUNT": str(given + 1),
+        f"GIT_CONFIG_KEY_{given}": f"url.{canon.as_uri()}.insteadOf",
+        f"GIT_CONFIG_VALUE_{given}": f"https://github.com/{identity.repository()}.git",
+        "MISE_GIX": "false",
+        "MISE_LIBGIT2": "false",
+        "MISE_OFFLINE": "0",
+    }
+
+
+def opened(canon: Path, tree: Path) -> str:
+    """Write the LOCAL of a repository whose belt is in `tree`.
+
+    Returns:
+        The master of PLATFORM_CONFIG in `canon`, whose list also holds that
+        tree.
 
     """
     master = decoded.text_file(canon / SCAFFOLD / mise_config.PLATFORM_CONFIG)
-    return master.replace(ALLOWED, f'{ALLOWED}  "{canon.as_posix()}",\n')
+    return master.replace(ALLOWED, f'{ALLOWED}  "{tree.as_posix()}",\n')
 
 
-def written(inner: Inner) -> None:
+def written(inner: Inner, canon: Path) -> list[str]:
     """Track the assembled tree, have the canon's files written, and commit.
 
     LOCAL is written last, so git tracks no part of it.
+
+    Returns:
+        The tasks the belt names inside it.
 
     Raises:
         findings.RefusedError: a git step or the writer failed.
 
     """
-    add = ["add", "-A"]
-    git(inner.tree, ["init", "-q", "-b", "main"], add)
+    git(inner.tree, "init", "-b", "main")
+    git(inner.tree, "add", "-A")
+    names = inner.tasks(canon)
     if not inner.green([WRITER]):
         raise findings.RefusedError(f"{WRITER} failed on scaffold/.github/canon.toml")
-    git(inner.tree, add, ["commit", "-q", "-m", COMMIT, "-m", SIGNOFF])
-    (inner.tree / LOCAL).write_text(opened(Path.cwd()))
+    git(inner.tree, "add", "-A")
+    git(inner.tree, "commit", "-m", COMMIT, "-m", SIGNOFF)
+    (inner.tree / LOCAL).write_text(opened(Path.cwd(), inner.cache))
+    return names
 
 
 class Inner:
@@ -339,21 +407,26 @@ class Inner:
         """
         self.tree = tree
         self.ended = tree.with_name("ended.json")
+        self.cache = tree.with_name("cache")
         self.env = clean() | {
             **gate_cache_key.OFFLINE,
+            "MISE_CACHE_DIR": str(self.cache),
             "MISE_COLOR": "0",
             "MISE_CONFIG_DIR": str(conf),
             "MISE_TRUSTED_CONFIG_PATHS": str(tree),
         }
 
-    def tasks(self) -> list[str]:
+    def tasks(self, canon: Path) -> list[str]:
         """List the tasks the belt names inside the assembled repository.
+
+        The first start of mise there, so the one that fetches the belt, from
+        `canon`: every later one finds it in the cache.
 
         Returns:
             Every task name, hidden ones included, sorted.
 
         """
-        return sorted(mise_tasks.tasks(cwd=self.tree, env=self.env))
+        return sorted(mise_tasks.tasks(cwd=self.tree, env=self.env | fetching(canon)))
 
     def failed(self) -> list[str]:
         """Read which tasks failed from the report mise wrote as the run ended.
@@ -496,14 +569,14 @@ def main(argv: list[str]) -> int:
         return skipped("no tracked scaffold/, not the canon")
     with tempfile.TemporaryDirectory() as scratch:
         tree, conf = Path(scratch, "repository"), Path(scratch, "conf")
+        canon = Path(scratch, "canon")
         tree.mkdir()
         conf.mkdir()
-        count = assemble(stubs, tree)
+        count = assemble(stubs, tree, served(canon))
         probe(tree)
         report(count)
         inner = Inner(tree, conf)
-        written(inner)
-        fixers, gates = gate(inner, inner.tasks())
+        fixers, gates = gate(inner, written(inner, canon))
     task = findings.task_name()
     workflow_command.say(
         f"{task}: {fixers} fixer(s) then {gates} gate task(s), all green"

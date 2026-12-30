@@ -1,7 +1,7 @@
 """lint:scaffold-assembly's task file, over the canon's own scaffold/ (#777).
 
 Each row runs the task's file as mise runs it, on links to the canon's
-scaffold/ and LICENSE, beside a belt of the row's own: a fixer that
+scaffold/, gate stub and LICENSE, beside a belt of the row's own: a fixer that
 writes nothing and a few small tasks. The mise it starts is the real
 one, so what the command asks of it, how mise labels what a task said
 and the report it writes are mise's own (#3545), on a runner's terms:
@@ -53,7 +53,12 @@ def scaffold(tmp_path: Path, plant: repo_support.Plant) -> Path:
 
     """
     names = repo_support.tracked(
-        repo_support.CANON, "scaffold/", "LICENSE", "mise.lock", selections.LOCK_TREES
+        repo_support.CANON,
+        "scaffold/",
+        "workflow-templates/ci.yml",
+        "LICENSE",
+        "mise.lock",
+        selections.LOCK_TREES,
     )
     includes = repo_support.tracked(repo_support.CANON, "mise/include/")
     return plant(tmp_path / "canon", names, dict.fromkeys(includes, ""))
@@ -109,10 +114,10 @@ def test_the_task_assembles_the_canons_own_scaffold(
     assert (done.returncode, done.stderr) == (0, "")
     said = done.stdout.splitlines()
     stubs = repo_support.tracked(repo_support.CANON, "scaffold/")
-    # The security statement's master is one more, and the settings, which
-    # are assembled, one less.
-    left = len(scaffold_assembly.DECLINED) + len(canon_files.RENDERED)
-    count = len(stubs) - left
+    # The security statement's master is one more, and those copied by hand,
+    # which are assembled, so many less.
+    masters = len(canon_files.RENDERED) + 1 - len(scaffold_assembly.BY_HAND)
+    count = len(stubs) - len(scaffold_assembly.DECLINED) - masters
     assert (said[0], said[-1]) == (
         f"{TASK}: {count} stub(s) assembled into a scratch repository",
         f"{TASK}: 2 fixer(s) then 1 gate task(s), all green",
