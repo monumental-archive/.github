@@ -29,7 +29,7 @@ from hypothesis import strategies as st
 from belt import decoded, findings
 from belt.release import security_release
 from belt.release.security_release import Package
-from tests.support import answering, prop_gh
+from tests.support import answering, git_lists, prop_gh
 from tests.support.ended import Ended, ended
 from tests.support.prop_json import JSON
 from tests.support.workflow_command import read_back
@@ -85,20 +85,27 @@ class World(NamedTuple):
             The answers.
 
         """
-        tracks = "git ls-files --error-unmatch -- "
         return {
             "gh pr list ": self.pulls,
             "gh issue list ": self.issues,
             "gh issue create ": answering.Answer(self.created),
             "gh issue close ": answering.Answer(),
             "stele assert blast-radius ": self.report,
-            f"{tracks}go.mod": answering.Answer(int(self.modules is None)),
-            f"{tracks}Cargo.lock": answering.Answer(int(self.lock is None)),
             "go list ": self.modules or answering.Answer(1),
             "go env ": answering.Answer(0, b"go1.27.4\n"),
             "mise run audit:deny": self.deny,
             "mise run audit:go-vulns": self.vulns,
         }
+
+    def tracked(self) -> list[str]:
+        """Name the files git holds.
+
+        Returns:
+            Those of the languages the tree has.
+
+        """
+        held = {"go.mod": self.modules, "Cargo.lock": self.lock}
+        return [name for name, there in held.items() if there is not None]
 
 
 class Run(NamedTuple):
@@ -121,6 +128,8 @@ def ran(world: World) -> Run:
     closed: list[str] = []
 
     def answer(call: answering.Call) -> answering.Answer | None:
+        if "ls-files" in call.argv:
+            return git_lists.listed(call, world.tracked())
         words = " ".join(call.argv)
         if words.startswith("gh issue create "):
             assert call.after("--body-file") == "-"

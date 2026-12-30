@@ -26,7 +26,7 @@ from hypothesis import strategies as st
 
 from belt import decoded
 from belt.release import prepare_release
-from tests.support import answering
+from tests.support import answering, git_lists
 from tests.support.ended import Ended, ended
 from tests.support.prop_json import JSON
 from tests.support.workflow_command import read_back
@@ -71,11 +71,10 @@ def ran(plan: bytes, tree: Tree) -> Run:
 
     def answer(call: answering.Call) -> answering.Answer | None:
         match call.argv:
-            case ["git", "ls-files", "--error-unmatch", "--", "Cargo.lock"]:
-                return answering.Answer(0 if tree.locked else 1)
+            case ["git", "--literal-pathspecs", *_, "Cargo.lock"]:
+                return git_lists.holds(call, tracked=tree.locked)
             case ["git", "ls-files", "-z", "--", "*--next.sql"]:
-                listed = "".join(f"{stub}\0" for stub in tree.stubs)
-                return answering.Answer(0, listed.encode())
+                return git_lists.listed(call, tree.stubs)
             case ["stele", "derive", "release-plan", *_, "--out", out]:
                 if tree.stele == 0:
                     Path(out).write_bytes(plan)
