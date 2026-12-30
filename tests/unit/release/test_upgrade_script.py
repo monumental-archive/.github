@@ -817,7 +817,27 @@ def test_a_function_defined_twice_in_one_schema_is_refused(
     assert derive(f"{second};\n{first};\n", real.new) == stopped(words)
 
 
-def test_a_schema_is_named_after_if_not_exists(derive: Derive, real: Real) -> None:
+def test_a_type_written_as_a_shell_and_a_definition_derives_nothing_against_itself(
+    derive: Derive, real: Real
+) -> None:
+    """Pgrx writes a type twice: one key, and no function's refusal."""
+    typ = real.prev + PAIR_SHELL + PAIR_OF_INTS
+    assert derive(typ, typ) == derive(real.prev, real.prev)
+
+
+def test_a_statement_written_twice_is_the_same_statement(
+    derive: Derive, real: Real
+) -> None:
+    """A replayed or an opaque one, which the server runs twice."""
+    one = real.prev + ANSWER_COMMENT + SEED_ROW
+    twice = one + ANSWER_COMMENT + SEED_ROW
+    assert derive(one, twice) == derive(real.prev, real.prev)
+    assert derive(twice, one) == derive(real.prev, real.prev)
+
+
+def test_a_schema_created_if_not_exists_is_dropped_by_its_name(
+    derive: Derive, real: Real
+) -> None:
     """Pgrx creates every schema IF NOT EXISTS, a comment after its `;`."""
     one, two = (f"CREATE SCHEMA IF NOT EXISTS {n}; /* lab::{n} */\n" for n in "ab")
     assert derive(real.prev + one, real.prev + one + two) == real.written(
@@ -850,14 +870,17 @@ def test_an_unquoted_name_is_one_in_any_case(derive: Derive, real: Real) -> None
     )
 
 
-def test_a_standard_sql_body_is_one_statement(derive: Derive, real: Real) -> None:
+def test_a_begin_atomic_body_over_several_lines_is_one_statement(
+    derive: Derive, real: Real
+) -> None:
     """`BEGIN ATOMIC ... END` holds statements, and a CASE ends inside it.
 
     BEGIN alone, END alone and a CASE outside one hold none.
     """
     body = (
         "CREATE FUNCTION lab_f(a INT) RETURNS INT BEGIN /* one */ ATOMIC\n"
-        "SELECT 1;\nSELECT (CASE WHEN a = 1 THEN 1 END);\nSELECT 2;\nEND;"
+        "SELECT CASE WHEN a = 1 THEN 1 END;\n"
+        "SELECT (CASE WHEN a = 1 THEN 1 END);\nSELECT 2;\nEND;"
     )
     created = body.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
     grant = "GRANT SELECT ON lab_t TO lab;"
