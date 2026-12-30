@@ -124,6 +124,10 @@ INHERITED: dict[str, str] = {
     "CARGO_HOME": "where cargo's toolchain lives",
     "RUSTUP_HOME": "where rustup's toolchains live",
     "RUSTUP_TOOLCHAIN": "the toolchain mise selected for this run",
+    # The run's own directory (tests/conftest.py): a mise that a row
+    # starts links the shims it writes to the first `mise` on PATH, which
+    # may be a row's stand-in, so the machine's are never those (#3815).
+    "MISE_SHIMS_DIR": "where mise writes its shims",
 }
 
 # What a tool needs beyond INHERITED, per tool, each with why. A row
