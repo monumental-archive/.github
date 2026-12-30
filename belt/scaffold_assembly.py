@@ -334,7 +334,7 @@ def served(canon: Path) -> str:
         raise findings.RefusedError("the canon's tracked files could not be copied")
     git(canon, "init", "-q")
     git(canon, "add", "-A", "-f")
-    git(canon, "commit", "-q", "-m", COMMIT)
+    git(canon, "commit", "-m", COMMIT)
     return git(canon, "rev-parse", "HEAD")
 
 
@@ -383,13 +383,13 @@ def written(inner: Inner, canon: Path) -> list[str]:
         findings.RefusedError: a git step or the writer failed.
 
     """
-    git(inner.tree, "init", "-q", "-b", "main")
+    git(inner.tree, "init", "-b", "main")
     git(inner.tree, "add", "-A")
     names = inner.tasks(canon)
     if not inner.green([WRITER]):
         raise findings.RefusedError(f"{WRITER} failed on scaffold/.github/canon.toml")
     git(inner.tree, "add", "-A")
-    git(inner.tree, "commit", "-q", "-m", COMMIT, "-m", SIGNOFF)
+    git(inner.tree, "commit", "-m", COMMIT, "-m", SIGNOFF)
     (inner.tree / LOCAL).write_text(opened(Path.cwd(), inner.cache))
     return names
 
