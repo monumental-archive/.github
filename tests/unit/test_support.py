@@ -106,7 +106,7 @@ def test_mise_writes_its_shims_in_the_runs_directory(
     said = decoded.as_object(decoded.load_json(done.stdout), "mise doctor")
     named = decoded.as_object(said["dirs"], "dirs")
     assert named["shims"] == os.environ["MISE_SHIMS_DIR"]
-    assert named["shims"] != str(Path(decoded.as_str(named["data"], "data")) / "shims")
+    assert named["shims"] != str(decoded.as_path(named["data"], "data") / "shims")
 
 
 @contextlib.contextmanager
