@@ -91,7 +91,8 @@ def running() -> str | None:
     match words:
         case [_, version, *_]:
             return version
-    return None
+        case _:
+            return None
 
 
 def seams(files: list[str]) -> None:
