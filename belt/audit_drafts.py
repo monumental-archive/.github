@@ -116,15 +116,15 @@ def releases(repo: str) -> list[Release]:
     for item in forge.listed(endpoint):
         stamp = decoded.as_str(item.get("created_at"), endpoint)
         try:
-            created = dt.datetime.fromisoformat(stamp)
-        except ValueError as err:
+            created = int(dt.datetime.fromisoformat(stamp).timestamp())
+        except (ValueError, OverflowError) as err:
             raise findings.RefusedError(str(err)) from None
         body = item.get("body")
         found.append(
             Release(
                 tag=decoded.as_str(item.get("tag_name"), endpoint),
                 draft=item.get("draft") is True,
-                created=int(created.timestamp()),
+                created=created,
                 recorded=body is not None and MARKER in decoded.as_str(body, endpoint),
             )
         )

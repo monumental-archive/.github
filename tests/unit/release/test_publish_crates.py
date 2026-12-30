@@ -732,6 +732,34 @@ def test_an_exchange_answer_with_no_token_is_refused() -> None:
     )
 
 
+def test_a_crate_with_no_name_is_refused_by_name() -> None:
+    """The index's own rule, reached from here, is no traceback (#3651)."""
+    unasked = answering(
+        publish_crates.Response(200, b""), publish_crates.Response(200, b"")
+    )
+    with pytest.raises(findings.RefusedError, match="no name has no index record"):
+        publish_crates.published_checksum("", "1.0.0", USER_AGENT, unasked)
+
+
+@pytest.mark.parametrize("token", ["", "a\0b", "a\nb"])
+@pytest.mark.usefixtures("_token_request")
+def test_a_token_cargo_cannot_send_is_refused(token: str) -> None:
+    """Empty, or one no environment or header holds: refused, unsaid (#3651)."""
+    fetch = answering(
+        publish_crates.Response(200, b'{"value": "jwt"}'),
+        publish_crates.Response(200, json.dumps({"token": token}).encode()),
+    )
+    with pytest.raises(findings.RefusedError) as refused:
+        publish_crates.exchange_token(USER_AGENT, fetch)
+    assert (str(refused.value), refused.value.annotate) == (
+        (
+            "the crates.io token exchange answered a token that is empty or"
+            " holds a character that does not print"
+        ),
+        True,
+    )
+
+
 @pytest.mark.parametrize(
     ("oidc", "exchanged", "said"),
     [
@@ -754,20 +782,27 @@ def test_a_host_that_never_answered_is_named_as_nothing(
     assert str(refused.value).startswith(said), refused.value
 
 
+@pytest.mark.parametrize(
+    ("named", "said"), [("1", "is not a string"), ('"a\\u0000b"', "is not a path")]
+)
 def test_cargo_metadata_with_no_target_directory_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+    named: str,
+    said: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    store: standins.Store,
 ) -> None:
-    """The metadata must name its target directory as a string (#1682)."""
+    """It must name one as a string, and one a path can be (#1682, #3651)."""
     cargo = store.toolchain(tmp_path / "bin" / "cargo", stubs.CARGO_METADATA)
     metadata = tmp_path / "metadata.json"
-    metadata.write_text('{"target_directory": 1}')
+    metadata.write_text(f'{{"target_directory": {named}}}')
     store.plant(cargo.with_name("mise"), standins.given(PIN))
     monkeypatch.setenv("PIN", PIN)
     monkeypatch.setenv("STUB_METADATA", str(metadata))
     monkeypatch.setenv("PATH", f"{cargo.parent}{os.pathsep}{os.environ['PATH']}")
     with pytest.raises(findings.RefusedError) as refused:
         publish_crates.workspace()
-    assert str(refused.value) == "cargo metadata's target_directory is not a string"
+    assert str(refused.value) == f"cargo metadata's target_directory {said}"
     assert (refused.value.subject, refused.value.status, refused.value.annotate) == (
         "",
         1,

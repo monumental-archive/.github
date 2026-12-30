@@ -36,7 +36,8 @@ from belt import decoded, findings, inputs, pinned, workflow_command
 
 CHECKSUMS = pathlib.Path("checksums.txt")
 MANIFEST = pathlib.Path("evidence-manifest.json")
-RELEASE_TAG = re.compile(r"^v[0-9]")
+# git refuses a blank or a control character in a ref, so a tag holds none.
+RELEASE_TAG = re.compile(r"v[0-9]\S*")
 
 
 def document(path: pathlib.Path) -> object:
@@ -103,7 +104,7 @@ def resolve(repo: str) -> tuple[str, dict[str, str]]:
             it has no checksums to prove against.
 
     """
-    tag = subprocess.run(
+    named = subprocess.run(
         [
             pinned.tool("gh"),
             "release",
@@ -117,9 +118,9 @@ def resolve(repo: str) -> tuple[str, dict[str, str]]:
         ],
         check=True,
         stdout=subprocess.PIPE,
-        text=True,
-    ).stdout.strip()
-    if not RELEASE_TAG.match(tag):
+    ).stdout
+    tag = decoded.load_text(named).strip()
+    if not RELEASE_TAG.fullmatch(tag):
         raise findings.RefusedError(
             f"latest release tag {tag} is not a v* release", annotate=True
         )

@@ -7,7 +7,7 @@ serves: `ed/tf/edtf-core` is testdata/release's captured record, and
 
 import pytest
 
-from belt import crates_index
+from belt import crates_index, findings
 
 
 # cargo's index layout, bucket by bucket.
@@ -35,7 +35,8 @@ def test_the_name_is_lowercased() -> None:
 
 def test_an_empty_name_has_no_record() -> None:
     """An empty name is refused, never placed at `0/`."""
-    with pytest.raises(ValueError, match=r"^a crate with no name has no index record$"):
+    said = r"^crate '': a crate with no name has no index record$"
+    with pytest.raises(findings.RefusedError, match=said):
         crates_index.index_path("")
 
 
