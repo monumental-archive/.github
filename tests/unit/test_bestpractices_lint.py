@@ -403,8 +403,8 @@ def test_a_tracked_file_that_is_gone_is_refused_by_name() -> None:
         "",
         [
             (
-                "lint:bestpractices: .bestpractices.json: cannot be read:"
-                " No such file or directory"
+                "lint:bestpractices: .bestpractices.json: [Errno 2]"
+                " No such file or directory: '.bestpractices.json'"
             ),
             "lint:bestpractices: x/.bestpractices.json is not a JSON object",
         ],
