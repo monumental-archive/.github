@@ -15,7 +15,6 @@ and the law over the tracked test files) are tests/repo/test_support.py's.
 """
 
 import contextlib
-import json
 import os
 import subprocess
 from pathlib import Path
@@ -23,6 +22,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from belt import decoded
 from tests.support import shared as support
 from tests.support.laws import (
     PLANTED,
@@ -103,9 +103,10 @@ def test_mise_writes_its_shims_in_the_runs_directory(
         capture_output=True,
         check=False,
     )
-    directories = json.loads(done.stdout)["dirs"]
-    assert directories["shims"] == os.environ["MISE_SHIMS_DIR"]
-    assert directories["shims"] != str(Path(directories["data"]) / "shims")
+    said = decoded.as_object(decoded.load_json(done.stdout), "mise doctor")
+    named = decoded.as_object(said["dirs"], "dirs")
+    assert named["shims"] == os.environ["MISE_SHIMS_DIR"]
+    assert named["shims"] != str(Path(decoded.as_str(named["data"], "data")) / "shims")
 
 
 @contextlib.contextmanager
