@@ -52,16 +52,19 @@ an overlap is cheapest to see, and once the lanes are building, two of
 them have already written the same helper. One row per lane:
 
 - its issue, and its effort where the lane map raises it;
-- its files, as literal paths, a path in one lane. "Each module the
-  fix moves" is not a list. Where two lanes need one file, the row says
-  which regions each has, and one of the two builds on the other;
+- its files, as literal paths. "Each module the fix moves" is not a
+  list. Where two lanes edit one file, each row names the headings or
+  the functions it edits there. The same heading or function in both:
+  one of the two builds on the other. Different ones: both build on
+  main;
 - each shared piece it builds (a helper, a generator, a reader or a
   fixture another lane uses) and each it uses. A piece has one builder;
 - its block (below).
 
-A lane that uses a shared piece builds on its builder, and a lane whose
-files meet another's builds on it, whether or not the lane map said so.
-Open pull requests, another batch's included, are measured, not judged:
+A lane that uses what another lane adds (code, a pin, a shared piece)
+builds on that lane, whether or not the lane map said so. No lane builds
+on another because the two share a file. Open pull requests, another
+batch's included, are measured, not judged:
 
 ```sh
 gh pr list --state open --limit 200 --json headRefName,files \
@@ -71,7 +74,10 @@ gh pr list --state open --limit 200 --json headRefName,files \
 ```
 
 It prints each path that more than one open pull request changes, with
-their branches. A lane with a file in an open pull request builds on it.
+their branches. A lane that will edit a heading or a function an open
+pull request edits builds on that pull request's branch. Any other
+shared path is no block: it names a pair to test when the lane's pull
+request opens ("Stacks").
 
 Where the batch takes over pull requests that are already open, the
 first act, before the plan, is to take the arm off every one of them
@@ -88,12 +94,13 @@ on main and wait for X" and "after X lands" are none of them. Each is a
 blocked-by link on the issue, and the plan's words say which kind.
 
 - **Builds on** a lane of this batch, or another batch's pull request
-  in the same repository, whose work the lane needs or whose files it
-  meets. The lane starts at once and branches from that branch. It
-  never waits to start, nor for that branch to be green, final or on
-  main.
-- **Starts after**, between batches: this batch uses or shares what
-  another builds, and does not start until that is on main. Only triage
+  in the same repository, whose work the lane needs, or which edits a
+  heading or a function the lane edits. The lane starts at once and
+  branches from that branch. It never waits to start, nor for that
+  branch to be green, final or on main.
+- **Starts after**, between batches: this batch uses what another
+  builds, or edits a heading or a function another edits, and does not
+  start until that is on main. Only triage
   writes one, on a batch and never on a lane.
 - **Holds for** what is outside the batch's reach: another repository's
   release, an owner step. The lane starts all the same: it reads,
@@ -108,23 +115,39 @@ lane.
 - A lane's base is chosen when its pull request is ready. If what it
   builds on has landed, it merges main in and opens on main, in no
   stack; if that is still open, it opens on that branch.
-- When a pull request opens, run the plan's command again. Set its base
-  where it is not the branch it builds on or meets (`gh api -X PATCH
+- Two pull requests are stacked for one of two reasons, and for no
+  other: the upper one uses what the lower one adds, or the two
+  conflict. Sharing a file is neither.
+- When a pull request opens, run the plan's command again. For each
+  open pull request it shares a path with, after a `git fetch`:
+  `git merge-tree --write-tree origin/<its branch> origin/<the
+  other's>`.
+  - Exit 0: no stack. Its base stays what it builds on.
+  - Exit 1: the two conflict. Stack it on the other, and send its lane
+    one message, to merge in the branch below.
+  - Any other exit: the command failed. Put the command right and run
+    it again.
+- To stack: set the base (`gh api -X PATCH
   repos/<owner>/<repo>/pulls/<n> -f base=<branch>`), and join the two,
   bottom first: `gh api -X POST repos/<owner>/<repo>/stacks` with the
   pull request numbers in order, `…/stacks/<n>/add` for a later layer,
   `…/stacks/<n>/unstack` to dissolve one.
-- A need or an overlap found later is stacked in that turn: the base,
-  the join, and one message to the upper lane to merge in the branch
-  below. It is not weighed against a gate that starts again or an armed
-  pull request, because two overlapping pull requests kept apart are a
-  conflict both lanes pay for later. GitHub refuses to change a stack
+- The test is run once for a pair, when the second of the two opens,
+  and never again. Of two pull requests that come to conflict after
+  it, the one that lands second merges main in: the merge queue marks
+  it `UNMERGEABLE` ("Review, then merge"), and runs the gate on every
+  merged result, so a break with no conflict in the text is red there.
+- A need found after a pull request has opened is stacked in that
+  turn: the base, the join, and one message to the upper lane to merge
+  in the branch below. It is not weighed against a gate that starts
+  again or an armed pull request. GitHub refuses to change a stack
   with an armed layer (HTTP 422): disarm, stack, arm again.
 - A stack is one line. Of two lanes on one open branch, one is its
   layer and the other only names it as its base: GitHub moves that one
   onto main when the branch lands, and its lane merges main in once.
-- Lanes that share no file are never layers of one stack: one red at
-  the bottom holds every layer above it.
+- A pull request that neither uses another's work nor conflicts with
+  it is never a layer above it: one red at the bottom holds every
+  layer above it.
 - A shared piece is reviewed and armed first, so that the lanes using
   it open on main and need no stack. One a lane needs that nobody
   builds is sent to you, not built: you name its one builder, which
@@ -161,9 +184,10 @@ Send one only when it changes what its reader does next.
   wait ("Defect intake"), one message each. An addition that changes
   the decision is sent as the fork was; one that changes none, a
   corrected detail among them, is neither sent nor written.
-- To another orchestrator: nothing. Batches that share files do not run
-  side by side (the triage brief, step 5); where yours meets another's
-  pull request all the same, you stack on it.
+- To another orchestrator: nothing. Batches that need each other's
+  work do not run side by side (the triage brief, step 5); where a pull
+  request of yours needs another batch's all the same, or conflicts
+  with it ("Stacks"), you stack on it.
 - To nobody: an acknowledgement, thanks, status, anything "for the
   record", or news of a pull request opening or merging. GitHub holds
   it.
