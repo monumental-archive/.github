@@ -64,9 +64,10 @@ repository's mise configs include the belt from the canon, and what mise
 fetched of it is an entry of its own, restored before any mise starts and so
 before this command can run: `.github/actions/mise-includes` names it, and has
 its account. `belt gate-cache-key includes` holds the directories named there
-before the entry is saved (#3820). One that is not in the directory
-`mise cache path` prints is red. Where a tracked mise config takes anything
-from the canon by address, one that is not there after the gate is red too:
+once the gate has run, on every run and not only on one that saves the entry
+(#3820, #3859). It reads them from DIRECTORIES, one a line. One that is not in
+the directory `mise cache path` prints is red. Where a tracked mise config
+takes anything from the canon by address, one that is not there is red too:
 an entry saved without it is matched exactly from then on, and every job
 would go on fetching. The canon includes itself by path, so mise fetches
 none of it, no directory is looked for, and nothing is saved.
@@ -636,7 +637,6 @@ class Args(argparse.Namespace):
 
     cache: str
     name: str
-    paths: str
 
 
 def parse(argv: list[str] | None) -> Args:
@@ -653,10 +653,9 @@ def parse(argv: list[str] | None) -> Args:
     tool = caches.add_parser("tool", help="name the tool cache (#1406)")
     tool.add_argument("name", help="the cache's hand-moved name (#1165)")
     caches.add_parser("built", help="say whether the job built a tool (#3460)")
-    copy = caches.add_parser(
-        "includes", help="hold where mise's copy of the canon is, before a save (#3594)"
+    caches.add_parser(
+        "includes", help="hold where mise keeps its copy of the canon (#3594)"
     )
-    copy.add_argument("paths", help="the directories the entry is of, one a line")
     caches.add_parser(
         "cargo", help="digest the compiler and the inputs the cargo caches hold"
     )
@@ -706,11 +705,11 @@ def takes_the_canon() -> bool:
     )
 
 
-# What names the directories `includes` is given.
+# What names the directories `includes` reads.
 COPY_ACTION = ".github/actions/mise-includes"
 
 
-def includes(paths: str) -> int:
+def includes() -> int:
     """Hold an entry's directories to mise's cache, and say if it has a copy.
 
     Each is compared as the system resolves it: a runner's TEMP on Windows is
@@ -720,12 +719,12 @@ def includes(paths: str) -> int:
         0.
 
     Raises:
-        findings.RefusedError: one is not in mise's cache directory, or is not
-            there though mise fetched the canon.
+        findings.RefusedError: none is stated, or one is not in mise's cache
+            directory, or is not there though mise fetched the canon.
 
     """
+    named = [Path(line) for line in decoded.lines(inputs.required("DIRECTORIES"))]
     said = cache_directory()
-    named = [Path(line) for line in decoded.lines(paths)]
     for path in named:
         if path.parent.resolve() != said.resolve():
             raise findings.RefusedError(
@@ -765,7 +764,7 @@ def main(argv: list[str], now: float | None = None) -> int:
     if args.cache == "cargo":
         return cargo(env)
     if args.cache == "includes":
-        return includes(args.paths)
+        return includes()
     if args.cache == "built":
         kept = built(reported().data)
         workflow_command.assign(
