@@ -60,6 +60,7 @@ from tests.support.outcome import outcome, words
 from tests.support.prop_damaged import broken
 from tests.support.prop_json import JSON
 from tests.support.prop_session import PLAYED, Played, playing
+from tests.support.workflow_command import printed
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
@@ -605,7 +606,7 @@ def test_a_run_is_copied_whole_however_it_is_written(
     ]
     # What follows the last line's end is a line only where it holds anything.
     said = said if lines[-1] else said[:-1]
-    assert out.getvalue() == "".join(f"{line}\n" for line in said)
+    assert out.getvalue() == printed("".join(f"{line}\n" for line in said))
     assert (status, tail, capped) == (run.status, said[-mt.TAIL :], run.ended)
     ((_, asked, config, *rest),) = commands
     assert (asked, config, rest[1 : 1 + len(selecting)]) == (

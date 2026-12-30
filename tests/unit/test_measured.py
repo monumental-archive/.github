@@ -427,7 +427,9 @@ def test_a_nextest_listing_out_of_shape_is_one_finding(
     row.monkeypatch.setenv("ORG_SHARD", "1/2")
     argv = ["cargo", "nextest", "run", "--workspace"]
     assert launcher.ended(lambda: measured.main(argv)) == 1
-    assert capsys.readouterr() == ("", f"{TASK}: rust-suites is not an object\n")
+    listing = "`cargo nextest list --message-format json` is not nextest's listing"
+    said = f"{TASK}: {listing}: rust-suites is not an object\n"
+    assert capsys.readouterr() == ("", said)
 
 
 def test_the_whole_run_is_no_share(row: Measured) -> None:

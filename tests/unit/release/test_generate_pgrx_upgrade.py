@@ -661,7 +661,7 @@ def test_the_lint_reads_exactly_what_this_wrote(rig: Rig) -> None:
     homes = {
         "CARGO_HOME": os.environ.get("CARGO_HOME", str(Path.home() / ".cargo")),
         "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(Path.home() / ".rustup")),
-        "MISE_DATA_DIR": gate_cache_key.reported().data,
+        "MISE_DATA_DIR": str(gate_cache_key.reported().data),
     }
     repo = Repo(EDTF, "1.2.3", edges, rig=rig)
     written = repo.derive("1.2.3", "1.1.2", "edtf-releases.json")

@@ -47,6 +47,7 @@ from tests.support.answering import Answer, answering
 from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
 from tests.support.prop_session import PLAYED, Played, playing
+from tests.support.workflow_command import printed
 
 # A name of Python's, some of mutmut's own mangling's characters in it.
 NAME = st.from_regex(r"[a-zé_][a-z0-9_]{0,5}", fullmatch=True)
@@ -373,7 +374,8 @@ def test_the_tests_that_ran_are_named_or_a_failure_refused(
         assert (found.detail, tools.err) == (tuple(lines), "")
     else:
         named = lines or ["none recorded"]
-        assert tools.err == "".join(f"    tests ran: {test}\n" for test in named)
+        ran = "\n".join(f"    tests ran: {test}" for test in named)
+        assert tools.err == printed(ran)
 
 
 CODE = st.none() | st.integers(-70, 255) | JSON

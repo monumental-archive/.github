@@ -1479,13 +1479,26 @@ def test_a_listing_that_fails_is_said_whole(
         "`vitest list --filesOnly --json` failed (exit 1), so the share cannot be"
         " listed"
     )
-    assert capfd.readouterr() == ("", "� listed\nvitest broke\n")
+    assert capfd.readouterr() == ("", "\\xff listed\nvitest broke\n")
+
+
+def test_a_runner_that_is_not_there_is_refused_by_name() -> None:
+    """A command whose program no PATH holds: the shell's status, no traceback."""
+    with pytest.raises(findings.RefusedError) as refused:
+        shard_runner.run_out(["no-such-runner", "list"], {"PATH": ""})
+    assert (refused.value.subject, refused.value.status) == (
+        "no-such-runner",
+        support.NOT_FOUND,
+    )
 
 
 @pytest.mark.parametrize(
-    ("listing", "message"),
+    ("listing", "why"),
     [
-        pytest.param(b"[]", "nextest list is not an object", id="listing"),
+        pytest.param(
+            b"error: x\n", "Expecting value: line 1 column 1 (char 0)", id="no JSON"
+        ),
+        pytest.param(b"[]", "the listing is not an object", id="listing"),
         pytest.param(b"{}", "rust-suites is not an object", id="suites"),
         pytest.param(b'{"rust-suites": {"b": 1}}', "b is not an object", id="suite"),
         pytest.param(
@@ -1504,12 +1517,13 @@ def test_a_listing_that_fails_is_said_whole(
     ],
 )
 def test_a_nextest_listing_out_of_shape_is_refused_by_name(
-    listing: bytes, message: str
+    listing: bytes, why: str
 ) -> None:
-    """Each level of `cargo nextest list`'s document, read by name."""
-    with pytest.raises(decoded.UndecodableError) as caught:
+    """Each level of `cargo nextest list`'s document, the command named."""
+    with pytest.raises(findings.RefusedError) as caught:
         shard_runner.matching(listing)
-    assert str(caught.value) == message
+    said = "`cargo nextest list --message-format json` is not nextest's listing"
+    assert str(caught.value) == f"{said}: {why}"
 
 
 @pytest.mark.parametrize(
@@ -1518,6 +1532,9 @@ def test_a_nextest_listing_out_of_shape_is_refused_by_name(
         pytest.param(b"{}", "the listing is not a list", id="listing"),
         pytest.param(b"[3]", "listing[0] is not an object", id="entry"),
         pytest.param(b"[{}]", "listing[0].file is not a string", id="file"),
+        pytest.param(
+            rb'[{"file": "a\u0000b"}]', "listing[0].file is not a path", id="path"
+        ),
     ],
 )
 def test_a_vitest_listing_out_of_shape_is_refused_by_name(
@@ -1528,6 +1545,29 @@ def test_a_vitest_listing_out_of_shape_is_refused_by_name(
         shard_runner.vitest_files(listing)
     said = f"`vitest list --filesOnly --json` is not vitest's listing: {why}"
     assert str(caught.value) == said
+
+
+@pytest.mark.parametrize(
+    ("command", "listed"),
+    [(["pytest"], " --collect-only "), (["go", "test"], "`go list .`")],
+    ids=["pytest", "go test"],
+)
+def test_a_listing_that_is_not_utf8_is_refused(
+    command: list[str], listed: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A name no text spells: refused by the command, never a traceback."""
+
+    def listing(argv: list[str], env: Mapping[str, str]) -> bytes:
+        del argv, env
+        return b"a\xff\n"
+
+    monkeypatch.setattr(pytest_env, "python", lambda: sys.executable)
+    monkeypatch.setattr(shard_runner, "run_out", listing)
+    with pytest.raises(findings.RefusedError) as caught:
+        shard_runner.share(command, 1, 2)
+    said = str(caught.value)
+    assert listed in said
+    assert said.endswith("` did not print text: not UTF-8: byte 1 cannot be decoded")
 
 
 def test_a_file_above_the_root_is_named_from_it(

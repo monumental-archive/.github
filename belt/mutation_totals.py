@@ -115,12 +115,12 @@ def named(field: str) -> tuple[int, int] | None:
     """Read the shard a row's first field names, by the one reader (#2199).
 
     Returns:
-        (k, n); None where it names none, or in digits Python does not read.
+        (k, n); None where it names none.
 
     """
     try:
         return shard.parse(field)
-    except findings.RefusedError, ValueError:
+    except findings.RefusedError:
         return None
 
 

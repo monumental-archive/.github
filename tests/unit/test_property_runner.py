@@ -33,6 +33,8 @@ if TYPE_CHECKING:
 
 GATE_LABEL = property_runner.LABELS["gate"]
 AUDIT_LABEL = property_runner.LABELS["audit"]
+# More digits than Python reads as a number.
+LONG = "1" * 4301
 
 
 @pytest.fixture
@@ -324,7 +326,7 @@ def test_the_runner_prints_the_audit_seed_and_honours_a_given_one(
     said = f"{AUDIT_LABEL}: seed 7 (reproduce: ORG_PROPERTY_SEED=7)\n"
     assert status == 1
     failed = f"{said}x failed\n"
-    assert (out.getvalue(), out.at) == (failed + GUIDED, [said, failed])
+    assert (out.getvalue(), out.at[:2]) == (failed + GUIDED, [said, failed])
     assert capfd.readouterr().err == (
         f"{AUDIT_LABEL}: prop_x.py: pytest exited 1; its output is above\n"
         f"{AUDIT_LABEL}: seed 7 — commit each falsifying example above as an"
@@ -671,6 +673,7 @@ def test_a_run_never_names_no_worker() -> None:
         ("1", 16, 1),
         ("3", 16, 3),
         ("12", 2, 12),
+        pytest.param(LONG, 16, 8, id="long"),
     ],
 )
 def test_workers_are_the_named_count_else_the_cores_at_most_eight(
@@ -679,7 +682,7 @@ def test_workers_are_the_named_count_else_the_cores_at_most_eight(
     """A positive ORG_TEST_WORKERS is the count; else the cores, capped.
 
     Unset, zero or not a number is the cores, one where they are
-    unknown. `²` is a digit `int()` refuses (#2422).
+    unknown. `²` is a digit `int()` refuses (#2422), as it does LONG.
     """
     monkeypatch.setattr(os, "cpu_count", lambda: cores)
     environ = {property_runner.WORKERS: named} if named else {}
@@ -696,7 +699,11 @@ def widest(bits: int) -> int:
     return (1 << bits) - 1
 
 
-@pytest.mark.parametrize("environ", [{}, {"ORG_PROPERTY_SEED": "²"}])
+@pytest.mark.parametrize(
+    "environ",
+    [{}, {"ORG_PROPERTY_SEED": "²"}, {"ORG_PROPERTY_SEED": LONG}],
+    ids=["none", "no digit", "long"],
+)
 def test_an_audit_with_no_seed_draws_64_bits_and_prints_them(
     environ: dict[str, str],
     labelled: Callable[[str], None],
@@ -706,7 +713,7 @@ def test_an_audit_with_no_seed_draws_64_bits_and_prints_them(
 ) -> None:
     """No seed, or one that is no number: 64 bits drawn, printed, handed on.
 
-    `²` is a digit `int()` refuses (#2422).
+    `²` is a digit `int()` refuses (#2422), as it does LONG.
     """
     monkeypatch.setattr(random, "getrandbits", widest)
     stub = Pytest((0, []), (0, []))

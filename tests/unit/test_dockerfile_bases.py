@@ -355,3 +355,10 @@ def test_from_digests_flushes_its_one_line(
     out = flushed()
     assert from_digests.main([]) == 0
     assert out.at[-1:] == [f"{line}\n"]
+
+
+def test_every_blank_that_opens_a_from_line_splits_it(tmp_path: Path) -> None:
+    """A form feed or a vertical tab is no word, nor part of one (#3658)."""
+    path = tmp_path / "Dockerfile"
+    path.write_text("\f FROM\va:1\n\v\tFROM b:1\f\n")
+    assert dockerfile_bases.bases(str(path)) == ["a:1", "b:1"]

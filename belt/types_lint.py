@@ -132,15 +132,17 @@ def suppressions(sources: list[str]) -> None:
         )
 
 
-def listed(text: str, here: str) -> set[str]:
-    """Read the files a `--listFilesOnly` run names.
+def listed(listing: bytes, here: str) -> set[str]:
+    """Read the files a `--listFilesOnly` run names, one a line.
 
     Returns:
-        Each, relative to `here` where it lies under it.
+        Each as git's listing spells it, UTF-8 or not, relative to `here`
+        where it lies under it.
 
     """
     prefix = f"{here}/"
-    return {line.removeprefix(prefix) for line in decoded.lines(text)}
+    names = os.fsdecode(listing).split("\n")
+    return {name.removeprefix(prefix) for name in names if name}
 
 
 def check(configs: list[str], flags: list[str]) -> tuple[int, set[str]]:
@@ -170,11 +172,10 @@ def check(configs: list[str], flags: list[str]) -> tuple[int, set[str]]:
             files = subprocess.run(
                 ["tsc", "-p", cfg, "--noEmit", "--listFilesOnly"],
                 capture_output=True,
-                text=True,
                 env=env,
             )
             if files.returncode != 0:
-                workflow_command.say_lines(files.stdout)
+                workflow_command.say_lines(decoded.shown_text(files.stdout))
                 status = status or files.returncode
                 continue
             seen |= listed(files.stdout, here)

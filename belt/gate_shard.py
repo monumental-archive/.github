@@ -1006,7 +1006,7 @@ def conda_programs(env: Mapping[str, str]) -> list[str]:
             if name.startswith("conda:")
             for install in decoded.as_array(installs, name)
         ]
-        homes = [Path(decoded.as_str(path, "install_path")) for path in paths]
+        homes = [decoded.as_path(path, "install_path") for path in paths]
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
             f"`{' '.join(CURRENT)}` printed no listing of tools: {err}"
@@ -1143,6 +1143,28 @@ def run_side_by_side(groups: list[list[list[str]]], env: dict[str, str]) -> int:
     return next((c for c in codes if c), 0)
 
 
+def variables(answer: object) -> dict[str, str]:
+    """Read the environment `mise env --json` gives, a variable a key.
+
+    Returns:
+        Each that is text, by its name.
+
+    Raises:
+        UndecodableError: it is no object, or has a variable no
+            environment can hold: a name that is empty or has a `=`, or a
+            NUL in the name or the value.
+
+    """
+    named = decoded.as_object(answer, "the answer")
+    given = {name: value for name, value in named.items() if isinstance(value, str)}
+    for name, value in given.items():
+        if not name or "=" in name or "\0" in f"{name}{value}":
+            raise decoded.UndecodableError(
+                f"{name!r} is no variable an environment can hold"
+            )
+    return given
+
+
 def rust_export(task: str) -> int:
     """Keep this row's Rust measurement as a report the coverage job can read.
 
@@ -1158,6 +1180,9 @@ def rust_export(task: str) -> int:
     Returns:
         0, or the export's status.
 
+    Raises:
+        findings.RefusedError: what mise printed is no environment.
+
     """
     if (
         not os.environ.get("ORG_COVERAGE_RUN")
@@ -1171,8 +1196,12 @@ def rust_export(task: str) -> int:
     )
     if done.returncode != 0:
         return done.returncode
-    answer = decoded.as_object(decoded.load_json(done.stdout), "mise env --json")
-    given = {k: v for k, v in answer.items() if isinstance(v, str)}
+    try:
+        given = variables(decoded.load_json(done.stdout))
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(
+            f"`mise env --json` printed no environment: {err}"
+        ) from err
     with coverage_run.overriding(given | rust):
         return coverage_measure.main([task, "rust-export"])
 
@@ -1320,14 +1349,35 @@ def deal(of: int, at: int | None) -> int:
     return 0
 
 
-def planned() -> list[dict[str, object]]:
+def planned_row(entry: object) -> tuple[str, str, str, int]:
+    """Read what the union needs of one row of the plan's.
+
+    Returns:
+        Its leg, its platform, its task and the task's shards.
+
+    Raises:
+        UndecodableError: one of them is missing, or is not of its kind.
+
+    """
+    row = decoded.as_object(entry, "a row")
+    leg = decoded.as_str(row.get("leg"), "a row's leg")
+    platform = decoded.as_str(row.get("platform"), "a row's platform")
+    task = decoded.as_str(row.get("task"), "a row's task")
+    of = decoded.as_int(row.get("of"), "a row's of")
+    if of < 1:
+        raise decoded.UndecodableError(f"a row's of is {of}, no count of shards")
+    return leg, platform, task, of
+
+
+def planned() -> dict[str, dict[str, int]]:
     """Read the rows the plan job laid out, as the coverage job is handed them.
 
     Returns:
-        The rows `plan` wrote in its `rows` output.
+        Each platform's tasks that run units, each with its shards.
 
     Raises:
-        findings.RefusedError: nothing was handed, or no such output.
+        findings.RefusedError: nothing was handed, or no `rows` output of
+            `plan`'s.
 
     """
     handed = os.environ.get(ROWS)
@@ -1335,12 +1385,15 @@ def planned() -> list[dict[str, object]]:
         raise findings.RefusedError(f"{ROWS} is not set: the plan job's rows output")
     try:
         document = decoded.load_json(handed.encode())
-        rows = decoded.as_object(document, "the matrix").get("include")
-        return [
-            decoded.as_object(row, "a row") for row in decoded.as_array(rows, "include")
-        ]
+        listed = decoded.as_object(document, "the matrix").get("include")
+        rows = [planned_row(entry) for entry in decoded.as_array(listed, "include")]
     except decoded.UndecodableError as err:
         raise findings.RefusedError(str(err), subject=ROWS) from err
+    shards: dict[str, dict[str, int]] = {}
+    for leg, platform, task, of in rows:
+        if leg != "lint":
+            shards.setdefault(platform, {})[task] = of
+    return shards
 
 
 def untimed(directory: Path) -> list[str]:
@@ -1385,18 +1438,12 @@ def union(directory: str) -> int:
             report and each union that is not whole, naming its platform.
 
     """
-    shards: dict[str, dict[str, int]] = {}
-    for row in planned():
-        if row["leg"] != "lint":
-            counts = shards.setdefault(str(row["platform"]), {})
-            counts[str(row["task"])] = int(str(row["of"]))
     red: list[str] = []
-    for platform, counts in shards.items():
+    for platform, counts in planned().items():
         reports = Path(directory) / platform
         red += [f"{platform}: {line}" for line in untimed(reports)]
-        shares = [f"{task}={n}" for task, n in sorted(counts.items())]
         try:
-            shard.main(["union", str(reports), *shares])
+            shard.hold(reports, counts)
         except ExceptionGroup as group:
             red += [f"{platform}: {refusal}" for refusal in group.exceptions]
     if red:
@@ -1469,6 +1516,10 @@ def main(argv: list[str]) -> int:
     asked = args.named if args.mode == "deal" else args.at
     if asked is not None and asked > args.of:
         parser.error(f"shard {asked} is past {args.of}")
+    # The lint leg's rows: a shard of the lints, and clippy alone.
+    lint = args.mode == "run" and args.leg == "lint" and args.task != "ci:lint"
+    if lint and (args.task, args.of) != (CLIPPY, 1):
+        parser.error(f"{args.task} of {args.of} is no row of the lint leg")
     if shutil.which("mise") is None:
         raise findings.RefusedError("mise is not on PATH")
     if args.mode == "belt-lints":
