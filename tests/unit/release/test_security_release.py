@@ -635,8 +635,9 @@ def test_a_failed_publish_check_files_its_tail(repo: Repo, task: str) -> None:
     printed = [f"{task}: advisory {n} is in scope" for n in range(1, 26)]
     (repo.fake / f"fail-{task}").write_text("\n".join(printed) + "\n")
     why = f"main would refuse its own publish: {task} fails on the tree being released"
+    last = "\n".join(printed[-20:])
     body = security_release.ISSUE_BODY.format(
-        supported="stele@v0.20.0", why=why, detail="\n".join(printed[-20:])
+        supported="stele@v0.20.0", why=why, detail=f"```text\n{last}\n```"
     )
     repo.run(FILE_ISSUE="true")
     assert repo.calls().endswith(
@@ -1008,12 +1009,16 @@ def test_the_issue_names_every_finding_main_still_resolves(repo: Repo) -> None:
     (repo.fake / "go-modules").write_text(GO_UNFIXED)
     repo.run(FILE_ISSUE="true")
     findings = decoded.as_array(report_of(AFFECTED)["findings"], "findings")
-    standing = sorted(
-        decoded.as_str(decoded.as_object(each, "a finding")["assertion"], "it")
-        for each in findings
+    standing = "\n".join(
+        sorted(
+            decoded.as_str(decoded.as_object(each, "a finding")["assertion"], "it")
+            for each in findings
+        )
     )
     body = security_release.ISSUE_BODY.format(
-        supported="stele@v0.20.0", why=NOTHING_REMEDIED, detail="\n".join(standing)
+        supported="stele@v0.20.0",
+        why=NOTHING_REMEDIED,
+        detail=f"```text\n{standing}\n```",
     )
     title = security_release.ISSUE_TITLE
     # After the four calls of the passing case: the forge, stele and go.
@@ -1090,6 +1095,40 @@ def test_a_finding_that_cannot_be_compared_is_passed_over(repo: Repo) -> None:
         "  GO-2026-6603:golang.org/x/net@v0.57.0\n"
         "security-release: yes"
     )
+
+
+@pytest.mark.parametrize(
+    "assertion",
+    [
+        "GO-2026-6603",
+        "GO-2026-6603:golang.org/x/net:v2@v0.57.0",
+        "GO-2026-6603:golang.org/x/net",
+    ],
+)
+def test_an_assertion_that_is_no_finding_is_named(repo: Repo, assertion: str) -> None:
+    """No colon, a second or no version is a refusal that quotes it (#3649)."""
+    odd = report_of(AFFECTED)
+    odd["findings"] = [
+        {"subject": "stele@v0.20.0", "assertion": assertion, "detail": "(Go)"}
+    ]
+    repo.report(dumps(odd), 1)
+    repo.fails(
+        "cannot decide: a finding's assertion is not"
+        f" <advisory>:<package>@<version>: {assertion}"
+    )
+
+
+def test_a_go_that_prints_no_text_is_named(repo: Repo) -> None:
+    """A module list that is not UTF-8 resolves nothing by guess (#3649)."""
+    (repo.fake / "go-modules").write_bytes(b"example.com/\xff@v1.0.0\n")
+    repo.fails("go list is not readable: not UTF-8: byte 12 cannot be decoded")
+
+
+def test_the_log_of_a_check_is_quoted_whatever_it_holds(repo: Repo) -> None:
+    """A byte that is no text is its escape, and no line closes the fence (#3649)."""
+    (repo.fake / "fail-audit:deny").write_bytes(b"a \xff\n```\n@everyone\n")
+    repo.run(FILE_ISSUE="true")
+    assert "\n````text\na \\xff\n```\n@everyone\n````\n" in repo.calls()
 
 
 def report_with(key: str, value: object) -> bytes:

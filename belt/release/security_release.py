@@ -114,9 +114,7 @@ cut a new one:
 
 {why}
 
-```text
 {detail}
-```
 
 ## Decided build
 
@@ -361,16 +359,17 @@ def go(*args: str) -> str:
         What it printed.
 
     Raises:
-        findings.RefusedError: it failed.
+        findings.RefusedError: it failed, or printed what is not text.
 
     """
     sys.stdout.flush()
-    done = subprocess.run(
-        [pinned.toolchain("go"), *args], stdout=subprocess.PIPE, text=True
-    )
+    done = subprocess.run([pinned.toolchain("go"), *args], stdout=subprocess.PIPE)
     if done.returncode != 0:
         raise findings.RefusedError(f"go {args[0]} exited {done.returncode}")
-    return done.stdout
+    try:
+        return decoded.load_text(done.stdout)
+    except decoded.UndecodableError as exc:
+        raise findings.RefusedError(f"go {args[0]} is not readable: {exc}") from None
 
 
 def resolved_go() -> Resolved:
@@ -456,6 +455,10 @@ def compare(
     Returns:
         The findings the tree remedies, and those it still resolves.
 
+    Raises:
+        decoded.UndecodableError: an assertion has no colon or a second,
+            or no version.
+
     """
     ecosystems = {each.ecosystem for each in resolves}
     remedied: list[str] = []
@@ -467,7 +470,12 @@ def compare(
         ecosystem = typed_std.required(match, 1)
         if ecosystem not in ecosystems:
             continue
-        _, package = assertion.split(":")
+        _, colon, package = assertion.partition(":")
+        if not colon or ":" in package or "@" not in package:
+            raise decoded.UndecodableError(
+                f"a finding's assertion is not <advisory>:<package>@<version>:"
+                f" {assertion}"
+            )
         if Package(ecosystem, package) in resolves:
             standing.append(assertion)
         else:
@@ -498,7 +506,8 @@ def needs_human(repo: str, supported: str, why: str, detail: str) -> NoReturn:
 
     """
     if keeps_issue():
-        body = ISSUE_BODY.format(supported=supported, why=why, detail=detail)
+        quoted = standing_issue.fenced(detail)
+        body = ISSUE_BODY.format(supported=supported, why=why, detail=quoted)
         labels = (standing_issue.LABEL,)
         if standing_issue.file_issue(repo, ISSUE_TITLE, body, labels) is None:
             print("security-release: opened an issue — this one needs a maintainer")
@@ -559,7 +568,7 @@ def ask_for_the_issue(repo: str, name: str) -> None:
         close(repo, issues, unaffected(supported))
 
 
-def publish_checks() -> Iterator[tuple[str, subprocess.CompletedProcess[str]]]:
+def publish_checks() -> Iterator[tuple[str, subprocess.CompletedProcess[bytes]]]:
     """Run the publish path's own advisory checks, in order, on this tree.
 
     Each task is named in its own call: the install laws read the tasks a
@@ -575,7 +584,6 @@ def publish_checks() -> Iterator[tuple[str, subprocess.CompletedProcess[str]]]:
             ["mise", "run", "audit:deny"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
         ),
     )
     yield (
@@ -584,7 +592,6 @@ def publish_checks() -> Iterator[tuple[str, subprocess.CompletedProcess[str]]]:
             ["mise", "run", "audit:go-vulns"],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
         ),
     )
 
@@ -653,7 +660,8 @@ def decide(plan_path: str, repo: str) -> tuple[int, str]:
                 f"main would refuse its own publish: {task} fails on the tree"
                 " being released"
             )
-            last = "\n".join(decoded.lines(done.stdout)[-TAIL:])
+            log = decoded.shown_text(done.stdout)
+            last = "\n".join(decoded.lines(log)[-TAIL:])
             needs_human(repo, supported, why, last)
     reason = f"{supported} is affected and main remedies it"
     close(repo, open_issues(repo), reason)

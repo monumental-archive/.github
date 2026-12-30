@@ -222,7 +222,10 @@ def test_a_refused_call_is_named_with_what_the_forge_said(
     with pytest.raises(forge.RefusedError) as refused:
         forge.api("read x", "repos/org/repo/x")
     refused.value.write()
-    assert (str(refused.value), refused.value.answer) == ("could not read x", REFUSAL)
+    assert (str(refused.value), refused.value.answer) == (
+        "could not read x",
+        REFUSAL.replace("\r\n", "\n"),
+    )
     assert refused.value.says(r"^HTTP/[0-9.]+ 403")
     assert not refused.value.says("queued for merging")
     assert capfd.readouterr() == (
@@ -234,6 +237,40 @@ def test_a_refused_call_is_named_with_what_the_forge_said(
             "  X-Accepted-Github-Permissions: contents=write\n"
         ),
     )
+
+
+def test_an_answer_that_is_no_text_is_refused_by_name(stub: Forge) -> None:
+    """A call that came with bytes that are not UTF-8 names itself (#3649)."""
+    stub.answer(HEADERS)
+    (stub.root / "1.out").write_bytes(HEADERS.encode() + b"\xff")
+    with pytest.raises(forge.RefusedError) as refused:
+        forge.api("read x", "repos/org/repo/x")
+    assert (str(refused.value), refused.value.answer) == ("could not read x", "")
+    assert list(refused.value.detail) == [
+        f"gh's answer is not UTF-8: byte {len(HEADERS)} cannot be decoded"
+    ]
+
+
+def test_a_refusal_in_words_that_are_no_text_keeps_them(stub: Forge) -> None:
+    """The forge's own words are said, the odd byte as its escape (#3649)."""
+    stub.answer(REFUSAL, status=1)
+    (stub.root / "1.out").write_bytes(b"HTTP/2.0 403 \xff\r\n\r\n")
+    with pytest.raises(forge.RefusedError) as refused:
+        forge.api("read x", "repos/org/repo/x")
+    assert str(refused.value) == "could not read x"
+    assert list(refused.value.detail) == ["HTTP/2.0 403 \\xff"]
+    assert refused.value.says(r"^HTTP/[0-9.]+ 403")
+
+
+def test_a_word_no_program_can_be_given_is_refused_by_name(stub: Forge) -> None:
+    """A NUL in an argument is quoted, and `gh` is not started (#3649)."""
+    with pytest.raises(forge.RefusedError) as refused:
+        forge.gh("pr", "close", "17\0")
+    assert (str(refused.value), refused.value.answer) == (
+        "gh cannot be given '17\\x00': an argument holds no NUL",
+        "",
+    )
+    assert not stub.calls()
 
 
 def test_quietly_says_only_whether_the_call_succeeded(
@@ -288,6 +325,50 @@ def test_a_head_that_cannot_be_read_is_refused_by_name(
     refused.value.write()
     assert (str(refused.value), refused.value.answer) == (message, "")
     assert capfd.readouterr() == ("", f"{COMMAND}: {message}\n")
+
+
+def test_a_head_that_is_no_text_is_refused_by_name(stub: Forge) -> None:
+    """Bytes that are not UTF-8 are no commit (#3649)."""
+    stub.answer("")
+    (stub.root / "1.out").write_bytes(b"\xff")
+    with pytest.raises(forge.RefusedError) as refused:
+        forge.planned_head(REPO, OID)
+    assert str(refused.value) == f"could not read the default branch head of {REPO}"
+    assert list(refused.value.detail) == [
+        "gh's answer is not UTF-8: byte 0 cannot be decoded"
+    ]
+
+
+@pytest.mark.parametrize("said", [f"{OID}\0", "null", OID[:39]])
+@pytest.mark.parametrize(
+    ("read", "what"),
+    [
+        (lambda _: forge.head(REPO, "next"), "read the head of next"),
+        (
+            lambda _: forge.merge_base(REPO, "main", "next"),
+            "read the merge base of main and next",
+        ),
+        (
+            lambda commit: forge.signed_commit(REPO, commit),
+            "create the release commit on release-please",
+        ),
+    ],
+    ids=["head", "merge-base", "new-commit"],
+)
+def test_an_answer_that_is_no_commit_is_refused_by_name(
+    stub: Forge,
+    commit: forge.Commit,
+    read: Callable[[forge.Commit], str],
+    what: str,
+    said: str,
+) -> None:
+    """It is not handed on, to end the next call in a traceback (#3649)."""
+    stub.answer(HEADERS + said)
+    with pytest.raises(forge.RefusedError) as refused:
+        read(commit)
+    assert str(refused.value) == f"could not {what}"
+    assert list(refused.value.detail) == [f"gh's answer is no commit id: {said!r}"]
+    assert refused.value.answer == said
 
 
 @pytest.mark.parametrize("said", [f"{OID}\n", ""])
