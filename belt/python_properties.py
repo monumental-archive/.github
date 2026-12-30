@@ -1,8 +1,8 @@
 """Find a repository's Python properties and run them (#1332, #2191).
 
-The body of `test:python-properties` (the gate, `gate`) and
-`audit:python-properties` (the deep tests, `audit`), one command so
-the two tasks find the same files the same way.
+The body of `test:python-properties` (the gate, `gate`) and, in the deep
+tests, of `audit:python-properties` (`audit`) and `audit:python-fuzz`
+(`fuzz`), one command so the three tasks find the same files the same way.
 
 The subject is every tracked `prop_*.py` outside vendor/. Those files
 sit beside the `test_*.py` suites they extend and are pytest tests
@@ -22,11 +22,11 @@ The properties import the repository's own helpers, which the gate's
 would test them on a different Python, silently. The runner,
 belt/testing/property_runner.py, imports pytest and Hypothesis, which
 this interpreter does not have: it is started on the environment's,
-with the files, and its status is this command's. The audit's
-coverage-guided pass (#3671) is the runner's too, over the files its
-shard holds. ORG_SHARD=k/n reaches it in the environment (#1631, #2160).
+with the files, and its status is this command's. The search by
+coverage (#3671) is the runner's too. ORG_SHARD=k/n reaches it in the
+environment (#1631, #2160).
 
-    belt python-properties gate|audit
+    belt python-properties gate|audit|fuzz
 
 Skips clean, by name, when no tracked file is named `prop_*.py`.
 Exits 1 with a refusal, else the runner's status.
@@ -41,7 +41,11 @@ from belt import findings, hypothesis_imports, pytest_env, selections, tracked
 from belt.skipped import Skip, skipped
 from belt.tree import ROOT
 
-LABELS = {"gate": "test:python-properties", "audit": "audit:python-properties"}
+LABELS = {
+    "gate": "test:python-properties",
+    "audit": "audit:python-properties",
+    "fuzz": "audit:python-fuzz",
+}
 # git's default pathspec lets `*` cross a slash, so this lists every
 # `*prop_*.py` at any depth; `property_files` keeps the ones whose NAME
 # starts prop_.
@@ -113,7 +117,7 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="belt python-properties", description="Run the property files"
     )
-    parser.add_argument("profile", choices=("gate", "audit"))
+    parser.add_argument("profile", choices=tuple(LABELS))
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args

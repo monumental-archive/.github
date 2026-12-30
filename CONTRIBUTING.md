@@ -356,7 +356,7 @@ own work and adds the task that runs it to its row.
 |---|---|---|---|---|
 | 1 | Fails when any behaviour changes | covered lines nothing checks | mutation testing, weekly; on what a change touches, in the gate too | Python: `audit:mutants` weekly and `test:python-mutants` in the gate (mutmut, in process; adopt with a root `setup.cfg` `[mutmut]` naming the unit suite as its test selection) [#1354] [#2177] [#2706] [#2698], Rust: `audit:mutants` weekly and `test:rust-mutants` in the gate (cargo-mutants; adopt with `.cargo/mutants.toml`) [#1355] [#2977], Go: `audit:mutants` weekly and `test:go-mutants` in the gate (gomu; adopt with an empty root `.gomuignore`) [#1356] [#2977], TypeScript: `audit:mutants` weekly and `test:typescript-mutants` in the gate (StrykerJS; adopt with a root `stryker.config.json`) [#1358] [#2977] |
 | 2 | Takes every decision both ways | the untaken `else` | branch coverage | Python [#1331], Rust [#1359], TypeScript [#1357], PL/pgSQL (`plpgsql-branches`, plpgsql_check in the repository's test stack; adopt with one teardown call per test database, every database's report merged, statements and branches alike [#2163] [#2169]; its static check of every function body, every check on, rides the same report [#1605]) [#1547], Go: `audit:coverage-go-branches` (gobco's condition coverage, the `go-branches` floor; [tooling verdict][go-branches]) [#1546] |
-| 3 | Varies its inputs | the input nobody wrote down | property and fuzz testing | Rust, Go and Python exist (`lint:fuzz-build`, `audit:fuzz`, `audit:go-fuzz`; Rust proptest in the repository's own `test` task, at the belt's seed in the gate, `lint:rust-properties` and `audit:rust-properties`, [#1930]; Hypothesis in `prop_*.py` files, `test:python-properties` and `audit:python-properties`, which searches by coverage too, [#1332] [#3671]); TypeScript in `*.prop.test.*` files (fast-check, the repository's own; `test:typescript-properties` and `audit:typescript-properties`, [#1549]); what a random test owes is a written rule, below |
+| 3 | Varies its inputs | the input nobody wrote down | property and fuzz testing | Rust, Go and Python exist (`lint:fuzz-build`, `audit:fuzz`, `audit:go-fuzz`; Rust proptest in the repository's own `test` task, at the belt's seed in the gate, `lint:rust-properties` and `audit:rust-properties`, [#1930]; Hypothesis in `prop_*.py` files, `test:python-properties` and `audit:python-properties`, and `audit:python-fuzz`, which searches them by coverage from what the last search found, [#1332] [#3671] [#3808]); TypeScript in `*.prop.test.*` files (fast-check, the repository's own; `test:typescript-properties` and `audit:typescript-properties`, [#1549]); what a random test owes is a written rule, below |
 | 4 | Asserts the exact outcome | tests green for the wrong reason | a written rule; property 1's mechanism catches a breach | this section |
 | 5 | Runs on real artifacts, on both platforms | the fixture's imagined world | a written rule: a recorded real artifact outranks a hand-written fixture; the gate runs the suite on every platform the repository's `shards.toml` names, x86-64 Linux where it names none (#2932) | this section |
 | 6 | Reproduces each bug before the fix | the same bug, twice | the regression line in every defect's Done-when; a weekly report; a backfill per repository | [#1335], the canon [#1360], [signer#86], [iiif-server#212] |
@@ -485,6 +485,7 @@ holds the texts, red on any identifier a `REUSE.toml` names without its
 [#3360]: https://github.com/monumental-archive/.github/issues/3360
 [#3370]: https://github.com/monumental-archive/.github/issues/3370
 [#3671]: https://github.com/monumental-archive/.github/issues/3671
+[#3808]: https://github.com/monumental-archive/.github/issues/3808
 
 ### A random test varies everything its boundary takes
 
@@ -800,14 +801,20 @@ commitment point. Every other commit, and every pull-request run, stays
 deterministic.
 
 Each search of the deep tests that steers by coverage (`audit:fuzz` and
-`audit:go-fuzz` for one target, the guided pass of
-`audit:python-properties` for one shard's files) runs for five hours, the
-largest round figure that leaves room in GitHub's six for what the job does
-outside its search (#3807). A repository whose runner minutes are billed
-names another in the GitHub Actions variable `FUZZ_SECONDS`, a whole number
-of seconds, set on a repository or on the organisation, a repository's own
-value winning. It holds from the next run that starts. It is not a switch:
-a value that leaves a search no second is red.
+`audit:go-fuzz` for one target, `audit:python-fuzz` for every
+`prop_*.py`) runs for five hours, the largest round figure that leaves room
+in GitHub's six for what the job does outside its search (#3807). A repository
+whose runner minutes are billed names another in the GitHub Actions variable
+`FUZZ_SECONDS`, a whole number of seconds, set on a repository or on the
+organisation, a repository's own value winning. It holds from the next run
+that starts. It is not a switch: a value that leaves a search no second is
+red.
+
+The Python search has one runner and no shard, since it moves its time to
+the tests still finding new behaviour. It starts from the database the last
+run on the default branch kept, the artifact `hypothesis-example-db`, and
+keeps its own there after it ([#3808]). A failing input stays in the
+database, and every search is red on it until the code holds.
 
 Every job has a time limit (`missing-timeout`, held by `lint:actions`),
 except those whose time is the repository's own code at a size the canon

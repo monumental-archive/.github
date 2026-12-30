@@ -61,6 +61,7 @@ task audit:lock-arch
 task audit:lock-idempotent
 task audit:mutants
 task audit:org-pins
+task audit:python-fuzz
 task audit:python-properties
 task audit:regression-tests
 task audit:release-tags

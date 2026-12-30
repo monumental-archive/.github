@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 
 GATE = "test:python-properties"
 AUDIT = "audit:python-properties"
+FUZZ = "audit:python-fuzz"
 
 HOLDS = """\
 from hypothesis import given, strategies as st
@@ -154,7 +155,7 @@ def front(
     return call
 
 
-@pytest.mark.parametrize(("profile", "label"), [("gate", GATE), ("audit", AUDIT)])
+@pytest.mark.parametrize(("profile", "label"), [("gate", GATE), ("audit", AUDIT), ("fuzz", FUZZ)])
 @pytest.mark.parametrize(
     "files",
     [
@@ -298,24 +299,25 @@ def test_an_unreadable_python_file_is_red_with_its_reason(
     )
 
 
-def test_the_audit_does_not_hold_the_line(front: FrontCall) -> None:
-    """The audit runs the properties; the importer line is the gate's."""
-    done = front("audit", {"prop_a.py": HOLDS, "test_leak.py": HOLDS})
+@pytest.mark.parametrize("profile", ["audit", "fuzz"])
+def test_the_deep_tests_do_not_hold_the_line(profile: str, front: FrontCall) -> None:
+    """They run the properties; the importer line is the gate's."""
+    done = front(profile, {"prop_a.py": HOLDS, "test_leak.py": HOLDS})
     assert (done.status, done.err) == (0, "")
-    assert done.started[2:] == ["property-runner", "audit", "prop_a.py"]
+    assert done.started[2:] == ["property-runner", profile, "prop_a.py"]
 
 
 def test_a_profile_that_is_neither_is_a_usage_error(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Only gate and audit: anything else is argparse's 2, named."""
+    """Only gate, audit and fuzz: anything else is argparse's 2, named."""
     with pytest.raises(SystemExit) as ended:
         python_properties.main(["weekly"])
     assert ended.value.code == support.USAGE
     assert capfd.readouterr().err == (
-        "usage: belt python-properties [-h] {gate,audit}\n"
+        "usage: belt python-properties [-h] {gate,audit,fuzz}\n"
         "belt python-properties: error: argument profile: invalid choice:"
-        " 'weekly' (choose from 'gate', 'audit')\n"
+        " 'weekly' (choose from 'gate', 'audit', 'fuzz')\n"
     )
 
 

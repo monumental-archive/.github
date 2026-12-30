@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+#MISE description="Search every tracked prop_*.py by coverage for a bounded time (the deep tests, never the gate)"
+#MISE dir="{{cwd}}"
+#MISE mise_env="python"
+# gate: repository-toolchain
+#
+# The Python search that steers by coverage (#3671), beside `audit:fuzz`
+# and `audit:go-fuzz`: HypoFuzz, Hypothesis's own fuzzer, over the files
+# `test:python-properties` runs, on every core, for FUZZ_SECONDS, 18000 by
+# default, five hours, or what the repository's Actions variable of that
+# name says (#3807). Not the gate, because it is random and has no end.
+#
+# One session holds every file (#3808): the fuzzer moves its time to the
+# tests still finding new behaviour, and can do so only among the tests it
+# holds. So it runs on one runner, however many the random run takes.
+#
+# It starts from what the last search found where HYPOTHESIS_STORAGE_DIRECTORY
+# names a directory whose `examples` holds a database, and adds to it there:
+# repo-deep-tests.yml's `python-fuzz` job restores that directory before the
+# search and keeps it after. With the variable unset it starts from nothing,
+# in a scratch directory.
+#
+# WHERE A FINDING LANDS: each failing input is printed with its test and
+# its traceback. It is committed as an explicit `@example` row on the
+# property, with its fix, and the gate replays it from then on. A failing
+# input also stays in the database, and every search tries it again until
+# the code holds. The cron never pushes.
+set -euo pipefail
+python -I "${MISE_TASK_DIR:?}/../../.." python-properties fuzz
