@@ -71,7 +71,7 @@ runs:
         # As in the canon action: nothing here comes from a package index.
         MISE_DISABLE_BACKENDS: asdf,cargo,dotnet,gem,go,npm,pypi,spm
       with:
-        version: 2026.12.20
+        version: 2026.12.22
         cache: false
         working_directory: ${{ steps.tree.outputs.path }}
         # As in the canon action: a shim starts mise where a later step

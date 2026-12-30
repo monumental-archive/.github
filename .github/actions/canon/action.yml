@@ -91,7 +91,7 @@ runs:
         # setting this replaces in mise.toml disables.
         MISE_DISABLE_BACKENDS: asdf,cargo,dotnet,gem,go,npm,pypi,spm
       with:
-        version: 2026.12.20
+        version: 2026.12.22
         cache: false
         working_directory: ${{ steps.resolve.outputs.path }}
         # Each tool by its own directory, never by a shim: a shim starts
