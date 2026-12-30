@@ -35,8 +35,9 @@ from belt import decoded, findings, shell_tree, tool_run, tracked
 from belt.skipped import skipped
 from belt.tree import MISE
 
-# What names the shell files among a list of files.
-FIND = ["shfmt", "--find"]
+# What names the shell files among a list of files, a NUL after each name:
+# a name may hold a newline.
+FIND = ["shfmt", "--find=0"]
 SHFMT = ["shfmt", "-i", "2", "-bn", "-ci", "-sr", "-s"]
 
 # The org's shellcheck settings, read from the belt directory this file is
@@ -93,7 +94,7 @@ def shell_files(files: list[str]) -> list[str]:
                 subject=FIND[0],
                 status=tool_run.status(done.returncode),
             )
-        names += [os.fsdecode(line) for line in done.stdout.split(b"\n") if line]
+        names += [os.fsdecode(name) for name in done.stdout.split(b"\0") if name]
     return names
 
 

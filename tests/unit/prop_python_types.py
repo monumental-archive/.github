@@ -5,7 +5,8 @@ The properties of `test_python_types.py`'s fixed rows (#3658):
 - Refusal (R): `pinned` is the version a belt's file pins mypy at, or a
   refusal naming the pin where it is no string.
 - Invariance (V): `running` is the second word mypy's version line says,
-  and None where it fails or says fewer, whatever bytes it prints.
+  and None where it fails or says fewer; a line that is not UTF-8 is
+  refused by name.
 - Invariance (V): `check` finds a mypy that ends red, and one that names
   the config it was given, each apart from the other, and shows its
   output whatever its bytes.
@@ -25,7 +26,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, python_types
+from belt import decoded, findings, python_types
 from belt.tree import MISE
 from tests.support import trees
 from tests.support.answering import Answer, Call, answering
@@ -61,11 +62,12 @@ WORDS = st.lists(
 def test_the_version_mypy_says(words: list[bytes], gap: bytes, status: int) -> None:
     """The second word of a run that ended 0."""
     with answering(lambda _: Answer(status, gap.join(words))):
+        if status == 0 and b"\xff" in words:
+            with pytest.raises(findings.RefusedError, match=r"^`mypy --version` "):
+                python_types.running()
+            return
         found = python_types.running()
-    if status or len(words) < 2:
-        assert found is None
-    else:
-        assert found == words[1].decode(errors="backslashreplace")
+    assert found == (None if status or len(words) < 2 else words[1].decode())
 
 
 @given(

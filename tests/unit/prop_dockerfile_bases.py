@@ -23,19 +23,29 @@ from tests.support import trees
 from tests.support.ended import ended
 
 # What Docker reads as a blank inside a line.
-BLANK = st.text(" \t\v\f", min_size=1, max_size=3)
-LEAD = st.text(" \t\v\f", max_size=2)
+BLANK = st.text(" \t\v\f\r", min_size=1, max_size=3)
+LEAD = st.text(" \t\v\f\r", max_size=2)
 WORD = st.text(
     st.characters(codec="ascii", categories=["L", "N", "P"]), min_size=1, max_size=6
 )
 STAGES = ("build", "b.1")
-REFS = ("rust:1", "alpine@sha256:0f", "$BASE", "scratch", "SCRATCH", *STAGES)
+# A no-break space is no blank to Docker, so the last names no stage.
+REFS = (
+    "rust:1",
+    "alpine@sha256:0f",
+    "$BASE",
+    "scratch",
+    "SCRATCH",
+    *STAGES,
+    "a\xa0AS\xa0build",
+)
 OTHERS = (
     b"RUN echo FROM x",
     b"FROMAGE x",
     b"# FROM x",
     b"",
     b"FROM",
+    b"RUN echo a\rFROM z",
     b"COPY --from=build /\xff /",
 )
 
@@ -79,6 +89,8 @@ def test_the_words_a_line_was_made_of(lead: str, drawn: list[tuple[str, str]]) -
 )
 @example(None, b"\n")
 @example([(b"\f FROM a", "a", None)], b"\n")
+@example([(b"RUN echo a\rFROM z", "scratch", None)], b"\n")
+@example([("FROM a\xa0AS\xa0build".encode(), "a\xa0AS\xa0build", None)], b"\n")
 @example([(b"FROM build", "build", None), (b"FROM a AS build", "a", "build")], b"\n")
 def test_exactly_the_external_bases(lines: list[Line] | None, end: bytes) -> None:
     """In file order, or a refusal ending 2."""

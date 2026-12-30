@@ -389,6 +389,18 @@ def test_every_check_reports_in_one_run(
     assert "formatted and linted" not in out, out
 
 
+def test_a_name_that_holds_a_newline_is_one_file(
+    planted: Callable[[dict[str, str]], Path],
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """It was read as two names, and neither is a file (#3658)."""
+    as_task(LINT)
+    planted({"a\nb.sh": CLEAN})
+    assert shell.main(["lint"]) == 0
+    assert capfd.readouterr() == (f"{LINT}: 1 script(s) formatted and linted\n", "")
+
+
 def test_a_find_that_fails_is_refused_in_its_words(
     planted: Callable[[dict[str, str]], Path],
     as_task: Callable[[str], None],

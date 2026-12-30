@@ -75,10 +75,21 @@ def running() -> str | None:
     Returns:
         The version `mypy --version` names; None when it names none.
 
+    Raises:
+        findings.RefusedError: what it printed is not UTF-8.
+
     """
     done = subprocess.run(["mypy", "--version"], capture_output=True)
-    match decoded.shown_text(done.stdout).split():
-        case [_, version, *_] if done.returncode == 0:
+    if done.returncode != 0:
+        return None
+    try:
+        words = decoded.load_text(done.stdout).split()
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(
+            f"`mypy --version` printed text that is {err}"
+        ) from err
+    match words:
+        case [_, version, *_]:
             return version
     return None
 

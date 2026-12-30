@@ -80,7 +80,7 @@ def test_exactly_the_directives_that_disable(
     assert shell.disables("\n".join([*lines, ""]).encode(), "a.sh") == expected
 
 
-NAME = st.binary(min_size=1, max_size=8).filter(lambda name: not {0, 10} & {*name})
+NAME = st.binary(min_size=1, max_size=8).filter(lambda name: 0 not in name)
 
 
 @given(
@@ -88,7 +88,7 @@ NAME = st.binary(min_size=1, max_size=8).filter(lambda name: not {0, 10} & {*nam
     st.none() | st.integers(0, 255),
     st.lists(st.just("a.sh")),
 )
-@example([b"a\xff.sh", b"a\x0cb\r"], 0, ["a.sh"])
+@example([b"a\xff.sh", b"a\nb\r"], 0, ["a.sh"])
 @example([], 2, ["a.sh"])
 @example([b"a"], 2, [])
 @example([], None, ["a.sh"])
@@ -99,7 +99,7 @@ def test_the_names_shfmt_prints_or_its_refusal(
 
     No status is a shfmt that is not there to start.
     """
-    printed = b"".join(name + b"\n" for name in names)
+    printed = b"".join(name + b"\0" for name in names)
     found: list[str] = []
 
     def answer(_: Call) -> Answer:
@@ -110,7 +110,7 @@ def test_the_names_shfmt_prints_or_its_refusal(
     with answering(answer) as tools:
         ran = ended(LINT, lambda: found.extend(shell.shell_files(files)))
     assert [call.argv for call in tools.calls] == (
-        [["shfmt", "--find", *files]] if files else []
+        [["shfmt", "--find=0", *files]] if files else []
     )
     if not files:
         assert (ran.status, found) == (0, [])
@@ -160,8 +160,8 @@ def test_red_exactly_where_a_check_is(
     }
 
     def answer(call: Call) -> Answer:
-        if "--find" in call.argv:
-            return Answer(out="".join(f"{name}\n" for name in files).encode())
+        if "--find=0" in call.argv:
+            return Answer(out="".join(f"{name}\0" for name in files).encode())
         if "--to-json" in call.argv:
             assert isinstance(call.stdin, bytes)
             return parsed(tuple(call.argv), call.stdin)
