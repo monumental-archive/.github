@@ -115,7 +115,6 @@ jobs:
       go-mutants: ${{ steps.mutants.outputs.go }}
       go-mutants-of: ${{ steps.mutants-shards.outputs.go-of }}
       python-mutants: ${{ steps.mutants.outputs.python }}
-      python-mutants-shards: ${{ steps.mutants-shards.outputs.python-shards }}
       python-mutants-of: ${{ steps.mutants-shards.outputs.python-of }}
       typescript-mutants: ${{ steps.mutants.outputs.typescript }}
       typescript-mutants-shards: ${{ steps.mutants-shards.outputs.typescript-shards }}
@@ -204,7 +203,7 @@ jobs:
       # skip; the counts are GATE_SHARDS' `[mutants]`, and on a pull
       # request 0 for a language the change touches nothing of, so no
       # runner starts to judge nothing (#3059). A language added to the
-      # gate is three output lines above.
+      # gate is its output lines above.
       - name: Ask each language's mutation leg whether the tree adopts it
         id: mutants
         env:
@@ -2312,23 +2311,103 @@ jobs:
           path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-cache.outputs.cache-primary-key }}
 
-  # MUTATION OF THE PYTHON A CHANGE TOUCHES (#2698), as the Rust job
-  # above: the same switch, base, measure and shard counts. mutmut
-  # selects by module and function and not by line, so every mutant of a
-  # touched function is judged, and no runner is started past the count
-  # of them (belt/mutants_python.py).
-  python-mutants:
-    name: gate (python mutants ${{ matrix.shard }}/${{ needs.plan.outputs.python-mutants-of }})
+  # HOW MANY PYTHON MUTANTS A CHANGE'S FUNCTIONS HOLD, ASKED ONCE (#3829).
+  # The plan knows which functions the change touches, and not their
+  # mutants, since mutmut alone does and the plan installs no tool. This
+  # job has mutmut generate them, running no test, and starts one runner
+  # for every 20 (belt/mutants_python.py). Its steps are the runners' own.
+  python-mutants-listing:
+    name: gate (python mutants listing)
     needs: plan
     if: >-
       ${{ github.event_name == 'pull_request' && needs.plan.outputs.python-mutants != 'false'
       && needs.plan.outputs.python-mutants-of != '0' && vars.GATE_MUTANTS != 'off' }}
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      count: ${{ steps.listing.outputs.count }}
+      shards: ${{ steps.listing.outputs.shards }}
+      of: ${{ steps.listing.outputs.of }}
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_LOCKED: "1"
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, every branch, for the change's base, as above.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as the `gate` job's tool cache, whose
+      # marker says what restoring this entry spends too: this job signs and
+      # publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
+
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.22
+          cache: false
+          install_args: python
+
+      # The first test row's entry (#3460): this job compiles no belt tool,
+      # and what it starts is what that row installed.
+      - name: Name the tool cache
+        id: tool-key
+        env:
+          # Before the cache is restored: this step installs nothing.
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
+          SLOT: ${{ needs.plan.outputs.test-slot }}
+        run: mise run belt -- gate-cache-key tool "mise-v4-${SLOT}"
+
+      # unattested-path: same standing as the `gate` job's tool cache,
+      # whose marker says what restoring it spends: this job signs and
+      # publishes nothing either. The test row alone saves it (#3460).
+      - name: Restore the tool cache (unsigned gate only)
+        id: tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tool-key.outputs.paths }}
+          key: ${{ steps.tool-key.outputs.key }}
+          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
+
+      - name: Count the mutants of the functions the change touches
+        id: listing
+        env:
+          MISE_ENV: python
+          RUNNERS: ${{ needs.plan.outputs.python-mutants-of }}
+        run: mise run belt -- mutants-python listing "${RUNNERS}"
+
+  # MUTATION OF THE PYTHON A CHANGE TOUCHES (#2698), as the Rust job
+  # above: the same switch, base and measure. mutmut selects by function
+  # and not by line, so every mutant of a touched function is judged, and
+  # the runners share them out by name, one function's between several
+  # (belt/mutants_python.py). Due as Rust's runners are: where the listing
+  # passed and counted any.
+  python-mutants:
+    name: gate (python mutants ${{ matrix.shard }}/${{ needs.python-mutants-listing.outputs.of }})
+    needs:
+      - plan
+      - python-mutants-listing
+    if: >-
+      ${{ needs.python-mutants-listing.result == 'success'
+      && needs.python-mutants-listing.outputs.count != '0' }}
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.plan.outputs.python-mutants-shards) }}
+        shard: ${{ fromJSON(needs.python-mutants-listing.outputs.shards) }}
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -2384,7 +2463,7 @@ jobs:
 
       - name: Mutate this shard of what the change touched, and name every unexplained survivor
         env:
-          MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.python-mutants-of }}
+          MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.python-mutants-listing.outputs.of }}
         run: mise run test:python-mutants
 
   # WHETHER THE TYPESCRIPT A CHANGE TOUCHES HOLDS A MUTANT, ASKED ONCE
@@ -2647,6 +2726,7 @@ jobs:
       - go-mutants
       - go-mutants-verdict
       - go-mutants-build
+      - python-mutants-listing
       - python-mutants
       - typescript-mutants-listing
       - typescript-mutants
@@ -2723,9 +2803,11 @@ jobs:
             gomu build=${{ needs.go-mutants-build.result }}=${{ github.event_name == 'push'
               && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
               && needs.plan.outputs.go-mutants != 'false' }}
-            python mutants=${{ needs.python-mutants.result }}=${{ github.event_name == 'pull_request'
+            python mutants listing=${{ needs.python-mutants-listing.result }}=${{ github.event_name == 'pull_request'
               && needs.plan.outputs.python-mutants != 'false' && needs.plan.outputs.python-mutants-of != '0'
               && vars.GATE_MUTANTS != 'off' }}
+            python mutants=${{ needs.python-mutants.result }}=${{ needs.python-mutants-listing.result == 'success'
+              && needs.python-mutants-listing.outputs.count != '0' }}
             typescript mutants listing=${{ needs.typescript-mutants-listing.result }}=${{ github.event_name == 'pull_request'
               && needs.plan.outputs.typescript-mutants != 'false' && needs.plan.outputs.typescript-mutants-of > 1
               && vars.GATE_MUTANTS != 'off' }}
