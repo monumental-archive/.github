@@ -177,6 +177,7 @@ from belt import (
     mutation_pragmas,
     pytest_env,
     pytest_run,
+    python_source,
     session,
     shard,
     tracked,
@@ -289,8 +290,7 @@ class Pragma(NamedTuple):
     """
 
     path: str
-    line: int
-    comment: str
+    comment: python_source.Comment
     function: str
 
     def key(self) -> tuple[str, str]:
@@ -683,11 +683,11 @@ def held(path: str) -> list[Pragma]:
     source = decoded.text_file(Path(path))
     now = mutation_diff.texts(source.encode(), path)
     found = []
-    for line, comment in mutation_pragmas.pragmas(Path(path)):
-        bare = mutation_pragmas.without(source, line, comment)
+    for comment in mutation_pragmas.pragmas(Path(path)):
+        bare = mutation_pragmas.without(source, [comment])
         gone = mutation_diff.texts(bare.encode(), path)
         holder = next((name for name in now if gone[name] != now[name]), "")
-        found.append(Pragma(path, line, comment, holder))
+        found.append(Pragma(path, comment, holder))
     return found
 
 
@@ -758,12 +758,13 @@ def bared(dropped: list[Pragma]) -> dict[str, str]:
         Each file's text, by its path.
 
     """
-    sources: dict[str, str] = {}
+    comments: dict[str, list[python_source.Comment]] = defaultdict(list)
     for pragma in dropped:
-        path = pragma.path
-        source = sources.get(path) or decoded.text_file(Path(path))
-        sources[path] = mutation_pragmas.without(source, pragma.line, pragma.comment)
-    return sources
+        comments[pragma.path].append(pragma.comment)
+    return {
+        path: mutation_pragmas.without(decoded.text_file(Path(path)), held)
+        for path, held in comments.items()
+    }
 
 
 def stale(venv: str, files: list[str]) -> bool:
@@ -786,7 +787,7 @@ def stale(venv: str, files: list[str]) -> bool:
         found += [p for p in dropped if without[p.key()] == written[p.key()]]
     for pragma in sorted(found):
         findings.finding(
-            f"{pragma.path}:{pragma.line}",
+            f"{pragma.path}:{pragma.comment.line}",
             "removing this pragma alone adds no mutant",
         )
     return bool(found)
@@ -839,12 +840,18 @@ def prepare() -> list[str] | Skip:
     else:
         if isinstance(files, Skip):
             return files
-        if mutation_pragmas.main(files) != 0:
-            refused.append(
-                findings.RefusedError(
-                    "a pragma above is refused; nothing was mutated", subject=LANGUAGE
+        try:
+            status = mutation_pragmas.main(files)
+        except findings.RefusedError as unread:
+            refused.append(unread)
+        else:
+            if status != 0:
+                refused.append(
+                    findings.RefusedError(
+                        "a pragma above is refused; nothing was mutated",
+                        subject=LANGUAGE,
+                    )
                 )
-            )
         if tracked.tracked(f"{COPY}/"):
             refused.append(
                 findings.RefusedError(

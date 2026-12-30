@@ -1,10 +1,8 @@
 """Every mutation pragma is the reasoned line form (#1354, #1555, #2177).
 
 `refusal` judges one comment; `main` judges every pragma comment in the
-files it is given, and names a file it cannot read (the regression row
-of the defect prop_mutation_pragmas.py found: a file whose bytes are not
-UTF-8 past its encoding line raised UnicodeDecodeError out of `main`,
-and left every later file unread).
+files it is given, and names a file that does not tokenize; one it cannot
+read, or that is not UTF-8, is the belt's refusal (belt/decoded.py).
 """
 
 from __future__ import annotations
@@ -13,7 +11,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from belt import decoded
 from belt import mutation_pragmas as mp
+from belt.python_source import Comment
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -91,18 +91,62 @@ def test_a_refused_pragma_alone_is_red(
     assert (status, err) == (1, f"{TASK}: {path}:1: {NO_REASON}\n{WHY}")
 
 
-def test_an_unreadable_file_alone_is_red(
+def test_a_file_that_is_not_there_is_refused(tmp_path: Path) -> None:
+    """A site nobody checked, in the system's words and by its path."""
+    path = tmp_path / "gone.py"
+    with pytest.raises(decoded.AbsentError) as raised:
+        mp.main([str(path)])
+    assert raised.value.subject == str(path)
+
+
+def test_a_file_that_is_not_utf8_is_refused(tmp_path: Path) -> None:
+    """In decoded's words, whatever encoding the file names for itself (#3834)."""
+    path = tmp_path / "a.py"
+    path.write_bytes(b"# coding: latin-1\n# \xe9\n")
+    with pytest.raises(
+        decoded.UndecodableError, match=r"^not UTF-8: byte 20 "
+    ) as raised:
+        mp.main([str(path)])
+    assert raised.value.subject == str(path)
+
+
+def test_a_region_opened_after_a_lone_carriage_return_is_refused(
     tmp_path: Path,
     as_task: Callable[[str], None],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """A file the tokenizer cannot read is a site nobody checked: exit 1."""
+    """Mutmut reads one there and ignores the lines to its end (#3834)."""
     as_task(TASK)
-    path = tmp_path / "gone.py"
+    path = tmp_path / "f.py"
+    path.write_bytes(
+        b"x = 1\r# pragma: no mutate start\ny = 2\nz = 3\n# pragma: no mutate end\n"
+    )
     status = mp.main([str(path)])
     _out, err = capfd.readouterr()
-    assert status == 1
-    assert err.startswith(f"{TASK}: {path}: could not tokenize: "), err
+    assert (status, err) == (
+        1,
+        (
+            f"{TASK}: {path}:1: # pragma: no mutate start — {LINE_ONLY}\n{WHY}"
+            f"{TASK}: {path}:4: # pragma: no mutate end — {LINE_ONLY}\n{WHY}"
+        ),
+    )
+
+
+def test_a_pragma_before_a_lone_carriage_return_is_taken_off() -> None:
+    """It ends Python's line and not git's (#3834)."""
+    words = "# pragma: no mutate -- r"
+    source = f"x = 1  {words}\ry = 2\n"
+    assert mp.without(source, [Comment(1, 7, words)]) == "x = 1  \ry = 2\n"
+
+
+def test_two_pragmas_of_one_file_are_taken_off_in_one_call() -> None:
+    """In whichever order they are given, the third left."""
+    one, two, three = "# a", "# bb", "# a"
+    source = f"x = 1  {one}\ny = 2  {two}\nz = 3  {three}\n"
+    first, second = Comment(1, 7, one), Comment(2, 18, two)
+    bare = f"x = 1  \ny = 2  \nz = 3  {three}\n"
+    assert mp.without(source, [first, second]) == bare
+    assert mp.without(source, [second, first]) == bare
 
 
 def test_a_pragma_in_a_string_is_not_a_site(
@@ -119,15 +163,15 @@ def test_a_pragma_in_a_string_is_not_a_site(
     assert (status, err) == (0, "")
 
 
-def test_invalid_utf8_is_named_and_the_rest_read(
+def test_a_file_that_does_not_tokenize_is_named_and_the_rest_read(
     tmp_path: Path,
     as_task: Callable[[str], None],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The shrunk example: a CR, then a truncated UTF-8 sequence."""
+    """A string nothing closes, before a file that holds a finding."""
     as_task(TASK)
     bad = tmp_path / "bad.py"
-    bad.write_bytes(b"\r\xc2\x80")
+    bad.write_bytes(b"x = '''\n")
     good = tmp_path / "good.py"
     good.write_text("x = 1  # pragma: no mutate\n")
     status = mp.main([str(bad), str(good)])

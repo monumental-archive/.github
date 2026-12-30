@@ -17,14 +17,16 @@ line here and takes it off with `without`.
 The word after `no mutate` is read as mutmut reads it (the first word,
 before any comma, after a `:`).
 
-The pragma is a comment, never string text: the tokenizer's COMMENT
-tokens are read and nothing else, so a test file's fixtures, which
+The pragma is a comment, never string text: belt/python_source.py's
+comments are read and nothing else, so a test file's fixtures, which
 plant pragmas in strings to test this rule, are not sites. (The leg
 first found them with `git grep`, and went red on its own fixtures.)
 
 Usage: belt mutation-pragmas FILE... Names every refused pragma and
 exits 1; a file the tokenizer cannot read is named and the exit status
-is 1, since an unreadable file is a site nobody checked, never a skip.
+is 1, since an unreadable file is a site nobody checked, never a skip. One
+that is not UTF-8, or cannot be opened, is refused as every file the belt
+reads is (belt/decoded.py).
 """
 
 from __future__ import annotations
@@ -32,8 +34,12 @@ from __future__ import annotations
 import argparse
 import tokenize
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from belt import findings
+from belt import decoded, findings, python_source
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 # What mutmut reads as a region rather than one line: a region excludes
 # whole AST nodes, so a line added inside one later is never mutated.
@@ -41,36 +47,33 @@ REGIONS = ("block", "start", "end")
 REASON = " -- "
 
 
-def pragmas(path: Path) -> list[tuple[int, str]]:
+def pragmas(path: Path) -> list[python_source.Comment]:
     """Find the mutation pragma comments in one file.
 
     Returns:
-        (line, comment text) for every COMMENT token naming the pragma.
+        Every comment naming the pragma, in the file's order.
 
     """
-    found = []
-    with path.open("rb") as handle:
-        for token in tokenize.tokenize(handle.readline):
-            text = token.string
-            if (
-                token.type == tokenize.COMMENT
-                and "pragma:" in text
-                and "no mutate" in text
-            ):
-                found.append((token.start[0], text))
-    return found
+    return [
+        comment
+        for comment in python_source.comments(decoded.text_file(path))
+        if "pragma:" in comment.words and "no mutate" in comment.words
+    ]
 
 
-def without(source: str, line: int, comment: str) -> str:
-    """Take a pragma's comment off its line, and leave every line in place.
+def without(source: str, dropped: Iterable[python_source.Comment]) -> str:
+    """Take comments out of a source, and leave every line in place.
+
+    The last goes first, so each is where it was read when its turn comes.
 
     Returns:
-        The source without it.
+        The source without them.
 
     """
-    lines = source.split("\n")
-    lines[line - 1] = lines[line - 1].removesuffix(comment)
-    return "\n".join(lines)
+    for comment in sorted(dropped, reverse=True):
+        end = comment.offset + len(comment.words)
+        source = source[: comment.offset] + source[end:]
+    return source
 
 
 def word(comment: str) -> str:
@@ -130,15 +133,15 @@ def main(argv: list[str]) -> int:
     for name in args.files:
         try:
             found = pragmas(Path(name))
-        except (OSError, SyntaxError, UnicodeDecodeError, tokenize.TokenError) as bad:
+        except (SyntaxError, tokenize.TokenError) as bad:
             findings.finding(name, f"could not tokenize: {bad}")
             status = 1
             continue
-        for line, text in found:
-            why = refusal(text)
+        for comment in found:
+            why = refusal(comment.words)
             if why is not None:
                 findings.finding(
-                    f"{name}:{line}",
+                    f"{name}:{comment.line}",
                     why,
                     [
                         (

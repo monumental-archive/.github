@@ -58,6 +58,28 @@ def test_a_name_below_a_lone_carriage_return_is_on_gits_line(
     ]
 
 
+@pytest.mark.parametrize(
+    ("first", "reason"),
+    [
+        pytest.param(
+            b"a = 1\r# mypy: ignore-errors\n",
+            "an inline `# mypy:` comment sets options for its file",
+            id="inline config",
+        ),
+        pytest.param(
+            b"# c\r# type: ignore\n", python_types_seams.IGNORED, id="type ignore"
+        ),
+    ],
+)
+def test_a_comment_after_a_lone_carriage_return_is_a_seam(
+    first: bytes, reason: str, tmp_path: Path
+) -> None:
+    """Mypy reads one there and obeys it (#3834)."""
+    path = tmp_path / "a.py"
+    path.write_bytes(first + b'x: int = "s"\n')
+    assert python_types_seams.findings(path) == [(1, reason)]
+
+
 def test_a_file_that_cannot_be_read_is_named_with_the_error_s_kind(
     tmp_path: Path,
 ) -> None:
