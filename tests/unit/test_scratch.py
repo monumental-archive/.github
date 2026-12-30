@@ -1,12 +1,13 @@
-"""Rows for scratch.py: a run's folder in the tree, which git ignores (#3584).
+"""Rows for scratch.py: a file kept in the tree, which git ignores (#3858).
 
-Each row stands in a tree of its own and opens the folder there. What mise
+Each row stands in a tree of its own and keeps the file there. What mise
 makes of it is tests/repo/test_task_cache.py's.
 """
 
+import os
 import subprocess
-import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -14,15 +15,11 @@ import pytest
 from belt import scratch, tracked
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from tests.support import shared as support
 
-RULE = ".belt-*/\n"
-
-
-class TaskError(Exception):
-    """What a task raises in the block."""
+RULE = ".belt/\n"
+NAME = "config.json"
+TEXT = b"{}\n"
 
 
 @pytest.fixture
@@ -65,74 +62,106 @@ def git(tree: Path, env: support.Env, *args: str) -> str:
     ).stdout
 
 
-def test_the_folder_is_the_belts_in_the_trees_top(tree: Path) -> None:
-    """By the belt's name, and empty: it holds no `.gitignore`."""
-    with scratch.folder() as run:
-        assert run.parent == tree
-        assert run.name.startswith(".belt-")
-        assert not list(run.iterdir())
+def held(tree: Path) -> dict[str, bytes]:
+    """Read what the tree's top holds beside git's own directory.
+
+    Returns:
+        Each file's path from the top, and its bytes.
+
+    """
+    return {
+        path.relative_to(tree).as_posix(): path.read_bytes()
+        for top in tree.iterdir()
+        if top.name != ".git"
+        for path in [top, *top.rglob("*")]
+        if not path.is_dir()
+    }
+
+
+def test_nothing_is_removed_when_the_run_ends(tree: Path) -> None:
+    """A process that kept the file and ended leaves it, by its one path."""
+    path = scratch.kept(NAME, TEXT)
+    assert path == tree / ".belt" / NAME
+    assert sorted(entry.name for entry in tree.iterdir()) == [".belt", ".git"]
+    assert held(tree) == {f".belt/{NAME}": TEXT}
 
 
 def test_the_line_is_there_before_the_folder(
     tree: Path, exclude: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """With no folder made, since the making is refused, the line is held."""
+    """Whenever a folder is made, the line is held already."""
+    lines: list[str] = []
+    mkdir = Path.mkdir
 
-    def refused(**_named: object) -> None:
-        raise TaskError
+    def noted(path: Path, *, exist_ok: bool) -> None:
+        if path == tree / ".belt":
+            lines.append(exclude.read_text())
+        mkdir(path, exist_ok=exist_ok)
 
-    monkeypatch.setattr(tempfile, "TemporaryDirectory", refused)
-    with pytest.raises(TaskError), scratch.folder():
-        pass
-    assert exclude.read_text() == RULE
-    assert [path.name for path in tree.iterdir()] == [".git"]
+    monkeypatch.setattr(Path, "mkdir", noted)
+    scratch.kept(NAME, TEXT)
+    assert lines == [RULE]
 
 
 def test_git_sees_nothing_of_it(tree: Path, env: support.Env) -> None:
     """Neither the folder nor the file in it is the repository's."""
-    with scratch.folder() as run:
-        (run / "config.json").write_text("{}\n")
-        assert not git(tree, env, "status", "--porcelain", "--untracked-files=all")
+    scratch.kept(NAME, TEXT)
+    assert not git(tree, env, "status", "--porcelain", "--untracked-files=all")
 
 
-def test_two_runs_have_a_folder_each_and_one_line(tree: Path, exclude: Path) -> None:
-    """The first to end leaves the other's files, and the line stays."""
-    with scratch.folder() as run:
-        (run / "config.json").write_text("one\n")
-        with scratch.folder() as other:
-            (other / "config.json").write_text("two\n")
-        assert (run / "config.json").read_text() == "one\n"
-    assert [path.name for path in tree.iterdir()] == [".git"]
+def test_the_same_bytes_are_not_written_again(tree: Path, exclude: Path) -> None:
+    """A tool that reads the file while another task starts sees no change."""
+    path = scratch.kept(NAME, TEXT)
+    os.utime(path, ns=(1, 1))
+    before = path.stat()
+    assert scratch.kept(NAME, TEXT) == path
+    after = path.stat()
+    assert (after.st_ino, after.st_mtime_ns) == (before.st_ino, 1)
+    assert held(tree) == {f".belt/{NAME}": TEXT}
     assert exclude.read_text() == RULE
 
 
-def test_first_runs_at_once_write_one_line(tree: Path, exclude: Path) -> None:
+@pytest.mark.parametrize("other", [b"", b"{}", b'{"longer": 1}\n'])
+def test_other_bytes_are_written_in_place(
+    other: bytes, tree: Path, exclude: Path
+) -> None:
+    """Whole, shorter or longer, in the file that was there."""
+    path = scratch.kept(NAME, TEXT)
+    inode = path.stat().st_ino
+    assert scratch.kept(NAME, other) == path
+    assert path.stat().st_ino == inode
+    assert held(tree) == {f".belt/{NAME}": other}
+    assert exclude.read_text() == RULE
+
+
+def test_first_calls_at_once_leave_one_line_and_one_file(
+    tree: Path, exclude: Path
+) -> None:
     """Each takes the lock for itself, as two processes would."""
     with ThreadPoolExecutor(8) as pool:
-        for done in [pool.submit(scratch.ignore) for _ in range(8)]:
-            done.result()
+        calls = [pool.submit(scratch.kept, NAME, TEXT) for _ in range(8)]
+        assert {call.result() for call in calls} == {tree / ".belt" / NAME}
     assert exclude.read_text() == RULE
-    assert [path.name for path in tree.iterdir()] == [".git"]
+    assert held(tree) == {f".belt/{NAME}": TEXT}
 
 
 @pytest.mark.parametrize(
-    ("held", "after"),
+    ("own", "after"),
     [
         pytest.param("*.log\n", f"*.log\n{RULE}", id="other rules"),
         pytest.param("*.log", f"*.log\n{RULE}", id="no newline at the end"),
         pytest.param(f"{RULE}*.log\n", f"{RULE}*.log\n", id="there"),
-        pytest.param(".belt-*/", ".belt-*/", id="there, no newline"),
+        pytest.param(".belt/", ".belt/", id="there, no newline"),
         pytest.param(f"# {RULE}", f"# {RULE}{RULE}", id="in a comment"),
         pytest.param(f"a\r{RULE}", f"a\r{RULE}{RULE}", id="in a line, after a CR"),
         pytest.param("\udcff\n", f"\udcff\n{RULE}", id="not UTF-8"),
     ],
 )
 @pytest.mark.usefixtures("tree")
-def test_the_clones_own_rules_are_kept(held: str, after: str, exclude: Path) -> None:
+def test_the_clones_own_rules_are_kept(own: str, after: str, exclude: Path) -> None:
     """The line is added below them, and only where it is missing."""
-    exclude.write_bytes(held.encode(errors="surrogateescape"))
-    with scratch.folder():
-        pass
+    exclude.write_bytes(own.encode(errors="surrogateescape"))
+    scratch.kept(NAME, TEXT)
     assert exclude.read_bytes() == after.encode(errors="surrogateescape")
 
 
@@ -143,8 +172,8 @@ def test_a_missing_exclude_file_is_made(exclude: Path, *, directory: bool) -> No
     exclude.unlink()
     if directory:
         exclude.parent.rmdir()
-    with scratch.folder():
-        assert exclude.read_text() == RULE
+    scratch.kept(NAME, TEXT)
+    assert exclude.read_text() == RULE
 
 
 def test_a_linked_worktree_writes_the_main_checkouts(
@@ -154,41 +183,22 @@ def test_a_linked_worktree_writes_the_main_checkouts(
     git(tree, env, "commit", "-q", "--allow-empty", "-m", "plant")
     linked = tree.parent / "linked"
     git(tree, env, "worktree", "add", "-q", str(linked))
-    with scratch.folder():
-        pass
+    scratch.kept(NAME, TEXT)
     monkeypatch.chdir(linked)
-    with scratch.folder() as run:
-        assert run.parent == linked
-        (run / "config.json").write_text("{}\n")
-        assert not git(linked, env, "status", "--porcelain")
+    assert scratch.kept(NAME, b"[]\n") == linked / ".belt" / NAME
+    assert not git(linked, env, "status", "--porcelain")
+    assert held(tree) == {f".belt/{NAME}": TEXT}
     assert exclude.read_text() == RULE
 
 
-def test_no_folder_is_left_when_the_block_raises(tree: Path, exclude: Path) -> None:
-    """The error goes on, the folder is gone, and the line stays."""
-
-    def task() -> None:
-        with scratch.folder() as run:
-            (run / "config.json").write_text("{}\n")
-            raise TaskError
-
-    with pytest.raises(TaskError):
-        task()
-    assert [path.name for path in tree.iterdir()] == [".git"]
-    assert exclude.read_text() == RULE
-
-
-def test_outside_a_repository_no_folder_is_made(
+def test_outside_a_repository_nothing_is_made(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Git cannot name the file, and that is the one error."""
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
     monkeypatch.chdir(tmp_path)
-    with (
-        pytest.raises(
-            tracked.GitUnanswerableError, match="git could not name its exclude file"
-        ),
-        scratch.folder(),
+    with pytest.raises(
+        tracked.GitUnanswerableError, match="git could not name its exclude file"
     ):
-        pass
+        scratch.kept(NAME, TEXT)
     assert not list(tmp_path.iterdir())
