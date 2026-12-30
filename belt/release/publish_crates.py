@@ -64,7 +64,6 @@ import json
 import os
 import subprocess
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from belt import (
@@ -81,6 +80,7 @@ from belt.release import crates_io_members
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+    from pathlib import Path
 
 EXCHANGE = "https://crates.io/api/v1/trusted_publishing/tokens"
 HTTP_OK = 200
@@ -248,7 +248,8 @@ def exchange_token(user_agent: str, fetch: Fetch) -> str:
 
     Raises:
         findings.RefusedError: when either request is answered with anything but 200,
-            or with anything but a JSON object holding its token string.
+            or with anything but a JSON object holding its token string, or
+            the token is one cargo refuses to send.
 
     """
     url = inputs.required("ACTIONS_ID_TOKEN_REQUEST_URL")
@@ -271,9 +272,18 @@ def exchange_token(user_agent: str, fetch: Fetch) -> str:
             " — if 403, check the User-Agent before the publisher config (#907)",
             annotate=True,
         )
-    return answer_field(
+    token = answer_field(
         exchanged.body, "token", "the crates.io token exchange's answer"
     )
+    # cargo sends it in a header, so it takes neither an empty one nor a
+    # control character, and no process can be given a NUL in its environment.
+    if not token or not token.isprintable():
+        raise findings.RefusedError(
+            "the crates.io token exchange answered a token that is empty or"
+            " holds a character that does not print",
+            annotate=True,
+        )
+    return token
 
 
 def cargo() -> str:
@@ -300,10 +310,10 @@ def workspace() -> tuple[Path, list[tuple[str, str]]]:
     """
     metadata = cargo_workspace.workspace(cargo=cargo())
     try:
-        target = decoded.as_str(
+        target = decoded.as_path(
             metadata.get("target_directory"), "cargo metadata's target_directory"
         )
-        return Path(target), crates_io_members.members(metadata)
+        return target, crates_io_members.members(metadata)
     except decoded.UndecodableError as err:
         raise findings.RefusedError(str(err), annotate=True) from err
 

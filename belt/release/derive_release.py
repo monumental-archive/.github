@@ -68,14 +68,13 @@ def facts(env: Mapping[str, str]) -> int:
             inputs.stated("IMAGE_DESCRIPTION", env=env),
         ],
         stdout=subprocess.PIPE,
-        text=True,
     )
     if done.returncode != 0:
         return done.returncode
     outputs: dict[str, str] = {}
-    for line in decoded.lines(done.stdout):
-        name, _, value = line.partition("=")
-        if name in OUTPUTS:
+    for line in decoded.lines(decoded.load_text(done.stdout)):
+        name, equals, value = line.partition("=")
+        if equals and name in OUTPUTS:
             outputs[name] = value
         else:
             print(line)

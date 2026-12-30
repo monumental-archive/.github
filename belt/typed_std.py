@@ -14,15 +14,16 @@ with no cast, so no helper writes its own reader.
   (group 0, or one under no `?`, `*` or alternation), as a plain str;
   a group that did not take part is a wrong pattern, refused by name
   (#2431).
-- `stdin_text()`: all of standard input, refusing by name a process
-  started without one.
-- `stdin_bytes()`: the same, as the bytes the process was given, for
-  a reader that decodes them itself (a document's loader, a list of
-  file names). A stream that carries text only (a test's
-  `io.StringIO`) is its text, encoded.
+- `stdin_bytes()`: all of standard input, as the bytes the process was
+  given, refusing by name a process started without one. Its reader
+  decodes them itself (a document's loader, a list of file names). A
+  stream that carries text only (a test's `io.StringIO`) is its text,
+  encoded.
 - `request(url, data=, headers=, method=)`: the one place the canon
   builds a request, for an http or https URL only; any other scheme
-  (`file:`, a custom one) is refused by name, never opened (#2177).
+  (`file:`, a custom one) is refused by name, never opened (#2177). A
+  header value HTTP cannot carry is refused by the header's name: the
+  value is not said, since it may be a credential (#3651).
 - `urlopen(request, timeout=, opener=)`: one HTTP answer, typed as a
   `Response` (#1682). typeshed types what `OpenerDirector.open` returns
   as `Any`; this is the one place the canon calls it, through urllib's
@@ -32,9 +33,10 @@ with no cast, so no helper writes its own reader.
   HTTP answer (#2803), an `Answer` of its status, body and
   Content-Type, whatever the status. urllib wraps only a failure to
   connect or send in its `URLError`: a connection that drops later is
-  `http.client`'s own exception, and an error answer's body is still to
-  be read when `HTTPError` is raised. Each is one `NoAnswerError` here,
-  so no caller names urllib's exceptions.
+  `http.client`'s own exception, an error answer's body is still to be
+  read when `HTTPError` is raised, and a URL nothing can be asked at, the
+  caller's or a redirect's, is a `ValueError`. Each is one `NoAnswerError`
+  here, so no caller names urllib's exceptions.
 
 Stdlib and the refusal (`belt/findings.py`) only; a module of the belt
 package, imported as `from belt import typed_std` (#2177).
@@ -63,7 +65,7 @@ class AbsentGroupError(LookupError):
     """A group the pattern was to guarantee did not take part."""
 
 
-class NoStdinError(RuntimeError):
+class NoStdinError(findings.RefusedError):
     """The process was started with no standard input to read."""
 
 
@@ -76,7 +78,7 @@ class NotAResponseError(findings.RefusedError):
 
 
 class NotHttpError(NotAResponseError):
-    """A URL that is not http or https: nothing could answer it as HTTP."""
+    """A request HTTP cannot make: another scheme's, or an unsendable header."""
 
 
 class NoAnswerError(findings.RefusedError):
@@ -126,6 +128,20 @@ class Response(Protocol):
         ...
 
 
+def sendable(value: str) -> bool:
+    """Say whether HTTP can carry a header's value.
+
+    RFC 9110, 5.5: a CR, an LF or a NUL in one is invalid and dangerous.
+    `http.client` writes a header in ISO-8859-1, so it takes no character
+    past it.
+
+    Returns:
+        True when no character is one of those.
+
+    """
+    return not any(char in "\r\n\0" or char > "\xff" for char in value)
+
+
 def request(
     url: str,
     *,
@@ -139,19 +155,27 @@ def request(
         The request, its scheme one of the two.
 
     Raises:
-        NotHttpError: the URL names any other scheme.
+        NotHttpError: the URL names any other scheme or is none that reads,
+            or a header's value is one HTTP cannot carry, naming the header
+            alone.
 
     """
     scheme, _, rest = url.partition("://")
     given = dict(headers or {})
-    if scheme == "https":
-        return urllib.request.Request(
-            f"https://{rest}", data=data, headers=given, method=method
-        )
-    if scheme == "http":
-        return urllib.request.Request(
-            f"http://{rest}", data=data, headers=given, method=method
-        )
+    for name, value in given.items():
+        if not sendable(value):
+            raise NotHttpError(f"{url}: the {name} header holds what HTTP cannot carry")
+    try:
+        if scheme == "https":
+            return urllib.request.Request(
+                f"https://{rest}", data=data, headers=given, method=method
+            )
+        if scheme == "http":
+            return urllib.request.Request(
+                f"http://{rest}", data=data, headers=given, method=method
+            )
+    except ValueError as error:
+        raise NotHttpError(f"{url}: {error}") from None
     raise NotHttpError(f"{url} is not an http or https URL")
 
 
@@ -221,7 +245,7 @@ def answered(
                 return Answer(error.code, error.read(), _content_type(error.headers))
     except urllib.error.URLError as error:
         raise NoAnswerError(request.full_url, str(error.reason)) from error
-    except (OSError, http.client.HTTPException) as error:
+    except (OSError, ValueError, http.client.HTTPException) as error:
         raise NoAnswerError(request.full_url, str(error)) from error
 
 
@@ -284,19 +308,3 @@ def stdin_bytes() -> bytes:
     if isinstance(stream, io.TextIOBase):
         return stream.read().encode()
     raise NoStdinError(NO_STDIN)
-
-
-def stdin_text() -> str:
-    """Read all of standard input.
-
-    Returns:
-        The text.
-
-    Raises:
-        NoStdinError: the process has no standard input.
-
-    """
-    stream: object = sys.stdin
-    if not isinstance(stream, io.TextIOBase):
-        raise NoStdinError(NO_STDIN)
-    return stream.read()

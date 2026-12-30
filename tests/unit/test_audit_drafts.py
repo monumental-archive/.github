@@ -536,6 +536,19 @@ def test_a_creation_time_that_is_no_time_is_refused_in_its_words(
     )
 
 
+def test_a_creation_time_no_clock_holds_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first day there is, with no offset, is before any instant (#3649)."""
+
+    def listed(_endpoint: str) -> list[dict[str, object]]:
+        return [{"tag_name": "v1", "draft": True, "created_at": "0001-01-01"}]
+
+    monkeypatch.setattr(forge, "listed", listed)
+    with pytest.raises(findings.RefusedError, match="year"):
+        audit_drafts.releases("example/canon")
+
+
 def test_the_probe_asks_for_a_marked_draft_by_name(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
