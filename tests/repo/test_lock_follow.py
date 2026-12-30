@@ -180,11 +180,32 @@ class Scratch:
         self.commit(self.repo, {})
 
 
-@pytest.mark.parametrize(("environment", "tool"), [("", "thing"), ("rust", "other")])
+@pytest.mark.parametrize(
+    ("environment", "tool", "refusal"),
+    [
+        (
+            "",
+            "thing",
+            (
+                f"aqua:astral-sh/uv@{NEW}, python@{NEW}, http:thing@{NEW}"
+                " are not in the lockfile {}/mise.lock\n"
+            ),
+        ),
+        (
+            "rust",
+            "other",
+            f"http:other@{NEW} is not in the lockfile {{}}/mise.rust.lock\n",
+        ),
+    ],
+    ids=["the base", "an environment"],
+)
 def test_a_pin_moved_alone_is_refused_by_the_locked_run_and_passes_after_lock_follow(
-    tmp_path: Path, served: str, environment: str, tool: str
+    tmp_path: Path, served: str, environment: str, tool: str, refusal: str
 ) -> None:
-    """In the base and in an environment, whose lock is a file of its own."""
+    """In the base and in an environment, whose lock is a file of its own.
+
+    mise names each lock with every tool that one lacks.
+    """
     support.tool("mise")
     scratch = Scratch(tmp_path, served)
     scratch.pin(OLD)
@@ -193,7 +214,7 @@ def test_a_pin_moved_alone_is_refused_by_the_locked_run_and_passes_after_lock_fo
     call = ("mise", "x", "--", tool)
     refused = scratch.run(*call, MISE_ENV=environment)
     assert refused.returncode != 0
-    assert f"http:{tool}@{NEW} is not in the lockfile" in refused.stderr
+    assert refusal.format(scratch.repo.resolve()) in refused.stderr
     scratch.follow()
     passed = scratch.run(*call, MISE_ENV=environment)
     assert (passed.returncode, passed.stdout) == (0, f"{tool} {NEW}\n"), passed.stderr
