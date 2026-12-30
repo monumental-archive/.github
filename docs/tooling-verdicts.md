@@ -1207,8 +1207,9 @@ each with its reason:
   own code at a size the canon does not know, each by its file and its
   job: those of `repo-mutants.yml` and `repo-deep-tests.yml` that mutate,
   fuzz, measure or run property tests, `semver` in `repo-public-api.yml`,
-  `audit` in `repo-own-audits.yml` and `release-pr` in `release.yml`,
-  which runs the suite where the gate kept no figures. A stated 360
+  `audit` in `repo-own-audits.yml`, `rebuild` in `repro-latest.yml`,
+  which waits for a release's rebuild, and `release-pr` in
+  `release.yml`, which runs the suite where the gate kept no figures. A stated 360
   minutes would say nothing GitHub does not already do.
 - `continue-on-error` is ignored for `coverage-upload` in `ci.yml`. The job
   judges nothing: it hands the gate's own reports to Codecov. Without the

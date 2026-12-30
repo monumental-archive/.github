@@ -1,13 +1,19 @@
-"""Resolve the latest release a reproducibility audit rebuilds.
+"""Resolve the release a reproducibility audit rebuilds: its own tag's.
 
-`repro-check.yml`'s "Read the latest release" step calls this as its
-one command (#1386); before that it was a 35-line `run:` block. The
-behaviour is the block's, ported, and every message keeps its wording.
+`repro-check.yml`'s "Read the release" step calls this as its one
+command (#1386).
 
-INPUTS. `GITHUB_REPOSITORY`, `GITHUB_OUTPUT`, and the `GH_TOKEN` the
-`gh` CLI reads. OUTPUTS, to `GITHUB_OUTPUT`: `checksums` (the release's
+INPUTS. `GITHUB_REF_TYPE` and `GITHUB_REF_NAME`, the ref the run is at,
+`GITHUB_REPOSITORY`, `GITHUB_OUTPUT`, and the `GH_TOKEN` the `gh` CLI
+reads. OUTPUTS, to `GITHUB_OUTPUT`: `checksums` (the release's
 `checksums.txt`), `manifest` (its evidence manifest, or empty), `tag`
 and `version`.
+
+THE RELEASE IS THE ONE OF THE TAG THE RUN IS AT (#3855). A workflow
+started at a tag is the file as the tag holds it, pinned to the canon
+that built the release, so what rebuilds a release is what built it. A
+run on a branch would rebuild it with the canon pinned there today, and
+is refused; `belt repro-latest` starts the run at the tag.
 
 WHICH ARTIFACTS A CLASS BUILT is the release's own answer, and it lives
 in the evidence manifest's per-entry typing (stele#185). It is fetched
@@ -90,40 +96,58 @@ def types_its_entries(doc: object) -> bool:
     return name is not None and name is not False
 
 
-def resolve(repo: str) -> tuple[str, dict[str, str]]:
-    """Download the latest release's checksums and typed manifest.
+def release_tag(source: str, tag: str) -> str:
+    """Hold a tag to a release's form. `source` says which tag it is.
+
+    Returns:
+        The tag.
+
+    Raises:
+        findings.RefusedError: it is not a v* release's.
+
+    """
+    if not RELEASE_TAG.fullmatch(tag):
+        raise findings.RefusedError(
+            f"{source} {tag} is not a v* release", annotate=True
+        )
+    return tag
+
+
+def running_tag() -> str:
+    """Read the tag this run is at.
+
+    A tag that is no v* release's is `release_tag`'s refusal.
+
+    Returns:
+        The tag.
+
+    Raises:
+        findings.RefusedError: the run is not at a tag.
+
+    """
+    if inputs.required("GITHUB_REF_TYPE") != "tag":
+        raise findings.RefusedError(
+            "a release is rebuilt from its own tag: start this workflow at the"
+            " tag, or let its schedule do so",
+            annotate=True,
+        )
+    return release_tag("tag", inputs.required("GITHUB_REF_NAME"))
+
+
+def resolve(repo: str, tag: str) -> dict[str, str]:
+    """Download a release's checksums and typed manifest.
 
     A `gh` that fails ends the step with its status; the manifest's
     download is best-effort, its failure unread and its stderr dropped.
 
     Returns:
-        The tag, and the step's outputs.
+        The step's outputs.
 
     Raises:
-        findings.RefusedError: The latest release is not a v* release, or
-            it has no checksums to prove against.
+        findings.RefusedError: The release has no checksums to prove
+            against.
 
     """
-    named = subprocess.run(
-        [
-            pinned.tool("gh"),
-            "release",
-            "view",
-            "--repo",
-            repo,
-            "--json",
-            "tagName",
-            "--jq",
-            ".tagName",
-        ],
-        check=True,
-        stdout=subprocess.PIPE,
-    ).stdout
-    tag = decoded.load_text(named).strip()
-    if not RELEASE_TAG.fullmatch(tag):
-        raise findings.RefusedError(
-            f"latest release tag {tag} is not a v* release", annotate=True
-        )
     subprocess.run(
         [
             pinned.tool("gh"),
@@ -175,7 +199,7 @@ def resolve(repo: str) -> tuple[str, dict[str, str]]:
             f"{tag} carries no per-class typing — judging every build subject"
             " it published"
         )
-    return tag, {
+    return {
         "checksums": decoded.text_file(CHECKSUMS).removesuffix("\n"),
         "manifest": handed,
         "tag": tag,
@@ -186,8 +210,8 @@ def resolve(repo: str) -> tuple[str, dict[str, str]]:
 def main(argv: list[str]) -> int:
     """Resolve the release and hand its facts to the next jobs.
 
-    A release that cannot be resolved is refused, as is an input not
-    set, and the launcher writes the refusal.
+    A run at no release's tag is refused, as are a release that cannot be
+    resolved and an input not set, and the launcher writes the refusal.
 
     Returns:
         The step's exit status: 0 resolved, else `gh`'s.
@@ -197,8 +221,9 @@ def main(argv: list[str]) -> int:
         prog="belt repro-resolve",
         description="Resolve the release and hand its facts to the next jobs",
     ).parse_args(argv)
+    tag = running_tag()
     try:
-        tag, outputs = resolve(inputs.required("GITHUB_REPOSITORY"))
+        outputs = resolve(inputs.required("GITHUB_REPOSITORY"), tag)
     except subprocess.CalledProcessError as failed:
         return failed.returncode
     workflow_command.assign(pathlib.Path(inputs.required("GITHUB_OUTPUT")), outputs)

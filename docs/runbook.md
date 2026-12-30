@@ -446,21 +446,32 @@ roll-forward.
   never checked. The CT log is not back-filled (hundreds of millions of
   entries); the founding run's log prints the tree size it started at.
 
-- **red: Same bytes, or say so loudly** (the red-check issue of a caller
-  of `repro-check.yml`, the job's name after its caller's; #3563): the
-  reproducibility audit did not pass for the class it rebuilt. The
-  finding names the release and the class. One that "could not be
-  compared" is no verdict: read which step failed and dispatch the audit
-  again (#1262). For one that "did not rebuild to the published bytes",
-  read the scope the finding states before you diagnose, because stele's
-  two finding kinds mean different things. A digest that **differs**
-  from the published one is a build input that escaped pinning. An
-  artifact reported **absent** is one the judged population held and
-  that rebuild did not produce: the population is the one target the
-  audit rebuilt, never the class's others (#637). Neither is
+- **red: Rebuild the latest release at its own tag** (the red-check
+  issue of a caller of `repro-latest.yml`, the job's name after its
+  caller's; #3563, #3855): the scheduled reproducibility audit did not
+  pass. The issue is the default branch's run's, and that run only
+  starts the audit at the release's tag and waits for it. The run at the
+  tag files no issue; the finding gives its address, and it holds what
+  was judged. A finding that the release "cannot be rebuilt by its own
+  workflow" has no such run: the tag holds no audit to start, and the
+  next release is what clears it. One that the rebuild "could not be
+  watched to its end" is no verdict either: read the run at its address.
+
+  In the run at the tag, the job "Same bytes, or say so loudly" names the
+  release and the class. A finding there that it "could not be compared"
+  is no verdict: read which step failed and start the audit at the tag
+  again (#1262), with `gh workflow run <file> --ref <tag>`. For one that
+  "did not rebuild to the published bytes", read the scope the finding
+  states before you diagnose, because stele's two finding kinds mean
+  different things. A digest that **differs** from the published one is
+  a build input that escaped pinning, or a later runner image, and never
+  a newer canon (#3855). An artifact reported **absent** is one the
+  judged population held and that rebuild did not produce: the
+  population is the one target the audit rebuilt, never the class's
+  others (#637). Neither is
   consumer-facing (the published bytes are still the attested ones);
-  diagnose a divergence before the next release. The next green audit
-  closes the issue.
+  diagnose a divergence before the next release. The next green run on
+  the default branch closes the issue.
 
 - **The supported release carries an advisory and main does not remedy
   it** (an issue of that title, labelled `red-check`): the scheduled

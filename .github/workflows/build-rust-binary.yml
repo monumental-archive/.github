@@ -68,12 +68,11 @@ name: build-rust-binary
         type: string
         default: ""
       ref:
-        # forwarding: discretionary — only the repro-check comparator rebuilds at a foreign ref
+        # forwarding: discretionary — only the repro-check comparator names the ref it rebuilds
         description: >
           Ref of the caller repository to build; empty means the
           triggering commit. Exists for the reproducibility audit, which
-          rebuilds a released tag from a run on main and must check out
-          the tag, not the branch that has moved past it.
+          names the released tag it runs at and rebuilds.
         required: false
         type: string
         default: ""

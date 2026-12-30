@@ -160,6 +160,10 @@ ignores:
     job: audit
     allow-unused: true
   - rule: missing-timeout
+    file: .github/workflows/repro-latest.yml
+    job: rebuild
+    allow-unused: true
+  - rule: missing-timeout
     file: .github/workflows/release.yml
     job: release-pr
     allow-unused: true

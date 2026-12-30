@@ -62,7 +62,8 @@ def verdict(scope: str) -> list[str]:
         scope,
         (
             "A digest that DIFFERS from the published one means a build input"
-            " escaped the pinning."
+            " escaped the pinning, or a later runner image, which nothing pins,"
+            " changed the bytes: the workflow that rebuilt it is the release's own."
         ),
         (
             "An artifact reported ABSENT is one in the judged population this"
@@ -139,7 +140,7 @@ def test_no_comparison_is_no_verdict(step: Step, outcome: str) -> None:
             f" failed before the comparison ran (the compare step was {outcome})."
         ),
         "Nothing is known about the published bytes from this run.",
-        "Read the run to see which step failed, then dispatch it again.",
+        "Read the run to see which step failed, then start it again at v0.28.1.",
     ]
     said = "\n".join([message, *detail]).lower()
     assert not [word for word in BANNED if word in said]
