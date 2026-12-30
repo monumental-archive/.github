@@ -454,6 +454,24 @@ def test_the_first_run_pins_the_includes_at_the_stub_it_writes(
 
 
 @pytest.mark.parametrize(
+    ("pin", "written"),
+    [
+        (f"{SHA} # v1.2.3 # why", f'?ref={SHA}", # v1.2.3\n'),
+        # lint:canon-pins is red on this gate stub.
+        (SHA, f"{canon_files.UNPINNED}\n"),
+    ],
+    ids=["more after the version", "no version"],
+)
+def test_the_version_is_the_first_word_of_the_pins_comment(
+    pin: str, written: str
+) -> None:
+    """What else the comment holds is no part of it; the master's with none."""
+    text = canon_files.at(scaffold("mise.toml"), pin)
+    lines = [line for line in text.splitlines(keepends=True) if "?ref=" in line]
+    assert [line[line.index("?ref=") :] for line in lines] == [written] * 2
+
+
+@pytest.mark.parametrize(
     "own",
     [
         pytest.param("", id="nothing"),

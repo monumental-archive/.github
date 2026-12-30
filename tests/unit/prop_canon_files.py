@@ -165,8 +165,8 @@ def test_a_mise_config_keeps_what_is_below_the_marker(
     below = prop_toml.written({**own, **env})
     master = scaffold(name)
     parts = master.partition(f"{canon_files.MARKER}\n")
-    old = canon_files.at("".join(parts[:2]), CANON, before)
-    now = canon_files.at(master, CANON, pinned)
+    old = canon_files.at("".join(parts[:2]), before)
+    now = canon_files.at(master, pinned)
     text = canon_files.marked(now, Held(name, old + below))
     above, _, kept = text.partition(f"{canon_files.MARKER}\n")
     assert kept == below
@@ -491,8 +491,10 @@ def test_lint_names_each_file_changed_since_fix_and_no_other(
     assert (fixed.status, fixed.err) == (0, "")
     assert re.findall(r"^fix:canon-files: (\S+): ", fixed.out, re.MULTILINE) == left
     assert f"fix:canon-files: {len(written)} file(s) are" in fixed.out
-    # Its own text above a master's section is kept.
-    red = {name for name in change if name != "CLAUDE.md" or change[name] != "changed"}
+    # Its own text above a master's section is kept, and an environment's
+    # config that is not tracked is none of the canon's.
+    kept = {("CLAUDE.md", "changed"), *((name, "untracked") for name in environments)}
+    red = {name for name, how in change.items() if (name, how) not in kept}
     named = re.findall(r"^lint:canon-files: (\S+): ", said.err, re.MULTILINE)
     assert sorted(named) == sorted({*red, *left})
     assert said.status == (1 if named else 0)

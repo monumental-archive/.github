@@ -273,11 +273,10 @@ def assemble(stubs: list[str], tree: Path, sha: str) -> int:
     canon = identity.repository()
     gate = tree / canon_files.WORKFLOWS / GATE
     take(f"{canon_files.TEMPLATES.name}/{GATE}", gate)
-    pinned = canon_bump.moved(decoded.text_file(gate), canon, UNRELEASED, sha)
-    gate.write_text(pinned)
+    gate.write_text(canon_bump.moved(decoded.text_file(gate), canon, UNRELEASED, sha))
     pin = f"{sha} # {UNRELEASED}"
     for config in tree.glob(CONFIGS):
-        config.write_text(canon_files.at(decoded.text_file(config), canon, pin))
+        config.write_text(canon_files.at(decoded.text_file(config), pin))
     return len(taken)
 
 
@@ -299,25 +298,22 @@ def clean() -> dict[str, str]:
     return kept | GIT
 
 
-def git(tree: Path, *steps: list[str]) -> str:
-    """Run git's steps in `tree`, a repository of its own.
+def git(tree: Path, *command: str) -> str:
+    """Run a git command in `tree`, a repository of its own.
 
     Returns:
-        What the last one printed, its line's end off.
+        What it printed, its line's end off.
 
     Raises:
-        findings.RefusedError: a step failed.
+        findings.RefusedError: it failed.
 
     """
-    said = b""
-    for step in steps:
-        done = subprocess.run(
-            ["git", *step], cwd=tree, env=clean(), stdout=subprocess.PIPE
-        )
-        if done.returncode:
-            raise findings.RefusedError("the scratch repository could not be committed")
-        said = done.stdout
-    return decoded.load_text(said).rstrip("\n")
+    done = subprocess.run(
+        ["git", *command], cwd=tree, env=clean(), stdout=subprocess.PIPE
+    )
+    if done.returncode:
+        raise findings.RefusedError("the scratch repository could not be committed")
+    return decoded.load_text(done.stdout).strip()
 
 
 def served(canon: Path) -> str:
@@ -336,13 +332,10 @@ def served(canon: Path) -> str:
     canon.mkdir()
     if tracked_copy.copied(canon):
         raise findings.RefusedError("the canon's tracked files could not be copied")
-    return git(
-        canon,
-        ["init", "-q", "-b", "main"],
-        ["add", "-A", "-f"],
-        ["commit", "-q", "-m", COMMIT, "-m", SIGNOFF],
-        ["rev-parse", "HEAD"],
-    )
+    git(canon, "init", "-q")
+    git(canon, "add", "-A", "-f")
+    git(canon, "commit", "-q", "-m", COMMIT)
+    return git(canon, "rev-parse", "HEAD")
 
 
 def fetching(canon: Path) -> dict[str, str]:
@@ -390,12 +383,13 @@ def written(inner: Inner, canon: Path) -> list[str]:
         findings.RefusedError: a git step or the writer failed.
 
     """
-    add = ["add", "-A"]
-    git(inner.tree, ["init", "-q", "-b", "main"], add)
+    git(inner.tree, "init", "-q", "-b", "main")
+    git(inner.tree, "add", "-A")
     names = inner.tasks(canon)
     if not inner.green([WRITER]):
         raise findings.RefusedError(f"{WRITER} failed on scaffold/.github/canon.toml")
-    git(inner.tree, add, ["commit", "-q", "-m", COMMIT, "-m", SIGNOFF])
+    git(inner.tree, "add", "-A")
+    git(inner.tree, "commit", "-q", "-m", COMMIT, "-m", SIGNOFF)
     (inner.tree / LOCAL).write_text(opened(Path.cwd(), inner.cache))
     return names
 

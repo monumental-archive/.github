@@ -34,6 +34,7 @@ from belt import (
     launcher,
     own_config,
     scaffold_assembly,
+    tracked,
 )
 from tests.support import shared as support
 from tests.support.answering import Answer, Call, answering
@@ -66,7 +67,7 @@ CALL = "    uses: monumental-archive/.github/.github/workflows/ci.yml@{} # {}\n"
 LICENCE = "the canon's licence\n"
 LOCK = "the canon's lock\n"
 LOCKED = ".mise/locks/npm-x/1.0.0/aube-lock.yaml"
-WRITTEN = "name: the gate a new repository is written\n"
+WRITTEN = "name: a workflow a new repository is written\n"
 # What the probe adds beside the stubs, and what the writer writes.
 PROBE = {
     "LICENSE": LICENCE,
@@ -76,7 +77,7 @@ PROBE = {
     "package.json": scaffold_assembly.PACKAGE_JSON,
     "stryker.config.json": "{}\n",
     ".coverage-floor": "90\n",
-    ".github/workflows/ci.yml": WRITTEN,
+    ".github/workflows/records.yml": WRITTEN,
     "src/ts/helper.ts": scaffold_assembly.HELPER,
     "src/ts/index.ts": scaffold_assembly.INDEX,
     "src/mts/helper.mts": scaffold_assembly.HELPER,
@@ -116,7 +117,6 @@ with (here / "calls").open("a") as calls:
     env = {k: v for k, v in os.environ.items() if k.startswith(met)}
     calls.write(json.dumps({"args": args, "cwd": os.getcwd(), "env": env}) + "\\n")
 if args == ["tasks", "ls", "--hidden", "--json"]:
-    shutil.copy(".github/workflows/ci.yml", here / "gate")
     address = "https://github.com/monumental-archive/.github.git"
     subprocess.run(["git", "clone", "-q", address, here / "belt"], check=True)
     print("stub mise: listing", file=sys.stderr)
@@ -137,8 +137,8 @@ if "fix:canon-files" in tasks:
     # The writer finds the stubs tracked, and nothing written yet.
     if b"deny.toml" not in subprocess.check_output(["git", "ls-files"]):
         sys.exit("stub mise: the tree is not tracked")
-    Path(".github/workflows/ci.yml").write_text(
-        "name: the gate a new repository is written\\n"
+    Path(".github/workflows/records.yml").write_text(
+        "name: a workflow a new repository is written\\n"
     )
 red = [task for task in tasks if task in (here / "red").read_text().split()]
 for task in tasks:
@@ -422,7 +422,7 @@ def test_the_assembled_repository_is_the_stubs_and_the_probe(
     assembled = canon.bin / "assembled"
     expected = {path: f"{stub}\n" for stub, path in STUBS.items()} | PROBE
     sha = canon.git("rev-parse", "HEAD", tree="belt").strip()
-    assert (canon.bin / "gate").read_text() == CALL.format(sha, "v0.0.0")
+    expected[GATE] = CALL.format(sha, "v0.0.0")
     for name, belt in CONFIGS.items():
         expected[name] = BELT.format(belt, sha, "v0.0.0")
     listed = canon.git("ls-files").splitlines()
@@ -441,9 +441,7 @@ def test_the_belt_is_the_canons_tracked_files_as_they_are_on_disk(
     (canon.tree / "stray").write_text("x\n")
     assert run()[0] == 0
     names = canon.git("ls-files", tree="belt").splitlines()
-    tracked = ["git", "-C", str(canon.tree), "ls-files"]
-    listed = subprocess.check_output(tracked, env=support.environment(), text=True)
-    assert names == listed.splitlines()
+    assert names == tracked.tracked()
     assert "mise.lock" in names
     assert (canon.bin / "belt/LICENSE").read_text() == "changed\n"
 
@@ -489,6 +487,7 @@ def test_the_callers_ignore_file_leaves_no_stub_out(
     assert run()[0] == 0
     assert set(canon.git("ls-files").splitlines()) == {
         *CONFIGS,
+        GATE,
         *STUBS.values(),
         *PROBE,
     }
@@ -580,10 +579,10 @@ def test_a_file_that_cannot_be_read_is_red(
 
 def test_a_commit_git_refuses_is_red(tmp_path: Path) -> None:
     """An empty scratch tree, which git has nothing to commit in: red."""
-    steps = ["init", "-q"], ["commit", "-q", "-m", "x"], ["never", "run"]
+    assert not scaffold_assembly.git(tmp_path, "init", "-q")
     said = "^the scratch repository could not be committed$"
     with pytest.raises(findings.RefusedError, match=said):
-        scaffold_assembly.git(tmp_path, *steps)
+        scaffold_assembly.git(tmp_path, "commit", "-q", "-m", "x")
 
 
 def test_a_red_writer_stops_before_the_commit(

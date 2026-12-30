@@ -134,6 +134,8 @@ VERSION = re.compile(rf"ref: {VERSIONED}")
 MARKER = (
     "# The canon writes what is above this line; what is below is this repository's."
 )
+# A gate stub's pin: the commit, and the version its comment opens with.
+PINNED = re.compile(r"(\S+) +# *(v\S+)")
 # How a master of a mise config ends a line that includes the belt.
 UNPINNED = '?ref=<sha>", # vX.Y.Z'
 # CLAUDE.md's section, to the next heading of its level or above.
@@ -403,19 +405,21 @@ def pin(workflows: Iterable[str], canon: str) -> str | None:
     return next(filter(None, (named(text, canon) for text in workflows)), None)
 
 
-def at(master: str, canon: str, pinned: str | None) -> str:
+def at(master: str, pinned: str | None) -> str:
     """Write the tree's pin where a master takes the belt or the preset.
 
     Returns:
         The master, each include at the pin's commit and version and the
-        preset at its version; as it is where there is no pin.
+        preset at its version; as it is where there is no pin, or one with
+        no version, which lint:canon-pins refuses on the gate stub.
 
     """
-    if pinned is None:
+    found = None if pinned is None else PINNED.match(pinned)
+    if found is None:
         return master
-    sha, _, version = pinned.partition(" # ")
+    sha, version = found[1], found[2]
     text = master.replace(UNPINNED, f'?ref={sha}", # {version}')
-    preset = rf"(github>{re.escape(canon)}#){VERSIONED}"
+    preset = rf"(github>{re.escape(identity.repository())}#){VERSIONED}"
     return re.sub(preset, rf"\g<1>{version}", text)
 
 
@@ -506,7 +510,7 @@ def statement(values: Values) -> str:
 
 
 def rendered(
-    renders: Mapping[str, Callable[[str, Held], str]], canon: str, pinned: str | None
+    renders: Mapping[str, Callable[[str, Held], str]], pinned: str | None
 ) -> dict[str, str | UnderivedError]:
     """Render files that are not a workflow, each by its function.
 
@@ -518,7 +522,7 @@ def rendered(
         path: outcome(
             partial(
                 render,
-                at((SCAFFOLD / path).read_text(), canon, pinned),
+                at((SCAFFOLD / path).read_text(), pinned),
                 Held(path, held(path)),
             )
         )
@@ -544,7 +548,7 @@ def renderings(values: Values) -> dict[str, str | UnderivedError]:
     others = {**RENDERED, **dict.fromkeys(environments(), marked)}
     return {
         # In a tree with no gate stub yet, the pin of the one written here.
-        **rendered(others, canon, pinned or pin(stubs.values(), canon)),
+        **rendered(others, pinned or pin(stubs.values(), canon)),
         **({STATEMENT: stated} if stated else {}),
         **stubs,
     }
@@ -560,7 +564,7 @@ def wanted() -> dict[str, str | UnderivedError]:
     """
     if identity.is_canon():
         canons = {path: RENDERED[path] for path in CANONS}
-        return rendered(canons, identity.repository(), None)
+        return rendered(canons, None)
     return renderings(values())
 
 
