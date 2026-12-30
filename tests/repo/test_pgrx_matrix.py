@@ -19,6 +19,7 @@ from belt import decoded, pgrx_postgres, pgrx_test
 from tests.repo import support as repo_support
 from tests.support import shared as support
 from tests.support import standins
+from tests.support.workflow_command import read_back
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -112,13 +113,17 @@ class Scratch:
         """Run the planner as ci.yml's plan job does, which starts no cargo.
 
         Returns:
-            The plan it printed.
+            The plan it wrote as the step's output.
 
         """
-        done = self.belt("pgrx-plan")
+        output = self.tree.parent / "output"
+        output.write_text("")
+        done = self.belt("pgrx-plan", GITHUB_OUTPUT=str(output))
         assert (done.returncode, done.stderr) == (0, "")
         assert not self.ran.exists()
-        return done.stdout
+        [(name, plan)] = read_back(output.read_text())
+        assert name == "pgrx"
+        return plan
 
     def judged(self) -> subprocess.CompletedProcess[str]:
         """Hand the plan to `test:pgrx`'s command, as the gate's test leg does.
@@ -167,7 +172,7 @@ def test_a_crate_whose_plan_is_empty_is_red_in_the_test_leg(scratch: Scratch) ->
     """
     (scratch.tree / "mise.pgrx.toml").unlink()
     scratch.pin("mise.rust.toml", PINNED)
-    assert scratch.plan() == "[]\n"
+    assert scratch.plan() == "[]"
     done = scratch.judged()
     assert (done.returncode, done.stdout) == (1, "")
     assert (

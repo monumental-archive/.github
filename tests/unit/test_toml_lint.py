@@ -1,11 +1,12 @@
 """Table tests for belt/toml_lint.py, lint:toml's logic (#2191).
 
 A row per branch, each asserting its message: no TOML tracked is the
-task's skip (#2706), a vendored file is not handed to taplo, clean files
-pass with the count, a tracked `taplo.toml` at the top or below it is
-refused, a format difference names fix:toml, a duplicate key (which
-formats clean) is taplo lint's red, all three planted at once are each
-said before one red (#2500), and an argument is argparse's usage error.
+task's skip (#2706), a vendored file and one of mise's lock trees (#3618)
+are not handed to taplo, clean files pass with the count, a tracked
+`taplo.toml` at the top or below it is refused, a format difference names
+fix:toml, a duplicate key (which formats clean) is taplo lint's red, all
+three planted at once are each said before one red (#2500), and an
+argument is argparse's usage error.
 
 The rows run the belt's taplo at the delivered config, so this file
 runs under the belt's tools (`mise run test`, or `mise x --`).
@@ -84,14 +85,19 @@ def test_no_toml_tracked_is_the_task_s_skip(
     )
 
 
-def test_a_vendored_file_is_not_handed_to_taplo(
+@pytest.mark.parametrize(
+    "left_out",
+    ["vendor/b.toml", ".mise/locks/x/1/pyproject.toml", "a/.mise/locks/x/1/b.toml"],
+)
+def test_a_file_another_tool_wrote_is_not_handed_to_taplo(
+    left_out: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     track: support.Track,
 ) -> None:
-    """A duplicate key under vendor/ is not the repository's: the count is one."""
-    files = {"a.toml": CLEAN, "vendor/b.toml": "a = 1\na = 2\n"}
+    """A duplicate key there is not the repository's: the count is one."""
+    files = {"a.toml": CLEAN, left_out: "a = 1\na = 2\n"}
     status = run(tmp_path, files, monkeypatch, track)
     out, err = capfd.readouterr()
     assert status == 0, out + err

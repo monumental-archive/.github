@@ -29,8 +29,15 @@ import re
 import subprocess
 from typing import NamedTuple
 
-from belt import findings, pinned, selections
-from belt.decoded import UndecodableError, as_object, is_object, toml_file
+from belt import findings, pinned, selections, workflow_command
+from belt.decoded import (
+    UndecodableError,
+    as_object,
+    is_object,
+    lines,
+    load_text,
+    toml_file,
+)
 from belt.skipped import Skip, skipped
 
 # Architecture tokens as they appear in release asset names, longest
@@ -56,20 +63,16 @@ ARCH_TOKENS: tuple[tuple[str, str], ...] = (
     ("x86", "x86"),
 )
 
-# Spellings that count as native for a family, from which `native_regex`
-# builds what a release's asset names are matched against.
-ARCH_SPELLINGS: dict[str, tuple[str, ...]] = {
-    "x64": ("x86_64", "x86-64", "amd64", "x64"),
-    "arm64": ("aarch64", "arm64"),
-    "arm32": ("armv7", "armv6"),
-    "x86": ("i686", "i386"),
-}
-
-OS_SPELLINGS: dict[str, tuple[str, ...]] = {
-    "macos": ("apple-darwin", "darwin", "macos", "osx"),
-    "linux": ("linux",),
-    "windows": ("pc-windows", "windows", "win"),
-}
+# Operating system tokens, read the same way: `darwin` is decided before
+# the `win` it holds.
+OS_TOKENS: tuple[tuple[str, str], ...] = (
+    ("darwin", "macos"),
+    ("macos", "macos"),
+    ("osx", "macos"),
+    ("windows", "windows"),
+    ("linux", "linux"),
+    ("win", "windows"),
+)
 
 # A GitHub release download: the owner/repo, then the tag, which runs
 # to the last `/` before the asset's name.
@@ -88,18 +91,18 @@ KEY_ARCH: dict[str, str] = {
 }
 
 
-def asset_arch(asset_name: str) -> str | None:
-    """Architecture family named by an asset filename.
+def family(asset_name: str, tokens: tuple[tuple[str, str], ...]) -> str | None:
+    """Read which family of `tokens` an asset filename names.
 
     Returns:
-        The family, or None when the name carries no architecture at
-        all — a Windows zip built for one architecture and not saying
-        so, or a single macOS tarball with no sibling to choose
-        between. Judging those would invent a disagreement.
+        The family of the first token the name holds, or None when it holds
+        none: a Windows zip built for one architecture and not saying so, or
+        a single macOS tarball with no sibling to choose between. Judging
+        those would invent a disagreement.
 
     """
     low = asset_name.lower()
-    return next((family for token, family in ARCH_TOKENS if token in low), None)
+    return next((named for token, named in tokens if token in low), None)
 
 
 def platform_families(platform_key: str) -> tuple[str, str] | None:
@@ -111,7 +114,7 @@ def platform_families(platform_key: str) -> tuple[str, str] | None:
 
     """
     os_family, *rest = platform_key.split("-")
-    if os_family not in OS_SPELLINGS:
+    if os_family not in {named for _, named in OS_TOKENS}:
         return None
     for part in rest:
         if part in KEY_ARCH:
@@ -119,21 +122,19 @@ def platform_families(platform_key: str) -> tuple[str, str] | None:
     return None
 
 
-def native_regex(os_family: str, arch_family: str) -> str:
-    """Build an expression matching an asset native to this OS and architecture.
+def is_native(asset_name: str, declared: str) -> bool:
+    """Say whether an asset is built for an OS and architecture.
 
-    Both orders are accepted because release naming does not agree on
-    one: `wasm-pack-v0.15.0-aarch64-apple-darwin.tar.gz` puts the
-    architecture first, `actionlint_1.7.12_darwin_arm64.tar.gz` puts it
-    last.
+    `declared` is the two as a candidate names them, `macos/arm64`. Its name
+    may put either first: `wasm-pack-v0.15.0-aarch64-apple-darwin.tar.gz`,
+    `actionlint_1.7.12_darwin_arm64.tar.gz`.
 
     Returns:
-        A regular expression, unanchored.
+        True when the name's own families are those.
 
     """
-    arch = "|".join(ARCH_SPELLINGS[arch_family])
-    plat = "|".join(OS_SPELLINGS[os_family])
-    return f"({arch}).*({plat})|({plat}).*({arch})"
+    named = f"{family(asset_name, OS_TOKENS)}/{family(asset_name, ARCH_TOKENS)}"
+    return named == declared
 
 
 def release_source(url: str) -> tuple[str, str] | None:
@@ -159,7 +160,6 @@ class Candidate(NamedTuple):
     asset: str
     repo: str
     tag: str
-    native: str
 
 
 def entry(
@@ -186,7 +186,7 @@ def entry(
         return None
     os_family, arch_family = families
     asset = url.rpartition("/")[2]
-    found = asset_arch(asset)
+    found = family(asset, ARCH_TOKENS)
     # `universal` is a deliberate single build covering every
     # architecture, not a disagreement.
     if found is None or found in {"universal", arch_family}:
@@ -203,7 +203,6 @@ def entry(
         asset,
         repo,
         tag,
-        native_regex(os_family, arch_family),
     )
 
 
@@ -220,7 +219,7 @@ def candidates(lock_path: pathlib.Path) -> list[Candidate]:
     try:
         data = toml_file(lock_path)
         tools = as_object(data.get("tools", {}), "tools")
-    except (OSError, UndecodableError) as exc:
+    except UndecodableError as exc:
         raise findings.RefusedError(
             "CANNOT_JUDGE — the lock did not read",
             [str(exc), "Not judged, not passed."],
@@ -241,7 +240,8 @@ def release_assets(repo: str, tag: str) -> list[str] | None:
     """Ask a release which assets it publishes, through `gh api`.
 
     Returns:
-        The asset names, or None when the listing did not read.
+        The asset names, or None when the listing did not read, its bytes
+        no text among them.
 
     """
     done = subprocess.run(
@@ -253,11 +253,13 @@ def release_assets(repo: str, tag: str) -> list[str] | None:
             ".assets[].name",
         ],
         capture_output=True,
-        text=True,
     )
     if done.returncode != 0:
         return None
-    return done.stdout.splitlines()
+    try:
+        return lines(load_text(done.stdout))
+    except UndecodableError:
+        return None
 
 
 def judge(found: list[Candidate]) -> None:
@@ -281,16 +283,16 @@ def judge(found: list[Candidate]) -> None:
                 ],
             )
             continue
-        native = next(
-            (a for a in assets if re.search(c.native, a, re.IGNORECASE)), None
-        )
+        native = next((a for a in assets if is_native(a, c.declared)), None)
         if native is None:
-            print(
+            workflow_command.say(
                 f"audit:lock-arch: {c.tool} [{c.platform}] resolves {c.asset};"
                 f" {c.repo}@{c.tag}"
             )
-            print(f"  publishes no {c.declared} asset at all, so emulation is the only")
-            print("  thing upstream offers — not a defect.")
+            workflow_command.say(
+                f"  publishes no {c.declared} asset at all, so emulation is the only"
+            )
+            workflow_command.say("  thing upstream offers — not a defect.")
         else:
             failed.append(f"{c.tool}[{c.platform}]")
             findings.finding(
@@ -358,5 +360,5 @@ def main(argv: list[str]) -> int:
     judge(found)
     if findings.written() > before:
         return 1
-    print("audit:lock-arch: ok")
+    workflow_command.say("audit:lock-arch: ok")
     return 0

@@ -40,10 +40,10 @@ STEP = "- name: Every part of the gate passed"
 LANGUAGES = ("rust", "go", "python", "typescript")
 SWITCHED = "- name: Name the mutation jobs the switch skipped"
 # TypeScript's one verdict over its runners (#2996) and the one listing
-# before them (#3115): each its job, and its line in the results. Rust's
-# and Go's runners wait for a listing too, whatever their number (#3175,
-# #3176).
-WAITING = ("rust", "go")
+# before them (#3115): each its job, and its line in the results. Rust's,
+# Go's and Python's runners wait for a listing too, whatever their number
+# (#3175, #3176, #3829).
+WAITING = ("rust", "go", "python")
 LISTED = (*WAITING, "typescript")
 # The languages whose runners judge nothing, and one job does after them.
 JUDGED = ("go", "typescript")
@@ -516,8 +516,9 @@ def test_the_job_and_the_verdict_ask_the_same(language: str) -> None:
 
     So a skip passes exactly where the job was not due. The switch's
     step asks what the plan alone can say, without the switch: where it
-    is off nothing was listed (#3115). For Rust and Go that is what the
-    listing asks, since the runners ask the listing alone (#3175, #3176).
+    is off nothing was listed (#3115). For Rust, Go and Python that is what
+    the listing asks, since the runners ask the listing alone (#3175, #3176,
+    #3829).
     """
     asked = condition(language)
     assert required(f"{language} mutants", f"{language}-mutants", asked)
@@ -705,7 +706,8 @@ def test_the_listing_job_installs_as_a_runner_does() -> None:
     assert jobs[LISTING]["env"] == jobs["typescript-mutants"]["env"]
 
 
-# Rust's and Go's listings (#3175, #3176), one job before any runner.
+# Rust's, Go's and Python's listings (#3175, #3176, #3829), one job before
+# any runner.
 def listing_run(
     language: str, listed: tuple[str, str], *, env: support.Env
 ) -> tuple[bool, subprocess.CompletedProcess[str]]:
@@ -757,12 +759,13 @@ def test_a_listing_that_did_not_pass_is_red_by_name(
     )
 
 
-# Go's runners read the plan's `test-slot` themselves.
+# Go's and Python's runners read the plan's `test-slot` themselves.
 @pytest.mark.parametrize(
     ("language", "needs", "named"),
     [
         ("rust", "rust-mutants-listing", "rust,pgrx"),
         ("go", ["plan", "go-mutants-listing"], "go"),
+        ("python", ["plan", "python-mutants-listing"], "python"),
     ],
     ids=WAITING,
 )
@@ -828,14 +831,21 @@ def test_the_build_is_made_as_a_runner_makes_it() -> None:
     assert jobs[BUILD]["env"] == jobs["rust-mutants"]["env"]
 
 
-def test_gos_listing_and_verdict_install_as_a_runner_does() -> None:
+@pytest.mark.parametrize(
+    ("language", "job"),
+    [
+        ("go", "go-mutants"),
+        ("go", "go-mutants-verdict"),
+        ("python", "python-mutants"),
+    ],
+)
+def test_a_listing_installs_as_the_jobs_after_it_do(language: str, job: str) -> None:
     """The same steps and the same environment, up to each job's own."""
     jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
-    runners = jobs["go-mutants"]
-    installs = workflow_yaml.steps(jobs["go-mutants-listing"])[:-1]
-    for job in ("go-mutants-listing", "go-mutants", "go-mutants-verdict"):
-        assert workflow_yaml.steps(jobs[job])[: len(installs)] == installs
-        assert jobs[job]["env"] == runners["env"]
+    listing = jobs[f"{language}-mutants-listing"]
+    installs = workflow_yaml.steps(listing)[:-1]
+    assert workflow_yaml.steps(jobs[job])[: len(installs)] == installs
+    assert jobs[job]["env"] == listing["env"]
 
 
 @pytest.mark.parametrize(

@@ -259,3 +259,45 @@ def test_a_file_not_utf8_is_still_read(
     (root / "a.rs").write_bytes(b"// \xff\n#[coverage(off)]\nfn f() {}\n")
     assert ce.main([]) == 1
     assert f"{TASK}: a.rs:2: rust: coverage(off)\n" in capfd.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("name", "first", "marker"),
+    [
+        pytest.param("a.py", "x = 1  # a\rb", f"{PRAGMA} cover", id="python"),
+        pytest.param("a.py", "x = '''a\rb", f"{PRAGMA} cover", id="python-by-line"),
+        pytest.param("a.rs", "// a\rb", "#[coverage(off)]", id="rust"),
+        pytest.param("a.ts", "// a\rb", "/* c8 ignore next */", id="script"),
+        pytest.param("a.go", "// a\rb", "// coverage:ignore", id="go"),
+    ],
+)
+@pytest.mark.parametrize("end", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_a_carriage_return_that_stands_alone_ends_no_line(
+    tmp_path: Path, name: str, first: str, marker: str, end: str
+) -> None:
+    """A line is git's, whichever end the file's lines have (#3566, #3658)."""
+    path = tmp_path / name
+    path.write_bytes(f"{first}{end}{marker}{end}".encode())
+    assert [found.line for found in ce.scan(str(path))] == [2]
+
+
+def test_a_pragma_after_a_lone_carriage_return_is_an_exclusion(
+    tmp_path: Path,
+) -> None:
+    """coverage.py reads one there and excludes its line (#3834)."""
+    path = tmp_path / "a.py"
+    path.write_bytes(f"a = 1\r{PRAGMA} cover\nb = 2\n".encode())
+    assert ce.scan(str(path)) == [ce.Finding(str(path), 1, "python: pragma no cover")]
+
+
+@pytest.mark.parametrize(("name", "body", "rule"), MARKERS)
+def test_a_crlf_file_is_read_as_an_lf_one(
+    tmp_path: Path, name: str, body: str, rule: str
+) -> None:
+    """The same marker, at the same line."""
+    path = tmp_path / name
+    path.write_bytes(body.encode())
+    (found,) = ce.scan(str(path))
+    assert found.rule == rule
+    path.write_bytes(body.replace("\n", "\r\n").encode())
+    assert ce.scan(str(path)) == [found]

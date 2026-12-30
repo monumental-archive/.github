@@ -17,20 +17,21 @@ still lower it, measured on mypy 2.4.1, and mypy reports none of them:
 No suppression is left (owner, #1604): every `# type: ignore`, coded or
 bare, is a finding here, and the code is typed instead.
 
-Comments are read with `tokenize` and names with `ast`, so a marker
-inside a string is not a finding. A file that is not UTF-8 is named
-with decoded.py's reason; one that cannot be read, tokenized or parsed
-is named as unreadable, and mypy names its syntax.
-belt python-types names each as `path:line: reason`, in one finding.
+Comments are read with belt/python_source.py and names with `ast`, so a
+marker inside a string is not a finding. A file that is not UTF-8 is named
+with decoded.py's reason; one that cannot be read, tokenized or parsed,
+or that nests deeper than Python's parser holds (python_runs.UNPARSED), is
+named as unreadable, and mypy names its syntax.
+belt python-types names each as `path:line: reason`, the line git's
+(belt/python_source.py), in one finding.
 """
 
 import ast
-import io
 import re
 import tokenize
 from typing import TYPE_CHECKING
 
-from belt import decoded
+from belt import decoded, python_runs, python_source
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -49,14 +50,14 @@ def comment_findings(text: str) -> list[tuple[int, str]]:
 
     """
     out: list[tuple[int, str]] = []
-    for tok in tokenize.generate_tokens(io.StringIO(text).readline):
-        if tok.type != tokenize.COMMENT:
-            continue
-        line = tok.start[0]
-        if INLINE.match(tok.string):
-            out.append((line, "an inline `# mypy:` comment sets options for its file"))
-        elif IGNORE.search(tok.string):
-            out.append((line, IGNORED))
+    for comment in python_source.comments(text):
+        if INLINE.match(comment.words):
+            out.append((
+                comment.line,
+                "an inline `# mypy:` comment sets options for its file",
+            ))
+        elif IGNORE.search(comment.words):
+            out.append((comment.line, IGNORED))
     return out
 
 
@@ -78,7 +79,8 @@ def name_findings(text: str) -> list[tuple[int, str]]:
         else:
             continue
         if name in SKIPPERS:
-            out.append((node.lineno, f"`{name}` skips type checking"))
+            line = python_source.git_line(text, node.lineno)
+            out.append((line, f"`{name}` skips type checking"))
     return sorted(out)
 
 
@@ -93,7 +95,9 @@ def findings(path: Path) -> list[tuple[int, str]]:
     try:
         text = decoded.text_file(path)
         return sorted(comment_findings(text) + name_findings(text))
+    except decoded.UnreadableError as e:
+        return [(0, f"cannot be read: {type(e.why).__name__}")]
     except decoded.UndecodableError as e:
         return [(0, str(e))]
-    except (OSError, SyntaxError, tokenize.TokenError) as e:
+    except (*python_runs.UNPARSED, tokenize.TokenError) as e:
         return [(0, f"cannot be read: {type(e).__name__}")]

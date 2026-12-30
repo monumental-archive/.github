@@ -51,8 +51,8 @@ import argparse
 import json
 from typing import TYPE_CHECKING
 
-from belt import findings, launcher, tsconfig
-from belt.decoded import UndecodableError, is_object, load_json, text_file
+from belt import findings, launcher, tsconfig, workflow_command
+from belt.decoded import UndecodableError, is_object, lines, load_json, text_file
 from belt.skipped import skipped
 from belt.tree import MISE
 
@@ -79,7 +79,7 @@ def dials(flags_file: Path) -> tuple[dict[str, bool], list[str]]:
     """
     required: dict[str, bool] = {}
     unreadable: list[str] = []
-    for raw in text_file(flags_file).splitlines():
+    for raw in lines(text_file(flags_file)):
         line = raw.partition("#")[0].strip()
         if not line:
             continue
@@ -114,7 +114,8 @@ def judge(stated: dict[str, object], required: dict[str, bool]) -> list[str]:
                 f'"{key}" is absent — the belt forces it for tsc, but every '
                 "other type-aware tool reads this file and would not",
             )
-        elif stated[key] != want:
+        # By identity: JSON's 1 equals true, and is not it.
+        elif stated[key] is not want:
             found.append(
                 f'"{key}": {json.dumps(stated[key])} is weaker than the org\'s '
                 f"{json.dumps(want)}",
@@ -195,7 +196,7 @@ def check(flags: Path, name: str, document: bytes) -> None:
             )
     if refused:
         raise ExceptionGroup(name, refused)
-    print(f"{NAME}: {name}: {len(required)} dial(s) at the org's level")
+    workflow_command.say(f"{NAME}: {name}: {len(required)} dial(s) at the org's level")
 
 
 def main(argv: list[str]) -> int:

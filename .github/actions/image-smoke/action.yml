@@ -35,7 +35,7 @@ runs:
       run: |
         python -I "${GITHUB_ACTION_PATH}/../../.." caller-pins install \
           --input-of "the image smoke test" \
-          --if-pinned rust >> "${GITHUB_OUTPUT}"
+          --if-pinned rust
     # The action, never a bare `mise install`: mise puts no cargo of its
     # own on PATH, and the pin takes effect because the action exports
     # RUSTUP_TOOLCHAIN to the steps after it. Skipped where no Rust is
@@ -44,7 +44,7 @@ runs:
       if: ${{ steps.pins.outputs.install != '' }}
       uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       with:
-        version: 2026.12.20
+        version: 2026.12.22
         cache: false
         # The environments the pins sit in (#3460): mise reads their files and
         # locks only where they are named.

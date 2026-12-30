@@ -50,8 +50,8 @@ status line, so the last block is the one read. An ABSENCE (a 404, or a
 stale, it is a question unanswered. A PRESENCE carries its own evidence
 and is judged on it whatever its cache age. One bound holds for both:
 an answer older than this audit's own week (badges.yml runs it each
-Monday) is not this audit's answer. `Answer.heard` is the one reading
-of that rule.
+Monday), or whose age cannot be read, is not this audit's answer.
+`Answer.heard` is the one reading of that rule.
 """
 
 from __future__ import annotations
@@ -65,10 +65,19 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
+from itertools import accumulate
 from pathlib import Path
 from typing import TYPE_CHECKING, override
 
-from belt import bestpractices_owner, decoded, findings, identity, pinned, tracked
+from belt import (
+    bestpractices_owner,
+    decoded,
+    findings,
+    identity,
+    pinned,
+    tracked,
+    workflow_command,
+)
 from belt.job_summary import say
 from belt.skipped import skipped
 from belt.typed_std import required
@@ -99,13 +108,23 @@ def gh(*args: str) -> str | None:
     """Ask GitHub one question, its error output dropped.
 
     Returns:
-        What gh printed, or None when it failed.
+        What gh printed, or None when it failed, or when a NUL a README
+        holds is in the question, which no process can be started with.
+
+    Raises:
+        UndecodableError: what gh printed is not UTF-8, naming the question.
 
     """
-    done = subprocess.run([pinned.tool("gh"), *args], capture_output=True)
+    try:
+        done = subprocess.run([pinned.tool("gh"), *args], capture_output=True)
+    except ValueError:
+        return None
     if done.returncode != 0:
         return None
-    return done.stdout.decode(errors="replace")
+    try:
+        return decoded.load_text(done.stdout)
+    except decoded.UndecodableError as err:
+        raise decoded.UndecodableError(f"gh {' '.join(args[:2])}: {err}") from None
 
 
 def exists(path: str) -> bool:
@@ -133,8 +152,29 @@ def unbase64(text: str | None) -> str:
         return ""
 
 
+def seconds(digits: str, name: str) -> int:
+    """Read the seconds a header states.
+
+    Returns:
+        The number.
+
+    Raises:
+        UndecodableError: it has more digits than Python reads, naming the
+            header.
+
+    """
+    try:
+        return int(digits)
+    except ValueError:
+        raise decoded.UndecodableError(
+            f"the {name} header states a number of {len(digits)} digits"
+        ) from None
+
+
 def cache_age(headers: str) -> tuple[int | None, int | None]:
     """Read the last header block's cache age and lifetime.
+
+    A number of seconds that cannot be read is `seconds`' refusal.
 
     Returns:
         (seconds past its lifetime, its age): each None when the block
@@ -143,20 +183,19 @@ def cache_age(headers: str) -> tuple[int | None, int | None]:
     """
     age: int | None = None
     life: int | None = None
-    for raw in headers.splitlines():
+    for raw in decoded.lines(headers):
         line = raw.lower()
         if line.startswith("http/"):
             age, life = None, None
         found = AGE.fullmatch(line)
         if found is not None:
-            age = int(found.group(1))
+            age = seconds(required(found, 1), "Age")
         if line.startswith("cache-control:"):
-            shared = SHARED_LIFE.search(line)
-            plain = LIFE.search(line)
+            stated = SHARED_LIFE.search(line) or LIFE.search(line)
             life = (
-                int(shared.group(1))
-                if shared
-                else (int(plain.group(1)) if plain else None)
+                seconds(required(stated, 1), "Cache-Control")
+                if stated is not None
+                else None
             )
     stale = None
     if age is not None and life is not None and age - life > 0:
@@ -166,12 +205,16 @@ def cache_age(headers: str) -> tuple[int | None, int | None]:
 
 @dataclass(frozen=True)
 class Answer:
-    """One issuer's answer: its status, its body and its cache age."""
+    """One issuer's answer: its status, its body and its cache age.
+
+    `unread` is why its cache age could not be read, empty when it was.
+    """
 
     code: str
     body: bytes
     stale: int | None = None
     old: int | None = None
+    unread: str = ""
 
     def heard(self, read: str | bytes) -> str:
         """Read the answer under the cache rule.
@@ -189,7 +232,7 @@ class Answer:
             heard = "absent"
         if heard == "absent" and self.stale is not None:
             heard = "unanswered"
-        if self.old is not None:
+        if self.old is not None or self.unread:
             heard = "unanswered"
         return heard
 
@@ -212,7 +255,9 @@ def ask(agent: str, *args: str) -> Answer:
     three a second later (measured 2026-11-14).
 
     Returns:
-        The answer; its code is curl's `000`, or empty, when nothing came.
+        The answer; its code is curl's `000`, or empty, when nothing came
+        or curl could not be started: it is not there, or the question holds
+        a NUL. An answer whose cache age cannot be read says so.
 
     """
     command = [
@@ -234,13 +279,24 @@ def ask(agent: str, *args: str) -> Answer:
                 [*command, "-D", dump.name, "-w", "\n%{http_code}", *args],
                 capture_output=True,
             )
-        except OSError:
+        except OSError, ValueError:
             return Answer(code="", body=b"")
-        headers = Path(dump.name).read_bytes().decode(errors="replace")
-    body, _, code = done.stdout.rpartition(b"\n")
-    stale, age = cache_age(headers)
+        # A header field may hold any byte (RFC 9110, 5.5), each a character.
+        headers = (
+            Path(dump.name)
+            .read_bytes()
+            .decode(
+                "latin-1",  # pragma: no mutate -- a codec's name is read in any case
+            )
+        )
+    body, _, status = done.stdout.rpartition(b"\n")
+    code = decoded.shown_text(status)
+    try:
+        stale, age = cache_age(headers)
+    except decoded.UndecodableError as err:
+        return Answer(code=code, body=body, unread=str(err))
     old = age if age is not None and age > AUDIT_WEEK else None
-    return Answer(code=code.decode(errors="replace"), body=body, stale=stale, old=old)
+    return Answer(code=code, body=body, stale=stale, old=old)
 
 
 def scalar(value: object) -> str:
@@ -293,68 +349,59 @@ def number(text: str) -> float:
     return float(found.group(0)) if found else 0.0
 
 
-class Uncommented(HTMLParser):
-    """A README's text as written, with its HTML comments left out.
+class Parts(HTMLParser):
+    """Where each part of a README starts, and whether it is a comment.
 
     html.parser decides where a comment ends, as a browser and GitHub's
     renderer do: `-->`, `--!>`, and the abrupt `<!-->` and `<!--->`
-    (#2191; a hand-written strip knew only the first). Everything else
-    is kept as written: text, tags, declarations and references.
+    (#2191; a hand-written strip knew only the first). It hands over a
+    part's meaning and not its text, so a part is kept by its place.
     """
 
     def __init__(self) -> None:
-        """Start an empty reading; references stay as written."""
-        super().__init__(  # pragma: no mutate -- html.parser reads convert_charrefs only for its truth, and None is false
-            convert_charrefs=False,
-        )
-        self.kept: list[str] = []
+        """Start with no part read."""
+        super().__init__()
+        # Each part's line and column, as `getpos` counts them.
+        self.starts: list[tuple[tuple[int, int], bool]] = []
+
+    def part(self, *, comment: bool = False) -> None:
+        """Keep the place of the part being read."""
+        self.starts.append((self.getpos(), comment))
+
+    @override
+    def handle_comment(self, data: str) -> None:
+        """Read a comment."""
+        self.part(comment=True)
 
     @override
     def handle_data(self, data: str) -> None:
-        """Keep text."""
-        self.kept.append(data)
+        """Read text, its character references among it."""
+        self.part()
 
     @override
-    def handle_starttag(self, tag: str, _attrs: list[tuple[str, str | None]]) -> None:
-        """Keep a start tag as written."""
-        self.kept.append(self.get_starttag_text() or f"<{tag}>")
-
-    @override
-    def handle_startendtag(
-        self, tag: str, _attrs: list[tuple[str, str | None]]
-    ) -> None:
-        """Keep a self-closing tag as written."""
-        self.kept.append(self.get_starttag_text() or f"<{tag}/>")
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """Read a start tag, or a self-closing one."""
+        self.part()
 
     @override
     def handle_endtag(self, tag: str) -> None:
-        """Keep an end tag."""
-        self.kept.append(f"</{tag}>")
-
-    @override
-    def handle_entityref(self, name: str) -> None:
-        """Keep an entity reference as written."""
-        self.kept.append(f"&{name};")
-
-    @override
-    def handle_charref(self, name: str) -> None:
-        """Keep a character reference as written."""
-        self.kept.append(f"&#{name};")
+        """Read an end tag."""
+        self.part()
 
     @override
     def handle_decl(self, decl: str) -> None:
-        """Keep a declaration."""
-        self.kept.append(f"<!{decl}>")
+        """Read a declaration."""
+        self.part()
 
     @override
     def handle_pi(self, data: str) -> None:
-        """Keep a processing instruction."""
-        self.kept.append(f"<?{data}>")
+        """Read a processing instruction."""
+        self.part()
 
     @override
     def unknown_decl(self, data: str) -> None:
-        """Keep a CDATA section, the one marked section html.parser hands here."""
-        self.kept.append(f"<![{data}]]>")
+        """Read a CDATA section, the one marked section html.parser hands here."""
+        self.part()
 
 
 def uncommented(body: str) -> str:
@@ -365,10 +412,17 @@ def uncommented(body: str) -> str:
         runs to the end, as a browser reads it.
 
     """
-    reader = Uncommented()
+    reader = Parts()
     reader.feed(body)
     reader.close()
-    return "".join(reader.kept)
+    lines = [0, *accumulate(map(len, decoded.ended_lines(body)))]
+    starts = [lines[line - 1] + column for (line, column), _ in reader.starts]
+    bounds = [*starts, len(body)]
+    return "".join(
+        body[bounds[at] : bounds[at + 1]]
+        for at, (_, comment) in enumerate(reader.starts)
+        if not comment
+    )
 
 
 def shields(body: str) -> list[str]:
@@ -385,7 +439,7 @@ def shields(body: str) -> list[str]:
 
     """
     urls: list[str] = []
-    for line in uncommented(body).split("\n"):
+    for line in decoded.lines(uncommented(body)):
         for image in SHIELD.finditer(line):
             whole = image.group(0)
             found = SHIELD_URL.fullmatch(whole)
@@ -396,18 +450,36 @@ def shields(body: str) -> list[str]:
 def link_target(body: str, url: str) -> str:
     """Find the file a static shield links, as the README writes it.
 
+    The shield is a live one, as `shields` lists it, and may have a title
+    after its URL.
+
     Returns:
         The link's target, without its fragment or a leading `./`;
         empty when the shield links nothing.
 
     """
-    needle = f"]({url})]("
-    for line in body.split("\n"):
-        at = line.find(needle)
-        if at >= 0:
-            target = line[at + len(needle) :].partition(")")[0]
-            return target.partition("#")[0].removeprefix("./")
-    return ""
+    linked = re.search(
+        rf"\]\({re.escape(url)}(?: [^)\n]*)?\)\]\(([^)\n]*)", uncommented(body)
+    )
+    if linked is None:
+        return ""
+    return required(linked, 1).partition("#")[0].removeprefix("./")
+
+
+def floors() -> dict[str, str]:
+    """Read each repository's Scorecard floor.
+
+    Returns:
+        The floor by the repository, as its first line in the file writes
+        it; empty where that line names none.
+
+    """
+    held: dict[str, str] = {}
+    for line in decoded.lines(decoded.text_file(Path(FLOORS))):
+        fields = line.split()
+        if fields:
+            held.setdefault(fields[0], fields[1] if len(fields) > 1 else "")
+    return held
 
 
 @dataclass
@@ -415,7 +487,7 @@ class Walk:
     """One run of the walk: the org, the identity and what was found."""
 
     owner: str
-    floors: str
+    floors: dict[str, str]
     scorecard: str
     actions: str
     ghcr: str
@@ -442,6 +514,8 @@ class Walk:
                 f", answered from a cache {answer.old} seconds old, older than"
                 " the audit's week"
             )
+        if answer.unread:
+            why = f", its cache age could not be read: {answer.unread}"
         self.fail(
             repo,
             f"{leg}: {who} did not answer — HTTP {answer.code or 'none'}{why}, a"
@@ -477,22 +551,15 @@ class Walk:
         """
         return ask(self.agent, *args)
 
-    def _floor(self, repo: str) -> str:
-        """Read a repository's Scorecard floor.
-
-        Returns:
-            The floor as the file writes it, empty when it has none.
-
-        """
-        text = decoded.text_file(Path(self.floors))
-        for line in text.splitlines():
-            fields = line.split()
-            if fields and fields[0] == repo:
-                return fields[1] if len(fields) > 1 else ""
-        return ""
-
     def repo(self, repo: str) -> None:
-        """Walk one repository's README."""
+        """Walk one repository's README, an answer gh garbled its defect."""
+        try:
+            self._readme(repo)
+        except decoded.UndecodableError as err:
+            self.fail(repo, str(err))
+
+    def _readme(self, repo: str) -> None:
+        """Judge what one repository's README shows."""
         content = gh("api", f"repos/{self.owner}/{repo}/readme", "--jq", ".content")
         if not (content or "").strip():
             say(f"{repo}: no README, nothing asserted")
@@ -534,7 +601,7 @@ class Walk:
                 ".content",
             )
         )
-        for line in text.splitlines():
+        for line in decoded.lines(text):
             if line.startswith("#"):
                 continue
             match line.split():
@@ -627,7 +694,7 @@ class Walk:
         # The result dates itself; printed, never judged here (#1649).
         dated = scalar(document.get("date")).partition("T")[0]
         date = f"result of {dated}" if dated else ""
-        floor = self._floor(repo)
+        floor = self.floors.get(repo)
         heard = answer.heard(score)
         if heard == "absent":
             self.fail(
@@ -640,8 +707,7 @@ class Walk:
         elif not floor:
             self.fail(
                 repo,
-                f"scorecard: no floor in {self.floors} — an unfloored badge is"
-                " unwatched",
+                f"scorecard: no floor in {FLOORS} — an unfloored badge is unwatched",
             )
         elif number(score) < number(floor):
             self.fail(repo, f"scorecard: {score} below floor {floor} — regression")
@@ -986,7 +1052,7 @@ class Walk:
             self.fail(
                 repo, f"codecov: could not read {name}'s {branch} head from GitHub"
             )
-        elif commit != sha and now - int(number(at)) > IN_FLIGHT:
+        elif commit != sha and now - number(at) > IN_FLIGHT:
             self.fail(
                 repo,
                 f"codecov: stale — Codecov last heard about {commit[:7]}, {branch}"
@@ -1095,12 +1161,12 @@ def walk(owner: str) -> int:
 
     Raises:
         findings.RefusedError: GitHub would not list the repositories
-            (gh's own words on stderr above).
+            (gh's own words on stderr above), or the listing is not UTF-8.
 
     """
     run = Walk(
         owner=owner,
-        floors=FLOORS,
+        floors=floors(),
         scorecard=identity.field("shield-scorecard"),
         actions=identity.field("shield-actions"),
         ghcr=identity.field("shield-ghcr"),
@@ -1125,8 +1191,14 @@ def walk(owner: str) -> int:
             "could not enumerate the org's repositories — no population, no audit",
             [f"gh api orgs/{owner}/repos exited {listing.returncode}"],
         )
+    try:
+        repos = decoded.lines(decoded.load_text(listing.stdout))
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(
+            f"could not read the listing of the org's repositories: {err}"
+        ) from None
     before = findings.written()
-    for repo in listing.stdout.decode(errors="replace").splitlines():
+    for repo in repos:
         run.repo(repo)
     if run.failed:
         findings.finding(
@@ -1149,9 +1221,8 @@ def walk(owner: str) -> int:
         )
     if findings.written() > before:
         return 1
-    print(
-        f"{TASK}: {run.checked} shield(s) checked, all agree with their issuers",
-        flush=True,
+    workflow_command.say(
+        f"{TASK}: {run.checked} shield(s) checked, all agree with their issuers"
     )
     return 0
 

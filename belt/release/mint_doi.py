@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import binascii
 import contextlib
 import json
 import re
@@ -435,7 +436,7 @@ class Zenodo:
             try:
                 answer = self._once(ask)
             except HttpError as e:
-                print(f"retrying after {e}", file=sys.stderr)
+                workflow_command.say(f"retrying after {e}", stream=sys.stderr)
             else:
                 again = (
                     answer.status in TRANSIENT
@@ -444,9 +445,9 @@ class Zenodo:
                 )
                 if not again:
                     return answer
-                print(
+                workflow_command.say(
                     f"retrying {ask.method} {ask.url}: HTTP {answer.status}",
-                    file=sys.stderr,
+                    stream=sys.stderr,
                 )
             time.sleep(2.0**retry)
         return self._once(ask)
@@ -575,7 +576,7 @@ class Mint:
         try:
             rec = decoded.load_json(self.zenodo.public(url))
         except (HttpError, decoded.UndecodableError) as e:
-            print(e, file=sys.stderr)
+            workflow_command.say(str(e), stream=sys.stderr)
             return None
         if not decoded.is_object(rec):
             return None
@@ -683,7 +684,9 @@ class Mint:
         """
         tar = gh(self.env, "api", f"repos/{self.repo}/tarball/{self.tag}")
         if tar.returncode != 0:
-            sys.stderr.write(tar.stderr.decode(errors="replace"))
+            workflow_command.say_lines(
+                decoded.shown_text(tar.stderr), stream=sys.stderr
+            )
             raise findings.RefusedError(
                 f"the source tarball of {self.tag} could not be fetched", annotate=True
             )
@@ -694,18 +697,17 @@ class Mint:
             "--jq",
             ".content",
         )
-        text = None
+        content = None
         if cff.returncode == 0:
-            # binascii.Error and UnicodeDecodeError both subclass ValueError.
-            with contextlib.suppress(ValueError):
-                text = base64.b64decode(cff.stdout).decode()
-        if text is None:
+            with contextlib.suppress(binascii.Error):
+                content = base64.b64decode(cff.stdout)
+        if content is None:
             raise findings.RefusedError(
                 f"no CITATION.cff at {self.tag} — a DOI-minting repo derives one"
                 " from REUSE.toml (fix:citation; lint:citation gates this upstream)",
                 annotate=True,
             )
-        return tar.stdout, citation.read_citation(text)
+        return tar.stdout, citation.read_citation(decoded.load_text(content))
 
     def check_vocabulary(self, licence: str) -> None:
         """Ask Zenodo's licence vocabulary for every id, before any deposit.
@@ -760,7 +762,7 @@ class Mint:
             try:
                 got = decoded.load_json(z.get(url))
             except (HttpError, decoded.UndecodableError) as e:
-                print(e, file=sys.stderr)
+                workflow_command.say(str(e), stream=sys.stderr)
                 break
             if not decoded.is_array(got):
                 break
@@ -945,11 +947,12 @@ class Mint:
             )
         return recid
 
-    def upload(self, dep: Deposition, tarball: bytes, metadata: str) -> None:
-        """Put the tarball and the metadata on the draft, then its rights."""
-        _, name = self.repo.split("/")
+    def upload(
+        self, dep: Deposition, asset: str, tarball: bytes, metadata: str
+    ) -> None:
+        """Put the tarball, as `asset`, and the metadata on the draft, then rights."""
         self.zenodo.put(
-            f"{dep.bucket}/{name}-{self.version}.tar.gz",
+            f"{dep.bucket}/{asset}",
             tarball,
             content_type="application/octet-stream",
         )
@@ -973,7 +976,7 @@ class Mint:
         try:
             answer = loaded_object(self.zenodo.post(dep.publish), "the publish answer")
         except (HttpError, findings.RefusedError) as e:
-            print(e, file=sys.stderr)
+            workflow_command.say(str(e), stream=sys.stderr)
             return None
         doi = nonempty(answer.get("doi"))
         if doi is None:
@@ -1008,6 +1011,8 @@ class Mint:
             findings.RefusedError: any refusal.
 
         """
+        name = inputs.repository(self.repo, annotate=True).name
+        asset = f"{name}-{self.version}.tar.gz"
         tarball, cff = self.fetch()
         if not cff.creators:
             raise findings.RefusedError(
@@ -1036,7 +1041,7 @@ class Mint:
         else:
             concept_recid = None
             dep = self.first_deposit()
-        self.upload(dep, tarball, metadata)
+        self.upload(dep, asset, tarball, metadata)
         # Present on a re-read means this run's publish landed — green;
         # absent means it failed — red. First mints have no concept to
         # re-read; there a lost response stays red, and the rerun fails
@@ -1066,7 +1071,8 @@ class Args(argparse.Namespace):
 def main(argv: list[str], env: Mapping[str, str] | None = None) -> int:
     """Run the step from its environment.
 
-    An input not set ends it before any request (the reader's refusal).
+    An input not set, or a repository that is not `owner/name`, ends it
+    before any request (the reader's refusal).
 
     Returns:
         The exit status: 0 published (or converged).

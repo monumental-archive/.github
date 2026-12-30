@@ -347,10 +347,10 @@ jobs:
           fi
           out=$(stele derive classes --policy "${CANON_PATH}/slsa/policy.json" \
             --classes "${UNTRUSTED_CLASSES}" --given "binary-crate=${UNTRUSTED_BINARY_CRATE}")
-          version="${GITHUB_REF#refs/tags/v}"
-          printf 'version=%s\n%s\n' "${version}" "${out}" >> "${GITHUB_OUTPUT}"
+          python -I "${CANON_PATH:?}" step-output lines classes image-class extension-image-class <<< "${out}"
+          echo "version=${GITHUB_REF#refs/tags/v}" >> "${GITHUB_OUTPUT}"
           commas="${UNTRUSTED_CLASSES//[^,]/}"
-          org_notice "publishing $((${#commas} + 1)) class(es) at version ${version}"
+          org_notice "publishing $((${#commas} + 1)) class(es) at version ${GITHUB_REF#refs/tags/v}"
           declared=$(sed -n 's/^classes=//p' <<< "${out}")
           org_notice "the evidence declares ${declared}"
   # Every fact the image classes will assert — OCI annotations and config
@@ -469,7 +469,7 @@ jobs:
       - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.20
+          version: 2026.12.22
           cache: false
           install: false
 
@@ -488,7 +488,7 @@ jobs:
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
         run: |
-          python -I "${CANON_PATH:?}" unpack-go-legs >> "${GITHUB_ENV}"
+          python -I "${CANON_PATH:?}" unpack-go-legs
       - name: Fetch the inventory plans the build legs emitted
         if: >-
           ${{ contains(inputs.classes, 'rust-crate') ||
@@ -565,7 +565,7 @@ jobs:
             --evidence-classes "${EVIDENCE_CLASSES}" \
             --repo "${GITHUB_REPOSITORY}" --name "${SBOM_BASENAME}" --version "${VERSION}" --created "${created}" \
             --tree . --out-dir dist ${opts[@]+"${opts[@]}"} ${plans[@]+"${plans[@]}"})
-          echo "list=${list}" >> "${GITHUB_OUTPUT}"
+          python -I "${CANON_PATH:?}" step-output text list <<< "${list}"
       - name: Derive this release's VEX and gate on undecided advisories
         # Decisions are keyed by package@version; coverage is derived from
         # the SBOM just generated, so a release is born covered — and a
@@ -1522,7 +1522,8 @@ jobs:
             --proof "repro gate=${REPRO_RESULT}" \
             --covered sbom-subject --inventory "${INVENTORY}" \
             --predicate-out "${RUNNER_TEMP}/decision-predicate.json" \
-            --subjects-out "${RUNNER_TEMP}/decision-subjects.sha256" >> "${GITHUB_OUTPUT}"
+            --subjects-out "${RUNNER_TEMP}/decision-subjects.sha256" \
+            | python -I "${CANON_PATH:?}" step-output lines predicate-type
       - name: Sign the decision under this workflow's identity
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:

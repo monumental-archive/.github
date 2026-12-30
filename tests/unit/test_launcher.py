@@ -117,8 +117,8 @@ def test_any_other_error_in_a_group_keeps_its_traceback(
             id="a quoted path with a space",
         ),
         pytest.param(
-            '-I "$T" selections sql\n-I "$T" sql-lint lint\n',
-            ["selections", "sql-lint"],
+            '-I "$T" typos\n-I "$T" sql-lint lint\n',
+            ["typos", "sql-lint"],
             id="in text order",
         ),
         pytest.param("mise run lint:sql; python3 -I -c 'print(1)'", [], id="none"),

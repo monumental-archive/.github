@@ -21,6 +21,7 @@ import pytest
 
 from belt import citation, decoded, tracked
 from tests.support import shared as support
+from tests.support.answering import Answer, answering
 from tests.support.citation import DATE, Repo, run
 
 if TYPE_CHECKING:
@@ -302,6 +303,17 @@ def test_a_committed_file_that_is_not_utf8_is_refused_by_the_loader(
     ):
         citation.main([])
     assert (repo.root / "CITATION.cff").read_bytes() == b"title: \xff\n"
+
+
+def test_a_committed_file_gone_from_disk_is_refused_by_name(
+    capfd: pytest.CaptureFixture[str], repo: Repo
+) -> None:
+    """Tracked, then deleted: its fields are not dropped for defaults (#3712)."""
+    repo.plant({"REUSE.toml": SOURCES, "CITATION.cff": "title: Mine\n"})
+    (repo.root / "CITATION.cff").unlink()
+    said = "[Errno 2] No such file or directory: 'CITATION.cff'"
+    assert run(capfd) == (1, [], [f"{TASK}: CITATION.cff: {said}"])
+    assert not (repo.root / "CITATION.cff").exists()
 
 
 def test_an_annotation_that_does_not_decode_is_red(
@@ -593,3 +605,12 @@ def test_each_field_is_read_by_its_line(
     """Text in, the creators, the licence and the concept DOI out."""
     got = citation.read_citation(text)
     assert (got.creators, got.licence, got.concept_doi) == want
+
+
+def test_a_date_that_is_not_utf8_is_refused() -> None:
+    """Git's answer is read by the belt's one rule (#3679)."""
+    with (
+        answering(lambda _: Answer(out=b"\xff")),
+        pytest.raises(decoded.UndecodableError, match=r"^not UTF-8: byte 0 "),
+    ):
+        citation.last_commit_date()

@@ -11,7 +11,7 @@ moved its include to another tree would choose those. Read here, from a tree
 no pull request chooses, what a gate run trusts is the stub's commit alone.
 
 The configs are every one mise reads at the root, tracked
-(canon_pins.MISE), read as data: mise is not started in the caller's tree.
+(gate_cache_key.MISE_TOML), read as data: mise is not started in the caller's tree.
 Between them they include the belt's tools (`mise/include/base.toml`) and
 its tasks (`mise/tasks`), each at `ref`, and nothing from any other remote:
 of two includes that define one name the later wins. So the tasks come from
@@ -28,7 +28,14 @@ error.
 import argparse
 from pathlib import Path
 
-from belt import canon_pins, findings, identity, inputs, mise_config
+from belt import (
+    findings,
+    gate_cache_key,
+    identity,
+    inputs,
+    mise_config,
+    workflow_command,
+)
 from belt.tracked import tracked
 
 BELT_TASKS = "mise/tasks"
@@ -66,9 +73,11 @@ def main(argv: list[str]) -> int:
     ref = args.ref
     canon = identity.repository()
     if inputs.required("GITHUB_REPOSITORY") == canon:
-        print("include-pin: the canon includes the belt from its own tree")
+        workflow_command.say(
+            "include-pin: the canon includes the belt from its own tree"
+        )
         return 0
-    configs = tracked(*canon_pins.MISE)
+    configs = tracked(*gate_cache_key.MISE_TOML)
     entries = [
         (name, entry)
         for name in configs
@@ -109,5 +118,7 @@ def main(argv: list[str]) -> int:
             ],
             annotate=True,
         )
-    print(f"include-pin: {len(entries)} entries at {ref}, the gate stub's commit")
+    workflow_command.say(
+        f"include-pin: {len(entries)} entries at {ref}, the gate stub's commit"
+    )
     return 0

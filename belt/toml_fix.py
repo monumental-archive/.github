@@ -1,8 +1,8 @@
 """fix:toml: taplo rewrites the tracked TOML to the org's format.
 
 The task's file has the rule; this is its body
-(#2706). Reads the tracked TOML outside vendor/, the files lint:toml
-judges (belt/toml_lint.py), and hands them to `taplo fmt` at the
+(#2706). Reads the tracked TOML lint:toml judges, outside vendor/ and
+`.mise/locks/` (belt/toml_lint.py), and hands them to `taplo fmt` at the
 delivered config, `mise/taplo-org.toml` in the package's own tree. No
 TOML tracked is the task's skip (#2765).
 
@@ -14,9 +14,8 @@ Exit 0 on a skip; otherwise taplo's own status.
 
 import argparse
 
-from belt import toml_lint, tool_run
+from belt import toml_lint, tool_run, tracked
 from belt.skipped import skipped
-from belt.tracked import tracked
 from belt.tree import MISE
 
 
@@ -31,7 +30,7 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt toml-fix", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    files = tracked(*toml_lint.TOML)
+    files = tracked.files(*toml_lint.TOML)
     if not files:
         return skipped("no TOML tracked")
     return tool_run.over(

@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
     from tests.support import shared as support
     from tests.support import standins
+    from tests.support.workflow_command import Runner
 
 # The workflow step runs the command outside mise, so its findings carry
 # the command's own name (findings.task_name).
@@ -35,7 +36,7 @@ def _task(as_task: Callable[[str], None]) -> None:
     as_task(TASK)
 
 
-pytestmark = pytest.mark.usefixtures("_task")
+pytestmark = pytest.mark.usefixtures("_task", "runner")
 
 
 class Planted:
@@ -55,7 +56,7 @@ class Planted:
 
 
 def run(
-    capfd: pytest.CaptureFixture[str], argv: tuple[str, ...] = ()
+    capfd: pytest.CaptureFixture[str], runner: Runner, argv: tuple[str, ...] = ()
 ) -> tuple[int, list[str], list[str]]:
     """Call the command's main in this process, ended as the launcher ends it.
 
@@ -64,7 +65,7 @@ def run(
 
     """
     status = launcher.ended(lambda: own_audits.main(list(argv)))
-    out, err = capfd.readouterr()
+    out, err = runner.outputs(), capfd.readouterr().err
     return status, out.splitlines(), err.splitlines()
 
 
@@ -100,33 +101,37 @@ def table(*names: str, more: str = "") -> str:
 
 
 def test_a_config_that_does_not_decode_is_refused_never_an_empty_matrix(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
+    planted: Planted, capfd: pytest.CaptureFixture[str], runner: Runner
 ) -> None:
     """By its file, and no output line."""
     planted.files({"mise.toml": "tasks = 1\n"})
-    assert run(capfd) == (1, [], ["own-audits: mise.toml: tasks is not a table"])
+    assert run(capfd, runner) == (
+        1,
+        [],
+        ["own-audits: mise.toml: tasks is not a table"],
+    )
 
 
 def test_none_prints_any_false_and_an_empty_matrix(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
+    planted: Planted, capfd: pytest.CaptureFixture[str], runner: Runner
 ) -> None:
     """Tasks of other names, and a belt task given an environment: no job."""
     config = '[tasks."audit:mutants"]\nmise_env = "rust"\n'
     planted.files({"mise.toml": table("lint:x", "audit", "my-audit:x") + config})
-    assert run(capfd) == (0, NONE, [])
+    assert run(capfd, runner) == (0, NONE, [])
 
 
 def test_an_untracked_config_defines_nothing(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
+    planted: Planted, capfd: pytest.CaptureFixture[str], runner: Runner
 ) -> None:
     """What git does not track is no part of the repository."""
     planted.files({"README.md": ""})
     (planted.tree / "mise.toml").write_text(table("audit:custom"))
-    assert run(capfd) == (0, NONE, [])
+    assert run(capfd, runner) == (0, NONE, [])
 
 
 def test_a_hidden_own_task_is_not_listed(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
+    planted: Planted, capfd: pytest.CaptureFixture[str], runner: Runner
 ) -> None:
     """In a table and in a file's header, as `mise tasks ls` hides it."""
     file = "#!/usr/bin/env bash\n#MISE hide=true\nset -euo pipefail\n"
@@ -135,18 +140,18 @@ def test_a_hidden_own_task_is_not_listed(
         "mise-tasks/audit/other": file,
     }
     planted.files(files)
-    assert run(capfd) == (0, NONE, [])
+    assert run(capfd, runner) == (0, NONE, [])
 
 
 def test_two_own_tasks_print_any_true_and_both_as_the_matrix(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
+    planted: Planted, capfd: pytest.CaptureFixture[str], runner: Runner
 ) -> None:
     """A table and a file, one a name of two colons, sorted."""
     planted.files({
         "mise.toml": table("audit:web:links"),
         "mise-tasks/audit/custom": "#!/usr/bin/env bash\n",
     })
-    assert run(capfd) == (
+    assert run(capfd, runner) == (
         0,
         ["any=true", 'tasks=[{"task":"audit:custom"},{"task":"audit:web:links"}]'],
         [],
@@ -154,13 +159,13 @@ def test_two_own_tasks_print_any_true_and_both_as_the_matrix(
 
 
 def test_a_stray_argument_is_a_usage_error(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
+    planted: Planted, capfd: pytest.CaptureFixture[str], runner: Runner
 ) -> None:
     """An argument: argparse refuses, exit 2."""
     planted.files({"mise.toml": table("audit:custom")})
     with pytest.raises(SystemExit) as ended:
-        run(capfd, ("audit:custom",))
-    out, err = capfd.readouterr()
+        run(capfd, runner, ("audit:custom",))
+    out, err = runner.outputs(), capfd.readouterr().err
     assert (ended.value.code, out) == (2, "")
     assert (
         err.splitlines()[-1]

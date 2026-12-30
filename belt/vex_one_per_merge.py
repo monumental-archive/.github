@@ -39,7 +39,7 @@ Exits 0 at most one changed, 1 more than one.
 import argparse
 import os
 
-from belt import findings, queue_head, tracked
+from belt import findings, queue_head, tracked, workflow_command
 from belt.skipped import skipped
 
 DECISIONS = "security/vex/*.openvex.json"
@@ -59,19 +59,20 @@ def changed(revisions: str) -> list[str]:
     deletion is not listed, since it leaves nothing to sign.
 
     Returns:
-        The decision paths, in git's order.
+        The decision paths, spelled as the files are, in git's order.
 
     """
     command = [
         "diff",
         "--name-only",
+        "-z",
         "--no-renames",
         "--diff-filter=AM",
         revisions,
         "--",  # pragma: no mutate -- git reads an argument holding a glob as a pathspec, so DECISIONS is one with or without the separator
         DECISIONS,
     ]
-    return tracked.answer("list the decisions changed", command).decode().split()
+    return tracked.split(tracked.answer("list the decisions changed", command))
 
 
 def count() -> int:
@@ -98,7 +99,9 @@ def count() -> int:
     if len(names) > 1:
         findings.finding("", f"{SENTENCE}:", names)
         return 1
-    print(f"{NAME}: {len(names)} VEX decision(s) changed ahead of {BASE}")
+    workflow_command.say(
+        f"{NAME}: {len(names)} VEX decision(s) changed ahead of {BASE}"
+    )
     return 0
 
 

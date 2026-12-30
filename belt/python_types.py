@@ -53,6 +53,7 @@ from belt import (
     python_roots,
     python_types_seams,
     selections,
+    workflow_command,
 )
 from belt.skipped import skipped
 from belt.tree import MISE
@@ -75,12 +76,20 @@ def running() -> str | None:
     Returns:
         The version `mypy --version` names; None when it names none.
 
+    Raises:
+        findings.RefusedError: what it printed is not UTF-8.
+
     """
-    done = subprocess.run(["mypy", "--version"], capture_output=True, text=True)
-    match done.stdout.split():
-        case [_, version, *_] if done.returncode == 0:
-            return version
-    return None
+    done = subprocess.run(["mypy", "--version"], capture_output=True)
+    if done.returncode != 0:
+        return None
+    try:
+        words = decoded.load_text(done.stdout).split()
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(
+            f"`mypy --version` printed text that is {err}"
+        ) from err
+    return words[1] if len(words) > 1 else None
 
 
 def seams(files: list[str]) -> None:
@@ -101,12 +110,10 @@ def check(cfg: Path, exe: str, files: list[str], roots: str) -> None:
         env={**os.environ, "MYPYPATH": roots},
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
     )
-    out = done.stdout.rstrip("\n")
-    if out:
-        print(out, flush=True)
-    if f"{cfg}:" in out:
+    said = decoded.shown_text(done.stdout)
+    workflow_command.say_lines(said)
+    if f"{cfg}:" in said:
         findings.finding(
             "",
             f"mypy did not load {cfg} cleanly (above) — its defaults would be in force",
@@ -208,7 +215,7 @@ def main(argv: list[str]) -> int:
     parser.parse_args(argv)
     task = findings.task_name()
     # Every tracked Python source and stub, less a vendored tree.
-    files = selections.selected("python")
+    files = selections.files("python")
     if not files:
         return skipped("no Python tracked")
     version = pinned_mypy(MISE)
@@ -220,5 +227,5 @@ def main(argv: list[str]) -> int:
         check(MISE / "mypy.ini", exe, population, roots)
     if findings.written() > before:
         return 1
-    print(f"{task}: {len(files)} file(s) clean under mypy {version}")
+    workflow_command.say(f"{task}: {len(files)} file(s) clean under mypy {version}")
     return 0

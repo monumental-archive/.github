@@ -49,6 +49,7 @@ from belt import (
     run_values,
     selections,
     tracked,
+    workflow_command,
     workflow_yaml,
 )
 from belt.tree import MISE
@@ -154,7 +155,9 @@ def belt_half(audits: dict[str, list[str]], workflows: list[Workflow]) -> None:
             ],
         )
         return
-    print(f"{NAME}: {len(audits)} belt audit task(s), every one scheduled", flush=True)
+    workflow_command.say(
+        f"{NAME}: {len(audits)} belt audit task(s), every one scheduled"
+    )
 
 
 def own_half(own: list[str], workflows: list[Workflow], canon: str | None) -> None:
@@ -181,10 +184,9 @@ def own_half(own: list[str], workflows: list[Workflow], canon: str | None) -> No
         r"\.github/workflows/repo-own-audits\.ya?ml"
     )
     if any(collector.match(ref) for flow in workflows for ref in flow.references):
-        print(
+        workflow_command.say(
             f"{NAME}: {len(own)} repo-defined audit task(s), collected by"
-            " repo-own-audits.yml",
-            flush=True,
+            " repo-own-audits.yml"
         )
         return
     missing = "".join(f" {t}" for t in own if not runs(workflows, by_name(t)))
@@ -204,9 +206,8 @@ def own_half(own: list[str], workflows: list[Workflow], canon: str | None) -> No
             ],
         )
         return
-    print(
-        f"{NAME}: {len(own)} repo-defined audit task(s), each run by a workflow here",
-        flush=True,
+    workflow_command.say(
+        f"{NAME}: {len(own)} repo-defined audit task(s), each run by a workflow here"
     )
 
 
@@ -234,7 +235,7 @@ def main(argv: list[str]) -> int:
     if tracked.has(BELT, root=Path.cwd()):
         belt_half(belt_starts(), workflows)
     if not own:
-        print(f"{NAME}: this repository defines no audit:* of its own", flush=True)
+        workflow_command.say(f"{NAME}: this repository defines no audit:* of its own")
     else:
         own_half(own, workflows, canon)
     return 0

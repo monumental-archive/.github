@@ -68,8 +68,10 @@ permissions:
 # the whole. It is named in front, so no pull request's fallback, a prefix
 # of the key, takes a part for the last whole. Off the default branch,
 # nothing restored is ever saved, so nothing carried over is written
-# back. tests/repo/release/test_gate_caches.py holds each cache step in
-# ci.yml and repo-mutants.yml to this.
+# back. Mise's copy of the canon (#3594) has no fallback on any ref: mise
+# reads nothing of another commit's copy.
+# tests/repo/release/test_gate_caches.py holds each cache step in ci.yml and
+# repo-mutants.yml to this.
 env:
   ORG_GATE_CACHE_SAVE: >-
     ${{ github.event_name == 'push'
@@ -86,7 +88,7 @@ defaults:
 jobs:
   # WHICH POSTGRES MAJORS GET A LEG (#1148). A matrix has to exist before
   # its jobs do, so it is made first, alone, and cheaply, with no
-  # toolchain installed: `belt pgrx-plan` prints mise's own matrix,
+  # toolchain installed: `belt pgrx-plan` writes mise's own matrix,
   # `mise run --matrix-json`, at the Postgres versions the caller pins
   # (#3463), or `[]` where it pins none. It asks no cargo (#3568), so it
   # is a PLAN and is trusted as one: the `gate` job below holds it to the
@@ -113,7 +115,6 @@ jobs:
       go-mutants: ${{ steps.mutants.outputs.go }}
       go-mutants-of: ${{ steps.mutants-shards.outputs.go-of }}
       python-mutants: ${{ steps.mutants.outputs.python }}
-      python-mutants-shards: ${{ steps.mutants-shards.outputs.python-shards }}
       python-mutants-of: ${{ steps.mutants-shards.outputs.python-of }}
       typescript-mutants: ${{ steps.mutants.outputs.typescript }}
       typescript-mutants-shards: ${{ steps.mutants-shards.outputs.typescript-shards }}
@@ -127,6 +128,20 @@ jobs:
           # of the branch it lands on (belt/queue_head.py's `base`).
           fetch-depth: 0
           persist-credentials: false
+
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as the `gate` job's tool cache, whose
+      # marker says what restoring this entry spends too: this job signs and
+      # publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
 
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
@@ -158,7 +173,7 @@ jobs:
         id: release
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
-        run: python -I "${CANON_PATH:?}" release-planned planned >> "${GITHUB_OUTPUT}"
+        run: python -I "${CANON_PATH:?}" release-planned planned
 
       # The gate's matrix, one row per runner (#2049, #2160): the lint
       # leg's shards, then one row per test or properties task and per
@@ -180,7 +195,7 @@ jobs:
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
           ORG_GATE_SHARDS: ${{ vars.GATE_SHARDS }}
-        run: python -I "${CANON_PATH:?}" gate-shard plan >> "${GITHUB_OUTPUT}"
+        run: python -I "${CANON_PATH:?}" gate-shard plan
 
       # WHICH LANGUAGES' MUTATION RUNS HERE, AND ON HOW MANY RUNNERS
       # (#2977): the two answers repo-mutants.yml's adoption job reads,
@@ -188,19 +203,19 @@ jobs:
       # skip; the counts are GATE_SHARDS' `[mutants]`, and on a pull
       # request 0 for a language the change touches nothing of, so no
       # runner starts to judge nothing (#3059). A language added to the
-      # gate is three output lines above.
+      # gate is its output lines above.
       - name: Ask each language's mutation leg whether the tree adopts it
         id: mutants
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
-        run: python -I "${CANON_PATH:?}" audit-legs repo-mutants >> "${GITHUB_OUTPUT}"
+        run: python -I "${CANON_PATH:?}" audit-legs repo-mutants
 
       - name: Plan each language's mutation shards
         id: mutants-shards
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
           ORG_GATE_SHARDS: ${{ vars.GATE_SHARDS }}
-        run: python -I "${CANON_PATH:?}" gate-shard plan mutants >> "${GITHUB_OUTPUT}"
+        run: python -I "${CANON_PATH:?}" gate-shard plan mutants
 
       # unattested-path: the times every shard deals by (#2664), looked
       # up, not downloaded: the newest entry the default branch's push
@@ -236,19 +251,11 @@ jobs:
           CANON_PATH: ${{ steps.canon.outputs.path }}
           # mise reads the caller's own config here, for its pins.
           MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
-        run: |
-          set -euo pipefail
-          pgrx=$(python -I "${CANON_PATH:?}" pgrx-plan)
-          echo "pgrx=${pgrx}" >> "${GITHUB_OUTPUT}"
-          echo "pgrx legs planned: ${pgrx}"
-          # Every leg the floor records has its owning job planned
-          # (#1875): the gate job always, `pgrx-pgNN` only with NN among
-          # the majors above. Each job judges only the legs it owns, so
-          # a recorded leg no job will measure is red here, by name. The
-          # matrix goes as mise wrote it, JSON for the helper's one
-          # decoder to read: no shell takes it apart (#1880).
-          python -I "${CANON_PATH:?}" coverage-floor planned \
-            --majors-json "${pgrx}"
+        # Every leg the floor records has its owning job planned (#1875):
+        # the gate job always, `pgrx-pgNN` only with NN among the majors
+        # planned. Each job judges only the legs it owns, so a recorded leg
+        # no job will measure is red here, by name.
+        run: python -I "${CANON_PATH:?}" pgrx-plan
 
   # Everything the gate runs except the extension's own suite, which the
   # `pgrx` legs below run one major each. This was the job named `ci`;
@@ -322,6 +329,23 @@ jobs:
           fetch-tags: true
           persist-credentials: false
 
+      # Before any step that starts mise, on every row: a lint row's
+      # `own-config` steps read the repository's config too (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: this gate signs and publishes nothing, so the
+      # cold-build rule (#117, docs/release.md) permits this entry. What it
+      # spends is told with the tool cache's, below. Exactly or nothing, on
+      # every ref: a copy of another commit is read for no other.
+      - name: Restore mise's copy of the canon
+        id: includes-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
+
       # A LINT ROW'S MISE READS NOTHING THE PULL REQUEST WRITES, UNTIL A STEP
       # SAYS SO (#3550). mise applies a config's files, settings, templates
       # and environment before a task's first line runs, and two lines of a
@@ -345,7 +369,7 @@ jobs:
         if: ${{ matrix.task != 'ci:lint' }}
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.20
+          version: 2026.12.22
           cache: false
           install_args: python
 
@@ -388,7 +412,7 @@ jobs:
           MISE_TASK_RUN_AUTO_INSTALL: "false"
           SHARD: ${{ matrix.shard }}
           OF: ${{ matrix.of }}
-        run: mise run belt -- gate-shard deal "${OF}" "${SHARD}" >> "${GITHUB_OUTPUT}"
+        run: mise run belt -- gate-shard deal "${OF}" "${SHARD}"
 
       # THE TOOL CACHE IS THE ROW'S OWN, AND HOLDS WHAT IT BUILT (#3460). A
       # row installs by running its task. Of that, its entry keeps the tools
@@ -436,6 +460,12 @@ jobs:
       # because writing an Actions cache at all implies an attacker
       # already inside CI write scope. Same trust class, applied
       # consistently.
+      #
+      # Mise's copy of the canon, restored after the checkout, spends the
+      # same (#3594): mise does not fetch a copy it holds again, so a
+      # poisoned entry could change what a belt task runs. Accepted for the
+      # same reasons, and `gate (source controls)` runs from the canon's
+      # own tree, where no cache reaches.
       #
       # Staleness is not the exposure: mise installs what mise.lock
       # pins, and a restored directory only spares it the download, so
@@ -773,6 +803,32 @@ jobs:
           path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-cache.outputs.cache-primary-key }}
 
+      # MISE'S COPY OF THE CANON, KEPT FOR EVERY LATER JOB (#3594). After the
+      # gate, since mise copies an environment's file out of its clone when a
+      # task first names it. Every platform has a row here that is first of its
+      # leg, and where it has several their copies are the same, so the one that
+      # reserves the key saves it for all. Each directory the action names is
+      # held first (#3820): one outside mise's cache directory is red, and so
+      # is one that is not there where the repository includes the canon by
+      # address. The canon includes itself by path, and keeps none.
+      - name: Say whether mise keeps a copy of the canon
+        id: includes-kept
+        if: >-
+          ${{ env.ORG_GATE_CACHE_SAVE == 'true' && matrix.first
+          && steps.includes-cache.outputs.cache-hit != 'true' }}
+        env:
+          DIRECTORIES: ${{ steps.includes.outputs.path }}
+        run: mise run belt -- gate-cache-key includes "${DIRECTORIES}"
+
+      # unattested-path: the write half of the restore after the checkout, on
+      # its standing.
+      - name: Save mise's copy of the canon (default branch only)
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.includes-kept.outputs.kept == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes-cache.outputs.cache-primary-key }}
+
       # A SPLIT TEST ROW'S MEASUREMENT, KEPT FOR THE COVERAGE JOB (#2049,
       # #2160): the run directory every measured command of this row
       # wrote into, with the row's own Rust report beside it
@@ -974,10 +1030,24 @@ jobs:
         with:
           persist-credentials: false
 
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as the `gate` job's tool cache, whose
+      # marker says what restoring this entry spends too: this job signs and
+      # publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
+
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.20
+          version: 2026.12.22
           cache: false
           install_args: python
 
@@ -989,7 +1059,9 @@ jobs:
         id: cell
         env:
           VERSION: ${{ matrix['aqua:theseus-rs/postgresql-binaries'] }}
-        run: echo "major=${VERSION%%.*}" >> "${GITHUB_OUTPUT}"
+        # The digits the version begins with, so nothing of the caller's
+        # but a number is in the line.
+        run: echo "major=${VERSION%%[!0-9]*}" >> "${GITHUB_OUTPUT}"
 
       # The tool cache's name (#1406, #1414), apart from the gate's. The
       # leg installs by running its task, as a row of the gate does
@@ -1177,6 +1249,20 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as the `gate` job's tool cache, whose
+      # marker says what restoring this entry spends too: this job signs and
+      # publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
 
       # The union and the merge judge what the rows reported and start only
       # the belt's tools, so nothing the pull request writes is mise config
@@ -1446,11 +1532,25 @@ jobs:
         with:
           persist-credentials: false
 
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as the `gate` job's tool cache, whose
+      # marker says what restoring this entry spends too: this job signs and
+      # publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
+
       # Each task installs its own environment's tools (#3460), uncached.
       - name: Install mise
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.20
+          version: 2026.12.22
           cache: false
           install: false
 
@@ -1514,10 +1614,24 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as the `gate` job's tool cache, whose
+      # marker says what restoring this entry spends too: this job signs and
+      # publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
+
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.20
+          version: 2026.12.22
           cache: false
           install_args: python
 
@@ -1578,10 +1692,24 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as the `gate` job's tool cache, whose
+      # marker says what restoring this entry spends too: this job signs and
+      # publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
+
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.20
+          version: 2026.12.22
           cache: false
           install_args: python
 
@@ -1678,10 +1806,24 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as the `gate` job's tool cache, whose
+      # marker says what restoring this entry spends too: this job signs and
+      # publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
+
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.20
+          version: 2026.12.22
           cache: false
           install_args: python
 
@@ -1713,9 +1855,10 @@ jobs:
           MISE_ENV: rust,pgrx
         run: mise run belt -- gate-cache-key cargo
 
-      # The belt pins cargo-mutants `lazy`, and no command starts it before
-      # the cache is saved, so it is asked for by itself (belt/lazy_tool.py):
-      # built from source, once for every runner that restores the entry.
+      # The belt pins cargo-mutants `lazy`, so mise builds it when it is first
+      # started, and nothing else starts it before the cache is saved. This
+      # starts its version command (belt/lazy_tool.py): built from source,
+      # once for every runner that restores the entry.
       - name: Build cargo-mutants for the runners
         if: ${{ steps.tool-cache.outputs.cache-hit != 'true' }}
         env:
@@ -1805,10 +1948,24 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as the `gate` job's tool cache, whose
+      # marker says what restoring this entry spends too: this job signs and
+      # publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
+
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.20
+          version: 2026.12.22
           cache: false
           install_args: python
 
@@ -1887,10 +2044,24 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as the `gate` job's tool cache, whose
+      # marker says what restoring this entry spends too: this job signs and
+      # publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
+
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.20
+          version: 2026.12.22
           cache: false
           install_args: python
 
@@ -1977,10 +2148,24 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as the `gate` job's tool cache, whose
+      # marker says what restoring this entry spends too: this job signs and
+      # publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
+
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.20
+          version: 2026.12.22
           cache: false
           install_args: python
 
@@ -2061,10 +2246,24 @@ jobs:
         with:
           persist-credentials: false
 
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as the `gate` job's tool cache, whose
+      # marker says what restoring this entry spends too: this job signs and
+      # publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
+
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.20
+          version: 2026.12.22
           cache: false
           install_args: python
 
@@ -2088,8 +2287,9 @@ jobs:
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
-      # From source, by the repository's own go. No command of this job
-      # starts it, so it is asked for by itself (belt/lazy_tool.py).
+      # From source, by the repository's own go, when it is first started.
+      # Nothing else of this job starts it, so this starts its version
+      # command (belt/lazy_tool.py).
       - name: Build gomu with this repository's own go
         if: ${{ steps.tool-cache.outputs.cache-hit != 'true' }}
         env:
@@ -2112,23 +2312,23 @@ jobs:
           path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-cache.outputs.cache-primary-key }}
 
-  # MUTATION OF THE PYTHON A CHANGE TOUCHES (#2698), as the Rust job
-  # above: the same switch, base, measure and shard counts. mutmut
-  # selects by module and function and not by line, so every mutant of a
-  # touched function is judged, and no runner is started past the count
-  # of them (belt/mutants_python.py).
-  python-mutants:
-    name: gate (python mutants ${{ matrix.shard }}/${{ needs.plan.outputs.python-mutants-of }})
+  # HOW MANY PYTHON MUTANTS A CHANGE'S FUNCTIONS HOLD, ASKED ONCE (#3829).
+  # The plan knows which functions the change touches, and not their
+  # mutants, since mutmut alone does and the plan installs no tool. This
+  # job has mutmut generate them, running no test, and starts one runner
+  # for every 20 (belt/mutants_python.py). Its steps are the runners' own.
+  python-mutants-listing:
+    name: gate (python mutants listing)
     needs: plan
     if: >-
       ${{ github.event_name == 'pull_request' && needs.plan.outputs.python-mutants != 'false'
       && needs.plan.outputs.python-mutants-of != '0' && vars.GATE_MUTANTS != 'off' }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(needs.plan.outputs.python-mutants-shards) }}
+    timeout-minutes: 10
+    outputs:
+      count: ${{ steps.listing.outputs.count }}
+      shards: ${{ steps.listing.outputs.shards }}
+      of: ${{ steps.listing.outputs.of }}
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -2140,10 +2340,104 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as the `gate` job's tool cache, whose
+      # marker says what restoring this entry spends too: this job signs and
+      # publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
+
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.20
+          version: 2026.12.22
+          cache: false
+          install_args: python
+
+      # The first test row's entry (#3460): this job compiles no belt tool,
+      # and what it starts is what that row installed.
+      - name: Name the tool cache
+        id: tool-key
+        env:
+          # Before the cache is restored: this step installs nothing.
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
+          SLOT: ${{ needs.plan.outputs.test-slot }}
+        run: mise run belt -- gate-cache-key tool "mise-v4-${SLOT}"
+
+      # unattested-path: same standing as the `gate` job's tool cache,
+      # whose marker says what restoring it spends: this job signs and
+      # publishes nothing either. The test row alone saves it (#3460).
+      - name: Restore the tool cache (unsigned gate only)
+        id: tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tool-key.outputs.paths }}
+          key: ${{ steps.tool-key.outputs.key }}
+          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
+
+      - name: Count the mutants of the functions the change touches
+        id: listing
+        env:
+          MISE_ENV: python
+          RUNNERS: ${{ needs.plan.outputs.python-mutants-of }}
+        run: mise run belt -- mutants-python listing "${RUNNERS}"
+
+  # MUTATION OF THE PYTHON A CHANGE TOUCHES (#2698), as the Rust job
+  # above: the same switch, base and measure. mutmut selects by function
+  # and not by line, so every mutant of a touched function is judged, and
+  # the runners share them out by name, one function's between several
+  # (belt/mutants_python.py). Due as Rust's runners are: where the listing
+  # passed and counted any.
+  python-mutants:
+    name: gate (python mutants ${{ matrix.shard }}/${{ needs.python-mutants-listing.outputs.of }})
+    needs:
+      - plan
+      - python-mutants-listing
+    if: >-
+      ${{ needs.python-mutants-listing.result == 'success'
+      && needs.python-mutants-listing.outputs.count != '0' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.python-mutants-listing.outputs.shards) }}
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_LOCKED: "1"
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, every branch, for the change's base, as above.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as the `gate` job's tool cache, whose
+      # marker says what restoring this entry spends too: this job signs and
+      # publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
+
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.22
           cache: false
           install_args: python
 
@@ -2170,7 +2464,7 @@ jobs:
 
       - name: Mutate this shard of what the change touched, and name every unexplained survivor
         env:
-          MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.plan.outputs.python-mutants-of }}
+          MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.python-mutants-listing.outputs.of }}
         run: mise run test:python-mutants
 
   # WHETHER THE TYPESCRIPT A CHANGE TOUCHES HOLDS A MUTANT, ASKED ONCE
@@ -2202,10 +2496,24 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as the `gate` job's tool cache, whose
+      # marker says what restoring this entry spends too: this job signs and
+      # publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
+
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.20
+          version: 2026.12.22
           cache: false
           install_args: python
 
@@ -2285,10 +2593,24 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as the `gate` job's tool cache, whose
+      # marker says what restoring this entry spends too: this job signs and
+      # publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
+
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
-          version: 2026.12.20
+          version: 2026.12.22
           cache: false
           install_args: python
 
@@ -2405,6 +2727,7 @@ jobs:
       - go-mutants
       - go-mutants-verdict
       - go-mutants-build
+      - python-mutants-listing
       - python-mutants
       - typescript-mutants-listing
       - typescript-mutants
@@ -2481,9 +2804,11 @@ jobs:
             gomu build=${{ needs.go-mutants-build.result }}=${{ github.event_name == 'push'
               && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
               && needs.plan.outputs.go-mutants != 'false' }}
-            python mutants=${{ needs.python-mutants.result }}=${{ github.event_name == 'pull_request'
+            python mutants listing=${{ needs.python-mutants-listing.result }}=${{ github.event_name == 'pull_request'
               && needs.plan.outputs.python-mutants != 'false' && needs.plan.outputs.python-mutants-of != '0'
               && vars.GATE_MUTANTS != 'off' }}
+            python mutants=${{ needs.python-mutants.result }}=${{ needs.python-mutants-listing.result == 'success'
+              && needs.python-mutants-listing.outputs.count != '0' }}
             typescript mutants listing=${{ needs.typescript-mutants-listing.result }}=${{ github.event_name == 'pull_request'
               && needs.plan.outputs.typescript-mutants != 'false' && needs.plan.outputs.typescript-mutants-of > 1
               && vars.GATE_MUTANTS != 'off' }}
@@ -2576,11 +2901,12 @@ jobs:
           HAS_TOKEN: ${{ secrets.codecov-token != '' }}
         run: |
           set -euo pipefail
+          # Each name is one written here, a major's two digits aside.
           files=""
           if [[ ${HAS_TOKEN} != "true" ]]; then
             echo "::notice::no token; badge upload skipped"
           else
-            for f in lcov.info lcov-typescript.info coverage.txt coverage.xml lcov-pgrx-pg*.info; do
+            for f in lcov.info lcov-typescript.info coverage.txt coverage.xml lcov-pgrx-pg[0-9][0-9].info; do
               [[ ! -f ${f} ]] || files="${files:+${files},}${f}"
             done
             if [[ -z ${files} ]]; then

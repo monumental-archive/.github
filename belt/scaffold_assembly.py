@@ -29,16 +29,19 @@ gate stayed green.
   canon's tree to a cached lint's sandbox: a repository's lint finds the
   belt among mise's own fetched trees;
   mise starts once for the fixers and once for the gate's tasks (#3545),
-  in the scratch tree, with every inherited GIT_* scrubbed and the
-  machine's git configuration unread, so the inner mise resolves its own
-  lockfile, an inherited GIT_DIR cannot point a git at the calling
-  repository, and a caller's excludes file cannot leave a stub out. The
-  fixers take turns by their own `lock`, and the gate's tasks run side
-  by side, as they do in a repository. Every task runs whatever another
-  did, so one red cannot hide the rest; mise's report names each that
-  failed, and each is a finding carrying the last twenty lines it said,
-  written when the phase ends. What the run cannot go on past is a
-  `findings.RefusedError`, written by the launcher (#2706).
+  offline, so neither it nor a fixer makes a request (#3753): the task's
+  header names every environment of theirs, so their tools are installed
+  before this runs. It starts in the scratch tree, with every inherited
+  GIT_* scrubbed and the machine's git configuration unread, so the
+  inner mise resolves its own lockfile, an inherited GIT_DIR cannot
+  point a git at the calling repository, and a caller's excludes file
+  cannot leave a stub out. The fixers take turns by their own `lock`,
+  and the gate's tasks run side by side, as they do in a repository.
+  Every task runs whatever another did, so one red cannot hide the rest;
+  mise's report names each that failed, and each is a finding carrying
+  the last twenty lines it said, written when the phase ends. What the
+  run cannot go on past is a `findings.RefusedError`, written by the
+  launcher (#2706).
 
 Usage:
   belt scaffold-assembly
@@ -63,12 +66,14 @@ from belt import (
     canon_files,
     decoded,
     findings,
+    gate_cache_key,
     gate_shard,
     mise_config,
     mise_tasks,
     own_config,
     selections,
     tracked,
+    workflow_command,
 )
 from belt.skipped import skipped
 
@@ -270,10 +275,14 @@ def clean() -> dict[str, str]:
         This process's environment, every GIT_* of its own out and
         the scratch tree's GIT in, and nothing that holds a mise to the
         gate's config (#3550): the scratch tree is a repository in a clone.
+        Nor the environments this task's header names, which mise hands on
+        in MISE_ENV: there, each task has its own alone (#3753).
 
     """
     own = own_config.own(os.environ)
-    kept = {k: v for k, v in own.items() if not k.startswith("GIT_")}
+    kept = {
+        k: v for k, v in own.items() if k != "MISE_ENV" and not k.startswith("GIT_")
+    }
     return kept | GIT
 
 
@@ -323,12 +332,15 @@ class Inner:
     def __init__(self, tree: Path, conf: Path) -> None:
         """Trust `tree` alone, and give mise `conf` for the machine's config.
 
+        It is offline, and so is each task it starts (belt/offline.py): the
+        gate reads no network, a fixer that runs in it included (#3753).
         mise colours the names it labels lines with on a runner, whatever
         it writes to, so its colour is off: a label is read by its text.
         """
         self.tree = tree
         self.ended = tree.with_name("ended.json")
         self.env = clean() | {
+            **gate_cache_key.OFFLINE,
             "MISE_COLOR": "0",
             "MISE_CONFIG_DIR": str(conf),
             "MISE_TRUSTED_CONFIG_PATHS": str(tree),
@@ -397,7 +409,7 @@ class Inner:
         )
         if not done.returncode:
             return True
-        lines = done.stdout.decode().rstrip().split("\n")
+        lines = decoded.shown_text(done.stdout).rstrip().split("\n")
         failed = self.failed()
         if not failed:
             raise findings.RefusedError(
@@ -416,12 +428,12 @@ class Inner:
 def report(count: int) -> None:
     """Say what was assembled and what this run does not exercise."""
     task = findings.task_name()
-    print(f"{task}: {count} stub(s) assembled into a scratch repository")
+    workflow_command.say(f"{task}: {count} stub(s) assembled into a scratch repository")
     for stub, why in DECLINED.items():
-        print(f"  not assembled: {stub} — {why}")
+        workflow_command.say(f"  not assembled: {stub} — {why}")
     # Before the inner tasks, which take minutes, so the report is read
     # while they run.
-    print(REPORT, end="", flush=True)
+    workflow_command.say_lines(REPORT)
 
 
 def gate(inner: Inner, names: list[str]) -> tuple[int, int]:
@@ -493,5 +505,7 @@ def main(argv: list[str]) -> int:
         written(inner)
         fixers, gates = gate(inner, inner.tasks())
     task = findings.task_name()
-    print(f"{task}: {fixers} fixer(s) then {gates} gate task(s), all green")
+    workflow_command.say(
+        f"{task}: {fixers} fixer(s) then {gates} gate task(s), all green"
+    )
     return 0

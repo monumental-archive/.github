@@ -45,8 +45,9 @@ from belt import decoded, findings, lazy_tools, pinned, typed_std
 if TYPE_CHECKING:
     from pathlib import Path
 
-# A Go release as `go version` spells it: go1.27, go1.27.4, go1.28rc1.
-GO_RELEASE = re.compile(r"go(\d+)\.(\d+)(?:\.(\d+))?")
+# A Go release as `go version` spells it: go1.27, go1.27.4, go1.28rc1. Its
+# numbers are bounded, so that each is one int() takes.
+GO_RELEASE = re.compile(r"go([0-9]{1,9})\.([0-9]{1,9})(?:\.([0-9]{1,9}))?(?!\.?[0-9])")
 REBUILD = "rebuild it with the repository's go:"
 
 
@@ -79,16 +80,55 @@ class Toolchain:
     env: dict[str, str]
 
 
+@dataclass(frozen=True)
+class Ran:
+    """How a tool ended, and what it printed."""
+
+    returncode: int
+    stdout: str
+
+
 def run_tool(
     argv: list[str], env: dict[str, str] | None = None, cwd: Path | None = None
-) -> subprocess.CompletedProcess[str]:
+) -> Ran:
     """Run a tool, its output read whole and its errors passed through.
 
     Returns:
-        The finished process.
+        Its status and its output.
+
+    Raises:
+        GoRefusedError: it printed what is not text.
 
     """
-    return subprocess.run(argv, stdout=subprocess.PIPE, text=True, env=env, cwd=cwd)
+    done = subprocess.run(argv, stdout=subprocess.PIPE, env=env, cwd=cwd)
+    try:
+        printed = decoded.load_text(done.stdout)
+    except decoded.UndecodableError as bad:
+        raise GoRefusedError(
+            f"{pinned.spelled(argv)} did not print text", [str(bad)]
+        ) from bad
+    return Ran(done.returncode, printed)
+
+
+def told(go: str, name: str) -> str:
+    """Ask go for one value of its environment.
+
+    Returns:
+        The value.
+
+    Raises:
+        GoRefusedError: go ended red or printed none. A root go does not
+            name would leave `/bin/go`, the machine's own.
+
+    """
+    argv = [go, "env", name]
+    done = run_tool(argv)
+    if done.returncode != 0:
+        raise GoRefusedError(f"{pinned.spelled(argv)} exited {done.returncode}")
+    value = done.stdout.strip()
+    if not value:
+        raise GoRefusedError(f"{pinned.spelled(argv)} printed nothing")
+    return value
 
 
 def decode(report: bytes) -> BuildInfo | None:
@@ -227,23 +267,24 @@ def toolchain(name: str) -> Toolchain:
         toolchain first.
 
     Raises:
-        GoRefusedError: the tool cannot be had, go resolves to anything
-            but the toolchain's own, or the tool, built again, carries no
+        GoRefusedError: the tool cannot be had, go does not say its root
+            or its version, go resolves to anything but the toolchain's
+            own, or the tool, built again, carries no
             readable build information or was built with an older Go.
 
     """
     first = pinned.toolchain("go")
     tool = lazily(name)
-    goroot = run_tool([first, "env", "GOROOT"]).stdout.strip()
+    goroot = told(first, "GOROOT")
     go = f"{goroot}/bin/go"
     path = f"{goroot}/bin{os.pathsep}{os.environ.get('PATH', '')}"  # pragma: no mutate -- the default is read only when PATH is unset and mise was found on CS_PATH, which no test can plant, and {goroot}/bin stays first whatever follows
     env = os.environ | {"PATH": path}
     resolved = shutil.which("go", path=path)
     if resolved != go:
         raise GoRefusedError(f"go resolves to {resolved}, not {go}")
-    running = run_tool([go, "env", "GOVERSION"]).stdout.strip()
+    running = told(go, "GOVERSION")
     if unfit(go, tool, running):
-        lazy_tools.install(name, force=True)
+        lazy_tools.rebuild(name)
         tool = lazily(name)
     if why := unfit(go, tool, running):
         raise GoRefusedError(why, [REBUILD, *lazy_tools.remedy(name, force=True)])

@@ -2,7 +2,9 @@
 
 belt/fuzz_search_rust.py (audit:fuzz) and belt/fuzz_search_go.py
 (audit:go-fuzz) both keep a find by this one rule, and report a run's
-length one way.
+length one way. The search of the Python properties
+(audit:python-fuzz, belt/testing/property_runner.py, #3671) reads its
+budget here, and keeps its finds in Hypothesis's own database (#3808).
 
 The search never writes a find into the tracked corpus. A find is a
 candidate, and a candidate is kept only when it raises its target's
@@ -39,7 +41,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Never
 
-from belt import findings, tracked
+from belt import decoded, findings, tracked, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -56,9 +58,11 @@ CRASHES = ("crash-", "timeout-", "oom-")
 # The lines of a log a crash's finding quotes, at most (#2120).
 QUOTED = 40
 
-# Each target's whole budget in seconds, the belt's and no repository's
-# (#1899).
-BUDGET = 1800
+# Each target's whole budget in seconds, and the search's of the
+# Python properties, where the repository names none (#3807): five hours of
+# the six GitHub gives a job, the rest for what the job does outside its
+# search.
+BUDGET = 18000
 
 PROPOSAL = "refs/remotes/origin/fuzz-corpus"
 
@@ -86,18 +90,41 @@ def go_corpus(package: str, target: str) -> str:
     return seeds if package == "." else f"{package}/{seeds}"
 
 
-# A Rust search's progress line, stamped: `<secs> #<n> NEW …`.
-RUST_NEW = re.compile(r"^\s*([0-9]+)\s+#[0-9]+\s+NEW(?:\s|$)")
+# A Rust search's progress line, stamped: `<secs> #<n> NEW …`. A target
+# prints into the same log, so a number longer than 64 bits hold, 19
+# digits, is no line of the search's.
+RUST_NEW = re.compile(r"^\s*([0-9]{1,19})\s+#[0-9]+\s+NEW(?:\s|$)")
 
 
-def budget() -> int:
-    """Read each target's whole budget.
+def budget(passes: int = 1) -> int:
+    """Share a search's whole budget out over its passes.
+
+    The deep tests hand the repository's Actions variable FUZZ_SECONDS
+    here, empty where it has none (#3807).
+
+    A pass of no seconds has no end: libFuzzer and Go each read 0 as no
+    limit.
 
     Returns:
-        FUZZ_SECONDS, or BUDGET when it is unset or empty.
+        The whole seconds of one pass, of FUZZ_SECONDS, or of BUDGET when
+        it is unset or empty.
+
+    Raises:
+        findings.RefusedError: FUZZ_SECONDS is no whole number, or gives
+            a pass less than a second.
 
     """
-    return int(os.environ.get("FUZZ_SECONDS") or BUDGET)
+    named = os.environ.get("FUZZ_SECONDS") or str(BUDGET)
+    try:
+        share = int(named) // passes
+    except ValueError:
+        share = 0
+    if share < 1:
+        raise findings.RefusedError(
+            f"FUZZ_SECONDS '{named}' is no whole number of seconds that gives"
+            f" each of {passes} pass(es) at least one"
+        )
+    return share
 
 
 def unknown(target: str, what: str) -> Never:
@@ -131,19 +158,27 @@ def stage_dir() -> Path:
         ORG_FUZZ_CANDIDATES by its absolute path, made if absent; a new
         scratch directory when it is unset or empty.
 
+    Raises:
+        findings.RefusedError: the one named cannot be made.
+
     """
     named = os.environ.get("ORG_FUZZ_CANDIDATES")
     if not named:
         return Path(tempfile.mkdtemp())
     stage = Path(named).absolute()
-    stage.mkdir(parents=True, exist_ok=True)
+    try:
+        stage.mkdir(parents=True, exist_ok=True)
+    except OSError as err:
+        raise findings.RefusedError(
+            f"could not make the stage {stage}: {err.strerror}"
+        ) from err
     return stage
 
 
 def staged_under(task: str, stage: Path) -> None:
     """Say where a local run staged, which a runner's stage names itself."""
     if not os.environ.get("ORG_FUZZ_CANDIDATES"):
-        print(f"{task}: staged under {stage}")
+        workflow_command.say(f"{task}: staged under {stage}")
 
 
 def stage(file: Path, stage_root: Path, path: str) -> None:
@@ -188,15 +223,14 @@ def teed(
             env=env,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            errors="replace",
         ) as run,
     ):
         lines = run.stdout or ()
         for raw in lines:
-            line = raw.removesuffix("\n")
+            line = decoded.shown_text(raw).removesuffix("\n")
             if stamped:
                 line = f"{int(time.monotonic() - start)} {line}"
-            print(line, flush=True)
+            workflow_command.say(line)
             out.write(f"{line}\n")
     return run.returncode
 
@@ -209,13 +243,14 @@ def last_new_rust(log: str) -> int | None:
         (`<secs> #<n> NEW cov: …`); None when it found none.
 
     """
-    stamps = [str(m.group(1)) for m in map(RUST_NEW.match, log.splitlines()) if m]
+    stamps = [str(m.group(1)) for m in map(RUST_NEW.match, decoded.lines(log)) if m]
     return int(stamps[-1]) if stamps else None
 
 
 # A Go search's progress line, `fuzz: elapsed: <duration>, …, new
-# interesting: <count> …`: its last such duration and count.
-PROGRESS = re.compile(r".*fuzz: elapsed: ([^,]*),.*new interesting: ([0-9]+)")
+# interesting: <count> …`: its last such duration and count, which is as
+# long at most as RUST_NEW's.
+PROGRESS = re.compile(r".*fuzz: elapsed: ([^,]*),.*new interesting: ([0-9]{1,19})\b")
 
 # A Go duration's parts, each a number and its unit.
 PART = re.compile(r"([\d.]+)([hms])")
@@ -228,9 +263,18 @@ def seconds(duration: str) -> int:
     Returns:
         The whole seconds.
 
+    Raises:
+        findings.RefusedError: a part's number is none (`1.2.3s`), or is
+            past any a duration holds.
+
     """
     parts = PART.finditer(duration)
-    return int(sum(float(str(part[1])) * UNIT[str(part[2])] for part in parts))
+    try:
+        return int(sum(float(str(part[1])) * UNIT[str(part[2])] for part in parts))
+    except (ValueError, OverflowError) as err:
+        raise findings.RefusedError(
+            f"could not read the Go duration '{duration}'"
+        ) from err
 
 
 def last_new_go(log: str) -> int | None:
@@ -238,12 +282,13 @@ def last_new_go(log: str) -> int | None:
 
     Returns:
         The `elapsed:` of the last progress line whose `new
-        interesting:` count rose, in seconds; None when none did.
+        interesting:` count rose, in seconds; None when none did. A
+        duration that is none is `seconds`'s refusal.
 
     """
     last = None
     seen = 0
-    for progress in map(PROGRESS.match, log.splitlines()):
+    for progress in map(PROGRESS.match, decoded.lines(log)):
         if progress is None:
             continue
         found = int(str(progress.group(2)))
@@ -264,7 +309,7 @@ def failure_lines_rust(log: str) -> list[str]:
 
     """
     quoted: list[str] = []
-    for stamped in log.splitlines():
+    for stamped in decoded.lines(log):
         line = re.sub(r"^[0-9]+ ", "", stamped)
         if not quoted and "panicked at" not in line and "ERROR: " not in line:
             continue
@@ -284,7 +329,7 @@ def failure_lines_go(log: str) -> list[str]:
 
     """
     quoted: list[str] = []
-    for line in log.splitlines():
+    for line in decoded.lines(log):
         if not quoted and not line.startswith("--- FAIL: "):
             continue
         quoted.append(line)
@@ -326,7 +371,7 @@ def timing(last: int | None, budget: int) -> str:
 
 def summary(line: str) -> None:
     """Print one line of the run's summary, and append it to ORG_FUZZ_SUMMARY."""
-    print(line, flush=True)
+    workflow_command.say(line)
     named = os.environ.get("ORG_FUZZ_SUMMARY")
     if not named:
         return
@@ -499,7 +544,9 @@ def select(
         """
         add(group, corpus)
         figure = measure()
-        print(f"{leg}: {len(group)} candidate(s) added: {figure}%", file=sys.stderr)
+        workflow_command.say(
+            f"{leg}: {len(group)} candidate(s) added: {figure}%", stream=sys.stderr
+        )
         for file in group:
             (corpus / file.name).unlink()
         return figure
@@ -524,9 +571,11 @@ def select(
 
     corpus.mkdir(parents=True, exist_ok=True)
     left = sorted(f for f in candidates if not (corpus / f.name).exists())
-    print(f"{leg}: {len(left)} candidate(s)", file=sys.stderr)
+    workflow_command.say(f"{leg}: {len(left)} candidate(s)", stream=sys.stderr)
     before = measure()
-    print(f"{leg}: corpus reaches {before}% of the lines it links", file=sys.stderr)
+    workflow_command.say(
+        f"{leg}: corpus reaches {before}% of the lines it links", stream=sys.stderr
+    )
     current = before
     kept = 0
     size = 1

@@ -14,8 +14,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import launcher
+from belt import decoded, findings, launcher
 from belt.release import image_notices
+from tests.support.answering import Answer, answering
 
 if TYPE_CHECKING:
     from tests.support import standins
@@ -26,12 +27,13 @@ THIRD_PARTY = "/usr/share/licenses/tool/THIRD-PARTY-LICENSES"
 EMPTY = "it holds no file"
 
 # Beside it: `root`, the image's files; `fails`, the one verb it refuses;
-# `calls`, what it was asked, a line a call.
+# `mute`, where what it refuses is refused without a word; `calls`, what
+# it was asked, a line a call.
 STUB = """#!/bin/sh
 here=${0%/*}
 echo "$*" >> "${here}/calls"
 if [ "$2" = "$(cat "${here}/fails")" ]; then
-  echo "Error response from daemon: no $2" >&2
+  [ -e "${here}/mute" ] || echo "Error response from daemon: no $2" >&2
   exit 3
 fi
 case $2 in
@@ -39,6 +41,7 @@ case $2 in
   cp)
     path=${3#c0ffee:}
     if [ ! -e "${here}/root${path}" ]; then
+      [ ! -e "${here}/mute" ] || exit 1
       why="Could not find the file ${path} in container c0ffee"
       echo "Error response from daemon: ${why}" >&2
       exit 1
@@ -166,6 +169,16 @@ def test_an_image_without_a_directory_is_refused_by_name(
     assert docker.calls()[-1] == ["container", "rm", "--volumes", "c0ffee"]
 
 
+def test_a_copy_docker_refuses_without_a_word_is_a_lack(
+    docker: Docker, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Its status alone says the directory was not read."""
+    shutil.rmtree(docker.at(OWN))
+    (docker.bin_dir / "mute").touch()
+    assert launcher.ended(lambda: image_notices.main([IMAGE])) == 1
+    assert capfd.readouterr() == ("", refusal({OWN: "docker exited 1"}))
+
+
 def test_an_image_with_no_crate_owes_its_own_texts_alone(
     docker: Docker, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -205,6 +218,17 @@ def test_an_input_not_set_is_refused_before_docker(
     assert not (docker.bin_dir / "calls").exists()
 
 
+def test_a_repository_of_another_shape_is_refused_before_docker(
+    docker: Docker, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A finding, annotated as the step's others are, never a traceback (#3723)."""
+    monkeypatch.setenv("GITHUB_REPOSITORY", "tool")
+    assert launcher.ended(lambda: image_notices.main([IMAGE])) == 1
+    want = "::error::image-notices: 'tool' is not a repository's owner/name\n"
+    assert capfd.readouterr() == ("", want)
+    assert not (docker.bin_dir / "calls").exists()
+
+
 def test_an_empty_directory_is_no_text(
     docker: Docker, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -229,6 +253,18 @@ def test_a_link_is_no_text(
 
 
 @pytest.mark.parametrize("verb", ["create", "rm"])
+def test_a_docker_that_refuses_without_a_word_is_its_status(
+    docker: Docker, capfd: pytest.CaptureFixture[str], verb: str
+) -> None:
+    """A refusal always says something."""
+    docker.fails(verb)
+    (docker.bin_dir / "mute").touch()
+    assert launcher.ended(lambda: image_notices.main([IMAGE])) == 1
+    want = "::error::image-notices: docker exited 3\n"
+    assert capfd.readouterr() == ("", want)
+
+
+@pytest.mark.parametrize("verb", ["create", "rm"])
 def test_a_docker_that_refuses_is_the_refusal(
     docker: Docker, capfd: pytest.CaptureFixture[str], verb: str
 ) -> None:
@@ -238,3 +274,21 @@ def test_a_docker_that_refuses_is_the_refusal(
     want = f"::error::image-notices: Error response from daemon: no {verb}\n"
     assert capfd.readouterr() == ("", want)
     assert docker.calls()[-1][1] == verb
+
+
+def test_a_container_whose_id_is_not_utf8_is_refused() -> None:
+    """Docker's answer is read by the belt's one rule (#3679)."""
+    with (
+        answering(lambda _: Answer(out=b"\xff\n")),
+        pytest.raises(decoded.UndecodableError, match=r"^not UTF-8: byte 0 "),
+    ):
+        image_notices.docker("container", "create")
+
+
+def test_words_that_are_not_utf8_are_shown() -> None:
+    """Why docker failed is never lost to its encoding (#3679)."""
+    with (
+        answering(lambda _: Answer(1, err=b"no \xff\n")),
+        pytest.raises(findings.RefusedError, match=r"^no \\xff$"),
+    ):
+        image_notices.docker("container", "create")

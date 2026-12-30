@@ -5,6 +5,7 @@ process, from a path or from its bytes.
 """
 
 import bz2
+import errno
 import gzip
 import io
 import stat
@@ -16,6 +17,7 @@ import pytest
 from belt import archives, findings
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 SETUID_MODE = 0o4755
@@ -48,6 +50,32 @@ def regular(name: str, mode: int = 0o644) -> tarfile.TarInfo:
     """
     info = tarfile.TarInfo(name)
     info.mode = mode
+    return info
+
+
+def directory(name: str, mode: int) -> tarfile.TarInfo:
+    """Describe a directory member.
+
+    Returns:
+        The member.
+
+    """
+    info = tarfile.TarInfo(name)
+    info.type = tarfile.DIRTYPE
+    info.mode = mode
+    return info
+
+
+def hard_link(name: str, target: str) -> tarfile.TarInfo:
+    """Describe a hard link member.
+
+    Returns:
+        The member.
+
+    """
+    info = tarfile.TarInfo(name)
+    info.type = tarfile.LNKTYPE
+    info.linkname = target
     return info
 
 
@@ -134,10 +162,144 @@ def test_a_second_compression_inside_the_gzip_is_refused(tmp_path: Path) -> None
         archives.extract(archive, tmp_path / "into")
 
 
-def test_a_destination_that_cannot_be_written_is_no_refusal(tmp_path: Path) -> None:
-    """The archive is whole, so the operating system's own error is kept."""
+def test_a_destination_already_there_is_no_refusal(tmp_path: Path) -> None:
+    """The archive is whole, so the system's own error is kept (#3651)."""
     archive = packed((regular("demo.so"), b"\x7fELF"))
-    into = tmp_path / "into"
-    into.write_bytes(b"")
+    with pytest.raises(FileExistsError):
+        archives.extract(archive, tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_destination_that_cannot_be_made_is_no_refusal(tmp_path: Path) -> None:
+    """A parent that is a file is not the archive's fault either."""
+    archive = packed((regular("demo.so"), b"\x7fELF"))
+    above = tmp_path / "above"
+    above.write_bytes(b"")
     with pytest.raises(NotADirectoryError):
-        archives.extract(archive, into)
+        archives.extract(archive, above / "into")
+
+
+@pytest.mark.parametrize(
+    "number",
+    [
+        errno.ENOSPC,
+        errno.EDQUOT,
+        errno.EIO,
+        errno.EMFILE,
+        errno.ENFILE,
+        errno.ENOMEM,
+    ],
+    ids=errno.errorcode.get,
+)
+def test_a_failure_of_the_machine_is_no_refusal(
+    number: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A full disk says nothing of the archive: its error is kept."""
+
+    def failing(*_: object, **__: object) -> None:
+        raise OSError(number, "the machine's own")
+
+    monkeypatch.setattr(tarfile.TarFile, "extractall", failing)
+    with pytest.raises(OSError, match="the machine's own") as raised:
+        archives.extract(packed(), tmp_path / "into")
+    assert raised.value.errno == number
+
+
+def test_an_archive_that_is_not_there_is_refused(tmp_path: Path) -> None:
+    """The archive file's own error names it, as a member's does (#3651)."""
+    source = tmp_path / "a.tar.gz"
+    with pytest.raises(findings.RefusedError, match="No such file") as refused:
+        archives.extract(source, tmp_path / "into")
+    assert refused.value.subject == str(source)
+
+
+def test_the_parents_of_the_destination_are_made(tmp_path: Path) -> None:
+    """A caller names where it goes, and makes nothing first."""
+    archive = packed((regular("demo.so"), b"\x7fELF"))
+    archives.extract(archive, tmp_path / "staged" / "amd64" / "tarball")
+    held = tmp_path / "staged" / "amd64" / "tarball" / "demo.so"
+    assert held.read_bytes() == b"\x7fELF"
+
+
+@pytest.mark.parametrize(
+    ("members", "said"),
+    [
+        ((regular("a"), regular("a/b")), "Not a directory"),
+        ((regular("a/b"), regular("a")), "Is a directory"),
+        ((regular("n" * 300),), "File name too long"),
+        ((symlink("a", "a"), regular("a/b")), "Too many levels of symbolic links"),
+        ((symlink("a", "b"), regular("a/b/c")), "No such file or directory"),
+        ((regular("a/b"), symlink("a", "a")), "maximum recursion depth exceeded"),
+        (
+            (directory("a", 0o555), hard_link("b", "a"), regular("b/c")),
+            "Permission denied",
+        ),
+    ],
+    ids=[
+        "a file then under it",
+        "a directory then a file",
+        "a long name",
+        "a loop",
+        "under a link to nothing",
+        "a directory then a link to itself",
+        "under a hard link to a read-only directory",
+    ],
+)
+def test_members_that_conflict_are_refused_by_the_archive(
+    members: tuple[tarfile.TarInfo, ...], said: str, tmp_path: Path
+) -> None:
+    """In a directory just made only the archive can cause it (#3651)."""
+    source = tmp_path / "a.tar.gz"
+    source.write_bytes(packed(*((member, b"") for member in members)))
+    with pytest.raises(findings.RefusedError, match=said) as refused:
+        archives.extract(source, tmp_path / "into")
+    assert refused.value.subject == str(source)
+
+
+def test_a_name_the_filesystem_cannot_hold_is_refused_by_the_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """APFS takes no unassigned code point, and the gate's filesystem does (#3651)."""
+
+    def unheld(*_: object, **__: object) -> None:
+        raise OSError(errno.EILSEQ, "Illegal byte sequence")
+
+    monkeypatch.setattr(tarfile.TarFile, "extractall", unheld)
+    source = tmp_path / "a.tar.gz"
+    source.write_bytes(packed())
+    with pytest.raises(findings.RefusedError, match="Illegal byte sequence") as refused:
+        archives.extract(source, tmp_path / "into")
+    assert refused.value.subject == str(source)
+
+
+def with_header(name: str, value: str) -> bytes:
+    """Pack one empty member whose extended header says `name` is `value`.
+
+    Returns:
+        The archive's bytes.
+
+    """
+    member = regular("demo.so")
+    member.pax_headers = {name: value}
+    return packed((member, b""))
+
+
+@pytest.mark.parametrize(
+    ("archive", "said"),
+    [
+        (lambda: with_header("path", "a\0b"), "null"),
+        (lambda: with_header("mtime", "inf"), "out of range"),
+        (lambda: with_header("GNU.sparse.map", "x,y"), "invalid literal"),
+        (
+            lambda: packed((hard_link("demo.so", "absent.so"), b"")),
+            "linkname 'absent.so' not found",
+        ),
+    ],
+    ids=["a NUL in a name", "a time no clock holds", "a map of words", "a link"],
+)
+def test_a_member_the_library_cannot_read_is_refused(
+    archive: Callable[[], bytes], said: str, tmp_path: Path
+) -> None:
+    """Tarfile's own error is the archive's fault, and never a traceback (#3651)."""
+    with pytest.raises(findings.RefusedError, match=said):
+        archives.extract(archive(), tmp_path / "into")

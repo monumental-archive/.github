@@ -42,24 +42,26 @@ import argparse
 import re
 from pathlib import Path
 
-from belt import findings
+from belt import decoded, findings, workflow_command
 
 EXIT_REFUSED = 2
-# Read with universal newlines, so a CRLF file's lines carry no `\r`.
-FROM_LINE = re.compile(r"[ \t\v\f]*FROM[ \t\v\f]", re.IGNORECASE)
+# What Docker reads as a blank inside a line. `decoded.lines`
+# takes the `\r` of a CRLF with its line's end.
+BLANK = r"[ \t\v\f]"
+FROM_LINE = re.compile(rf"{BLANK}*FROM{BLANK}", re.IGNORECASE)
 # Greedy: the last ` AS <name>` on the line names its stage.
 STAGE = re.compile(r".*\s[Aa][Ss]\s+([A-Za-z0-9_.-]+)")
 PLATFORM = "--platform="
 
 
 def words(line: str) -> list[str]:
-    """Split a line on blanks, as the shell reader's word split did.
+    """Split a line on the blanks a FROM line is recognised by.
 
     Returns:
         The line's words, none empty.
 
     """
-    return [word for word in re.split(r"[ \t]+", line) if word]
+    return [word for word in re.split(rf"{BLANK}+", line) if word]
 
 
 def bases(path: str) -> list[str]:
@@ -74,14 +76,14 @@ def bases(path: str) -> list[str]:
 
     """
     try:
-        text = Path(path).read_text(errors="surrogateescape")
+        text = Path(path).read_bytes().decode(errors="surrogateescape")
     except OSError:
         raise findings.RefusedError(
             f"{path} is not readable — a missing Dockerfile is a refusal,"
             " never an empty base list",
             status=EXIT_REFUSED,
         ) from None
-    lines = [line for line in text.split("\n") if FROM_LINE.match(line)]
+    lines = [line for line in decoded.lines(text) if FROM_LINE.match(line)]
     stages = {found.group(1) for line in lines if (found := STAGE.match(line))}
     refs: list[str] = []
     for line in lines:
@@ -124,5 +126,5 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
     for ref in bases(args.dockerfile):
-        print(ref, flush=True)
+        workflow_command.value(f"{ref}\n")
     return 0

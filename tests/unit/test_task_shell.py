@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, mise_config, shell_tree, task_shell
+from tests.support import trees
+from tests.support.ended import ended
 from tests.support.shell_lints import OPENING, Planted
 
 if TYPE_CHECKING:
@@ -342,6 +344,7 @@ def test_an_undeclared_task_file_is_a_task_of_its_own(
             "#!/usr/bin/env bash\necho 1\nset -euo pipefail\n", 2, id="set not leading"
         ),
         pytest.param(OPENING + "set -euo pipefail\n", 1, id="a second set"),
+        pytest.param(OPENING + "echo 'a\u2028b\fc'\n", 1, id="a newline alone ends"),
     ],
 )
 def test_the_leading_set_line_is_not_counted(source: str, weight: int) -> None:
@@ -401,6 +404,14 @@ def test_a_task_file_with_no_shebang_is_red_by_name(
             " unanswered or sets a variable it loses there\n"
         ),
     )
+
+
+def test_an_empty_task_file_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A file of no line has no shebang: named, never a crash (#3566)."""
+    assert opened(planted, "") == 1
+    assert f"lint:task-shell: mise-tasks/lint/x{UNOPENED}" in capfd.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -1127,3 +1138,12 @@ def test_a_task_file_shfmt_cannot_parse_is_red_by_name(
     )
     assert finding.startswith("lint:task-shell: mise-tasks/z:3: z: the task executes")
     assert tally.startswith("lint:task-shell: 2 finding(s) — ")
+
+
+def test_a_task_file_that_is_no_file_is_passed_over() -> None:
+    """Deleted and not staged, and a submodule (#3704)."""
+    with trees.standing(
+        {"mise-tasks/a": None, "mise.toml": ""}, submodules=["mise-tasks/b"]
+    ):
+        said = ended("lint:task-shell", lambda: task_shell.main([]))
+    assert said == (0, "task-shell: every task body fits 15 lines\n", "")

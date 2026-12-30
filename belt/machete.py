@@ -13,7 +13,7 @@ report its own words.
 
 import argparse
 
-from belt import selections, tool_run
+from belt import selections, tool_run, workflow_command
 from belt.skipped import skipped
 
 NAME = "lint:machete"
@@ -36,5 +36,5 @@ def main(argv: list[str]) -> int:
     status = tool_run.over(["cargo-machete"], manifests)
     if status != 0:
         return status
-    print(f"{NAME}: no unused dependencies")
+    workflow_command.say(f"{NAME}: no unused dependencies")
     return 0

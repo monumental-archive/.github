@@ -8,6 +8,7 @@ start a real mise under what is written are tests/repo/test_gate_config.py's.
 
 from __future__ import annotations
 
+import re
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -23,6 +24,7 @@ from belt import (
     tracked,
 )
 from belt.tree import MISE, ROOT
+from tests.support.answering import Answer, answering
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -159,11 +161,25 @@ def test_an_environment_the_repository_tracks_is_written_and_no_other(
     for lock in locks:
         assert (written.directory / lock).read_bytes() == (ROOT / lock).read_bytes()
     assert {path.name for path in written.directory.iterdir()} == {
+        ".mise",
         *locks,
         *(lock.replace(".lock", ".toml") for lock in locks),
         "miserc.toml",
         "mise.linux.toml",
     }
+
+
+def test_the_locks_trees_are_beside_them(written: Written) -> None:
+    """Each by the path its lock names, the canon's bytes; twice as well (#3618)."""
+    assert written.run({"mise.toml": "", "mise.pypi.toml": ""}) == 0
+    assert written.run({}) == 0
+    lock = (written.directory / "mise.pypi.lock").read_text()
+    trees = re.findall(r'(?m)^uv = \{ path = "([^"]+)"', lock)
+    assert len(trees) == lock.count("[[tools.")
+    for tree in trees:
+        for name in ("uv.lock", "pyproject.toml"):
+            held = (written.directory / tree / name).read_bytes()
+            assert held == (ROOT / tree / name).read_bytes()
 
 
 def test_an_environments_file_git_does_not_track_is_not_one(written: Written) -> None:
@@ -320,13 +336,22 @@ def test_an_env_off_its_shape_is_refused(
 def test_a_yq_that_refuses_is_said_in_its_words(
     tmp_path: Path, store: standins.Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The file it was to be, and nothing written there."""
-    refuses = "#!/bin/sh\necho ' no such thing ' >&2\nexit 3\n"
+    """A byte that is not UTF-8 escaped; the file it was to be, and none there."""
+    refuses = "#!/bin/sh\nprintf ' no such \\377 ' >&2\nexit 3\n"
     store.plant(tmp_path / "bin" / "yq", refuses)
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
     path = tmp_path / "mise.toml"
     with pytest.raises(findings.RefusedError) as refused:
         gate_config.write(path, {})
-    assert str(refused.value) == "yq could not write it: no such thing"
+    assert str(refused.value) == "yq could not write it: no such \\xff"
     assert refused.value.subject == str(path)
     assert not path.exists()
+
+
+def test_a_git_directory_that_is_not_utf8_is_refused() -> None:
+    """A path TOML cannot hold is refused, never a traceback (#3679)."""
+    with (
+        answering(lambda _: Answer(out=b"\xff\n.git\n")),
+        pytest.raises(decoded.UndecodableError, match=r"^not UTF-8: byte 0 "),
+    ):
+        gate_config.platform()

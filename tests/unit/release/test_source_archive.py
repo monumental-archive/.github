@@ -308,6 +308,29 @@ def test_an_empty_archive_is_refused(
     )
 
 
+@pytest.mark.parametrize(
+    ("kept", "why"),
+    [
+        (0, "empty file"),
+        (-30, "Compressed file ended before the end-of-stream marker"),
+        # Every entry reads: only the checksum at its end is cut.
+        (-1, "Compressed file ended before the end-of-stream marker"),
+    ],
+)
+def test_an_archive_that_does_not_read_is_refused(
+    capfd: pytest.CaptureFixture[str], archive: Archive, kept: int, why: str
+) -> None:
+    """The same bytes twice, and no archive: a finding, never a traceback."""
+    data = tarball(4)[:kept]
+    archiving = archive((data, data), tracked=1)
+    status = launcher.ended(lambda: source_archive.main([]))
+    run = archiving.ran(status, capfd.readouterr())
+    assert run.returncode == 1
+    assert run.stderr.startswith(
+        f"::error::source-archive: the archive does not read: {why}"
+    )
+
+
 def test_a_failing_git_fails_the_step_in_its_words(
     capfd: pytest.CaptureFixture[str], archive: Archive
 ) -> None:
@@ -334,6 +357,21 @@ def test_an_input_not_set_is_refused(
     monkeypatch.delenv(name)
     with pytest.raises(findings.RefusedError, match=f"^{name} must be set$"):
         source_archive.build()
+    assert not archiving.git_log.exists()
+
+
+def test_a_repository_of_another_shape_is_refused(
+    capfd: pytest.CaptureFixture[str], archive: Archive
+) -> None:
+    """A finding before git runs, never a traceback (#3723)."""
+    data = tarball(1)
+    archiving = archive((data, data), tracked=1, repo="edtf")
+    status = launcher.ended(lambda: source_archive.main([]))
+    run = archiving.ran(status, capfd.readouterr())
+    assert (run.returncode, run.stderr) == (
+        1,
+        "source-archive: 'edtf' is not a repository's owner/name\n",
+    )
     assert not archiving.git_log.exists()
 
 

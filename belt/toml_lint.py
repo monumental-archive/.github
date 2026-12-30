@@ -1,10 +1,12 @@
 """lint:toml: taplo's format check and lint, at the org's format (#691).
 
-The task's file has the rule; this is its logic
-(#2191). Reads the tracked TOML files outside vendor/ (belt/tracked.py,
-#1986), skips clean, by name, where there is none, and judges them in
-three checks at the delivered config, `mise/taplo-org.toml` in the
-package's own tree, each run whatever the others found:
+The task's file has the rule; this is its logic (#2191). Reads the
+tracked TOML files (belt/tracked.py, #1986) outside vendor/ and
+`.mise/locks/`, where `mise lock` writes a `pipx:` tool's
+`pyproject.toml` under a digest a rewrite would break (#3618). Skips
+clean, by name, where there is none, and judges them in three checks at
+the delivered config, `mise/taplo-org.toml` in the package's own tree,
+each run whatever the others found:
 
 1. A tracked `taplo.toml` or `.taplo.toml`, at any depth, is refused.
    `--config` replaces a discovered file rather than merging with it,
@@ -24,15 +26,16 @@ lint's in its own words.
 
 import argparse
 
-from belt import findings, tool_run
+from belt import findings, tool_run, tracked, workflow_command
+from belt.selections import NOT_LOCK_TREES, VENDOR
 from belt.skipped import skipped
-from belt.tracked import tracked
 from belt.tree import MISE
 
 NAME = "lint:toml"
 EXIT_RED = 1
-# The TOML judged: every tracked file, a vendored tree left out.
-TOML = (":!vendor/**", "*.toml")
+# The TOML judged: every tracked file, a vendored tree and mise's lock
+# trees left out.
+TOML = (VENDOR, NOT_LOCK_TREES, "*.toml")
 # Every name taplo discovers on its own, at the top and below it.
 LOCAL = ("taplo.toml", "*/taplo.toml", ".taplo.toml", "*/.taplo.toml")
 
@@ -49,12 +52,12 @@ def main(argv: list[str]) -> int:
         prog="belt toml-lint", description=__doc__.splitlines()[0]
     )
     parser.parse_args(argv)
-    files = tracked(*TOML)
+    files = tracked.files(*TOML)
     if not files:
         return skipped("no TOML tracked")
     config = str(MISE / "taplo-org.toml")
     before = findings.written()
-    local = tracked(*LOCAL)
+    local = tracked.tracked(*LOCAL)
     if local:
         findings.finding(
             "",
@@ -77,5 +80,5 @@ def main(argv: list[str]) -> int:
     linted = tool_run.over(["taplo", "lint", "--config", config], files)
     if linted != 0 or findings.written() > before:
         return EXIT_RED
-    print(f"{NAME}: {len(files)} file(s) checked")
+    workflow_command.say(f"{NAME}: {len(files)} file(s) checked")
     return 0

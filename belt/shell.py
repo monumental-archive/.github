@@ -4,7 +4,10 @@
 They share one list: the tracked files outside `vendor/` that
 `shfmt --find` keeps, which includes an extensionless script with a
 shell shebang that an extension glob would miss. shfmt is handed the
-list and never walks the directory itself.
+list and never walks the directory itself. `shell_files` is the one
+reader of its answer, and `lint:bash-portability` asks it too. A tool
+that cannot be started, or a `--find` that fails, is a refusal by name
+(belt/tool_run.py).
 
 - `lint`: a tracked `.shellcheckrc` refused, shfmt at the org's
   flags, as a diff, every shellcheck `disable=` directive refused
@@ -22,15 +25,19 @@ Usage: belt shell {lint,fix}
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 from pathlib import Path
 from typing import Literal
 
-from belt import findings, shell_tree, tracked
+from belt import decoded, findings, shell_tree, tool_run, tracked, workflow_command
 from belt.skipped import skipped
 from belt.tree import MISE
 
+# What names the shell files among a list of files, a NUL after each name:
+# a name may hold a newline.
+FIND = ["shfmt", "--find=0"]
 SHFMT = ["shfmt", "-i", "2", "-bn", "-ci", "-sr", "-s"]
 
 # The org's shellcheck settings, read from the belt directory this file is
@@ -60,24 +67,35 @@ class Args(argparse.Namespace):
     mode: Literal["lint", "fix"]
 
 
-def shell_files() -> list[str]:
-    """List the tracked shell outside `vendor/`.
+def shell_files(files: list[str]) -> list[str]:
+    """Name the shell files among some files, as `shfmt --find` names them.
+
+    The files are handed to shfmt as `xargs` hands them, in as many
+    invocations as the argument limit needs; none is no invocation.
 
     Returns:
-        Each file `shfmt --find` keeps, in git's order; none when
-        nothing is tracked.
+        The names it printed, in its order.
+
+    Raises:
+        findings.RefusedError: shfmt could not name them, in its own
+            words and with its status.
 
     """
-    files = tracked.tracked(":!vendor/**")
-    if not files:
-        return []
-    found = subprocess.run(
-        ["shfmt", "--find", *files],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return found.stdout.splitlines()
+    names: list[str] = []
+    for batch in tool_run.batches(FIND, files, tool_run.capacity()):
+        try:
+            done = subprocess.run([*FIND, *batch], capture_output=True)
+        except OSError as err:
+            tool_run.unstarted(err, FIND[0])
+        if done.returncode != 0:
+            raise findings.RefusedError(
+                "could not name the shell files:",
+                decoded.lines(decoded.shown_text(done.stderr)),
+                subject=FIND[0],
+                status=tool_run.status(done.returncode),
+            )
+        names += [os.fsdecode(name) for name in done.stdout.split(b"\0") if name]
+    return names
 
 
 def disables(text: bytes, name: str) -> list[int]:
@@ -130,19 +148,18 @@ def lint(task: str, files: list[str]) -> int:
             ],
         )
         red = True
-    if subprocess.run([*SHFMT, "-d", *files]).returncode != 0:
+    if tool_run.over([*SHFMT, "-d"], files) != 0:
         findings.finding("", "formatting differs from the org's — run fix:shell")
         red = True
     for path in files:
         for line in disables(Path(path).read_bytes(), path):
             findings.finding(f"{path}:{line}", DISABLE)
             red = True
-    shellcheck = ["shellcheck", f"--rcfile={ORG_RCFILE}", *files]
-    if subprocess.run(shellcheck).returncode != 0:
+    if tool_run.over(["shellcheck", f"--rcfile={ORG_RCFILE}"], files) != 0:
         red = True
     if red:
         return 1
-    print(f"{task}: {len(files)} script(s) formatted and linted")
+    workflow_command.say(f"{task}: {len(files)} script(s) formatted and linted")
     return 0
 
 
@@ -163,9 +180,9 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
 
-    files = shell_files()
+    files = shell_files(tracked.tracked(":!vendor/**"))
     if not files:
         return skipped("no shell tracked")
     if args.mode == "lint":
         return lint(findings.task_name(), files)
-    return subprocess.run([*SHFMT, "-w", *files]).returncode
+    return tool_run.over([*SHFMT, "-w"], files)

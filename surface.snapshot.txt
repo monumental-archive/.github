@@ -61,6 +61,7 @@ task audit:lock-arch
 task audit:lock-idempotent
 task audit:mutants
 task audit:org-pins
+task audit:python-fuzz
 task audit:python-properties
 task audit:regression-tests
 task audit:release-tags
@@ -377,7 +378,7 @@ workflow repro-check.yml input extension-crate-dir
 workflow repro-check.yml input go-target
 workflow repro-check.yml input pg-major
 workflow repro-check.yml input target
-workflow repro-check.yml permissions contents:read issues:write
+workflow repro-check.yml permissions actions:read checks:read contents:read issues:write
 workflow repro-check.yml requires
 workflow security-release.yml permissions actions:read attestations:read checks:read contents:read issues:write pull-requests:read
 workflow security-release.yml requires release-app-private-key

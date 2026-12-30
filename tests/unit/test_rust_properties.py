@@ -312,7 +312,7 @@ def test_an_unset_seed_is_drawn_printed_and_handed_on(tree: Planter) -> None:
         pytest.fail(f"no seed line: {got.stdout}")
     assert typed_std.group(found, 1) == typed_std.group(found, 2)
     assert typed_std.group(found, 1) == got.seed
-    assert int(typed_std.group(found, 1) or "") < 1 << rp.SEED_BITS
+    assert int(typed_std.group(found, 1) or "") < rp.SEED_BOUND
     assert got.calls == ["tasks ls --hidden --json", "run test"]
     assert got.cases == "unset"
 
@@ -348,7 +348,7 @@ def test_a_given_seed_is_the_one_handed_on(given: str, tree: Planter) -> None:
     assert got.cases == "unset"
 
 
-@pytest.mark.parametrize("given", ["notanumber", "-1", str(1 << 64)])
+@pytest.mark.parametrize("given", ["notanumber", "-1", str(1 << 64), "9" * 5000])
 def test_a_seed_proptest_would_not_read_is_a_usage_error(
     given: str, tree: Planter
 ) -> None:
@@ -357,9 +357,9 @@ def test_a_seed_proptest_would_not_read_is_a_usage_error(
     assert (got.returncode, got.stdout) == (2, "")
     assert got.stderr == (
         "audit:rust-properties: ORG_PROPERTY_SEED must be an integer from 0 to"
-        f" 2^64-1, got '{given}'\n"
+        f" 18446744073709551615, got '{given}'\n"
     )
-    assert "run test" not in got.calls
+    assert got.calls == []
 
 
 @pytest.mark.parametrize("status", [0, 1, 101])
@@ -402,16 +402,15 @@ def test_no_test_task_is_red_by_lock_file(tree: Planter) -> None:
     assert got.calls == ["tasks ls --hidden --json"]
 
 
-def test_no_test_task_and_a_bad_seed_are_both_said(tree: Planter) -> None:
-    """Neither check reads the other's result: one run says both."""
+def test_a_bad_seed_is_said_alone_where_no_test_task_is(tree: Planter) -> None:
+    """The seed is read before mise is asked for the tasks (#3774)."""
     got = tree(LOCKED).run("audit", STUB_HAS_TEST="0", ORG_PROPERTY_SEED="-1")
     assert (got.returncode, got.stdout) == (2, "")
     assert got.stderr == (
-        f"audit:rust-properties: Cargo.lock{NO_TEST}"
         "audit:rust-properties: ORG_PROPERTY_SEED must be an integer from 0 to"
-        " 2^64-1, got '-1'\n"
+        " 18446744073709551615, got '-1'\n"
     )
-    assert got.calls == ["tasks ls --hidden --json"]
+    assert got.calls == []
 
 
 def test_a_mise_that_cannot_list_is_red_by_its_words(tree: Planter) -> None:
@@ -502,6 +501,9 @@ def test_versions_against_the_minimum() -> None:
         ("0.10.1", True),
         ("1.7.0-rc.1", True),
         ("not-a-version", True),
+        ("1.8.0\n", True),
+        ("\u0661.8.0", True),
+        (f"1.{'9' * 5000}.0", True),
         ("1.7.0", False),
         ("1.7.0+build", False),
         ("1.12.0", False),

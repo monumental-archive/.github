@@ -30,7 +30,7 @@ import argparse
 import re
 from dataclasses import dataclass
 
-from belt import decoded, findings, tracked, workflow_yaml
+from belt import decoded, findings, tracked, workflow_command, workflow_yaml
 from belt.skipped import skipped
 
 EXIT_ERROR = 2
@@ -383,7 +383,7 @@ def main(argv: list[str]) -> int:
         else:
             intact.append(f"{name}: {len(found.jobs)} jobs, barrier intact")
     for line in intact:
-        print(f"lint:release-phases: {line}")
+        workflow_command.say(f"lint:release-phases: {line}")
     if refused:
         raise ExceptionGroup("lint:release-phases is red", refused)
     if not intact:

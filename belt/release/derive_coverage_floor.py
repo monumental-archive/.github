@@ -59,6 +59,7 @@ from belt import (
     inputs,
     pinned,
     tracked,
+    workflow_command,
 )
 from belt.release import coverage_figures as figures
 from belt.skipped import skipped
@@ -79,7 +80,6 @@ def forge(path: str) -> bytes:
         findings.RefusedError: gh failed, so the answer is not the forge's.
 
     """
-    sys.stderr.flush()
     done = subprocess.run(
         [pinned.tool("gh"), "api", path],
         stdout=subprocess.PIPE,
@@ -91,7 +91,9 @@ def forge(path: str) -> bytes:
 
 def say_unread(why: object) -> None:
     """Say in the step's log why figures the gate may have kept were not read."""
-    print(f"{LABEL}: not reading the gate's figures: {why}", file=sys.stderr)
+    workflow_command.say(
+        f"{LABEL}: not reading the gate's figures: {why}", stream=sys.stderr
+    )
 
 
 def read(sha: str, leg: str = "") -> str:
@@ -126,7 +128,7 @@ def read(sha: str, leg: str = "") -> str:
         except findings.RefusedError as refused:
             say_unread(refused)
             continue
-        print(f"{LABEL}: read {name} from {where}", file=sys.stderr)
+        workflow_command.say(f"{LABEL}: read {name} from {where}", stream=sys.stderr)
         return legs
     return ""
 
@@ -146,8 +148,7 @@ def measured(sha: str) -> str:
         findings.RefusedError: coverage:check failed.
 
     """
-    print(f"{LABEL}: measuring {sha}", file=sys.stderr)
-    sys.stderr.flush()
+    workflow_command.say(f"{LABEL}: measuring {sha}", stream=sys.stderr)
     with tempfile.TemporaryDirectory() as reports:
         done = subprocess.run(
             ["mise", "run", "coverage:check"],
@@ -175,10 +176,10 @@ def extension(sha: str) -> str:
     unread = [f"pg{major}" for major, got in read_legs if not got]
     if not unread:
         return "".join(got for _, got in read_legs)
-    print(
+    workflow_command.say(
         f"{LABEL}: no figure read for the extension at {' '.join(unread)};"
         " measuring every major",
-        file=sys.stderr,
+        stream=sys.stderr,
     )
     return "\n".join(coverage_measure.lines(LABEL, "pgrx"))
 
@@ -187,8 +188,7 @@ def emit(files: str) -> None:
     """State the files the release commit carries, where a step reads it."""
     outputs = os.environ.get("GITHUB_OUTPUT")
     if outputs:
-        with Path(outputs).open("a") as out:
-            out.write(f"files={files}\n")
+        workflow_command.assign(Path(outputs), {"files": files})
 
 
 def derive(version: str) -> int:
@@ -207,7 +207,8 @@ def derive(version: str) -> int:
         emit("")
         return skipped(f"no {coverage_floor.DEFAULT_PATH}")
     command = ["rev-parse", "HEAD"]
-    sha = tracked.answer("name the commit to measure", command).decode().strip()
+    named = tracked.answer("name the commit to measure", command)
+    sha = decoded.load_text(named).strip()
     legs = read(sha) or measured(sha)
     source = f"{legs}\n{extension(sha)}\n"
     coverage_floor.derive(coverage_floor.DEFAULT_PATH, record, source, f"v{version}")

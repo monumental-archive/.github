@@ -34,6 +34,7 @@ honestly blocked on.
 | vitest's own coverage provider (the repository's, not the belt's) | The `typescript` and `typescript-branches` legs of the same ratchet (#1357): the repository's vitest under the provider its lockfile pins, lines and branches; the belt pins neither |
 | plpgsql_check (present in the org's database image, loaded only where a consumer's tests start the image with it preloaded; the belt pins nothing) | The `plpgsql` and `plpgsql-branches` legs of the same ratchet (#1547): `belt/plpgsql_coverage.py` reads the profiler's statement and branch coverage in each test database's teardown, through the repository's own `psql` or the client the call names, and merges every database's report (#2163) |
 | Hypothesis (`pipx:` backend via aqua-backed uv) | Python property testing (#1332): every tracked `prop_*.py`, fixed seed in the gate (`test:python-properties`), random seed and wider bounds in the deep tests (`audit:python-properties`) |
+| HypoFuzz (Hypothesis's own `fuzz` extra, in the belt's pytest environment) | Coverage-guided search over the same `prop_*.py` files (#3671): `audit:python-fuzz`, for `FUZZ_SECONDS`, one session over every file, from the database the last run kept (#3808), its verdict HypoFuzz's own record of the failures (#3806); never the gate |
 | fast-check (the repository's, not the belt's) | TypeScript property testing (#1549): every tracked `*.prop.test.{ts,tsx,mts,cts}` under the repository's own vitest, fixed seed in the gate (`test:typescript-properties`), random seed and 10,000 runs in the deep tests (`audit:typescript-properties`), no per-test time limit in either (#2144), each property's seed and run count proven from what fast-check reports (#3057); `lint:typescript-properties` refuses an import outside a property file, a restated seed or run count, and a time a property sets itself; the belt pins neither tool |
 | proptest (the repository's, not the belt's) | Rust property testing (#1930): the repository's own `test` task draws from seed 1 in the gate (the belt's `[env]` sets `PROPTEST_RNG_SEED`), and from a fresh printed seed in the deep tests (`audit:rust-properties`); `lint:rust-properties` refuses a locked proptest below 1.7.0, which ignores the variable; the belt pins nothing |
 | cargo-fuzz (`cargo:` backend, the belt's `fuzz` environment) | Fuzz targets: in the gate (`lint:fuzz-build`, stable, no sanitizer) a build proof, a committed corpus required per target, and that corpus replayed once with no mutation (#1889); bounded runs under AddressSanitizer on the cron (`audit:fuzz`, repo-declared nightly), starting from the corpus the gate holds; on Linux those runs link with `-z nostart-stop-gc`, because the link `--careful` makes can lose part of the fuzzer's coverage tables and libFuzzer then refuses to start (#3132), until cargo-fuzz carries the setting: rust-fuzz/cargo-fuzz issue 197 (that error) and issue 422 (`--careful` not working), both open; every fuzz build the belt starts, in the gate and on the cron, takes cargo's own release profile and never the repository's, because one that asks for link-time optimisation leaves the sanitized target unlinked (#3163); on macOS every one of them names each coverage hook to the linker (`-U`), because Apple's refuses a dependency's `cdylib` while the hooks it calls are undefined (#3353); built from source by the repository's own toolchain, a cost only a repository that includes `mise/include/fuzz.toml` pays (#3460) |
@@ -61,7 +62,7 @@ honestly blocked on.
 | Valgrind (`conda:valgrind`, conda-forge's build, a sha256 for every package, no attestation, Linux only) | The instruction count of a command case in `audit:speed` (#3313), in the deep tests, never the gate: `cachegrind`'s "I refs", which repeats run to run where a time does not. A Go program's does not repeat, and on arm64 it crashes under Valgrind as its runtime starts (measured on stele, #3313): such a case is judged by its time alone. Upstream releases source alone, and the runner's package manager would leave it unpinned. Renovate moves the pin through the preset's conda-forge rule (#1743) |
 | cargo-semver-checks (`github:` backend, TOFU checksum) | Public API vs published baseline (`audit:semver` — network, Monday cron, per repo), and vs a pull request's base (`break:check`, the gate's lint leg, #1906) — proven first in a consumer |
 | cargo-mutants (`cargo:` backend, compiled `--locked`, pinned `lazy`) | Rust mutation testing (`audit:mutants`' Rust leg — its own weekly workflow, `repo-mutants.yml`, never the audit; and `test:rust-mutants`, the gate's own job, on the lines a change touches, #2977): no unexplained surviving mutant, never a score; adoption is a tracked `.cargo/mutants.toml`; an equivalent mutant is recorded at its site, `// mutants:equivalent <mutation>: <reason>`, from which the leg derives the exclusion (#1355, #1987) — proven first on release-lab |
-| pytest, with pytest-xdist, coverage, Hypothesis and mutmut (one uv project in the belt, `mise/pytest/`, every package pinned exact and locked by hash, #2498) | Python's test runner (#2177): the canon's suite and every repository's `test` run pytest under the belt's `mise/pytest.toml` (`-c`, every warning an error but pytest's own temp-cleanup warning, #2807), measured by `measured`; mutmut is `audit:mutants`' Python leg (its own jobs in `repo-mutants.yml`, never the audit) and `test:python-mutants`, the gate's own job on every mutant of the Python files a pull request touches (#2698): no unexplained surviving mutant; adoption is a tracked `setup.cfg` `[mutmut]` section, each exclusion a `# pragma: no mutate -- <reason>` on the mutant's line; mutmut keeps its own map of which tests reach each function from one baseline run and judges each mutant by those alone; a mutant no test reaches in process is red (#2177, superseding cosmic-ray, #1771); mutmut 3.10.0 is given its inputs by its three documented routes, its own `[mutmut]` section for the unit suite it judges by and what the copy holds beside the package, `PYTEST_ADDOPTS` for the belt's `-c`, and its two xdist keys with their one warning filter (#2706) |
+| pytest, with pytest-xdist, coverage, Hypothesis and mutmut (one uv project in the belt, `mise/pytest/`, every package pinned exact and locked by hash, #2498) | Python's test runner (#2177): the canon's suite and every repository's `test` run pytest under the belt's `mise/pytest.toml` (`-c`, every warning an error but pytest's own temp-cleanup warning, #2807), measured by `measured`; mutmut is `audit:mutants`' Python leg (its own jobs in `repo-mutants.yml`, never the audit) and `test:python-mutants`, the gate's own jobs on every mutant of the Python functions a pull request touches (#2698, #3089): no unexplained surviving mutant; adoption is a tracked `setup.cfg` `[mutmut]` section, each exclusion a `# pragma: no mutate -- <reason>` on the mutant's line; mutmut keeps its own map of which tests reach each function from one baseline run and judges each mutant by those alone; a mutant no test reaches in process is red (#2177, superseding cosmic-ray, #1771); mutmut 3.10.0 is given its inputs by its three documented routes, its own `[mutmut]` section for the unit suite it judges by and what the copy holds beside the package, `PYTEST_ADDOPTS` for the belt's `-c`, and its two xdist keys with their one warning filter (#2706) |
 | StrykerJS (the repository's own, from its lockfile; the belt pins nothing) | TypeScript mutation testing (`audit:mutants`' TypeScript leg — its own jobs in `repo-mutants.yml`, never the audit; and `test:typescript-mutants`, the gate's own job, on the lines a change adds, #2977): no unexplained surviving mutant; adoption is a tracked root `stryker.config.json`, each exclusion a `// Stryker disable next-line <Mutator>: <reason>` at its site; run `--inPlace` (#1358) — proven first on monumental-archive |
 | `lint:test-adoption` (the belt's own rule, `belt/testing_adoption.py`; no tool) | Adoption is required, not opt-in (#1910): the four mutation legs and `coverage:check` skip clean where their file is absent, so the gate requires adoption — a repository that ships Rust (a `Cargo.toml` outside `vendor/` and `fuzz/`), Go (a root `go.mod`), Python (a `*.py` that is not `test_*.py`, `prop_*.py` or `conftest.py`) or TypeScript (a source that is not a declaration, test or spec) adopts that language's mutation leg and tracks a `.coverage-floor`, red by name otherwise; file names say what is shipped, and each leg's own first step says whether it is adopted (#2895) |
 | cargo-auditable (`github:rust-secure-code/cargo-auditable`, repo-side pin, upstream sha256s) | Release build input of every class that ships a Rust binary (#1334), prebuilt where the `cargo:` backend compiled it per job (187–252 s on edtf v1.3.5). The pgrx-extension class takes the same prebuilt binary: mise installs it on the runner from the caller's pin and lock, and the build mounts it read-only into the container at `/usr/local/bin` (#2710), where it had compiled it with `cargo install` from the same pin, a release tag handed to an installer that takes a crate version. Not `aqua:`: mise's baked registry has no entry (mise 2026.11.6: `no aqua-registry found for rust-secure-code/cargo-auditable`). `mise lock` at 0.7.7 records, for all four platforms, checksums equal to upstream's `.tar.xz.sha256` files (measured 2026-11-17); on Linux mise selects the `unknown-linux-gnu` asset, not musl. A locked install took 2.9 s. Reopen when a mise release's baked aqua registry carries the package |
@@ -1578,7 +1579,10 @@ seconds on Linux and macOS and sixteen on Windows, against two for a list,
 which fails on Windows, where stele has no build.
 
 A job that signs takes the action, so nothing in those three files comes
-from a package index, whose lock entry holds a version and no checksum.
+from a package index, whose lock entry held a version and no checksum. That
+is so still of a `cargo:` or a `go:` tool. A `pipx:` or an `npm:` one is
+locked with a hash for each package it installs (#3618), and the lock names
+no provenance for them, as it does for an attested release.
 reuse and yamllint moved to an environment of their own, `pypi`. The action
 holds it with mise's own setting: `MISE_DISABLE_BACKENDS` names the
 backends mise's docs call language package backends (`cargo`, `go`, `npm`,
@@ -1594,7 +1598,8 @@ Rejected, recorded so they are not re-proposed:
   tools, or stele saying what its commands start. Each keeps the list and
   writes its account again.
 - **The whole install with the two left in the base.** It installs
-  packages with no checksum in the jobs that sign.
+  packages with no provenance in the jobs that sign, and then with no
+  checksum either.
 - **The setting alone, the two left where they are.** The install ends 1
   (run 52351583930).
 - **The lists kept because they are faster.** Two seconds against eight.
@@ -1689,32 +1694,41 @@ is not in question — aqua-backed, checksummed, attested, and the reason
 no `pipx` binary is pinned. What needed deciding is the property of the
 path it carries. Measured, not assumed:
 
-- **Hash verification is impossible on this path, and cannot be
-  configured in.** `uv tool install` has no `--require-hashes`; the flag
-  exists only on the `uv pip` layer, which mise does not use. Hashes
-  supplied through `--constraints` **and** through `--with-requirements`
-  are both ignored — each was tested with a deliberately wrong SHA256 and
-  each installed happily, exit 0. So `pipx:` entries record a version and
-  nothing else, and that is a property of the tool, not an oversight in
-  the config. *Reopen:* `uv tool install` gaining hash enforcement, or an
-  aqua package appearing for a pipx-only tool.
-- **An `npm:` tool's tree can be hashed, and must be** (#3280). In a
-  lock of format 5 (`lockfile_version = 5`) mise records an `npm:`
-  entry's whole dependency tree: `aube`, a path under `.mise/locks/`
-  and a digest, the directory holding an `aube-lock.yaml` with a sha512
-  for each package. The install refuses a tree that is missing or that
-  the digest does not match. In an older format the entry is a version
-  and a backend, and `MISE_LOCKED=1 mise install` is green on whatever
-  npm serves (measured on mise 2026.12.16 with `npm:azurite` 3.38.0, 349
-  packages), and so is `mise lock --check` (2026.12.20). So
-  `lint:toolbelt-lock`, which runs that check, is red of its own on an `npm:`
-  tool with no tracked tree. `mise lock --upgrade` moves a lock to format 5,
-  and a plain `mise lock` does not. A repository with no `npm:` tool has no
-  need to move: `pipx:` and `cargo:` entries hold a version alone in format 5
-  too. The tree is mise's own output, so `lint:yaml`, `lint:editorconfig`,
-  `lint:biome`, `fix:biome` and every selection of `belt/selections.py`,
-  `lint:python`'s and `fix:python`'s among them (#3605), leave
-  `.mise/locks/` out, at any depth. Its `package.json` declares nothing of
+- **A `pipx:` or `npm:` tool's tree is locked by hash, and must be**
+  (#3280, #3618). In a lock of format 5 (`lockfile_version = 5`) mise
+  records the whole dependency tree of such an entry: a path under
+  `.mise/locks/` and a digest of the directory there, which holds the
+  lockfile with a hash for each package and the manifest it was resolved
+  from. For a `pipx:` tool the entry's key is `uv` and the files are
+  `uv.lock` and `pyproject.toml`; for an `npm:` one, `aube`,
+  `aube-lock.yaml` and `package.json`. The install refuses a tree that is
+  missing or that the digest does not match, and for a `pipx:` tool uv
+  installs what `uv.lock` names, resolving nothing. Measured 2026-12-28
+  with `pipx:yamllint` 1.38.0, mise 2026.12.20 and uv 0.14.0: the locked
+  install from the intact tree is green, and `uv sync --frozen` on the
+  tree with one package's hash altered is a hash mismatch, exit 1. In an
+  older format the entry is a version and a backend, and
+  `MISE_LOCKED=1 mise install` is green on whatever the index serves
+  (measured on mise 2026.12.16 with `npm:azurite` 3.38.0, 349 packages),
+  and so is `mise lock --check` (2026.12.20). So `lint:toolbelt-lock`,
+  which runs that check, is red of its own on a `pipx:` or `npm:` tool
+  with no tracked tree. `mise lock --upgrade` moves a lock to format 5,
+  under `MISE_ENV=<env>` for an environment's, and a plain `mise lock`
+  does not. A `cargo:` or `go:` entry holds a version alone in format 5
+  too (2026.12.20, `cargo:cargo-mutants` 27.1.0 and
+  `go:github.com/rillig/gobco` 1.3.4), so neither is asked for more.
+  The verdict here before was that hashes were impossible for a `pipx:`
+  tool: mise then ran `uv tool install`, which has no `--require-hashes`
+  and ignored a wrong hash given through `--constraints` or
+  `--with-requirements`. *Reopen:* `mise lock` recording a tree or a hash
+  for a `cargo:` or a `go:` tool, or an aqua package appearing for a
+  pipx-only one.
+  The tree is mise's own output, so `lint:yaml`, `lint:toml`, `fix:toml`,
+  `lint:editorconfig`, `lint:biome`, `fix:biome` and every selection of
+  `belt/selections.py`, `lint:python`'s and `fix:python`'s among them
+  (#3605), leave `.mise/locks/` out, at any depth. The gate's config for
+  the belt's own tasks carries the canon's trees beside the canon's locks
+  (`belt/gate_config.py`). An npm tree's `package.json` declares nothing of
   the repository's, so it claims no biome domain and `lint:types` asks for no
   `node_modules` for it.
   `audit:lock-idempotent` copies it with its lock.
@@ -1735,7 +1749,9 @@ path it carries. Measured, not assumed:
   `7 days` it resolves 6.2.0 unchanged). uv accepts a **relative
   duration**, so it tracks with the clock and never needs bumping — which
   is what makes this workable where a fixed date would have silently
-  frozen resolution.
+  frozen resolution. Since the trees are locked (#3618) uv resolves when
+  `mise lock` writes one, so that is where the floor acts, and an install
+  takes what the tree names.
 - **`UV_INDEX_STRATEGY = "first-index"` is pinned although it is already
   the default**, on the `ruby.compile` precedent: a default flip would
   arrive unattended through an automerged bump, and this default is the
@@ -2189,7 +2205,8 @@ by #445). Adopted as the org's JS/TS/JSON layer: one prebuilt binary,
 checksums and GitHub attestations on all seven lock platforms, rules
 compiled in. Pinned to an explicit backend rather than the `biome`
 short name, which resolves to aqua **and** npm — an npm resolution
-records version only in the lock, no checksum. The backend is
+records no attestation in the lock, and in one older than format 5 no
+checksum (#3280). The backend is
 `github:` with `version_prefix` since #2491, not the `aqua:` it was
 adopted on: the same release assets, checksums and attestations, but
 the tag prefix is written where Renovate can read it.
@@ -3234,9 +3251,9 @@ them: stele, the org's only Go repo, had no fuzz targets, so
 probe) while the fuzzing pair was proven end to end on a throwaway
 module — clean seeds, a crash found and written, the gate then red on
 the committed input. stele has had fuzz targets since 2026-08-18, and
-both halves run on them. Each target's budget is the belt's and no
-repository's: 1800 s, half to the plain pass and half to the race pass
-(#1899).
+both halves run on them. Each target's budget is five hours, or what the
+repository's Actions variable `FUZZ_SECONDS` names (#3807), half to the
+plain pass and half to the race pass (#1899).
 
 **mypy at its strictest, chosen against ty and pyright** (#1604,
 2026-11-19). Nothing type-checked the belt's Python, and the property
@@ -3338,7 +3355,8 @@ Proven by running 2.4.1:
   unvalidated `json.loads` where it is first read (#1604), and mypy
   has no narrower switch. `belt/typed_std.py` is its cost in belt
   code: 59 calls (`required` 39, `group` 6, `request` 6, `urlopen` 6,
-  `stdin_text` 1, `stdin_bytes` 1), each returning the honest type or
+  `stdin_text` 1, which lost its caller since and went (#3651),
+  `stdin_bytes` 1), each returning the honest type or
   refusing by name, and it stays (#2706, section D). No other flag
   beyond `strict` has a measured site.
 
@@ -3384,10 +3402,9 @@ red there; the findings were run down one lane per slice, and the
 pull request that cleared the last renamed it `lint:python-types`,
 which `ci` collects, and dropped the audit leg. `pipx:mypy` is the
 seventh `pipx:` exception; its five dependencies (`typing_extensions`,
-`mypy_extensions`, `pathspec`, `librt`, `ast-serialize`) are unhashed
-in `mise.lock`, held by uv under the `UV_*` floor, as Hypothesis's one
-is. *Reopen:* an aqua package, or a `pipx:` lock entry that carries
-hashes.
+`mypy_extensions`, `pathspec`, `librt`, `ast-serialize`) are locked by
+hash in the tree `mise.python.lock` names, as mypy is (#3618); until then
+they were unhashed. *Reopen:* an aqua package.
 
 **gomu, the Go leg of `audit:mutants`, chosen against two others**
 (#1356, under #1336's property 1, "fails when any behaviour changes").
@@ -3743,12 +3760,13 @@ covered lines were identical between the two forms.
 other command (#3145). In a tree with `Cargo.toml` it exports
 CARGO_TARGET_DIR as `<target_directory>/llvm-cov-target-<digest>/target`
 (#1877: `<digest>` is the first 16 hex of the sha256 of `rustc -vV`,
-`gate_cache_key.py digest`; `target`, so that a packed build goes back
-where it was made, #3384) and then what `cargo llvm-cov show-env --sh`
-prints for it, so the nextest run builds instrumented there; the rust
-leg runs `cargo llvm-cov report` under the same environment and builds
-nothing. The two share one derivation, `belt/coverage_run.py`. Measured
-with cargo-llvm-cov 0.9.1 on release-lab:
+`gate_cache_key.directory_digest`; `target`, so that a packed build goes
+back where it was made, #3384) and then what
+`cargo llvm-cov show-env --sh` prints for it, so the nextest run builds
+instrumented there; the rust leg runs `cargo llvm-cov report` under the
+same environment and builds nothing. The two share one derivation,
+`belt/coverage_run.py`. Measured with cargo-llvm-cov 0.9.1 on
+release-lab:
 
 - The order is the mechanism. With CARGO_TARGET_DIR exported first,
   LLVM_PROFILE_FILE is under it: the task's command wrote 3 profiles
@@ -4566,11 +4584,18 @@ and mutation, and that command's code is tested in process too
   2026-12-24 on one: 35 s generating, 2 min 7 s of stats, 10 s of clean
   run, then about 20 mutants a second), and the time a weekly run takes
   is not a cost. A repository can still name a higher count. The gate's
-  `python-mutants` job runs the same leg on the functions a change
+  `python-mutants` jobs run the same leg on the functions a change
   touches (#3089; by module until then, where a large module set the
-  wait). Probed on 3.10.0: a run whose patterns match no mutant exits
-  1 and still lists every mutant it generated, so a shard that holds
-  none is told from a failed run by the list. Probed 2026-12-24 on
+  wait), one for every 20 of their mutants, which the job
+  `python-mutants-listing` counts first by a generation that runs no
+  test, and each hands mutmut its own mutants by name (#3829; by
+  function until then, where one runner held 141 mutants and another 2).
+  Probed on 3.10.0: a run whose patterns match no mutant exits
+  1 and still lists every mutant it generated, so a weekly shard that
+  holds none is told from a failed run by the list. Probed 2026-12-30 on
+  3.10.0, a package of two functions and seven mutants: a run named three
+  mutants of one function judges those three and lists the other four
+  `not checked`. Probed 2026-12-24 on
   3.10.0, a scratch package: `mutmut run 'pkg.a.x_one__mutmut_*'` exits
   0 with `one` killed and `one_more`, `Box.size` and `Box.flat` not
   checked, so a pattern reaches one function; `mutmut run
@@ -4809,20 +4834,41 @@ What the leg does, each measured on 10.1.1 and held by a stub row
 - **Sharded by mutant** (#3121; by file until then, #2153). StrykerJS
   has no sharding of its own, and a file is not a share: under a static
   mutant it runs every test, so one file's table can be more than a
-  runner's whole work. Every shard lists the whole `mutate` list,
-  expanded against the tracked files in order (a `!` entry subtracts, as
-  StrykerJS reads the list), and the listing is cut into pieces: a node
+  runner's whole work. Every shard lists the whole `mutate` list, and
+  the listing is cut into pieces: a node
   mutants change that lies in no other such node is one, and each node
   directly inside it, with all inside that, is one more. Shard `k` of
   `n` (1 <= k <= n, #2199) takes every piece whose index `i` has
-  `i % n == k - 1`, the round-robin cut of the other legs. The matching
-  is StrykerJS's minimatch, measured on 10.1.1's `FileMatcher` and
-  spelled for `PurePosixPath.full_match`: braces expanded, a wildcard
-  never reaching a name that starts with `.` (`dot: false`). Red by
-  name: a `mutate` entry with a mutation range (`file:1-5`), since the
-  leg takes whole files, and an extglob. A shard with nothing to judge
-  runs nothing. Eight shards by default. The excluded count is of what
-  each shard was dealt, so its row says `shard` and the totals sum it.
+  `i % n == k - 1`, the round-robin cut of the other legs. A shard with
+  nothing to judge runs nothing. Eight shards by default. The excluded
+  count is of what each shard was dealt, so its row says `shard` and the
+  totals sum it.
+- **StrykerJS reads its own `mutate` list** (#3724). The leg asks which
+  files it names, and matches no pattern: `discover` with no `files`
+  reads the whole list, and with some, those of them in the list. The
+  belt's plugin notes each file StrykerJS reads, at its first node, and
+  those notes are the population. Measured 2026-12-30 on 10.1.1
+  (`tests/testdata/stryker-10.1.1-population/`): a file of types alone
+  is in the notes and not in the answer's `files`, a test file under a
+  `!` entry and a file under a dotted folder are in neither, and
+  `src/{01..03}.ts` names `src/01.ts`. Red by name: an entry with a
+  mutation range (`file:1-5`), since the leg takes whole files, and a
+  list StrykerJS reads no file for. Rejected: the answer's `files`,
+  which leave out a file whose only disable comment is stale, and a
+  second reading of the list beside StrykerJS's, in Python (until #3724,
+  where it differed) or through node. The gate's plan has no
+  `node_modules`, so no StrykerJS to ask: it counts a change to any file
+  of a kind StrykerJS can parse (`getFormat`, 10.1.1), in the list or
+  not, and a kind the leg's table does not name is red wherever
+  StrykerJS reads one. A file is named after `./`, since StrykerJS reads
+  a `mutate` entry that begins with `!` as an exclusion, with each of
+  `*`, `?`, `[`, `(` and `{` in a class of its own (`./[[]id].ts`):
+  StrykerJS makes every backslash of a pattern a `/`
+  (`normalizeFileName`), so an escape names nothing, and it does not
+  count a class of one character as a glob, which it refuses beside a
+  range. Over 457 generated names each one so written was found, whole
+  and by a range. Red by name: braces that hold a comma, and a
+  backslash, which no pattern names.
 - **A shard's run is told what is its own** (#3121). A `mutate` range
   takes every mutant wholly inside it, never the outer one alone, so the
   leg writes the run a config: the repository's, with `mutate` its
@@ -4926,35 +4972,31 @@ mise 2026.11.6 with a probe config — the locked lazy tool is in the
 lock, a bare `mise install` skips it, `mise run` of another task does
 not install it, and `mise install <tool>` installs it. It sits in the
 belt's `rust` environment (#3460), and stays lazy there so that no other
-Rust task compiles it; the leg asks mise for it by name (#3611, below).
+Rust task compiles it; the leg's first start of it does (#3611, below).
 It is built only where `.cargo/mutants.toml` is tracked: by ci.yml's
 `rust-mutants-build`, on the push to the default
 branch, which saves the tool cache that repo-mutants.yml's `mutants-rust`
 jobs and ci.yml's `rust-mutants-listing` and `rust-mutants` restore, and by
 those on a miss.
-**A lazy tool on a clean store** (#3611). mise's documents say a task
-installs a lazy tool the first time it runs one of its commands, through
-mise's shim. Measured on 2026.12.20, `ubuntu-26.04`, from an empty store
-(run 52398496094), in a task beside a second task whose environment
-installs a tool of its own: the shim is not there, and the command is not
-found; after `mise install <tool>`, or `mise reshim`, it is. On macOS arm64,
-2026-12-28: a task that runs alone does find the shim, with nothing
+**A lazy tool on a clean store** (#3611, #3623). mise installs a lazy tool
+the first time a task runs one of its commands, through mise's shim, from
+2026.12.22 beside a task that installs a tool of its own too (run
+52771243685). On macOS arm64, 2026-12-28: a shim is there with nothing
 installed behind it, and `mise which` names no binary; a tool started
 through a shim runs under the environment the config states, over the one
 its caller gave; and `mise install` keeps a `go:` tool an older Go built,
 where `mise install --force` builds it again. So a belt command that starts
 one of the five, cargo-fuzz, cargo-mutants, gomu, gobco or govulncheck, asks
-`belt/lazy_tools.py` for it: the binary where it is installed, else mise's
-install by name, and a refusal where that brings none. The pins stay `lazy`,
+`belt/lazy_tools.py` for it: the binary where it is installed, else the one
+the shim installs when the tool's version command is started, and a refusal
+where that brings none. The pins stay `lazy`,
 so a task that skips builds nothing, and a tree with no Rust and no Go, the
 canon among them, needs no toolchain. Rejected: an environment for each
 tool, with no `lazy` (a tree that tracks one without its toolchain fails
 before its task can skip); `#MISE tools=` in the tasks that start one (runs
 52392514894 and 52392728838: every repository's lock gains all five, and a
-version stands in each header); and the command started on mise's shim alone.
-The missing shim is reported upstream, jdx/mise issue 17771, reproduced on
-2026.12.21 (run 52399116584): if mise comes to write it, the install is asked
-for only where a shim has nothing behind it.
+version stands in each header); and the command's own work started on mise's
+shim, under the config's environment.
 **In place on a runner** (#3158), measured on `ubuntu-26.04`, iiif-server
 at `cdb0dd9`, 2026-12-25: the build before the first mutant is 263 to
 335 s from nothing, 248 to 279 s from the gate's own cargo entries, and
@@ -5244,11 +5286,10 @@ passes (#708, #694): for GENERATED files, a reason per entry,
 `_typos.toml` footing. Rejected: honouring `noqa` for RF04 alone
 (`disable_noqa_except`), which uses the one-line escape as a list, the
 same few words excused at every site.
-**Four SQL files in the canon** — `release/pgrx/upgrade-snapshot.sql`
-and the three `tests/testdata/release/lab_pg--*.sql` — are handed to
-sqlfluff by `lint:sql` here under the delivered config; it lints two,
-and skips the two pgrx transcripts `.sqlfluffignore` names. The rule
-set's breadth is still exercised first in monumental-archive-db.
+**Three SQL files in the canon**, `tests/testdata/release/lab_pg--*.sql`,
+are handed to sqlfluff by `lint:sql` here under the delivered config;
+it lints one, and skips the two pgrx transcripts `.sqlfluffignore`
+names. The rule set's breadth is still exercised first in monumental-archive-db.
 *Reopen:* Jinja-templated SQL appearing anywhere in the org (revisit
 the raw templater).
 
@@ -5448,19 +5489,92 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   belt's `python` pin, read from its `pyvenv.cfg` (`home =
   …/installs/python/3.15.2/bin`, `version_info = 3.15.2`) and asserted
   by both tasks against the repository's `python3` before anything runs.
-  **`mise.lock` does not cover the dependency's hash, or Hypothesis's
-  own:** a `pipx:` entry records `version` and `backend` and nothing
-  else (the lock gained exactly those two lines here), the same as
-  `pipx:reuse` and its `--with charset-normalizer` extra. What holds the
-  closure is uv's resolution under the belt's `UV_EXCLUDE_NEWER` floor
-  and `UV_INDEX_STRATEGY = "first-index"`, and PyPI's own hashes, which
-  uv checks at download; a pinned hash per wheel is not available
-  through this backend. The profiles are the belt's
+  **Its hash and its dependency's are in `mise/pytest/uv.lock`,** the
+  environment it moved to (#2498). As a `pipx:` tool it was locked by a
+  version alone; that backend's entries carry a hash for each package too
+  since #3618. The profiles are the belt's
   (`belt/testing/property_profiles.py`): the gate derandomizes with a
   bounded `max_examples`, no example database and no deadline, so two
   runs print the same bytes; the cron takes a random seed it prints
-  first. A test restating a bound is refused. *Reopen:* an aqua package, or a `pipx:`
-  lock entry that carries hashes.
+  first. A test restating a bound is refused. *Reopen:* an aqua package.
+- **HypoFuzz, adopted for coverage-guided search over the Python
+  properties (#3671, 2026-12-29).** Hypothesis draws and shrinks, and
+  never asks which code an input reached. HypoFuzz runs the same tests,
+  keeps an input that reached a new branch, and mutates it: what
+  `audit:fuzz` and `audit:go-fuzz` do for Rust and Go. It closes the
+  watch in #2182, a release that runs on the belt's Python. Measured on
+  the belt's 3.15.3, macOS arm64:
+  - **It is part of Hypothesis**, as the extra `hypothesis[fuzz]` at the
+    belt's own pin (6.177.3), and gives the command `hypothesis fuzz`.
+    Without the extra the command refuses to run. The `hypofuzz` package
+    (26.12.1) says on import that it is no longer needed.
+  - **The extra brings 27 packages** to an environment of pytest and
+    Hypothesis alone: a web server for its dashboard, a formatter for the
+    patch it writes, and utilities. The belt's lock gains 22, two of them
+    (`cffi`, `pycparser`) for other platforms, since mutmut had brought
+    the rest. All are locked by hash. They stay whole: the extra is
+    Hypothesis's own unit.
+  - **It runs the properties as they are**, collected by pytest, and it
+    runs until it is stopped. It prints which tests it fuzzes and nothing
+    of what it finds.
+  - **What it finds is in Hypothesis's example database**, `examples` in
+    the storage directory, each failing input with its reason and its
+    traceback, and each test it could not run.
+    `HYPOTHESIS_STORAGE_DIRECTORY` names that directory. On CI Hypothesis
+    loads a profile of its own with no database, and the fuzzer then
+    refuses to start, so the belt's `fuzz` profile names one.
+  - **It runs none of pytest's hooks around a test**, only its fixtures.
+    A repository whose hook clears the job's environment does not have it
+    cleared here, so the belt takes its own variables out first.
+  - **So the search is three steps** in `belt/testing/property_runner.py`:
+    start the fuzzer over the files on every core, end its session at
+    `FUZZ_SECONDS`, and read its record. The record is the verdict. A
+    fuzzer that ended early, or never reached a test, is red as well: one
+    that reached none added no entry to the database. The gate, the random
+    run and a mutation run still record nothing (#3374).
+  - **It is a job of its own, on one runner, and its database is kept**
+    (#3808, 2026-12-30), as the Hypothesis project runs it. Until then it
+    was the second pass of each shard of `audit:python-properties`, and
+    started from nothing every night. The fuzzer moves its time to the
+    tests still finding new behaviour, which it can do only among the tests
+    one session holds. The database holds the covering inputs, the failing
+    ones and the progress, and a search tries what it holds first.
+    `repo-deep-tests.yml` keeps it as the artifact `hypothesis-example-db`,
+    Hypothesis's own name for it, whose newest one from the default branch
+    `belt kept-examples` names. A developer reads it with Hypothesis's
+    `GitHubArtifactDatabase`.
+  - **A failing input stays in the database**, and every search tries it
+    again until the code holds, when HypoFuzz marks it fixed. HypoFuzz writes
+    an input's choices first and its observation second, and passes over a
+    failure with no observation, so one whose search ended between the two
+    would be red every night, whatever the code became. The belt names it in
+    a finding and moves it to the test's corpus, which every search replays:
+    the next one records it whole while the code fails, and drops it once
+    the code holds. Refused: deleting it, since the next search might not
+    find it again on code that still fails.
+  - **The record is read, and nothing is run a second time** (#3806,
+    2026-12-30). The tests are collected as the fuzzer collects them
+    (`hypothesis.extra.hypofuzz.collection`), in a process of its own, and
+    each is looked up in its database
+    (`hypothesis.extra.hypofuzz.database`), the two modules its dashboard
+    reads. Until then a pytest run tried the saved inputs again, and passed
+    over every test that is not parametrized: HypoFuzz adds the node id to
+    every test's key, Hypothesis's pytest plugin to a parametrized one's
+    alone (HypothesisWorks/hypothesis#5114, #3799). Refused: giving that
+    run the fuzzer's key, which copies an internal, and asking the
+    dashboard's API, which has to be served.
+  - **What it does not do:** it writes no property, and it varies nothing
+    a property holds constant. An input that fails once and not again is
+    red: HypoFuzz keeps it, unshrunk. One in the state fixed is not: the
+    fuzzer tried it again, and it held.
+  - **Refused:** the dashboard, a server nobody would read; the fuzzer on
+    a pull request, since it is random and has no end; a database for each
+    shard, since a file changes shard when the list changes; and
+    `actions/cache` for the database, which shares its room with the gate's
+    entries, and which `GitHubArtifactDatabase` cannot read.
+  - **Atheris was weighed and not taken:** 3.1.0 has wheels for cp312 to
+    cp314 only, and it needs a harness written for every entry point where
+    HypoFuzz needs none.
 - **fast-check, adopted for TypeScript property testing (#1549,
   2026-11-19), the repository's own.** The TypeScript half of
   property 3 (#1336), #1332's shape. The belt pins neither fast-check
@@ -5684,9 +5798,9 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   atheris in Google's Linux images, CI-only and network-bound, and a
   ClusterFuzzLite config kept only so Scorecard detects it would be
   buying the number (#1336). Scorecard `Fuzzing` therefore stays 0 by
-  choice; the inputs are varied by Hypothesis, which Scorecard does
-  not read for Python. *Reopen:* an `abi3` or cp315 wheel plus a
-  macOS wheel.
+  choice; the inputs are varied by Hypothesis, and by coverage under
+  HypoFuzz (#3671), which Scorecard does not read for Python.
+  *Reopen:* an `abi3` or cp315 wheel plus a macOS wheel.
 - **cargo-fuzz's sanitizers — REOPENED AND ADOPTED, 2026-08-16 (#445).**
   This entry read "deliberately `--sanitizer none` on the pinned STABLE
   toolchain (#316)", on the reasoning that ASan needs nightly and a
@@ -6315,7 +6429,7 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   (`audit:go-fuzz`). What it would add is a schedule and a corpus
   store, and the org now has both: #1897 keeps what a search finds as
   a reviewed pull request into the tracked corpus, and #1899 runs the
-  search nightly, one runner per target, thirty minutes each. Its
+  search nightly, one runner per target, five hours each (#3807). Its
   costs are unchanged: a Dockerfile on a Google-hosted base image
   (`gcr.io/oss-fuzz-base/base-builder:v1`, a floating tag), `gcr.io`
   egress and a Docker dependency
@@ -6442,9 +6556,7 @@ The trigger lives on the issue, not duplicated here:
 [#168](https://github.com/monumental-archive/.github/issues/168)
 (PVTR — recurring Baseline drift),
 [#199](https://github.com/monumental-archive/.github/issues/199)
-(source-tool as cross-check),
-[#2182](https://github.com/monumental-archive/.github/issues/2182)
-(HypoFuzz — a release that runs on the belt's Python 3.15).
+(source-tool as cross-check).
 
 ## Neither adopted nor skipped: unreachable
 

@@ -1,4 +1,4 @@
-"""`coverage-floor planned` fed by the real producer and ci.yml's plan step (#1880).
+"""The floor's record held to the plan by ci.yml's own plan step (#1880).
 
 The helper's own rows are tests/unit/test_coverage_floor.py's; these
 read the canon's ci.yml and start a planted canon's `belt pgrx-plan`.
@@ -6,7 +6,6 @@ read the canon's ci.yml and start a planted canon's `belt pgrx-plan`.
 
 import json
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -14,11 +13,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import coverage_floor as cf
-from belt import decoded, launcher, workflow_yaml
+from belt import decoded, workflow_yaml
 from tests.repo import support as repo_support
 from tests.support import standins
 from tests.support.coverage_floor import NO_OWNER, owned_record
+from tests.support.workflow_command import read_back
 
 if TYPE_CHECKING:
     from tests.support import shared as support
@@ -60,7 +59,7 @@ PLAN_ROWS: tuple[tuple[str, str, int, str], ...] = (
         "a recorded major the plan does not make",
         "rust pgrx-pg14 pgrx-pg15",
         1,
-        "coverage-floor: the floor records pgrx-pg14, measured by the pgrx:14 job,"
+        "pgrx-plan: the floor records pgrx-pg14, measured by the pgrx:14 job,"
         " and this run plans none (planned majors: 15,16,17,18)\n"
         + NO_OWNER.format(leg="pgrx-pg14"),
     ),
@@ -81,13 +80,13 @@ def plan_step() -> str:
 
 
 class ThePlanFeedsTheHelper:
-    """`belt pgrx-plan`'s real output, read by `planned` as the plan passes it (#1880).
+    """`belt pgrx-plan`'s matrix, as the floor's reader is handed it (#1880).
 
-    The rows the helper's own table holds are hand-written; these run
-    the producer over an extension that declares pg15 to pg18 and pins
-    each, and hand its stdout on, so a format the two disagree on is red
-    here. The canon's own gate cannot reach it: it has no pgrx crate. mise's own
-    answers are tests/repo/test_pgrx_matrix.py's.
+    The rows the reader's own table holds are hand-written; these run
+    the planner over an extension that declares pg15 to pg18 and pins
+    each, so a format the two disagree on is red here. The canon's own
+    gate cannot reach it: it has no pgrx crate. mise's own answers are
+    tests/repo/test_pgrx_matrix.py's.
     """
 
     def __init__(
@@ -183,63 +182,20 @@ def the_plan_feeds_the_helper(
 
 
 @pytest.mark.parametrize(
-    "row",
-    [
-        pytest.param((legs, status, err), id=name)
-        for name, legs, status, err in PLAN_ROWS
-    ],
-)
-def test_the_producers_stdout_is_the_helpers_input(
-    row: tuple[str, int, str],
-    the_plan_feeds_the_helper: ThePlanFeedsTheHelper,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """`belt pgrx-plan`'s literal stdout, given to `planned --majors-json`."""
-    legs, status, err = row
-    plan = the_plan_feeds_the_helper.run_in_tree([
-        sys.executable,
-        "-I",
-        str(the_plan_feeds_the_helper.canon),
-        "pgrx-plan",
-    ])
-    assert plan.returncode == 0, plan.stderr
-    assert plan.stdout == f"{MATRIX}\n"
-    the_plan_feeds_the_helper.floor(legs)
-    capfd.readouterr()
-    for key, value in the_plan_feeds_the_helper.env.items():
-        monkeypatch.setenv(key, value)
-    # ci.yml's plan step runs under no task: the command names it.
-    monkeypatch.delenv("MISE_TASK_NAME", raising=False)
-    monkeypatch.chdir(the_plan_feeds_the_helper.tree)
-    monkeypatch.setattr(sys, "argv", ["coverage-floor"])
-    said = launcher.ended(lambda: cf.main(["planned", "--majors-json", plan.stdout]))
-    out, wrote = capfd.readouterr()
-    assert (status, "", err) == (said, out, wrote)
-
-
-@pytest.mark.parametrize(
     ("legs", "status", "err"),
     [pytest.param(legs, status, err, id=name) for name, legs, status, err in PLAN_ROWS],
 )
-def test_the_plan_step_hands_the_producer_to_the_helper(
+def test_the_plan_step_writes_the_plan_and_holds_the_floor_to_it(
     the_plan_feeds_the_helper: ThePlanFeedsTheHelper,
     legs: str,
     status: int,
     err: str,
 ) -> None:
-    """ci.yml's own `plan` step, producer to helper, in the planted tree."""
+    """In the planted tree: mise's matrix is the output, and is in the log."""
     the_plan_feeds_the_helper.floor(legs)
     done = the_plan_feeds_the_helper.run_in_tree(["bash", "-c", plan_step()])
     assert status == done.returncode, done.stderr
     assert err == done.stderr
-
-
-@pytest.mark.usefixtures("the_plan_feeds_the_helper")
-def test_the_plan_step_passes_the_matrix_verbatim() -> None:
-    """No parameter expansion takes the plan's JSON apart in the step."""
-    body = plan_step()
-    expansions = [m.group(0) for m in re.finditer(r"\$\{[^}]*pgrx[^}]*\}", body)]
-    verbatim: list[str] = ["${pgrx}"] * len(expansions)
-    assert verbatim == expansions
-    assert 'planned \\\n  --majors-json "${pgrx}"\n' in body
+    assert done.stdout == f"pgrx legs planned: {MATRIX}\n"
+    written = the_plan_feeds_the_helper.output.read_text()
+    assert read_back(written) == [("pgrx", MATRIX)]

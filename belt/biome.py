@@ -36,7 +36,10 @@ left, a file it cannot parse and a config it refuses alike, and writes
 its summary in the first two only, so a summary read is 0 (what remains
 is lint:biome's to report) and no summary is biome's status. `lint`
 runs `biome ci` with the JSON reporter, and reads
-the summary's counts: every severity fails, info included. Under `--skip`
+the summary's counts: every severity fails, info included, and so does a
+file biome could not read, which it counts as skipped and may end 0 on
+(#3665). A run in which biome read no file, as of a tree whose one file is
+a lockfile it leaves alone, is the skip above, for each. Under `--skip`
 biome reports no unused ignore, so those too are `types`' to report where it
 runs. The reporter is experimental and may move in a PATCH release, so a
 summary not of the shape read here is a finding rather than a zero, and a
@@ -52,16 +55,27 @@ import argparse
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 from belt import (
     biome_config,
     biome_suppressions,
     findings,
     scratch,
+    tool_run,
     tracked,
     types_lint,
+    workflow_command,
 )
-from belt.decoded import UndecodableError, is_object, json_file
+from belt.decoded import (
+    UndecodableError,
+    UnreadableError,
+    as_array,
+    as_object,
+    as_str,
+    is_object,
+    json_file,
+)
 from belt.selections import NOT_LOCK_TREES, VENDOR
 from belt.skipped import skipped
 
@@ -74,7 +88,11 @@ FILES = (
 NESTED = ("biome.jsonc", "*/biome.json", "*/biome.jsonc")
 # The generated config's name. Not `biome.json`, which biome looks for itself.
 CONFIG = "biome-org.generated.json"
-SEVERITIES = ("errors", "warnings", "infos")
+# The skip of a tree with no file for biome.
+NOTHING = "nothing biome parses is tracked"
+# The category of a diagnostic that says biome could not read its file: one
+# that is no text, or that it may not open (measured on 2.6.11).
+UNREAD = "fs/io"
 # biome's domains whose rules read a project's packages.
 PACKAGE_DOMAINS = ("project", "types")
 # Each mode, and the task whose command it is.
@@ -85,6 +103,26 @@ class Args(argparse.Namespace):
     """The parsed command line, typed."""
 
     mode: str
+
+
+class Summary(NamedTuple):
+    """The counts read of biome's JSON summary, each by its own key."""
+
+    errors: int
+    warnings: int
+    infos: int
+    skipped: int
+    changed: int
+    unchanged: int
+
+    def idle(self) -> bool:
+        """Say whether biome found nothing because it read no file.
+
+        Returns:
+            True where every count is zero.
+
+        """
+        return not any(self)
 
 
 def held(task: str, paths: list[str]) -> None:
@@ -132,27 +170,74 @@ def held(task: str, paths: list[str]) -> None:
         raise ExceptionGroup(task, refused)
 
 
-def counts(report: Path) -> list[int] | None:
-    """Read the counts from biome's JSON summary.
+def loaded(report: Path) -> dict[str, object] | None:
+    """Load the report biome wrote.
 
     Returns:
-        Errors, warnings and infos; None when the report is missing or
-        is not the shape read here. A report that is no JSON document
-        propagates the loader's UndecodableError, which says why.
+        The document; None where biome wrote none, or one that is no
+        object. One that is no JSON document propagates the loader's
+        UndecodableError, which says why.
 
     """
     try:
         document = json_file(report)
-    except OSError:
+    except UnreadableError:
         return None
-    summary = document.get("summary") if is_object(document) else None
+    return document if is_object(document) else None
+
+
+def counts(document: dict[str, object]) -> Summary | None:
+    """Read the counts from a report's summary.
+
+    Returns:
+        The counts; None when the report is not the shape read here.
+
+    """
+    summary = document.get("summary")
     if not is_object(summary):
         return None
-    found = [summary.get(severity) for severity in SEVERITIES]
+    found = [summary.get(count) for count in Summary._fields]
     numbers = [
         n for n in found if isinstance(n, int) and not isinstance(n, bool) and n >= 0
     ]
-    return numbers if len(numbers) == len(SEVERITIES) else None
+    return Summary(*numbers) if len(numbers) == len(Summary._fields) else None
+
+
+def unread(document: dict[str, object]) -> list[str]:
+    """Name the files a report's diagnostics say biome did not read.
+
+    A finding's file is not one, whatever stands beside it. A diagnostic of
+    another shape is the reader's refusal, naming it.
+
+    Returns:
+        Each path, in the report's order.
+
+    """
+    paths: list[str] = []
+    listed = as_array(document.get("diagnostics"), "diagnostics")
+    for at, diagnostic in enumerate(listed):
+        where = f"diagnostics[{at}]"
+        said = as_object(diagnostic, where)
+        if said.get("category") != UNREAD:
+            continue
+        location = as_object(said.get("location"), f"{where}: location")
+        paths.append(as_str(location.get("path"), f"{where}: location.path"))
+    return paths
+
+
+def start(*arguments: str, stdout: int | None = None) -> int:
+    """Run biome once, its output its own unless `stdout` says where it goes.
+
+    A biome that cannot be started is `tool_run.unstarted`'s refusal.
+
+    Returns:
+        Its status.
+
+    """
+    try:
+        return subprocess.run(["biome", *arguments], stdout=stdout).returncode
+    except OSError as err:
+        tool_run.unstarted(err, "biome")
 
 
 def lint(task: str, generated: Path, paths: list[str], *, skip: tuple[str, ...]) -> int:
@@ -161,11 +246,13 @@ def lint(task: str, generated: Path, paths: list[str], *, skip: tuple[str, ...])
     The rules of each domain in `skip` are not judged.
 
     Returns:
-        0 clean.
+        0 clean, or skipped where biome read no file.
 
     Raises:
-        findings.RefusedError: any finding of any severity, a report the
-            loader refuses, or a summary not of the shape read here.
+        findings.RefusedError: a report the loader refuses, or a summary
+            not of the shape read here.
+        ExceptionGroup: any finding of any severity, then the files biome
+            could not read, each a `findings.RefusedError`.
 
     """
     options = [
@@ -175,24 +262,21 @@ def lint(task: str, generated: Path, paths: list[str], *, skip: tuple[str, ...])
     ]
     with tempfile.TemporaryDirectory() as work:
         report = Path(work) / "report.json"
-        subprocess.run(
-            [
-                "biome",
-                "ci",
-                *options,
-                "--reporter=json",
-                f"--reporter-file={report}",
-                *paths,
-            ],
+        start(
+            "ci",
+            *options,
+            "--reporter=json",
+            f"--reporter-file={report}",
+            *paths,
             stdout=subprocess.DEVNULL,
         )
         try:
-            found = counts(report)
+            document = loaded(report)
         except UndecodableError as err:
             raise findings.RefusedError(
                 f"biome's JSON report could not be read: {err}", subject=err.subject
             ) from err
-    if found is None:
+    if document is None or (found := counts(document)) is None:
         raise findings.RefusedError(
             "biome's JSON summary is not the shape this task reads — the reporter is",
             [
@@ -206,15 +290,30 @@ def lint(task: str, generated: Path, paths: list[str], *, skip: tuple[str, ...])
                 ),
             ],
         )
-    errors, warnings, infos = found
-    if errors + warnings + infos:
-        subprocess.run(["biome", "ci", *options, *paths])
-        raise findings.RefusedError(
-            f"{errors} error(s), {warnings} warning(s), {infos} info(s) — every "
-            "severity fails",
-            ["run fix:biome for what biome can write; the rest is by hand"],
+    if found.idle():
+        return skipped(NOTHING)
+    refused: list[findings.RefusedError] = []
+    if found.errors + found.warnings + found.infos:
+        refused.append(
+            findings.RefusedError(
+                f"{found.errors} error(s), {found.warnings} warning(s),"
+                f" {found.infos} info(s) — every severity fails",
+                ["run fix:biome for what biome can write; the rest is by hand"],
+            )
         )
-    print(f"{task}: clean across {len(paths)} files")
+    if found.skipped:
+        refused.append(
+            findings.RefusedError(
+                f"biome could not read {found.skipped} file(s), so nothing judged them",
+                unread(document),
+            )
+        )
+    if refused:
+        start("ci", *options, *paths)
+        raise ExceptionGroup(task, refused)
+    workflow_command.say(
+        f"{task}: clean across {found.changed + found.unchanged} files"
+    )
     return 0
 
 
@@ -222,14 +321,13 @@ def fix(generated: Path, paths: list[str]) -> int:
     """Apply biome's safe fixes against the `generated` config.
 
     Returns:
-        0 when biome wrote its summary, whatever it found; else biome's
-        status.
+        0 when biome wrote its summary, whatever it found, or read no
+        file, which is the skip; else biome's status.
 
     """
     with tempfile.TemporaryDirectory() as work:
         report = Path(work) / "report.json"  # pragma: no mutate -- only biome reads it
-        command = [
-            "biome",
+        status = start(
             "check",
             "--config-path",
             str(generated),
@@ -237,14 +335,15 @@ def fix(generated: Path, paths: list[str]) -> int:
             "--reporter=json",
             f"--reporter-file={report}",
             *paths,
-        ]
-        status = subprocess.run(command).returncode
+        )
         try:
-            summarised = counts(report) is not None
+            document = loaded(report)
         except UndecodableError:
             # What biome left unreadable is lint:biome's to report (#2496).
             return status
-    return 0 if summarised else status
+    if document is None or (found := counts(document)) is None:
+        return status
+    return skipped(NOTHING) if found.idle() else 0
 
 
 def main(argv: list[str]) -> int:
@@ -275,9 +374,9 @@ def main(argv: list[str]) -> int:
             return skipped("no package.json tracked")
         if types_lint.uninstalled():
             return 1
-    paths = tracked.tracked(*FILES)
+    paths = tracked.files(*FILES)
     if not paths:
-        return skipped("nothing biome parses is tracked")
+        return skipped(NOTHING)
     held(task, paths)
     with scratch.folder() as run:
         generator = biome_config.Args()

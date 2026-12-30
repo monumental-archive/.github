@@ -19,7 +19,9 @@ docs/ cites must answer the API.
 docs/ is the input, read from git (#2013): git tracks no directory, so
 a docs/ with nothing tracked under it is missing, and a docs/ holding no
 tracked markdown reds too. Resolving zero citations out of zero
-documents is the "read nothing, report clean" shape (#738).
+documents is the "read nothing, report clean" shape (#738), and so is
+walking fewer than git holds: a document gone from the working tree is
+red by name (#3704).
 
 Network: the org listing and each run through `gh`, each repository's
 tags through `git ls-remote`. A tag listing that fails reads as no
@@ -42,11 +44,15 @@ import subprocess
 from pathlib import Path
 from typing import Protocol
 
-from belt import findings, pinned, tracked
+from belt import decoded, findings, pinned, tracked, workflow_command
 from belt.skipped import skipped
 
 IDENTITY = "security/identity.toml"
 VERSION = r"v[0-9]+\.[0-9]+\.[0-9]+"
+# Where a name or the host may begin: never right after a character that
+# would make it the end of a longer one.
+INSIDE = r"(?<![A-Za-z0-9._-])"
+HOST = r"(?<![A-Za-z0-9-])github\.com"
 TAG_REF = re.compile(r"refs/tags/(v[0-9][0-9.]*)$")
 OWNER_UNSET = (
     "GITHUB_REPOSITORY_OWNER: audit:citations walks an org the environment"
@@ -71,7 +77,10 @@ class Reads(Protocol):
 
 
 class Network:
-    """The live reads, one method each, so a row can stand them in."""
+    """The live reads, one method each, so a row can stand them in.
+
+    An answer that is not UTF-8 is `decoded`'s refusal.
+    """
 
     @staticmethod
     def org_repos(owner: str) -> list[str] | None:
@@ -91,11 +100,11 @@ class Network:
                 ".[].name",
             ],
             capture_output=True,
-            text=True,
         )
         if done.returncode != 0:
             return None
-        return [line for line in done.stdout.splitlines() if line]
+        listed = decoded.lines(decoded.load_text(done.stdout))
+        return [line for line in listed if line]
 
     @staticmethod
     def repo_tags(owner: str, repo: str) -> set[str]:
@@ -109,9 +118,9 @@ class Network:
         done = subprocess.run(
             ["git", "ls-remote", "--tags", url, "v[0-9]*"],
             capture_output=True,
-            text=True,
         )
-        found = (TAG_REF.search(line) for line in done.stdout.splitlines())
+        listed = decoded.lines(decoded.load_text(done.stdout))
+        found = (TAG_REF.search(line) for line in listed)
         return {m.group(1) for m in found if m is not None}
 
     @staticmethod
@@ -149,15 +158,17 @@ def cited_pairs(texts: list[str], owner: str, names: str) -> list[tuple[str, str
     """Collect every org release the documents cite, as (repo, version).
 
     Both forms, `repo@vX.Y.Z` (owner-qualified or not, or a space for
-    the `@`) and a releases/tag URL, normalise to one pair.
+    the `@`) and a releases/tag URL, normalise to one pair. A name that
+    only ends a longer one, or that another owner qualifies, is no
+    citation of this org's.
 
     Returns:
         The distinct pairs, sorted.
 
     """
     org = re.escape(owner)
-    cited = re.compile(rf"(?:{org}/)?({names})[@ ]({VERSION})")
-    linked = re.compile(rf"github\.com/{org}/({names})/releases/tag/({VERSION})")
+    cited = re.compile(rf"{INSIDE}(?:{org}/|(?<!/))({names})[@ ]({VERSION})")
+    linked = re.compile(rf"{HOST}/{org}/({names})/releases/tag/({VERSION})")
     pairs: set[tuple[str, str]] = set()
     for text in texts:
         for pattern in (cited, linked):
@@ -173,7 +184,7 @@ def cited_runs(texts: list[str], owner: str) -> list[str]:
 
     """
     org = re.escape(owner)
-    run = re.compile(rf"github\.com/{org}/[A-Za-z0-9._-]+/actions/runs/[0-9]+")
+    run = re.compile(rf"{HOST}/{org}/[A-Za-z0-9._-]+/actions/runs/[0-9]+")
     return sorted({m.group(0) for text in texts for m in run.finditer(text)})
 
 
@@ -223,25 +234,31 @@ def unresolved(
 def started(top: Path, net: Reads | None) -> tuple[list[str], Reads, str]:
     """Read docs/ and reach the org the environment names.
 
-    Every input that is missing is said, all at once (#2706): docs/,
-    `gh`, the owner.
+    Every input that is missing is said, all at once (#2706): docs/, each
+    document that cannot be read, `gh`, the owner.
 
     Returns:
-        The tracked markdown under docs/, the reads and the owner.
+        The text of each tracked markdown file under docs/, the reads and
+        the owner.
 
     Raises:
         ExceptionGroup: of a findings.RefusedError per missing input.
 
     """
     docs = tracked.tracked("docs/*.md", root=top)
-    no_gh = pinned.missing("gh") if net is None else []
+    missing = [] if docs else [undocumented(top)]
+    texts: list[str] = []
+    for doc in docs:
+        try:
+            texts.append((top / doc).read_bytes().decode(errors="replace"))
+        except OSError as err:
+            said = f"cannot be read: {err.strerror}"
+            missing.append(findings.RefusedError(said, subject=doc))
+    if net is None:
+        missing += pinned.missing("gh")
     owner = os.environ.get("GITHUB_REPOSITORY_OWNER")
-    if docs and not no_gh and owner:
-        return docs, net or Network(), owner
-    missing: list[findings.RefusedError] = []
-    if not docs:
-        missing.append(undocumented(top))
-    missing += no_gh
+    if owner and not missing:
+        return texts, net or Network(), owner
     if not owner:
         missing.append(findings.RefusedError(OWNER_UNSET))
     raise ExceptionGroup("audit:citations cannot start", missing)
@@ -264,7 +281,7 @@ def main(argv: list[str], *, net: Reads | None = None, top: Path | None = None) 
     top = top or Path.cwd()
     if not tracked.has(IDENTITY, root=top):
         return skipped(f"no tracked {IDENTITY}, not the canon")
-    docs, net, owner = started(top, net)
+    texts, net, owner = started(top, net)
     repos = net.org_repos(owner)
     if repos is None:
         raise findings.RefusedError(
@@ -275,7 +292,6 @@ def main(argv: list[str], *, net: Reads | None = None, top: Path | None = None) 
             "the org listing named zero repositories — the walk is",
             ["broken, not the docs, and nothing was resolved"],
         )
-    texts = [(top / d).read_text(errors="replace") for d in docs]
     fail, releases, runs = unresolved(net, owner, repos, texts)
     if fail:
         raise findings.RefusedError(
@@ -286,8 +302,8 @@ def main(argv: list[str], *, net: Reads | None = None, top: Path | None = None) 
                 "or the record, never leave them disagreeing (#349 finding 2)",
             ],
         )
-    print(
-        f"audit:citations: {len(docs)} doc(s) walked, {releases} org release"
+    workflow_command.say(
+        f"audit:citations: {len(texts)} doc(s) walked, {releases} org release"
         f" citation(s) and {runs} run URL(s) all resolve"
     )
     return 0

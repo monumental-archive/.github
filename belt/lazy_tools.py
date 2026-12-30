@@ -7,21 +7,17 @@ asks for it here:
 
     lazy_tools.tool("cargo-fuzz")
 
-mise's documents say a task installs a lazy tool the first time it runs its
-command, through mise's shim. Two measurements on 2026.12.20 say why the
-command is not run on that word alone:
-
-- where another task of the same `mise run` installs a tool of its own, no
-  shim is there, and the command is not found (run 52398496094). So a tool
-  that is not there is installed by its name, mise's own way to have one;
-- a shim is there where nothing is installed, too, and it runs the tool under
-  the environment mise reads from the config, over the one its caller gave: a
-  toolchain chosen for one run is lost. So a shim is the tool only where
-  `mise which` names its binary, and that binary's directory goes first on
-  this process's PATH, where cargo looks for a subcommand's.
+mise installs a lazy tool the first time a task runs its command, through
+mise's shim. The shim is there where nothing is installed, and it runs the
+tool under the environment mise reads from the config, over the one its
+caller gave: a toolchain chosen for one run is lost (measured on 2026.12.20).
+So a shim is started for one thing, the tool's own version command, which has
+mise install it. What a caller is given is the binary `mise which` names, and
+that binary's directory goes first on this process's PATH, where cargo looks
+for a subcommand's.
 
 Where the tree tracks no file for the tool's environment, no config pins the
-tool, and nothing is installed: the refusal names the file (#3589).
+tool, and there is none to start: the refusal names the file (#3589).
 
 Imported, never run: `belt lazy-tool` is belt/lazy_tool.py. Stdlib only.
 """
@@ -41,40 +37,56 @@ class LazyTool(NamedTuple):
     pin: str
     # The environments an install reads, the one that holds the pin last.
     environments: tuple[str, ...]
+    # What has the command print its version, and do nothing else.
+    version: tuple[str, ...]
 
 
 TOOLS = {
-    "cargo-fuzz": LazyTool("cargo:cargo-fuzz", ("rust", "fuzz")),
-    "cargo-mutants": LazyTool("cargo:cargo-mutants", ("rust",)),
-    "gobco": LazyTool("go:github.com/rillig/gobco", ("go",)),
-    "gomu": LazyTool("go:github.com/sivchari/gomu/cmd/gomu", ("go",)),
-    "govulncheck": LazyTool("go:golang.org/x/vuln/cmd/govulncheck", ("go",)),
+    "cargo-fuzz": LazyTool("cargo:cargo-fuzz", ("rust", "fuzz"), ("--version",)),
+    # cargo starts a subcommand with its name first, and it reads no other form.
+    "cargo-mutants": LazyTool(
+        "cargo:cargo-mutants", ("rust",), ("mutants", "--version")
+    ),
+    "gobco": LazyTool("go:github.com/rillig/gobco", ("go",), ("-version",)),
+    "gomu": LazyTool("go:github.com/sivchari/gomu/cmd/gomu", ("go",), ("version",)),
+    "govulncheck": LazyTool(
+        "go:golang.org/x/vuln/cmd/govulncheck", ("go",), ("-version",)
+    ),
 }
 
 
-def _there(name: str) -> str | None:
-    """Look for a tool: its command on PATH, or the binary behind mise's shim.
+def _is_shim(command: str) -> bool:
+    """Say whether a command is mise's shim, a link to mise itself.
 
     Returns:
-        The path of what runs, or None where nothing is installed.
+        True where it is.
 
     """
-    found = shutil.which(name)
-    if found is None:
-        return None
     try:
-        target = Path(found).readlink()
+        return Path(command).readlink().name == "mise"
     except OSError:
-        return found
-    if target.name != "mise":
-        return found
-    named = pinned.which(name, os.environ)
-    binary = named.stdout.strip()
-    if named.returncode or not binary:
-        return None
-    first = str(Path(binary).parent)
-    os.environ["PATH"] = os.pathsep.join([first, os.environ["PATH"]])
-    return binary
+        return False
+
+
+def _binary(name: str) -> str:
+    """Ask mise for the binary behind a tool's shim.
+
+    Returns:
+        Its path; "" where nothing is installed.
+
+    """
+    return pinned.path_of(pinned.which(name, os.environ))
+
+
+def _started(name: str, shim: str) -> str:
+    """Have mise install a tool by its shim's first start, its words on stderr.
+
+    Returns:
+        The path of its binary; "" where the start brought none.
+
+    """
+    subprocess.run([shim, *TOOLS[name].version], stdout=subprocess.DEVNULL)
+    return _binary(name)
 
 
 def _spelled(name: str, *, force: bool) -> list[str]:
@@ -87,15 +99,14 @@ def _spelled(name: str, *, force: bool) -> list[str]:
     return ["mise", "install", *(["--force"] if force else []), TOOLS[name].pin]
 
 
-def install(name: str, *, force: bool = False) -> None:
-    """Have mise install a tool, its own words on stderr.
+def rebuild(name: str) -> None:
+    """Have mise build a tool again, its own words on stderr.
 
-    `force` builds it again: mise keeps the build it has, whatever toolchain
-    made it. Whether it is there now is `tool`'s to say.
+    mise keeps the build it has, whatever toolchain made it. Whether the
+    tool is there after is `tool`'s to say.
     """
-    if mise_config.untracked(TOOLS[name].environments[-1]) or not shutil.which("mise"):
-        return
-    subprocess.run(_spelled(name, force=force))
+    if not mise_config.untracked(TOOLS[name].environments[-1]):
+        subprocess.run(_spelled(name, force=True))
 
 
 def remedy(name: str, *, force: bool = False) -> list[str]:
@@ -115,22 +126,24 @@ def remedy(name: str, *, force: bool = False) -> list[str]:
 
 
 def tool(name: str) -> str:
-    """Find a tool of TOOLS, and have mise install one that is not there.
+    """Find a tool of TOOLS, started once where mise has yet to install it.
 
     Returns:
         The path of the tool itself, never of mise's shim.
 
     Raises:
-        findings.RefusedError: there is none after the install.
+        findings.RefusedError: there is none, or none after the start.
 
     """
-    found = _there(name)
-    if found is None:
-        install(name)
-        found = _there(name)
-    if found is None:
+    found = shutil.which(name)
+    if found and not _is_shim(found):
+        return found
+    binary = found and (_binary(name) or _started(name, found))
+    if not binary:
         raise findings.RefusedError(
             f"{name} missing — the belt pins it lazy; install it by name:",
             remedy(name),
         )
-    return found
+    first = str(Path(binary).parent)
+    os.environ["PATH"] = os.pathsep.join([first, os.environ["PATH"]])
+    return binary

@@ -230,6 +230,16 @@ def test_a_mise_that_cannot_is_the_finding(
     assert not tree.candidates.parent.exists()
 
 
+def test_no_mise_is_the_finding(
+    tree: Tree, capfd: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """Named, with the system's reason and its status."""
+    tree.plant(HELD)
+    tree.monkeypatch.setenv("PATH", support.git_only(tmp_path / "bare"))
+    assert tree.follow({}) == 127
+    assert capfd.readouterr().err == "lock-follow: mise: No such file or directory\n"
+
+
 def test_a_lock_mise_would_refuse_is_the_finding(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:

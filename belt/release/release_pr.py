@@ -62,7 +62,7 @@ import re
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import decoded, findings, inputs
+from belt import decoded, findings, inputs, workflow_command
 from belt.release import forge
 
 _PLANNED_AT = re.compile(r"^Planned-At: ([0-9a-f]{40})$", re.MULTILINE)
@@ -74,8 +74,11 @@ class Args(argparse.Namespace):
     leg: str
 
 
-def run(*args: str) -> str:
+def run(*args: str, stdin: bytes | None = None) -> str:
     """Run one `gh` command the run cannot survive; gh says why it failed.
+
+    `stdin` is its standard input, where a body goes: an argument holds no
+    NUL, and Linux takes none over 128 KiB (#3721).
 
     Returns:
         Its output, as `$(...)` would read it.
@@ -86,10 +89,11 @@ def run(*args: str) -> str:
             is pages long).
 
     """
-    done = forge.gh(*args)
+    command = f"gh {' '.join(args[:2])}"
+    done = forge.gh(*args, stdin=stdin)
     if done.returncode != 0:
-        raise findings.RefusedError(f"gh {' '.join(args[:2])} exited {done.returncode}")
-    return forge.output(done.stdout.decode())
+        raise findings.RefusedError(f"{command} exited {done.returncode}")
+    return forge.output(forge.printed(f"read what {command} printed", done))
 
 
 def text(document: dict[str, object], key: str, where: str) -> str:
@@ -144,6 +148,10 @@ def changes(plan: dict[str, object], extra: str) -> dict[str, object]:
     Returns:
         `{"additions": [...], "deletions": [...]}`.
 
+    Raises:
+        findings.RefusedError: a path is there and is no file that can
+            be read, such as a directory.
+
     """
     commit = part(plan, "commit")
     added = paths(commit, "additions")
@@ -153,10 +161,16 @@ def changes(plan: dict[str, object], extra: str) -> dict[str, object]:
     deletions: list[object] = [{"path": path} for path in paths(commit, "deletions")]
     additions: list[object] = []
     for path in added:
-        if not Path(path).exists():
+        file = decoded.as_path(path, "a path of the release commit")
+        if not file.exists():
             deletions.append({"path": path})
             continue
-        contents = base64.b64encode(Path(path).read_bytes()).decode()
+        try:
+            contents = base64.b64encode(file.read_bytes()).decode()
+        except OSError as err:
+            raise findings.RefusedError(
+                f"the release commit cannot carry {path}: {err.strerror}"
+            ) from None
         additions.append({"path": path, "contents": contents})
     return {"additions": additions, "deletions": deletions}
 
@@ -331,7 +345,7 @@ class Release:
                 r'^HTTP/[0-9.]+ 403|"type": *"FORBIDDEN"'
                 "|Resource not accessible by integration"
             ):
-                print(
+                workflow_command.say(
                     f"the forge refused to take #{number} out of the merge queue;"
                     f" it stays planned at {planned};"
                     " the next push to the default branch regenerates it"
@@ -346,8 +360,10 @@ class Release:
 
     def propose(self, dequeued: Dequeued | None, head: str) -> None:
         """Open the Release PR, or update the open one."""
-        title = self.title
-        words = unpublished_base(self.plan) + body(self.version, head)
+        title = decoded.markdown_text(self.title)
+        words = decoded.markdown_text(
+            unpublished_base(self.plan) + body(self.version, head)
+        ).encode()
         existing = run(
             "pr",
             "list",
@@ -361,12 +377,14 @@ class Release:
             ".[0].number // empty",
         )
         if existing:
-            run("pr", "edit", existing, "--title", title, "--body", words)
-            print(f"updated PR #{existing}")
+            edit = ("pr", "edit", existing, "--title", title, "--body-file", "-")
+            run(*edit, stdin=words)
+            workflow_command.say(f"updated PR #{existing}")
             if dequeued is not None:
                 number, line = dequeued
-                run("pr", "comment", str(number), "--body", line)
-                print(f"#{number} {line}")
+                told = decoded.markdown_text(line).encode()
+                run("pr", "comment", str(number), "--body-file", "-", stdin=told)
+                workflow_command.say(f"#{number} {line}")
         else:
             run(
                 "pr",
@@ -377,10 +395,11 @@ class Release:
                 "main",
                 "--title",
                 title,
-                "--body",
-                words,
+                "--body-file",
+                "-",
+                stdin=words,
             )
-            print(f"opened the release PR for v{self.version}")
+            workflow_command.say(f"opened the release PR for v{self.version}")
 
 
 class DequeueRefusedError(Exception):
@@ -426,7 +445,7 @@ def open_release() -> int:
     try:
         oid = release.commit(sha, slug, extra)
         dequeued = release.move(oid, head)
-        print(f"committed {oid} to {release.branch}, signature verified")
+        workflow_command.say(f"committed {oid} to {release.branch}, signature verified")
         release.propose(dequeued, head)
     except DequeueRefusedError:
         return 0
@@ -474,13 +493,12 @@ def close_release() -> int:
         "--jq",
         ".[].number",
     )
+    what = f"list the open pull requests on {branch}"
     if done.returncode != 0:
-        raise findings.RefusedError(
-            f"could not list the open pull requests on {branch}"
-        )
-    numbers = done.stdout.decode().split()
+        raise findings.RefusedError(f"could not {what}")
+    numbers = forge.printed(what, done).split()
     if not numbers:
-        print(f"no open Release PR on {branch}; nothing to close")
+        workflow_command.say(f"no open Release PR on {branch}; nothing to close")
         return 0
     why = f"main holds nothing to release at {head}"
     for number in numbers:
@@ -493,7 +511,7 @@ def close_release() -> int:
             "--comment",
             f"{why}; closed by the release workflow",
         )
-        print(f"closed PR #{number}: {why}")
+        workflow_command.say(f"closed PR #{number}: {why}")
     return 0
 
 

@@ -1,9 +1,11 @@
 """decoded.py's refusals and readers (#1676, #2706).
 
 The rows: each refusal of `load_json` and `load_toml` by its message
-(a duplicate key, `NaN`, `Infinity`, overflow, depth, bytes that are
-not UTF-8, a syntax error), `load_text`'s universal newlines beside
-each parser judging its own line breaks, each reader narrowing or
+(a duplicate key, `NaN`, `Infinity`, overflow, a lone surrogate, depth,
+bytes that are not UTF-8, a syntax error), `load_text` folding a CRLF
+alone beside each parser judging its own line breaks, `lines` and
+`ended_lines` ending a line at a newline alone and `universal_lines` at
+a carriage return too (#3566), each reader narrowing or
 refusing by `where`, the XML reader, and the four file readers, whose
 refusal carries the path (#3116). A refusal is
 `findings.RefusedError` (#2706): its words, no subject and status 1,
@@ -21,6 +23,9 @@ import pytest
 from belt import decoded, findings, launcher
 
 DEEP = 100_000
+# Each character but a newline that `str.splitlines` ends a line at, and
+# git, Go and rustc do not.
+INSIDE = "\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"
 # A raising reader: a decoded value and where it came from.
 Reader = Callable[[object, str], object]
 # A reader of a file that is one document.
@@ -80,6 +85,28 @@ def test_nan_and_the_infinities_are_refused(name: str) -> None:
 def test_a_number_past_a_finite_float_is_refused() -> None:
     """1e999 would decode to inf; it is refused instead."""
     assert refused(b"[1e999]") == "1e999 does not fit a finite number"
+
+
+@pytest.mark.parametrize(
+    ("source", "where"),
+    [
+        (rb'"\udc80"', "$"),
+        (rb'{"a": ["x", "b\ud800c"]}', '$["a"][1]'),
+        (rb'{"a": {"\ud800": 1}}', r'$["a"]["\ud800"]'),
+        (rb'["\ud800", [1]]', "$[0]"),
+        (rb'{"a": "\ud800", "b": {"c": 1}}', '$["a"]'),
+    ],
+    ids=["document", "string", "key", "before a list", "before an object"],
+)
+def test_a_lone_surrogate_is_refused_where_it_is(source: bytes, where: str) -> None:
+    """Half a pair is no text: the string or the key that holds it is named."""
+    assert refused(source) == f"{where} holds a lone surrogate"
+
+
+def test_a_surrogate_pair_is_its_character() -> None:
+    """Two escapes spell one character, in a key and in a string."""
+    source = rb'{"\ud83d\ude00": "\ud83d\ude00"}'
+    assert decoded.load_json(source) == {"\U0001f600": "\U0001f600"}
 
 
 def test_nesting_past_the_bound_is_refused() -> None:
@@ -185,9 +212,50 @@ def test_load_text_reads_crlf_as_a_newline() -> None:
     assert decoded.load_text(b"a\r\nb\r\n") == "a\nb\n"
 
 
-def test_load_text_reads_a_lone_cr_as_a_newline() -> None:
-    """A lone CR is a line break too, the last character included."""
-    assert decoded.load_text(b"a\rb\r\r\nc\r") == "a\nb\n\nc\n"
+@pytest.mark.parametrize("inside", INSIDE)
+def test_load_text_keeps_every_other_character(inside: str) -> None:
+    """A lone CR stays in its line, the last character included (#3566)."""
+    text = f"a{inside}b\nc{inside}"
+    assert decoded.load_text(text.encode()) == text
+
+
+@pytest.mark.parametrize("inside", INSIDE)
+def test_a_line_ends_at_a_newline_alone(inside: str) -> None:
+    """Text and bytes alike: any other character is one of its line (#3566)."""
+    text = f"a{inside}b\nc{inside}"
+    assert decoded.lines(text) == [f"a{inside}b", f"c{inside}"]
+    assert decoded.lines(text.encode()) == [
+        f"a{inside}b".encode(),
+        f"c{inside}".encode(),
+    ]
+    assert decoded.ended_lines(text) == [f"a{inside}b\n", f"c{inside}"]
+
+
+@pytest.mark.parametrize(
+    ("text", "lines", "ended"),
+    [
+        pytest.param("", [], [], id="empty"),
+        pytest.param("\n", [""], ["\n"], id="one-empty-line"),
+        pytest.param("a\n\nb", ["a", "", "b"], ["a\n", "\n", "b"], id="no-last-end"),
+        pytest.param("a\n\n", ["a", ""], ["a\n", "\n"], id="last-line-empty"),
+        pytest.param("a\r\nb\r\n", ["a", "b"], ["a\r\n", "b\r\n"], id="crlf"),
+        pytest.param("a\r\r\n", ["a\r"], ["a\r\r\n"], id="one-cr-is-the-end-s"),
+    ],
+)
+def test_the_lines_of_a_text(text: str, lines: list[str], ended: list[str]) -> None:
+    """Without their ends and with them, as text and as bytes (#3566)."""
+    assert (decoded.lines(text), decoded.ended_lines(text)) == (lines, ended)
+    source = text.encode()
+    assert decoded.lines(source) == [line.encode() for line in lines]
+    assert decoded.ended_lines(source) == [line.encode() for line in ended]
+
+
+@pytest.mark.parametrize("inside", INSIDE.replace("\r", ""))
+def test_a_universal_newline_ends_a_line(inside: str) -> None:
+    """A LF, a CRLF and a lone CR, each one end; no other character (#3566)."""
+    held = f"d{inside}e".encode()
+    source = b"a\nb\r\nc\r\r" + held + b"\r"
+    assert decoded.universal_lines(source) == [b"a", b"b", b"c", b"", held]
 
 
 def test_load_text_bytes_that_are_not_utf8_are_refused() -> None:
@@ -195,6 +263,18 @@ def test_load_text_bytes_that_are_not_utf8_are_refused() -> None:
     with pytest.raises(decoded.UndecodableError) as caught:
         decoded.load_text(b"ok\n\xff")
     assert str(caught.value) == "not UTF-8: byte 3 cannot be decoded"
+
+
+def test_shown_text_writes_a_byte_that_is_not_utf8_as_its_escape() -> None:
+    """The tool's own words kept, its lines read as a file's are."""
+    said = decoded.shown_text("gh: Not Found \u2014 ".encode() + b"\xff\r\nx\ry\n")
+    assert said == "gh: Not Found \u2014 \\xff\nx\ry\n"
+
+
+def test_a_nul_is_written_as_markdown_reads_it() -> None:
+    """U+FFFD in its place, and every other character as it is."""
+    kept = "a\r\n\t\x1b\u2028<b>\ufffd\U0001f600"
+    assert decoded.markdown_text(f"\0{kept}\0") == f"\ufffd{kept}\ufffd"
 
 
 def test_a_syntax_error_keeps_json_s_message() -> None:
@@ -273,11 +353,20 @@ def test_each_raising_reader_names_where() -> None:
         ("as_object", decoded.as_object, {1: 1}, "the doc is not an object"),
         ("as_array", decoded.as_array, {"a": 1}, "the doc is not a list"),
         ("as_str", decoded.as_str, 1, "the doc is not a string"),
+        ("as_path", decoded.as_path, 1, "the doc is not a string"),
+        ("as_path", decoded.as_path, "a\0b", "the doc is not a path"),
+        ("as_path", decoded.as_path, "a\ud800b", "the doc is not a path"),
         ("as_bool", decoded.as_bool, 1, "the doc is not a boolean"),
         ("as_int", decoded.as_int, "1", "the doc is not an integer"),
         ("as_int", decoded.as_int, True, "the doc is not an integer"),
         ("as_number", decoded.as_number, "1", "the doc is not a number"),
         ("as_number", decoded.as_number, True, "the doc is not a number"),
+        (
+            "as_number",
+            decoded.as_number,
+            10**400,
+            "the doc does not fit a finite number",
+        ),
     ]
     for _name, reader, value, message in rows:
         with pytest.raises(decoded.UndecodableError) as caught:
@@ -292,6 +381,9 @@ def test_each_raising_reader_returns_its_kind() -> None:
     assert table == decoded.as_object(table, "w")
     assert items == decoded.as_array(items, "w")
     assert decoded.as_str("a", "w") == "a"
+    # A byte that is not UTF-8, as Python spells it in a file's name.
+    for name in ("a/b.py", "a\udc80b"):
+        assert decoded.as_path(name, "w") == Path(name)
     assert [decoded.as_bool(b, "w") for b in (True, False)] == [True, False]
     assert decoded.as_int(3, "w") == 3
     for number in (3, 0.5):
@@ -382,12 +474,31 @@ def test_a_file_that_decodes_is_its_document(
     "read",
     [decoded.toml_file, decoded.json_file, decoded.text_file, decoded.xml_file],
 )
-def test_a_missing_file_is_the_system_s_error(read: FileReader, tmp_path: Path) -> None:
-    """Whether the file is there is the caller's question (#3116)."""
+def test_a_file_that_is_not_there_is_refused_by_its_own_kind(
+    read: FileReader, tmp_path: Path
+) -> None:
+    """In the system's own words, for a caller to whom it is an answer (#3712)."""
     path = tmp_path / "document"
-    with pytest.raises(FileNotFoundError) as caught:
+    with pytest.raises(decoded.AbsentError) as caught:
         read(path)
-    assert caught.value.filename == str(path)
+    said = f"[Errno 2] No such file or directory: '{path}'"
+    assert (caught.value.subject, str(caught.value)) == (str(path), said)
+    assert isinstance(caught.value.why, FileNotFoundError)
+
+
+@pytest.mark.parametrize(
+    "read",
+    [decoded.toml_file, decoded.json_file, decoded.text_file, decoded.xml_file],
+)
+def test_a_file_that_cannot_be_read_is_refused(
+    read: FileReader, tmp_path: Path
+) -> None:
+    """A directory: there, so not the absent kind (#3712)."""
+    with pytest.raises(decoded.UnreadableError) as caught:
+        read(tmp_path)
+    said = f"[Errno 21] Is a directory: '{tmp_path}'"
+    assert (caught.value.subject, str(caught.value)) == (str(tmp_path), said)
+    assert not isinstance(caught.value, decoded.AbsentError)
 
 
 def test_a_document_round_trips_through_the_loader() -> None:

@@ -58,11 +58,10 @@ from __future__ import annotations
 import json
 import re
 import subprocess
-import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, pinned
+from belt import decoded, findings, inputs, pinned, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -89,7 +88,7 @@ class RefusedError(findings.RefusedError):
             True when a line of the answer matches `pattern`.
 
         """
-        return any(re.search(pattern, line) for line in self.answer.splitlines())
+        return any(re.search(pattern, line) for line in decoded.lines(self.answer))
 
 
 class MovedError(RuntimeError):
@@ -102,8 +101,15 @@ def gh(*args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess[by
     Returns:
         The completed process, never raising on a non-zero status.
 
+    Raises:
+        RefusedError: an argument holds a NUL, which no program can be
+            given; it is quoted, and `gh` is not started.
+
     """
-    sys.stdout.flush()
+    unsayable = next((word for word in args if "\0" in word), None)
+    if unsayable is not None:
+        message = f"gh cannot be given {unsayable!r}: an argument holds no NUL"
+        raise RefusedError(message, "")
     return subprocess.run(
         [pinned.tool("gh"), *args],
         input=stdin,
@@ -121,6 +127,23 @@ def output(text: str) -> str:
     return text.rstrip("\n")
 
 
+def printed(what: str, done: subprocess.CompletedProcess[bytes]) -> str:
+    """Read what a `gh` call printed, or refuse the call by name.
+
+    Returns:
+        The text, its line breaks as `decoded.load_text` reads them.
+
+    Raises:
+        RefusedError: the bytes are not UTF-8.
+
+    """
+    try:
+        return decoded.load_text(done.stdout)
+    except decoded.UndecodableError as err:
+        message = f"could not {what}"
+        raise RefusedError(message, "", [f"gh's answer is {err}"]) from None
+
+
 def api(what: str, *args: str, stdin: bytes | None = None) -> str:
     """Make one `gh api` call a run cannot survive.
 
@@ -133,16 +156,17 @@ def api(what: str, *args: str, stdin: bytes | None = None) -> str:
 
     Raises:
         RefusedError: the forge refused the call; its finding names
-            `what` and carries the status and request lines.
+            `what` and carries the status and request lines. An answer
+            that is not text is `printed`'s refusal.
 
     """
     done = gh("api", *args, "--include", stdin=stdin)
-    answer = done.stdout.decode()
-    lines = answer.splitlines()
     if done.returncode != 0:
+        answer = decoded.shown_text(done.stdout)
         message = f"could not {what}"
-        said = [line for line in lines if _SAID.match(line)]
+        said = [line for line in decoded.lines(answer) if _SAID.match(line)]
         raise RefusedError(message, answer, said)
+    lines = decoded.lines(printed(what, done))
     body = lines[lines.index("") + 1 :] if "" in lines else []
     return output("\n".join(body))
 
@@ -154,7 +178,6 @@ def quietly(*args: str) -> bool:
         True when the call succeeds.
 
     """
-    sys.stdout.flush()
     return (
         subprocess.run(
             [pinned.tool("gh"), "api", *args],
@@ -206,11 +229,12 @@ def planned_head(repo: str, sha: str) -> str:
         The head: the commit the run planned from.
 
     Raises:
-        RefusedError: the head could not be read.
+        RefusedError: the head could not be read. A `repo` that is not
+            `owner/name` is the reader's refusal.
         MovedError: the branch has moved; its reason has been said.
 
     """
-    owner, name = repo.split("/")
+    owner, name = inputs.repository(repo)
     query = (
         f'{{ repository(owner: "{owner}", name: "{name}")'
         " { defaultBranchRef { target { oid } } } }"
@@ -223,12 +247,13 @@ def planned_head(repo: str, sha: str) -> str:
         "--jq",
         ".data.repository.defaultBranchRef.target.oid",
     )
-    head = output(done.stdout.decode())
+    what = f"read the default branch head of {repo}"
+    head = output(printed(what, done))
     if done.returncode != 0 or not _OID.fullmatch(head):
-        message = f"could not read the default branch head of {repo}"
+        message = f"could not {what}"
         raise RefusedError(message, "")
     if head != sha:
-        print(
+        workflow_command.say(
             f"main moved to {head} while this run was planning;"
             " the run for that commit maintains the Release PR"
         )
@@ -236,34 +261,59 @@ def planned_head(repo: str, sha: str) -> str:
     return head
 
 
+def commit_id(what: str, answer: str) -> str:
+    """Hold the answer to `what` to a commit's id.
+
+    Returns:
+        The id.
+
+    Raises:
+        RefusedError: the answer is anything else.
+
+    """
+    if not _OID.fullmatch(answer):
+        message = f"could not {what}"
+        detail = [f"gh's answer is no commit id: {answer!r}"]
+        raise RefusedError(message, answer, detail)
+    return answer
+
+
 def head(repo: str, branch: str) -> str:
     """Read the commit a branch is at.
+
+    An answer that is not a commit is `commit_id`'s refusal.
 
     Returns:
         Its oid, or the empty string where there is no such branch.
 
     """
-    return api(
-        f"read the head of {branch}",
+    what = f"read the head of {branch}"
+    answer = api(
+        what,
         f"repos/{repo}/git/matching-refs/heads/{branch}",
         "--jq",
         f'.[] | select(.ref == "refs/heads/{branch}") | .object.sha',
     )
+    return commit_id(what, answer) if answer else ""
 
 
 def merge_base(repo: str, base: str, head: str) -> str:
     """Read the commit where two commits' histories part.
 
+    An answer that is not a commit is `commit_id`'s refusal.
+
     Returns:
         The oid of their merge base.
 
     """
-    return api(
-        f"read the merge base of {base} and {head}",
+    what = f"read the merge base of {base} and {head}"
+    answer = api(
+        what,
         f"repos/{repo}/compare/{base}...{head}",
         "--jq",
         ".merge_base_commit.sha",
     )
+    return commit_id(what, answer)
 
 
 def place_branch(repo: str, branch: str, oid: str) -> None:
@@ -382,8 +432,9 @@ def signed_commit(repo: str, commit: Commit) -> str:
             }
         },
     }
+    what = f"create the {commit.noun} on {commit.branch}"
     oid = api(
-        f"create the {commit.noun} on {commit.branch}",
+        what,
         "graphql",
         "--input",
         "-",
@@ -394,6 +445,7 @@ def signed_commit(repo: str, commit: Commit) -> str:
     if not oid:
         message = "the API returned no commit"
         raise RefusedError(message, "")
+    commit_id(what, oid)
     verified = api(
         f"read back the {commit.noun} {oid}",
         f"repos/{repo}/commits/{oid}",

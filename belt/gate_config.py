@@ -36,8 +36,10 @@ What is written is the canon's, but for a few values:
   (canon_files.SETTINGS, #3598). An environment the repository lacks is
   lacking here as in a clone (#3589), and of its own file the name alone is
   read;
-- this tree's own locks, so the belt's tools are the ones of the commit the
-  gate pins, and never of a lock the pull request writes;
+- this tree's own locks, and beside them the dependency trees they name
+  (selections.LOCK_TREES, #3618), without which mise installs no `pipx:` tool:
+  so the belt's tools, and the packages those install, are the ones of the
+  commit the gate pins, and never of a lock the pull request writes;
 - the scaffold's `.miserc.toml`, under the name mise reads in a directory of
   config, `miserc.toml`;
 - the scaffold's file for Linux (#3462), which fills that template. Two of its
@@ -68,8 +70,10 @@ from belt import (
     mise_config,
     own_config,
     pinned,
+    selections,
     sql_lint,
     tracked,
+    workflow_command,
 )
 from belt.tree import MISE, ROOT
 
@@ -158,8 +162,8 @@ def platform() -> Table:
     cached = decoded.as_object(templates["cached"], "cached")
     reads = decoded.as_array(cached["allow_read"], "allow_read")
     ask = ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"]
-    said = tracked.answer("say where it keeps its files", ask).decode()
-    git_dir, common = said.splitlines()
+    said = tracked.answer("say where it keeps its files", ask)
+    git_dir, common = decoded.lines(decoded.load_text(said))
     names = {
         "git_file": ".git" if Path(".git").is_file() else "",
         "git_dir": git_dir,
@@ -182,8 +186,9 @@ def write(path: Path, table: Table) -> None:
         capture_output=True,
     )
     if done.returncode:
+        words = decoded.shown_text(done.stderr).strip()
         raise findings.RefusedError(
-            f"yq could not write it: {done.stderr.decode().strip()}", subject=str(path)
+            f"yq could not write it: {words}", subject=str(path)
         )
     path.write_bytes(done.stdout)
 
@@ -207,10 +212,13 @@ def main(argv: list[str]) -> int:
         write(directory / name, table)
         lock = mise_config.lock_of(name)
         shutil.copyfile(ROOT / lock, directory / lock)
+    trees = selections.LOCK_TREES
+    shutil.copytree(ROOT / trees, directory / trees, dirs_exist_ok=True)
     write(directory / mise_config.PLATFORM_CONFIG, platform())
     shutil.copyfile(SCAFFOLD / MISERC, directory / MISERC.removeprefix("."))
     held = own_config.held(directory.absolute(), checkout)
-    with Path(inputs.required("GITHUB_ENV")).open("a") as job:
-        job.writelines(f"{name}={value}\n" for name, value in held.items())
-    print(f"gate-config: mise reads {directory}, and nothing in {checkout}")
+    workflow_command.assign(Path(inputs.required("GITHUB_ENV")), held)
+    workflow_command.say(
+        f"gate-config: mise reads {directory}, and nothing in {checkout}"
+    )
     return 0

@@ -3,53 +3,46 @@
 `belt generate-pgrx-upgrade` downloads the previous release's
 schema, builds the candidate's, and hands both here; this is the pure
 part between them: two schemas in, one upgrade script or one refusal
-out. It understands pgrx's own regular, deterministic output, not
-arbitrary SQL, and refuses anything it cannot soundly migrate, naming
-the statement. The derivation's round-trip proof (ALTER EXTENSION UPDATE
-against a live installation, catalog compared with a fresh install) is
-the authority either way.
+out. It reads both as PostgreSQL's tokens (belt/sql_tokens.py). It
+understands pgrx's own regular, deterministic output, not arbitrary SQL,
+and refuses anything it cannot soundly migrate, naming the statement.
+The derivation's round-trip proof (ALTER EXTENSION UPDATE against a live
+installation, catalog compared with a fresh install) is the authority
+either way.
 
 The derivation calls `write` in process, with the cycle's
 sql/next-data.sql where there is one: the author's declaration that an
 underivable change is handled there.
 """
 
+import itertools
 import re
 import sys
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from belt import decoded, findings, workflow_command
+from belt.sql_tokens import Token, norm, spell, split_at, split_statements, tokens
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 
-DOLLAR = re.compile(r"\$[A-Za-z0-9_]*\$")
-BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
-# What pgrx puts before a statement: white space, `-- src/...` lines and
-# /* banners */. A block comment's close is looked for after its opener,
-# so `/*/` opens one and closes none.
-LEADING = re.compile(r"\A(?:\s|--[^\n]*|/\*.*?\*/)*", re.DOTALL)
-# pgrx emits "CREATE  FUNCTION" (double space): match on \s+, always.
-FUNC_RE = re.compile(r"^CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+", re.IGNORECASE)
-DEFAULT = re.compile(r"\sDEFAULT\s", re.IGNORECASE)
-LANGUAGE = re.compile(r"\bLANGUAGE\b", re.IGNORECASE)
-
+FUNCTIONS = ("create function", "create or replace function")
 # Named object kinds: creatable when new, droppable by name when removed,
 # and REFUSED when changed: an in-place change to one of these is not
 # derivable from two schemas (it may need data-aware DDL), so it must be
 # provided via sql/next-data.sql, visibly.
-NAMED_KINDS = (
-    ("CREATE TYPE ", "TYPE"),
-    ("CREATE SCHEMA ", "SCHEMA"),
-    ("CREATE TABLE ", "TABLE"),
-    ("CREATE UNLOGGED TABLE ", "TABLE"),
-    ("CREATE VIEW ", "VIEW"),
-    ("CREATE SEQUENCE ", "SEQUENCE"),
-)
+NAMED_KINDS = {
+    "create type": "TYPE",
+    "create schema": "SCHEMA",
+    "create table": "TABLE",
+    "create unlogged table": "TABLE",
+    "create view": "VIEW",
+    "create sequence": "SEQUENCE",
+}
 # Always safe to re-apply.
-REPLAY = ("COMMENT ON ", "GRANT ", "REVOKE ")
+REPLAY = ("comment on", "grant", "revoke")
 
 # The PostgreSQL floor block (#1274) is packaging, not schema: the build
 # prepends it to every script that installs or updates to a release,
@@ -108,25 +101,31 @@ class Release:
 
 @dataclass(frozen=True)
 class Statement:
-    """One statement of a schema: its class, its key, normalised and as written.
+    """One statement of a schema: its class, its key, normalised and as run.
 
-    The key is what names the statement across the two schemas. A
-    function's is its DROP signature, upper-cased; a named object's is
-    its kind and name (`TABLE foo`); any other statement's is itself,
-    normalised.
+    The key is what names the statement across the two schemas. That of
+    a function or a named object is its `name` as PostgreSQL folds it;
+    any other statement's is itself, normalised.
     """
 
     kind: str
     key: str
     normal: str
+    # What the upgrade runs to create it: a function's replaces.
     text: str
+    # What DROP takes: `FUNCTION "f"(a INT)`, `TABLE foo`.
+    name: str = ""
+    # A function's text between its arguments and LANGUAGE. A change here
+    # means CREATE OR REPLACE would be refused, so the function is
+    # dropped and recreated.
+    returns: str = ""
 
 
 @dataclass
 class Schema:
     """A schema's statements, indexed by what the diff asks of them."""
 
-    funcs: dict[str, str] = field(default_factory=dict[str, str])
+    funcs: dict[str, Statement] = field(default_factory=dict[str, Statement])
     named: dict[str, list[str]] = field(default_factory=dict[str, list[str]])
     other: set[str] = field(default_factory=set[str])
     order: list[Statement] = field(default_factory=list[Statement])
@@ -141,115 +140,24 @@ class Diff:
     failures: list[str] = field(default_factory=list[str])
 
 
-def before(pattern: re.Pattern[str], text: str) -> str:
-    """Cut `text` at the first match of `pattern`.
+def past(stmt: list[Token], opening: str) -> list[Token]:
+    """Read past the words a statement opens with.
 
     Returns:
-        What precedes it, stripped; all of `text` when nothing matches.
+        The statement from the word after them; nothing when it opens
+        with others, or holds no more.
 
     """
-    m = pattern.search(text)
-    return (text[: m.start()] if m else text).strip()
+    words = opening.split()
+    solid = [at for at, token in enumerate(stmt) if not token.blank]
+    head, tail = solid[: len(words)], solid[len(words) :]
+    if tail and [stmt[at].folded for at in head] == words:
+        return stmt[tail[0] :]
+    return []
 
 
-def strip_leading_comments(stmt: str) -> str:
-    """Drop the `-- src/...` lines and the /* banner */ pgrx puts before a statement.
-
-    Returns:
-        The statement from its first word.
-
-    Raises:
-        findings.RefusedError: a block comment never ends.
-
-    """
-    rest = LEADING.sub("", stmt.strip())
-    if rest.startswith("/*"):
-        raise findings.RefusedError(f"unterminated block comment: {rest[:200]!r}")
-    return rest
-
-
-def split_statements(text: str) -> list[str]:
-    """Split on statement-terminating semicolons, dollar-quote aware.
-
-    Returns:
-        The statements, leading comments stripped.
-
-    Raises:
-        findings.RefusedError: the schema ends inside a statement.
-
-    """
-    stmts: list[str] = []
-    buf: list[str] = []
-    tag: str | None = None
-    for line in text.splitlines():
-        buf.append(line)
-        for m in DOLLAR.finditer(line):
-            if tag is None:
-                tag = m.group(0)
-            elif m.group(0) == tag:
-                tag = None
-        if tag is None and line.rstrip().endswith(";"):
-            stmt = strip_leading_comments("\n".join(buf))
-            buf = []
-            if stmt:
-                stmts.append(stmt)
-    if strip_leading_comments("\n".join(buf)):
-        raise findings.RefusedError(
-            f"unterminated statement in generated schema: {buf[0][:200]!r}"
-        )
-    return stmts
-
-
-def norm(stmt: str) -> str:
-    """Normalise a statement: no comments, whitespace collapsed, no `;`.
-
-    Returns:
-        The statement as the diff compares it.
-
-    """
-    body = "\n".join(
-        line for line in stmt.splitlines() if not line.strip().startswith("--")
-    )
-    body = BLOCK_COMMENT.sub(" ", body)
-    return re.sub(r"\s+", " ", body).strip().rstrip(";")
-
-
-def paren_span(text: str, start: int) -> int:
-    """Find the parenthesis closing the one at `start`.
-
-    Returns:
-        Its index.
-
-    Raises:
-        findings.RefusedError: it is never closed.
-
-    """
-    depth = 0
-    for i in range(start, len(text)):
-        if text[i] == "(":
-            depth += 1
-        elif text[i] == ")":
-            depth -= 1
-            if depth == 0:
-                return i
-    raise findings.RefusedError(f"unbalanced parentheses in: {text[:200]!r}")
-
-
-def func_parts(n: str) -> tuple[str, str, str]:
-    """Split a normalised CREATE FUNCTION into its name, arguments and the rest.
-
-    Returns:
-        The name, the parenthesised argument list, and what follows it.
-
-    """
-    rest = FUNC_RE.sub("", n)
-    p = rest.index("(")
-    close = paren_span(rest, p)
-    return rest[:p].strip(), rest[p : close + 1], rest[close + 1 :].strip()
-
-
-def drop_sig(name: str, args: str) -> str:
-    """Spell the signature DROP FUNCTION takes: DEFAULT clauses stripped.
+def drop_sig(name: list[Token], args: list[Token]) -> str:
+    """Spell the signature DROP FUNCTION takes: defaults stripped.
 
     Postgres ignores argument names in DROP FUNCTION but refuses defaults.
 
@@ -257,39 +165,51 @@ def drop_sig(name: str, args: str) -> str:
         `name(arg, arg, ...)`.
 
     """
-    parts: list[str] = []
-    depth = 0
-    cur: list[str] = []
-    for ch in args[1:-1]:
-        if ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-        if ch == "," and depth == 0:
-            parts.append("".join(cur))
-            cur = []
-        else:
-            cur.append(ch)
-    if cur:
-        parts.append("".join(cur))
-    cleaned = [kept for part in parts if (kept := before(DEFAULT, part))]
-    return f"{name}({', '.join(cleaned)})"
+    kept = [spell(split_at(arg, "default", "=")[0]) for arg in split_at(args, ",")]
+    return f"{spell(name)}({', '.join(filter(None, kept))})"
 
 
-def returns_region(after: str) -> str:
-    """Read the text between the argument list and LANGUAGE.
-
-    A change here means CREATE OR REPLACE would be refused, so the
-    function is dropped and recreated.
+def fold(name: str) -> str:
+    """Fold a name as PostgreSQL does: what is unquoted, to lower case.
 
     Returns:
-        That text.
+        The name two spellings of one object share.
 
     """
-    return before(LANGUAGE, after)
+    return "".join(token.folded for token in tokens(name))
 
 
-def classify(stmt: str) -> Statement:
+def a_function(stmt: list[Token], rest: list[Token]) -> Statement:
+    """Class a CREATE FUNCTION, `rest` being what follows those words.
+
+    Returns:
+        The statement, keyed by the signature DROP FUNCTION takes.
+
+    Raises:
+        findings.RefusedError: it has no argument list.
+
+    """
+    normal = spell(norm(stmt))
+    parts = norm(rest)
+    name = split_at(parts, "(")[0]
+    listed = parts[len(name) :]
+    if not listed:
+        raise findings.RefusedError(f"no argument list in: {normal[:200]!r}")
+    # From the parenthesis that opens the list to before its partner.
+    args = split_at(listed, ")")[0]
+    after = listed[len(args) + 1 :]
+    signature = f"FUNCTION {drop_sig(name, args[1:])}"
+    return Statement(
+        "function",
+        fold(signature),
+        normal,
+        f"CREATE OR REPLACE FUNCTION {spell(rest)};",
+        signature,
+        spell(split_at(after, "language")[0]),
+    )
+
+
+def classify(stmt: list[Token]) -> Statement:
     """Class one statement: function, named object, replayable or opaque.
 
     Everything that is not a function, a named object or a replay
@@ -299,47 +219,55 @@ def classify(stmt: str) -> Statement:
     appears, changes or disappears.
 
     Returns:
-        The statement, classed and keyed.
+        The statement, classed and keyed. A function whose argument list
+        cannot be read is `a_function`'s refusal.
 
     Raises:
         findings.RefusedError: a named object's name cannot be read.
 
     """
-    n = norm(stmt)
-    u = n.upper()
-    if FUNC_RE.match(n):
-        name, args, _after = func_parts(n)
-        return Statement(
-            "function",
-            drop_sig(
-                name, args
-            ).upper(),  # pragma: no mutate -- the key is only compared with keys folded alike, so lower() names the same functions
-            n,
-            stmt,
-        )
-    for prefix, kind in NAMED_KINDS:
-        if u.startswith(prefix):
-            m = re.match(r"[^\s(;]+", n[len(prefix) :])
-            if not m:
-                raise findings.RefusedError(f"cannot name {kind} in: {n[:200]!r}")
-            return Statement("named", f"{kind} {m.group(0)}", n, stmt)
-    kind = "replay" if u.startswith(REPLAY) else "opaque"
-    return Statement(kind, n, n, stmt)
+    for opening in FUNCTIONS:
+        if rest := past(stmt, opening):
+            return a_function(stmt, rest)
+    normal = spell(norm(stmt))
+    text = f"{spell(stmt)};"
+    for opening, kind in NAMED_KINDS.items():
+        if rest := past(stmt, opening):
+            # pgrx creates its schemas IF NOT EXISTS.
+            named = past(rest, "if not exists") or rest
+            name = spell(
+                itertools.takewhile(
+                    lambda token: not token.blank and token.text != "(", named
+                )
+            )
+            if not name:
+                raise findings.RefusedError(f"cannot name {kind} in: {normal[:200]!r}")
+            name = f"{kind} {name}"
+            return Statement("named", fold(name), normal, text, name)
+    kind = "replay" if any(past(stmt, opening) for opening in REPLAY) else "opaque"
+    return Statement(kind, normal, normal, text)
 
 
-def index(stmts: list[str]) -> Schema:
+def index(stmts: list[list[Token]]) -> Schema:
     """Index a schema's statements by class.
 
     Returns:
         The schema.
 
+    Raises:
+        findings.RefusedError: it defines one function twice.
+
     """
     schema = Schema()
-    for s in stmts:
-        one = classify(s)
+    for one in map(classify, stmts):
         schema.order.append(one)
         if one.kind == "function":
-            schema.funcs[one.key] = one.normal
+            first = schema.funcs.setdefault(one.key, one)
+            if first is not one:
+                raise findings.RefusedError(
+                    f"{one.name} is defined twice in one schema:"
+                    f" {first.normal[:200]!r} and {one.normal[:200]!r}"
+                )
         elif one.kind == "named":
             schema.named.setdefault(one.key, []).append(one.normal)
         else:
@@ -357,11 +285,10 @@ def drops(prev: Schema, new: Schema, release: Release, diff: Diff) -> None:
     seen: set[str] = set()
     for one in prev.order:
         if one.kind == "function" and one.key not in new.funcs:
-            name, args, _after = func_parts(one.normal)
-            diff.drops.append(f"DROP FUNCTION {drop_sig(name, args)};")
+            diff.drops.append(f"DROP {one.name};")
         elif one.kind == "named" and one.key not in new.named and one.key not in seen:
             seen.add(one.key)
-            diff.drops.append(f"DROP {one.key};")
+            diff.drops.append(f"DROP {one.name};")
         elif one.kind == "opaque" and one.key not in new.other:
             diff.failures.append(
                 f"statement removed since {release.prev_v} and not derivable:"
@@ -372,16 +299,12 @@ def drops(prev: Schema, new: Schema, release: Release, diff: Diff) -> None:
 
 def function(one: Statement, prev: Schema, diff: Diff) -> None:
     """Create or replace a function new or changed since the previous schema."""
-    prev_n = prev.funcs.get(one.key)
-    if prev_n == one.normal:
+    was = prev.funcs.get(one.key)
+    if was and was.normal == one.normal:
         return
-    stmt = FUNC_RE.sub("CREATE OR REPLACE FUNCTION ", one.text)
-    if prev_n is not None:
-        _, _, p_after = func_parts(prev_n)
-        name, args, n_after = func_parts(one.normal)
-        if returns_region(p_after) != returns_region(n_after):
-            diff.body.append(f"DROP FUNCTION {drop_sig(name, args)};")
-    diff.body.append(stmt)
+    if was and was.returns != one.returns:
+        diff.body.append(f"DROP {one.name};")
+    diff.body.append(one.text)
 
 
 def creates(prev: Schema, new: Schema, release: Release, diff: Diff) -> None:
@@ -394,7 +317,7 @@ def creates(prev: Schema, new: Schema, release: Release, diff: Diff) -> None:
                 diff.body.append(one.text)
             elif prev.named[one.key] != new.named[one.key]:
                 diff.failures.append(
-                    f"{one.key} changed since {release.prev_v}; in-place changes"
+                    f"{one.name} changed since {release.prev_v}; in-place changes"
                     " to this kind are not derivable — provide the migration"
                     " in sql/next-data.sql"
                 )
@@ -421,9 +344,7 @@ def schemas(prev_text: str, new_text: str, release: Release) -> tuple[Schema, Sc
 
     """
     floor = FLOOR_BLOCK.match(prev_text)
-    if floor:
-        prev_text = prev_text[floor.end() :]
-    if FLOOR_TAG in prev_text:
+    if FLOOR_TAG in prev_text[floor.end() if floor else 0 :]:
         raise findings.RefusedError(
             f"previous schema {release.ext}--{release.prev_v}.sql uses the reserved"
             f" ${FLOOR_TAG}$ tag other than as its one leading floor block"
@@ -433,7 +354,8 @@ def schemas(prev_text: str, new_text: str, release: Release) -> tuple[Schema, Sc
             f"candidate schema {release.ext}--{release.new_v}.sql carries the"
             f" reserved ${FLOOR_TAG}$ tag; the floor block is packaging, never schema"
         )
-    return index(split_statements(prev_text)), index(split_statements(new_text))
+    prev = split_statements(prev_text)
+    return index(prev[1:] if floor else prev), index(split_statements(new_text))
 
 
 def guard(ext: str) -> str:

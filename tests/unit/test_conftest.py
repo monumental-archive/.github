@@ -4,15 +4,18 @@ Each row plants a test with pytester and runs it in this process, with
 a planted conftest that takes the three hooks from tests/conftest.py,
 so the row sees each do its work: the environment cleared for a test
 and for its file's import, and given back after; the working directory
-held. The `flushed` fixture's rows run in this process: a
-line printed with `flush=True` is kept, one printed bare is not, and
-the stand-in is standard output only while the row runs.
+held. One takes the run's two as well: the shims directory, the same for
+the whole run and gone after it (#3815). The `flushed` fixture's rows
+run in this process: a line printed with `flush=True` is kept, one
+printed bare is not, and the stand-in is standard output only while the
+row runs.
 """
 
 from __future__ import annotations
 
 import os
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -30,6 +33,10 @@ from tests.conftest import (
     pytest_runtest_setup,
     pytest_runtest_teardown,
 )
+"""
+RUN_CONFTEST = f"""\
+{CONFTEST}
+from tests.conftest import pytest_configure, pytest_unconfigure
 """
 
 
@@ -120,6 +127,38 @@ def test_the_environment_is_restored_after_collection(
     result = pytester.runpytest_inprocess("--collect-only", "-q")
     result.stdout.fnmatch_lines(["test_reads.py::test_reads"])
     assert dict(os.environ) == before
+
+
+def test_a_run_has_one_shims_directory_and_takes_it_away(
+    pytester: pytest.Pytester,
+) -> None:
+    """An import, a session fixture and each test see the one value (#3815)."""
+    pytester.makepyfile(
+        test_reads="""
+        import os
+        from pathlib import Path
+
+        import pytest
+
+        AT_IMPORT = os.environ["MISE_SHIMS_DIR"]
+
+
+        @pytest.fixture(scope="session")
+        def of_session():
+            return os.environ["MISE_SHIMS_DIR"]
+
+
+        @pytest.mark.parametrize("row", range(3))
+        def test_reads(row, of_session):
+            assert os.environ["MISE_SHIMS_DIR"] == of_session == AT_IMPORT
+            assert Path(AT_IMPORT).is_dir()
+            Path("seen").write_text(AT_IMPORT)
+        """
+    )
+    pytester.makeconftest(RUN_CONFTEST)
+    result = pytester.runpytest_inprocess()
+    result.assert_outcomes(passed=3)
+    assert not Path((pytester.path / "seen").read_text()).exists()
 
 
 def test_a_test_that_leaves_the_directory_moved_fails_by_name(

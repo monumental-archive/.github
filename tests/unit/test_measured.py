@@ -32,6 +32,7 @@ from belt import (
     pinned,
     shard,
     shard_runner,
+    workflow_command,
 )
 from belt.cargo_env import INCREMENTAL, NO_DEBUG
 from belt.tree import MISE, ROOT
@@ -208,6 +209,12 @@ def test_outside_a_repository_nothing_runs(
     assert err.startswith(
         f"{TASK}: git could not name the tree (exit 128): fatal: not a git repository"
     ), err
+
+
+def test_a_root_that_ends_in_a_space_is_read_whole(row: Measured) -> None:
+    """The path as git names it, less its line's end (#3662)."""
+    row.tree = row.tmp / "a tree "
+    assert row.plant() == Path(measured.toplevel())
 
 
 def test_a_repository_git_cannot_read_runs_nothing(
@@ -420,7 +427,9 @@ def test_a_nextest_listing_out_of_shape_is_one_finding(
     row.monkeypatch.setenv("ORG_SHARD", "1/2")
     argv = ["cargo", "nextest", "run", "--workspace"]
     assert launcher.ended(lambda: measured.main(argv)) == 1
-    assert capsys.readouterr() == ("", f"{TASK}: rust-suites is not an object\n")
+    listing = "`cargo nextest list --message-format json` is not nextest's listing"
+    said = f"{TASK}: {listing}: rust-suites is not an object\n"
+    assert capsys.readouterr() == ("", said)
 
 
 def test_the_whole_run_is_no_share(row: Measured) -> None:
@@ -489,7 +498,7 @@ def test_a_recording_shard_is_followed_before_it_is_run(
     def share(
         command: list[str], _k: int, _n: int, _env: object
     ) -> shard_runner.Handed:
-        print("the share")
+        workflow_command.say("the share")
         return shard_runner.Handed([*command, "ex/a"], reader=times)
 
     followed: list[tuple[Path, list[str]]] = []
@@ -833,6 +842,7 @@ def test_an_untracked_go_mod_is_no_go_tree(row: Measured) -> None:
             "-exec=x on its go test",
         ),
         (["go", "test", "-coverpkg", "./..."], {}, "-coverpkg on its go test"),
+        (["sh", "-c", "go test -cover; true"], {}, "-cover on its go test"),
         (
             ["go", "test", "./..."],
             {"GOFLAGS": "-covermode=set"},
@@ -895,10 +905,15 @@ def test_a_measuring_flag_of_the_tasks_own_is_refused(
         "go test ./... | tee -cover",
         "test -cover",
         "go build -cover && true",
+        "go test ./... -run exec",
+        "go test cover",
     ],
 )
 def test_words_outside_a_go_test_are_not_go_flags(row: Measured, line: str) -> None:
-    """`find -exec`, an `-args` tail, a later command: the command's, not go's."""
+    """`find -exec`, an `-args` tail, a later command: the command's, not go's.
+
+    Nor is a word with no dash, whatever flag it is named like (#3662).
+    """
     row.plant(GO_TREE)
     row.in_run()
     assert reached(["sh", "-c", line]).argv == ["sh", "-c", line]

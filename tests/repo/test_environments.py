@@ -324,6 +324,13 @@ mkdir -p "$2/bin"
 echo '#!/bin/sh' > "$2/bin/cargo-fuzz"
 chmod +x "$2/bin/cargo-fuzz"
 """
+# The real mise, each start of it logged. mise links a shim to the mise on
+# PATH, which can be this one, and knows a shim by the path it was started by:
+# so the real one is started by a link of the same name.
+LOGGED = """#!/bin/bash
+echo "${0##*/} $*" >> "${STARTS}"
+exec "${REAL}/${0##*/}" "$@"
+"""
 
 
 def test_a_fuzz_lint_finds_its_tool_on_a_clean_store(
@@ -332,7 +339,8 @@ def test_a_fuzz_lint_finds_its_tool_on_a_clean_store(
     """Beside a lint that installs a tool of its own, from an empty store (#3611).
 
     The `fuzz` environment is the belt's own file, whose tool a stand-in cargo
-    builds. The lint has the tool first, and next refuses a harness with a
+    builds when mise's shim is first started: the belt asks for no install
+    (#3623). The lint has the tool first, and next refuses a harness with a
     lockfile of its own, so that refusal says the tool was found.
     """
     belt = scratch.tmp / "belt"
@@ -348,11 +356,16 @@ def test_a_fuzz_lint_finds_its_tool_on_a_clean_store(
     track(scratch.repo)
     bins = scratch.tmp / "bin"
     store.plant(bins / "cargo", CARGO)
+    store.plant(bins / "mise", LOGGED)
+    real, starts = scratch.tmp / "real", scratch.tmp / "starts"
+    real.mkdir()
+    for name in ("mise", "cargo-fuzz"):
+        (real / name).symlink_to(support.tool("mise"))
     path = f"{bins}{os.pathsep}{repo_support.path_without('cargo-fuzz')}"
     done = subprocess.run(
         ["mise", "run", "lint:fuzz-build", ":::", "lint:go-tidy"],
         cwd=scratch.repo,
-        env=scratch.env | {"PATH": path},
+        env=scratch.env | {"PATH": path, "STARTS": str(starts), "REAL": str(real)},
         capture_output=True,
         text=True,
         timeout=60,
@@ -361,6 +374,9 @@ def test_a_fuzz_lint_finds_its_tool_on_a_clean_store(
     assert (installs / "http-held-go").is_dir(), done.stderr
     assert "lint:fuzz-build: fuzz/Cargo.lock is committed" in done.stderr
     assert list(installs.glob("cargo-cargo-fuzz/*/bin/cargo-fuzz"))
+    asked = starts.read_text().splitlines()
+    assert "mise which cargo-fuzz" in asked
+    assert not [line for line in asked if line.startswith("mise install")]
 
 
 # A repository that takes the belt: a file for each of the two lints to judge.
@@ -407,29 +423,62 @@ def ran(tmp_path: Path, env: support.Env) -> Callable[[str], tuple[int, str]]:
     return run
 
 
-@pytest.mark.parametrize(
-    ("task", "tool"), [("lint:reuse", "reuse"), ("lint:yaml", "yamllint")]
-)
-def test_a_tree_without_the_pypi_file_is_red_naming_it(
-    task: str,
-    tool: str,
-    tmp_path: Path,
-    track: support.Track,
-    ran: Callable[[str], tuple[int, str]],
-) -> None:
-    """Mise says nothing of the file a tree lacks, so the lint does (#3589)."""
+@pytest.fixture
+def judged(tmp_path: Path, track: support.Track) -> Path:
+    """Plant a repository that takes the belt and no environment, at `repo`.
+
+    Returns:
+        The tree.
+
+    """
     tree = tmp_path / "repo"
     for name, text in JUDGED.items():
         (tree / name).parent.mkdir(parents=True, exist_ok=True)
         (tree / name).write_text(text)
     (tree / "mise.toml").write_text(repo_support.delivered())
     track(tree)
+    return tree
+
+
+@pytest.fixture
+def take_pypi(
+    judged: Path, plant: repo_support.Plant, track: support.Track
+) -> Callable[[], None]:
+    """Give a row the step that adds the `pypi` environment to its tree.
+
+    With the file come its lock and the trees that names, as in a repository:
+    mise finds a tool installed from a tree by its lock alone (#3618).
+
+    Returns:
+        The step.
+
+    """
+
+    def take() -> None:
+        locked = ("mise.pypi.lock", ".mise/locks/mise.pypi/")
+        names = repo_support.tracked(repo_support.CANON, *locked)
+        own = f'include = ["{INCLUDE / "pypi.toml"}"]\n'
+        plant(judged, names, {"mise.pypi.toml": own})
+        track(judged)
+
+    return take
+
+
+@pytest.mark.parametrize(
+    ("task", "tool"), [("lint:reuse", "reuse"), ("lint:yaml", "yamllint")]
+)
+def test_a_tree_without_the_pypi_file_is_red_naming_it(
+    task: str,
+    tool: str,
+    take_pypi: Callable[[], None],
+    ran: Callable[[str], tuple[int, str]],
+) -> None:
+    """Mise says nothing of the file a tree lacks, so the lint does (#3589)."""
     status, said = ran(task)
     assert status == 1, said
     lacks = f"{tool} is of the pypi environment, which this tree lacks"
     assert f"{task}: {lacks}\n  {support.lacks('pypi')}\n" in said
-    (tree / "mise.pypi.toml").write_text(f'include = ["{INCLUDE / "pypi.toml"}"]\n')
-    track(tree)
+    take_pypi()
     status, said = ran(task)
     assert status == 0, said
 

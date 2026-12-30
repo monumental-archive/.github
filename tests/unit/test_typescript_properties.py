@@ -418,17 +418,37 @@ def test_a_vitest_that_cannot_start_is_one_finding(
     )
 
 
-def test_a_bad_audit_seed_is_a_usage_error(leg: Leg) -> None:
-    """ORG_PROPERTY_SEED that is not an integer: exit 2, named."""
+@pytest.mark.parametrize(
+    "seed",
+    ["seven", "-1", "\u0667", "1" * 4301],
+    ids=["word", "sign", "script", "long"],
+)
+def test_a_bad_audit_seed_is_a_usage_error(seed: str, leg: Leg) -> None:
+    """ORG_PROPERTY_SEED that is no number in ASCII digits: exit 2, named."""
     done = leg(
         AUDIT,
         {"pnpm-lock.yaml": LOCK_BOTH, "a.prop.test.ts": PROPERTY},
-        env={"ORG_PROPERTY_SEED": "seven"},
+        env={"ORG_PROPERTY_SEED": seed},
     )
     assert done.returncode == 2
-    assert (
-        "ORG_PROPERTY_SEED must be a non-negative integer, got 'seven'" in done.stderr
+    said = f"ORG_PROPERTY_SEED must be an integer from 0 to 2147483647, got '{seed}'"
+    assert said in done.stderr
+
+
+def test_a_seed_no_run_could_have_drawn_is_refused(leg: Leg) -> None:
+    """2^31, one past the last the audit draws: refused, not run as 0 (#3774)."""
+    done = leg(AUDIT, AUDIT_FILES, env={"ORG_PROPERTY_SEED": str(2**31)})
+    assert (done.returncode, done.argv, done.stdout) == (2, None, "")
+    assert done.stderr == (
+        "audit:typescript-properties: ORG_PROPERTY_SEED must be an integer from 0"
+        " to 2147483647, got '2147483648'\n"
     )
+
+
+def test_the_last_seed_a_run_could_have_drawn_is_run(leg: Leg) -> None:
+    """2^31 - 1 is below the bound: handed to fast-check as it was given."""
+    done = leg(AUDIT, AUDIT_FILES, env={"ORG_PROPERTY_SEED": str(2**31 - 1)})
+    assert (done.returncode, done.seed) == (0, "2147483647"), done.stderr
 
 
 def test_a_bad_seed_with_no_fast_check_is_the_skip(leg: Leg) -> None:
@@ -486,7 +506,7 @@ def test_a_bad_seed_raises_the_usage_refusal(
         tp.main([AUDIT])
     got = refused.value
     assert (str(got), got.subject, got.status, got.task) == (
-        "ORG_PROPERTY_SEED must be a non-negative integer, got 'seven'",
+        "ORG_PROPERTY_SEED must be an integer from 0 to 2147483647, got 'seven'",
         "",
         2,
         "audit:typescript-properties",
@@ -682,7 +702,7 @@ def test_a_listing_that_fails_is_red(leg: Leg) -> None:
     assert done.returncode == 1
     assert done.stderr == (
         "test:typescript-properties: vitest could not list the files the"
-        " repository's own config collects:\n  warn \ufffd\n  listed\n"
+        " repository's own config collects:\n  warn \\xff\n  listed\n"
     )
 
 
@@ -949,7 +969,7 @@ def test_one_of_one_is_the_whole_run_at_the_base() -> None:
 
 
 def test_a_seed_past_fast_check_s_bound_begins_again() -> None:
-    """The last seed fast-check takes, then 0: a shard's, or one given."""
+    """The last seed fast-check takes, then 0 for the shard after it."""
     assert tp.share(10, 2**31 - 1, 1, 2).seed == 2**31 - 1
     assert tp.share(10, 2**31 - 1, 2, 2).seed == 0
 
@@ -1129,7 +1149,7 @@ def test_a_file_outside_the_working_directory_is_named_from_it(
     (tmp_path / "repo").mkdir()
     monkeypatch.chdir(tmp_path / "repo")
     outside = tmp_path / "other" / "a.prop.test.ts"
-    assert tp.relative(str(outside)) == "../other/a.prop.test.ts"
+    assert tp.relative(outside) == "../other/a.prop.test.ts"
 
 
 @pytest.fixture
@@ -1391,11 +1411,45 @@ def test_a_misshapen_record_is_refused_by_name(field: str, kind: str) -> None:
     assert str(refused.value) == f"property record 2: {field} is not {kind}"
 
 
-def test_a_record_that_is_no_object_is_refused_by_name() -> None:
-    """A line of JSON that is not a record."""
+@pytest.mark.parametrize(
+    ("read", "where"),
+    [
+        (
+            lambda name: tp.report_runs({"testResults": [{"name": name}]}),
+            "testResults[0].name",
+        ),
+        (lambda name: tp.listed_files([{"file": name}]), "listing[0].file"),
+        (
+            lambda name: tp.recorded(json.dumps(FIELDS | {"file": name}).encode()),
+            "property record 1: file",
+        ),
+    ],
+    ids=["report", "listing", "record"],
+)
+def test_a_file_no_path_can_name_is_refused(
+    read: Callable[[str], object], where: str
+) -> None:
+    """A NUL in a name another program wrote: refused by where it stands."""
     with pytest.raises(decoded.UndecodableError) as refused:
-        tp.recorded(b"5\n")
-    assert str(refused.value) == "property record 1 is not an object"
+        read("a\0b")
+    assert str(refused.value) == f"{where} is not a path"
+
+
+@pytest.mark.parametrize(
+    ("line", "said"),
+    [
+        (b"5", " is not an object"),
+        (b"{", ": Expecting property name enclosed in double quotes: line 1"),
+        (b"\xff", ": not UTF-8: byte 0 cannot be decoded"),
+    ],
+    ids=["no object", "cut short", "no text"],
+)
+def test_a_line_that_is_no_record_is_refused_by_name(line: bytes, said: str) -> None:
+    """What a worker that died mid-write leaves, or anything else: its number."""
+    whole = json.dumps(FIELDS).encode()
+    with pytest.raises(decoded.UndecodableError) as refused:
+        tp.recorded(whole + b"\n" + line)
+    assert str(refused.value).startswith(f"property record 2{said}")
 
 
 @pytest.mark.parametrize(
@@ -1430,8 +1484,8 @@ def test_the_task_is_named_where_mise_named_none(leg: Leg) -> None:
     """Run outside mise, a finding still carries the task's name (#1934)."""
     done = leg(AUDIT, AUDIT_FILES, env={"ORG_PROPERTY_SEED": "-1"})
     assert done.stderr == (
-        "audit:typescript-properties: ORG_PROPERTY_SEED must be a"
-        " non-negative integer, got '-1'\n"
+        "audit:typescript-properties: ORG_PROPERTY_SEED must be an integer from 0"
+        " to 2147483647, got '-1'\n"
     )
 
 
@@ -1441,7 +1495,7 @@ def test_a_given_task_name_wins(leg: Leg) -> None:
         AUDIT, AUDIT_FILES, env={"ORG_PROPERTY_SEED": "x", "MISE_TASK_NAME": "mine"}
     )
     assert done.stderr == (
-        "mine: ORG_PROPERTY_SEED must be a non-negative integer, got 'x'\n"
+        "mine: ORG_PROPERTY_SEED must be an integer from 0 to 2147483647, got 'x'\n"
     )
 
 

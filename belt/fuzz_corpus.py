@@ -70,6 +70,7 @@ from belt import (
     lazy_tools,
     pinned,
     tracked,
+    workflow_command,
 )
 from belt.skipped import skipped
 
@@ -214,11 +215,6 @@ def copy(target: str, dest: Path) -> int:
     return len(files)
 
 
-def said(text: str) -> None:
-    """Pass a tool's captured words through, as the shell's printf did."""
-    sys.stderr.write(text.rstrip("\n") + "\n")
-
-
 def rooted() -> bool:
     """Ask whether fuzz/Cargo.toml declares a workspace of its own.
 
@@ -299,11 +295,11 @@ def locked() -> bool:
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
-        text=True,
     )
     if probe.returncode == 0:
         return True
-    if STALE in probe.stderr:
+    words = decoded.shown_text(probe.stderr)
+    if STALE in words:
         findings.finding(
             "",
             f"{LOCK} is stale — it would be rewritten by the build",
@@ -311,7 +307,7 @@ def locked() -> bool:
         )
     else:
         findings.finding("", "the workspace does not resolve — cargo says:")
-    said(probe.stderr)
+    workflow_command.say_lines(words, stream=sys.stderr)
     return False
 
 
@@ -377,7 +373,6 @@ def replayed(targets: list[str], scratch: Path) -> bool:
             env=environment(),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
         )
         if run.returncode:
             findings.finding(
@@ -386,7 +381,9 @@ def replayed(targets: list[str], scratch: Path) -> bool:
                 " — libFuzzer says:",
                 FIX,
             )
-            said(run.stdout)
+            workflow_command.say_lines(
+                decoded.shown_text(run.stdout), stream=sys.stderr
+            )
     return findings.written() == before
 
 
@@ -412,17 +409,17 @@ def main(argv: list[str]) -> int:
     if build.returncode:
         return build.returncode
     listed = subprocess.run(
-        [pinned.toolchain("cargo"), "fuzz", "list"], stdout=subprocess.PIPE, text=True
+        [pinned.toolchain("cargo"), "fuzz", "list"], stdout=subprocess.PIPE
     )
     if listed.returncode:
         return listed.returncode
-    targets = listed.stdout.split()
+    targets = decoded.load_text(listed.stdout).split()
     with tempfile.TemporaryDirectory() as directory:
         scratch = Path(directory)
         seeds = seeded(targets, scratch)
         if not replayed(targets, scratch):
             return 1
-    print(
+    workflow_command.say(
         f"lint:fuzz-build: {len(targets)} target(s) build, lockfile current,"
         f" {seeds} committed seed(s) replay clean"
     )

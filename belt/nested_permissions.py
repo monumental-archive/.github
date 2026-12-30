@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import argparse
 
-from belt import decoded, findings, selections, workflow_yaml
+from belt import decoded, findings, selections, workflow_command, workflow_yaml
 from belt.skipped import skipped
 
 EXIT_RED = 1
@@ -81,5 +81,7 @@ def main(argv: list[str]) -> int:
             "", "nested uses: job with no permissions block:", [*bad, *TAIL]
         )
         return EXIT_RED
-    print(f"lint:nested-permissions: {checked} workflow(s) with uses: jobs clean")
+    workflow_command.say(
+        f"lint:nested-permissions: {checked} workflow(s) with uses: jobs clean"
+    )
     return 0

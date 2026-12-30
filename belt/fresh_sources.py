@@ -32,10 +32,8 @@ Exit 0 with one line. A git that cannot list the files ends it
 
 import argparse
 import os
-from pathlib import Path
 
-from belt import fuzz_search_rust, rustc
-from belt.tracked import tracked
+from belt import fuzz_search_rust, rustc, tracked, workflow_command
 
 
 class Args(argparse.Namespace):
@@ -46,10 +44,12 @@ class Args(argparse.Namespace):
 
 def refresh() -> None:
     """Give every tracked file the present time."""
-    present = [path for path in tracked() if Path(path).exists()]
+    present = tracked.files()
     for path in present:
         os.utime(path)
-    print(f"fresh-sources: {len(present)} tracked files given the present time")
+    workflow_command.say(
+        f"fresh-sources: {len(present)} tracked files given the present time"
+    )
 
 
 def age_library() -> None:
@@ -60,7 +60,9 @@ def age_library() -> None:
     files = [path for path in source.rglob("*") if path.is_file()]
     for path in files:
         os.utime(path, (0, 0))
-    print(f"fresh-sources: {len(files)} files of {nightly}'s library given the epoch")
+    workflow_command.say(
+        f"fresh-sources: {len(files)} files of {nightly}'s library given the epoch"
+    )
 
 
 def main(argv: list[str]) -> int:

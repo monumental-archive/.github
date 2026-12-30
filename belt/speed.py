@@ -100,6 +100,7 @@ from belt import (
     session,
     tool_run,
     tracked,
+    workflow_command,
 )
 from belt.skipped import Skip, skipped
 
@@ -114,7 +115,7 @@ LIMIT = 1.25
 # How many times the release's instructions a command may execute.
 COUNT_LIMIT = 1.05
 # How cachegrind says a program's count when it ends.
-COUNT = re.compile(r"I +refs: +([\d,]+)")
+COUNT = re.compile(r"I +refs: +([1-9][0-9]{0,2}(?:,[0-9]{3})*)$", re.MULTILINE)
 # Where the servers listen, and the word of `serve.run` that takes it.
 HOST = "127.0.0.1"
 ADDRESS = "{address}"
@@ -130,7 +131,7 @@ class Command:
 
     name: str
     run: list[str]
-    stdin: str
+    stdin: Path
 
 
 @dataclass(frozen=True)
@@ -192,10 +193,11 @@ def words(value: object, where: str) -> list[str]:
         Its words, at least one.
 
     Raises:
-        decoded.UndecodableError: it is not a list of strings, or is empty.
+        decoded.UndecodableError: it is not a list of strings, is empty, or
+            holds a NUL, at which the system would end the word.
 
     """
-    if not decoded.is_strings(value) or not value:
+    if not decoded.is_strings(value) or not value or any("\0" in w for w in value):
         raise decoded.UndecodableError(f"{where} is not a list of words")
     return value
 
@@ -217,7 +219,7 @@ def case_of(entry: object, where: str, *, served: bool) -> Command | Request:
     if ("run" in table) == ("get" in table):
         raise decoded.UndecodableError(f"{name}: a case has one of run and get")
     if "run" in table:
-        stdin = decoded.as_str(table.get("stdin", os.devnull), f"{name}: stdin")
+        stdin = decoded.as_path(table.get("stdin", os.devnull), f"{name}: stdin")
         return Command(name, words(table["run"], f"{name}: run"), stdin)
     if "stdin" in table:
         raise decoded.UndecodableError(f"{name}: a get takes no stdin")
@@ -281,7 +283,8 @@ def adoption() -> tuple[Plan, str] | Skip:
     if not tracked.answer("list the releases", merged):
         return Skip("no v* tag reachable from HEAD, so no release to compare with")
     nearest = ["describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD"]
-    return plan, tracked.answer("name the last release", nearest).decode().strip()
+    named = tracked.answer("name the last release", nearest)
+    return plan, decoded.load_text(named).strip()
 
 
 def ports() -> tuple[int, int]:
@@ -317,14 +320,24 @@ def mise(
 
 def export(tag: str, into: Path) -> None:
     """Unpack a release's tree into a new directory."""
-    into.mkdir()
     command = ["archive", "--format=tar.gz", f"refs/tags/{tag}"]
     archives.extract(tracked.answer(f"archive {tag}", command), into)
 
 
 def heading(label: str) -> None:
-    """Head what a tree's build writes in the log; `tool_run` flushes it."""
-    print(f"{findings.task_name()}: building {label}")
+    """Head what a tree's build writes in the log."""
+    workflow_command.say(f"{findings.task_name()}: building {label}")
+
+
+def source_of(name: str, entry: object) -> str | None:
+    """Read which file set a variable, from mise's entry for it.
+
+    Returns:
+        The file's path, or None for one no file set, as PATH.
+
+    """
+    source = decoded.as_object(entry, name).get("source")
+    return None if source is None else decoded.as_str(source, f"{name}'s source")
 
 
 def own_variables() -> set[str]:
@@ -351,9 +364,7 @@ def own_variables() -> set[str]:
     try:
         variables = decoded.as_object(decoded.load_json(done.stdout), "the answer")
         return {
-            name
-            for name, entry in variables.items()
-            if decoded.as_object(entry, name).get("source") in files
+            name for name, entry in variables.items() if source_of(name, entry) in files
         }
     except decoded.UndecodableError as err:
         raise findings.RefusedError(f"{asked}: {err}", subject=HERE) from err
@@ -417,7 +428,7 @@ def unserved(tree: Tree, why: str) -> NoReturn:
         findings.RefusedError: always.
 
     """
-    wrote = tree.log.read_text(errors="replace").splitlines()
+    wrote = decoded.lines(decoded.shown_text(tree.log.read_bytes()))
     raise findings.RefusedError(f"the server {why}", wrote, subject=tree.label)
 
 
@@ -481,10 +492,10 @@ def command(case: Command, tree: Tree, under: Sequence[str] = ()) -> float:
     """
     program, *arguments = case.run
     try:
-        with Path(case.stdin).open("rb") as given:
+        with case.stdin.open("rb") as given:
             return ran([*under, str(tree.top / program), *arguments], given)
     except OSError as err:
-        raise findings.RefusedError(str(err.strerror), subject=case.stdin) from err
+        raise findings.RefusedError(str(err.strerror), subject=str(case.stdin)) from err
 
 
 def count(case: Command, tree: Tree, valgrind: str) -> int:
@@ -517,12 +528,14 @@ def count(case: Command, tree: Tree, valgrind: str) -> int:
         except CaseRefusedError as refused:
             why = f"{refused} under Valgrind in {tree.label}"
             raise CaseRefusedError(why) from refused
-        said = log.read_text(errors="replace")
+        # The program's own words are in it, in any bytes; the count's line is
+        # Valgrind's.
+        said = decoded.shown_text(log.read_bytes())
     found = COUNT.search(said)
     if found is None:
         raise findings.RefusedError(
             f"Valgrind said no count in {tree.label}",
-            said.splitlines(),
+            decoded.lines(said),
             subject=case.name,
         )
     return int(str(found[1]).replace(",", ""))
@@ -561,7 +574,7 @@ def request(case: Request, tree: Tree) -> float:
         raise CaseRefusedError(f"its server exited {tree.ended}")
     try:
         status, took = answered(tree.port, case.get)
-    except (OSError, http.client.HTTPException) as err:
+    except (OSError, http.client.HTTPException, UnicodeEncodeError) as err:
         raise findings.RefusedError(
             f"{tree.label}: no answer to {case.get}: {err!r}", subject=case.name
         ) from err

@@ -407,9 +407,39 @@ def test_a_tracefile_is_read_as_its_writer_means_it() -> None:
     assert coverage_merge.read_lcov(VITEST) == {
         "src/a:b.ts": (
             {1: 5, 2: 0},
-            {("10", "0", "0"): 1, ("9", "0", "0"): 0, ("9", "0", "1"): 3},
+            {(10, "0", "0"): 1, (9, "0", "0"): 0, (9, "0", "1"): 3},
         )
     }
+
+
+@pytest.mark.parametrize(
+    "record",
+    ["DA:x,1", "DA:1", "DA:1,inf", "BRDA:1,0", "BRDA:x,0,0,1", "BRDA:1,0,0,nan"],
+)
+def test_a_record_that_is_none_is_refused_by_name(tmp_path: Path, record: str) -> None:
+    """The record quoted, and the file that holds it: never a traceback (#3662)."""
+    kind = record.partition(":")[0]
+    report = tmp_path / "lcov.info"
+    report.write_text(f"SF:a\n{record}\n")
+    with pytest.raises(decoded.UndecodableError) as refused:
+        coverage_merge.merged_files([report])
+    assert str(refused.value) == f"'{record}' is not an lcov {kind} record"
+    assert refused.value.subject == str(report)
+
+
+@pytest.mark.parametrize("ending", ["", "\r\n"])
+def test_a_name_that_ends_in_a_carriage_return_is_refused(ending: str) -> None:
+    """Written again it would be another file's name (#3662)."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        coverage_merge.read_lcov(f"SF:a\nDA:1,1\nend_of_record\nSF:a\r{ending}")
+    assert str(refused.value) == r"'SF:a\r' is not an lcov SF record"
+
+
+def test_a_carriage_return_elsewhere_in_a_name_is_read() -> None:
+    """One inside it is the name's, and one before the newline the line's (#3662)."""
+    read = coverage_merge.read_lcov("SF:a\rb\nSF:c\r\n")
+    assert list(read) == ["a\rb", "c"]
+    assert coverage_merge.read_lcov(coverage_merge.write_lcov(read)) == read
 
 
 def test_a_merge_into_nothing_is_the_tracefile() -> None:
@@ -648,3 +678,44 @@ def test_no_rows_directory_gathers_none_into_a_new_run(
         assert coverage_merge.main([f"{scratch}/rows", str(run)]) == 0
         assert run.is_dir()
     assert capfd.readouterr().out == f"coverage_merge: 0 row(s) gathered into {run}\n"
+
+
+def test_lines_found_and_hit_sum_over_every_file(tmp_path: Path) -> None:
+    """LF and LH summed, printed as awk's %.16g did; other lines ignored."""
+    report = tmp_path / "lcov.info"
+    report.write_text("SF:a\nLF:13\nLH:8\nSF:b\nLF:0\nLH:0\nDA:1,1\n")
+    assert coverage_merge.lines_percent(report) == "61.53846153846154"
+    assert not coverage_merge.lines_percent(tmp_path / "none")
+
+
+def test_a_count_is_read_with_space_around_it(tmp_path: Path) -> None:
+    """Space around a count is no part of it."""
+    report = tmp_path / "lcov.info"
+    report.write_text("LF: 4 \nLH: 1 \n")
+    assert coverage_merge.lines_percent(report) == "25"
+
+
+def test_only_line_counts_are_lines(tmp_path: Path) -> None:
+    """Branch and function counts are not lines; one line found is a figure."""
+    report = tmp_path / "lcov.info"
+    report.write_text("LF:1\nLH:1\nBRF:4\nBRH:2\nFNF:3\n")
+    assert coverage_merge.lines_percent(report) == "100"
+
+
+@pytest.mark.parametrize("record", ["LF:²", "LH:1:0", "LF:", "LH:-1"])
+def test_a_total_that_is_no_number_is_refused(tmp_path: Path, record: str) -> None:
+    """Never left out, which would hold a floor to too high a figure (#3662)."""
+    report = tmp_path / "lcov.info"
+    report.write_text(f"SF:a\n{record}\nLF:4\nLH:1\n")
+    with pytest.raises(decoded.UndecodableError) as refused:
+        coverage_merge.lines_percent(report)
+    kind = record.partition(":")[0]
+    assert str(refused.value) == f"'{record}' is not an lcov {kind} record"
+    assert refused.value.subject == str(report)
+
+
+def test_a_report_with_no_line_found_has_no_figure(tmp_path: Path) -> None:
+    """Nothing over nothing is no percentage."""
+    report = tmp_path / "lcov.info"
+    report.write_text("SF:a\nLF:0\nLH:0\n")
+    assert not coverage_merge.lines_percent(report)

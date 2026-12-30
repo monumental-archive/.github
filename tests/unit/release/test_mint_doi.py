@@ -129,7 +129,7 @@ import pytest
 
 from belt import decoded, findings, launcher
 from belt.release import mint_doi
-from tests.support import dropping_host
+from tests.support import answering, dropping_host
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -2971,7 +2971,7 @@ def test_a_create_that_fails_is_red_naming_the_request(
 def test_a_tarball_that_cannot_be_fetched_is_red(
     capfd: pytest.CaptureFixture[str], mint: Mint
 ) -> None:
-    """The gh CLI's own error is passed on, what UTF-8 cannot read replaced."""
+    """The gh CLI's own error is passed on, what UTF-8 cannot read escaped."""
     minting = mint("0BSD", tar_fail=True)
     status = launcher.ended(
         lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
@@ -2979,24 +2979,72 @@ def test_a_tarball_that_cannot_be_fetched_is_red(
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
     assert run.stderr == (
-        "gh: � Not Found\n"
+        "gh: \\xff Not Found\n"
         "::error::mint-doi: the source tarball of v1.3.5 could not be fetched\n"
     )
     assert run.requests == []
 
 
-def test_a_citation_that_is_not_utf8_is_no_citation(
+def test_a_token_http_cannot_carry_is_never_printed(
     capfd: pytest.CaptureFixture[str], mint: Mint
 ) -> None:
-    """The read succeeded, but its content does not decode: refused by name."""
+    """The refusal names the header; its value was printed before (#3651)."""
+    minting = mint("0BSD")
+    minting.environ["ZENODO_TOKEN"] = f"{support.FAKE_CREDENTIAL}\n"
+    status = launcher.ended(
+        lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
+    )
+    run = minting.ran(status, capfd.readouterr())
+    assert run.returncode == 1
+    assert "the Authorization header holds what HTTP cannot carry" in run.stderr
+    assert support.FAKE_CREDENTIAL not in run.stdout
+
+
+def test_a_citation_that_is_not_utf8_is_refused_as_that(
+    capfd: pytest.CaptureFixture[str], mint: Mint
+) -> None:
+    """The tag has the file, so it is not said to have none (#3679)."""
     minting = mint("0BSD", cff_raw=b"\xff")
     status = launcher.ended(
         lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
     )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
-    assert "::error::mint-doi: no CITATION.cff at v1.3.5 — " in run.stdout
+    assert run.stderr == (
+        "::error::mint-doi: UndecodableError: not UTF-8: byte 0 cannot be decoded\n"
+    )
     assert run.requests == []
+
+
+@pytest.mark.parametrize(
+    ("content", "refusal", "said"),
+    [
+        pytest.param(
+            base64.b64encode(b"\xff"),
+            decoded.UndecodableError,
+            r"^not UTF-8: byte 0 ",
+            id="not UTF-8",
+        ),
+        pytest.param(
+            b"a",
+            findings.RefusedError,
+            r"^no CITATION\.cff at v1\.3\.5 — ",
+            id="not base64",
+        ),
+    ],
+)
+def test_content_that_is_no_text_is_refused(
+    content: bytes, refusal: type[findings.RefusedError], said: str
+) -> None:
+    """Of the file the tag has, and of an answer that is no file's content."""
+    step = mint_doi.Mint(
+        None, mint_doi.Zenodo("", "", ""), "1.3.5", "v1.3.5", "o/r", "summary"
+    )
+    with (
+        answering.answering(lambda _: answering.Answer(out=content)),
+        pytest.raises(refusal, match=said),
+    ):
+        step.fetch()
 
 
 def test_compact_writes_utf8_as_jq_does() -> None:
@@ -3093,15 +3141,14 @@ def test_a_link_http_cannot_send_is_no_answer(
 def test_a_repository_name_with_no_owner_is_red(
     capfd: pytest.CaptureFixture[str], mint: Mint
 ) -> None:
-    """GITHUB_REPOSITORY is owner/name; anything else ends the step by name."""
+    """Anything but owner/name is refused before a draft is made (#3723)."""
     minting = mint("0BSD", repo="edtf")
     status = launcher.ended(
         lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
     )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
-    assert run.stderr.endswith(
-        "::error::mint-doi: ValueError: not enough values to unpack"
-        " (expected 2, got 1)\n"
+    assert run.stderr == (
+        "::error::mint-doi: 'edtf' is not a repository's owner/name\n"
     )
-    assert run.made("PUT", "/api/files/") == []
+    assert not run.requests

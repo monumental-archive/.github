@@ -19,6 +19,7 @@ import pytest
 
 from belt import citations, decoded, findings, launcher, pinned
 from tests.support import shared as support
+from tests.support import trees
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -161,6 +162,56 @@ def test_docs_without_markdown_is_red(
         "  there is nothing to resolve, so there is nothing to report"
         " clean (#738).\n"
     ) == err
+
+
+def test_each_document_that_is_no_file_is_refused_by_name(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deleted and not staged, or a submodule: nothing is asked (#3704)."""
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
+    org = Org()
+    with trees.standing(
+        {**CANON, **DOC, "docs/gone.md": None}, submodules=["docs/sub.md"]
+    ):
+        status = launcher.ended(lambda: citations.main([], net=org))
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err == (
+        f"{TASK}: docs/gone.md: cannot be read: No such file or directory\n"
+        f"{TASK}: docs/sub.md: cannot be read: Is a directory\n"
+    )
+    assert org.asked == []
+
+
+def test_a_deleted_document_and_no_gh_are_both_named(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One missing input hides no other (#3704)."""
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
+    with trees.standing({**CANON, "docs/gone.md": None}):
+        monkeypatch.setattr("shutil.which", support.answers_none)
+        status = launcher.ended(lambda: citations.main([]))
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    heads = [line for line in err.splitlines() if not line.startswith("  ")]
+    assert heads == [
+        f"{TASK}: docs/gone.md: cannot be read: No such file or directory",
+        f"{TASK}: gh is not on PATH",
+    ]
+
+
+def test_only_a_deleted_document_is_not_an_absent_docs(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Git holds one, so what is said is that it cannot be read (#3704)."""
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
+    with trees.standing({**CANON, "docs/gone.md": None}):
+        status = launcher.ended(lambda: citations.main([], net=Org()))
+    assert (status, *capfd.readouterr()) == (
+        1,
+        "",
+        f"{TASK}: docs/gone.md: cannot be read: No such file or directory\n",
+    )
 
 
 def test_no_gh_is_red(
@@ -472,8 +523,8 @@ def test_gh_on_path_is_the_network(
     bin_dir = tree.parent / "bin"
     store.plant(bin_dir / "gh", "#!/bin/sh\n")
     monkeypatch.setenv("PATH", f"{bin_dir}:{support.environment()['PATH']}")
-    docs, net, owner = citations.started(tree, None)
-    assert (docs, type(net), owner) == (["docs/a.md"], citations.Network, OWNER)
+    texts, net, owner = citations.started(tree, None)
+    assert (texts, type(net), owner) == ([*DOC.values()], citations.Network, OWNER)
 
 
 def test_a_stand_in_is_the_network_with_no_gh(
@@ -483,7 +534,7 @@ def test_a_stand_in_is_the_network_with_no_gh(
     monkeypatch.setattr("shutil.which", support.answers_none)
     org = Org()
     tree = repo(DOC)
-    assert citations.started(tree, org) == (["docs/a.md"], org, OWNER)
+    assert citations.started(tree, org) == ([*DOC.values()], org, OWNER)
 
 
 def test_the_org_is_asked_under_its_owner(
@@ -520,3 +571,64 @@ def test_the_argv_handed_is_the_one_parsed(
     tree = repo(DOC)
     status = launcher.ended(lambda: citations.main([], net=Org(), top=tree))
     assert (status, capfd.readouterr().err) == (0, "")
+
+
+def test_a_listing_that_is_not_utf8_is_refused(stub: Stub) -> None:
+    """The org's or a repository's, garbled: a refusal, never a traceback."""
+    stub.serve("\udcff\n")
+    for asked in (
+        lambda: stub.net.org_repos(OWNER),
+        lambda: stub.net.repo_tags(OWNER, "stele"),
+    ):
+        with pytest.raises(
+            decoded.UndecodableError, match=r"^not UTF-8: byte 0 cannot be decoded$"
+        ):
+            asked()
+
+
+@pytest.mark.parametrize(
+    ("text", "cited"),
+    [
+        pytest.param("golangci-lint v2.1.0", [], id="a longer word"),
+        pytest.param("x-t@v1.0.0", [], id="a longer name"),
+        pytest.param("x.t v1.0.0", [], id="a longer name after a dot"),
+        pytest.param("other/t@v1.0.0", [], id="another owner's"),
+        pytest.param(f"x{OWNER}/t@v1.0.0", [], id="a longer owner's"),
+        pytest.param(
+            f"https://notgithub.com/{OWNER}/t/releases/tag/v1.0.0",
+            [],
+            id="another host's release",
+        ),
+        pytest.param("t@v1.0.0", [("t", "v1.0.0")], id="the name alone"),
+        pytest.param("(`t v1.0.0`)", [("t", "v1.0.0")], id="in brackets"),
+        pytest.param(f"{OWNER}/t@v1.0.0", [("t", "v1.0.0")], id="its owner's"),
+        pytest.param(
+            f"https://github.com/{OWNER}/t@v1.0.0", [("t", "v1.0.0")], id="by address"
+        ),
+        pytest.param(
+            f"https://www.github.com/{OWNER}/t/releases/tag/v1.0.0",
+            [("t", "v1.0.0")],
+            id="a release page",
+        ),
+    ],
+)
+def test_a_name_never_begins_inside_a_longer_one(
+    text: str, cited: list[tuple[str, str]]
+) -> None:
+    """A citation is of the whole name, under this owner or none."""
+    assert citations.cited_pairs([text], OWNER, "t") == cited
+
+
+@pytest.mark.parametrize(("host", "count"), [("github.com", 1), ("notgithub.com", 0)])
+def test_a_run_of_another_host_is_no_run(host: str, count: int) -> None:
+    """The host is read whole, as a name is."""
+    text = f"https://{host}/{OWNER}/t/actions/runs/7"
+    assert len(citations.cited_runs([text], OWNER)) == count
+
+
+def test_a_doc_keeps_a_lone_carriage_return(repo: Repo) -> None:
+    """The text walked is the file's, a byte that is no text replaced (#3679)."""
+    tree = repo(DOC)
+    (tree / "docs/a.md").write_bytes(b"a\rb \xff\n")
+    texts, _, _ = citations.started(tree, Org())
+    assert texts == ["a\rb \ufffd\n"]

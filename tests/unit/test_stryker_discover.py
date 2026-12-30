@@ -109,7 +109,7 @@ def test_a_file_is_named_literally_and_once_per_run_of_lines(server: str) -> Non
     assert stryker_discover.discover(server, CONFIG, selection) == ({}, "")
     asked = Path("sent").read_bytes().split(b"\r\n\r\n")[-1]
     params = decoded.as_object(decoded.load_json(asked), "sent")["params"]
-    path = "src/\\[id\\].ts"
+    path = "./src/[[]id].ts"
     assert params == {
         "files": [
             {
@@ -197,6 +197,13 @@ def test_an_answer_of_another_shape_is_refused_by_name(
             b"Content-Length: 2\r\nX: y\r\n\r\n{}",
             "its message does not begin as one: b'Content-Length: 2\\r\\nX: y\\r\\n'",
         ),
+        (
+            b"Content-Length: 9999999999999999999\r\n\r\n{}",
+            (
+                "its message does not begin as one:"
+                " b'Content-Length: 9999999999999999999\\r\\n\\r\\n'"
+            ),
+        ),
         (b"Content-Length: 2\r\n\r\n[]", "its answer is not an object"),
         (
             b"Content-Length: 2\r\n\r\n{]",
@@ -206,7 +213,7 @@ def test_an_answer_of_another_shape_is_refused_by_name(
             ),
         ),
     ],
-    ids=["no-header", "another-header", "a-list", "not-json"],
+    ids=["no-header", "another-header", "too-long", "a-list", "not-json"],
 )
 def test_bytes_that_are_no_message_are_refused(
     received: bytes, why: str, server: str

@@ -32,7 +32,7 @@ import argparse
 import subprocess
 from typing import NamedTuple
 
-from belt import decoded, findings, identity, pinned, workflow_yaml
+from belt import decoded, findings, identity, pinned, workflow_command, workflow_yaml
 from belt.skipped import skipped
 from belt.tree import MISE
 
@@ -123,13 +123,12 @@ def drift(live: Live) -> str:
         Every difference, `; `-joined; empty when there is none.
 
     """
-    live_patterns = " ".join(sorted(live.patterns))
-    own = [p for p in patterns() if p not in GITHUB_OWNED]
-    belt_patterns = " ".join(sorted(own))
+    listed = sorted(live.patterns)
+    own = sorted(p for p in patterns() if p not in GITHUB_OWNED)
     differs: list[str] = []
-    if live_patterns != belt_patterns:
+    if listed != own:
         differs.append(
-            f"patterns differ — live: [{live_patterns}] belt: [{belt_patterns}]"
+            f"patterns differ — live: [{' '.join(listed)}] belt: [{' '.join(own)}]"
         )
     if live.github_owned is not True:
         differs.append(
@@ -163,7 +162,7 @@ def audit(owner: str) -> int:
                 "with the live setting, or put the live setting back",
             ],
         )
-    print("audit:actions-allowlist: live org allowlist matches the belt")
+    workflow_command.say("audit:actions-allowlist: live org allowlist matches the belt")
     return 0
 
 

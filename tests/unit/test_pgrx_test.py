@@ -50,6 +50,7 @@ from belt import (
 from belt.pgrx_postgres import PACKAGE
 from tests.support import shared as support
 from tests.support import standins
+from tests.support.answering import Answer, answering
 from tests.support.coverage_tasks import Measured, measure_in
 from tests.support.pgrx_test import (
     LABEL,
@@ -396,7 +397,7 @@ def test_a_failed_major_side_by_side_prints_its_output(planted: Planted) -> None
     log = (
         "test tests::pg_answers ... ok\n"
         "pgrx: the suite's own stderr\n"
-        "not utf-8: \ufffd\n"
+        "not utf-8: \\xff\n"
     )
     assert f"{banner}{log}" in done.stderr
     assert "pg18 failed" not in done.stderr
@@ -405,6 +406,17 @@ def test_a_failed_major_side_by_side_prints_its_output(planted: Planted) -> None
         "  crates/lab-pg at pg17 failed — a suite that does not pass measures nothing\n"
     )
     assert "suite run(s)" not in done.stdout
+
+
+def test_a_failed_major_s_lone_carriage_return_is_in_its_line(tmp_path: Path) -> None:
+    """Its log is shown as it was written, a line at a newline alone (#3679)."""
+    run = pgrx_test.Run(str(tmp_path), "lab-pg", 17)
+    with (
+        answering(lambda _: Answer(1, b"a\rb \xff\n")) as tools,
+        pytest.raises(findings.RefusedError),
+    ):
+        pgrx_test.side_by_side([(run, {})])
+    assert tools.err.endswith("its output follows ----\na\\rb \\xff\n")
 
 
 def test_every_failed_major_is_listed(planted: Planted) -> None:
@@ -467,25 +479,16 @@ def test_a_report_with_no_total_is_refused_by_name(planted: Planted) -> None:
     assert "pgrx-pg18" not in done.stdout
 
 
-LCOV_TOTALS: list[tuple[str, str]] = [
-    ("LF:3\nLH:1\nend_of_record\nLF:1\nLH:1\n", "50"),
-    ("LF:1\nLH:1\n", "100"),
-    ("LF:0\nLH:0\n", ""),
-    ("LF:4\nLH:2\nLH:1:0\n", ""),
-]
-
-
-@pytest.mark.parametrize(("report", "want"), LCOV_TOTALS)
-def test_a_total_is_every_record_summed(tmp_path: Path, report: str, want: str) -> None:
-    """Each file's record counts; a count that is not a number reads none."""
-    lcov = tmp_path / "lcov.info"
-    lcov.write_text(report)
-    assert pgrx_test.total(lcov) == want
-
-
-def test_a_report_that_is_not_there_totals_nothing(tmp_path: Path) -> None:
-    """Unreadable, it totals nothing, and the figure is refused."""
-    assert not pgrx_test.total(tmp_path / "lcov.info")
+def test_a_total_that_is_no_number_is_refused(planted: Planted) -> None:
+    """The line and the report named, and no figure held (#3662)."""
+    planted.floor()
+    reports = planted.tmp / "reports"
+    done = planted.run_pgrx(PLANT_LF="²", ORG_COVERAGE_REPORTS=str(reports))
+    assert done.returncode == 1
+    assert "pgrx-pg18" not in done.stdout
+    assert done.stderr.endswith(
+        f"{LABEL}: {reports}/lcov-pgrx-pg18.info: 'LF:²' is not an lcov LF record\n"
+    )
 
 
 def test_a_failed_report_is_its_status(planted: Planted) -> None:
@@ -878,12 +881,21 @@ def test_a_failed_metadata_is_cargos_status(planted: Planted) -> None:
     assert "skipped" not in done.stdout
 
 
-def test_metadata_naming_no_target_is_refused(planted: Planted) -> None:
+@pytest.mark.parametrize(
+    ("target", "said"),
+    [
+        (None, "cargo metadata's target_directory is not a string"),
+        ("/t\0", "cargo metadata's target_directory is not a path"),
+        ("", "cargo metadata named no target_directory — nowhere to measure Rust into"),
+    ],
+)
+def test_metadata_naming_no_target_is_refused(
+    planted: Planted, target: str | None, said: str
+) -> None:
     """Cargo's target directory is where every major's directory goes."""
-    planted.write_metadata(target_directory=None)
+    planted.write_metadata(target_directory=target)
     done = planted.run_pgrx()
-    assert done.returncode == 1
-    assert done.stderr.startswith(f"{LABEL}: cargo metadata: target_directory")
+    assert (done.returncode, done.stderr) == (1, f"{LABEL}: {said}\n")
 
 
 def test_metadata_that_is_not_json_is_the_reads_refusal(planted: Planted) -> None:

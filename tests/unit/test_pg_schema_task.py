@@ -459,6 +459,22 @@ def test_write_writes_every_snapshot(
     assert tree.logged() == [METADATA, PREPARE, LISTING, schema("a"), schema("b")]
 
 
+@pytest.mark.parametrize(("switch", "told"), [("1", "true"), ("0", "unset")])
+@pytest.mark.parametrize("task", [LINT, FIX])
+def test_cargo_makes_no_request_where_the_run_is_offline(
+    tree: Planted, store: standins.Store, task: str, *, switch: str, told: str
+) -> None:
+    """Both cargo calls are told so; else each is as it was (#3753)."""
+    seen = tree.root.with_name("offline")
+    _, body = CARGO.split("\n", 1)
+    note = f'echo "$1 ${{CARGO_NET_OFFLINE-unset}}" >> "{seen}"'
+    store.plant(tree.bins / "cargo", f"#!/usr/bin/env bash\n{note}\n{body}")
+    tree.member("a")
+    tree.track("a", surface("a"))
+    assert tree.run(task, MISE_OFFLINE=switch) == 0
+    assert seen.read_text().splitlines() == [f"metadata {told}", f"pgrx {told}"]
+
+
 def test_an_unwritable_snapshot_is_red(
     tree: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:

@@ -10,10 +10,10 @@ that of the `mise.toml` beside it, `mise.<env>.lock` that of the
 one run, with every environment they name in MISE_ENV, so no tool is
 resolved twice. They are copied to a scratch tree with their configs, the
 files of the tree those include (#3459) and the tracked files under
-`.mise/locks/` there, the trees of its `npm:` tools (#3280), and `mise
-lock` runs THERE, never in the tree. mise keeps a tree it finds and
-resolves again one it does not, which any newer dependency would then
-move. The run sees an empty MISE_CONFIG_DIR, and MISE_LOCKED=0, since the
+`.mise/locks/` there, the trees of its `npm:` and `pipx:` tools (#3280,
+#3618), and `mise lock` runs THERE, never in the tree. mise keeps a tree
+it finds and resolves again one it does not, which any newer dependency
+would then move. The run sees an empty MISE_CONFIG_DIR, and MISE_LOCKED=0, since the
 config's own `locked` would lock it otherwise (#3336). Each fresh lock is
 compared byte for byte with the committed one.
 
@@ -22,6 +22,8 @@ In order:
   a lock whose own config is not tracked is a stray, counted drifted;
   a lock, config or tree file that cannot be read is a refusal naming
   it, written, and the next directory's locks are judged;
+  so is an `include` of a file outside the repository, or by an absolute
+  path: mise takes both, and the scratch tree holds neither;
   `mise lock` failing is a refusal: its output, then CANNOT_JUDGE on the
   directory's locks, written, and the next directory's are judged;
   a lock that differs is drifted, its finding naming each [[tools.*]]
@@ -54,7 +56,15 @@ import sys
 import tempfile
 from pathlib import Path
 
-from belt import decoded, findings, mise_config, selections, tracked
+from belt import (
+    decoded,
+    findings,
+    mise_config,
+    selections,
+    tool_run,
+    tracked,
+    workflow_command,
+)
 from belt.lock_platforms import readable
 from belt.skipped import Skip, skipped
 
@@ -77,7 +87,7 @@ def status() -> list[str]:
 
     """
     command = ["status", "--porcelain=v1", "--untracked-files=all"]
-    return os.fsdecode(tracked.answer("read the tree's state", command)).splitlines()
+    return decoded.lines(os.fsdecode(tracked.answer("read the tree's state", command)))
 
 
 def spelled(state: list[str]) -> list[str]:
@@ -137,8 +147,8 @@ def drift(lock: str, fresh: Path) -> tuple[list[str], list[str]]:
     else:
         detail = ["the difference is outside every [[tools.*]] entry:"]
     diff = difflib.unified_diff(
-        decoded.text_file(old).splitlines(),
-        decoded.text_file(fresh).splitlines(),
+        decoded.lines(decoded.text_file(old)),
+        decoded.lines(decoded.text_file(fresh)),
         lock,
         str(fresh),
         lineterm="",
@@ -175,6 +185,39 @@ def config_of(lock: str) -> str:
     return f"{lock.removesuffix('.lock')}.toml"
 
 
+def included_by(config: str) -> list[str]:
+    """Name the files a config includes from its own repository.
+
+    A config or an entry that does not read is `readable`'s refusal, or
+    `decoded.as_path`'s.
+
+    Returns:
+        Each file, from the repository's root.
+
+    Raises:
+        findings.RefusedError: one is absolute, or leaves the repository,
+            which mise takes and this audit cannot copy.
+
+    """
+    files: list[str] = []
+    for entry in readable(Path(config), mise_config.read).include:
+        if "::" in entry:
+            continue
+        local = decoded.as_path(entry, f"an entry of {config}'s include")
+        file = os.path.normpath(Path(config).parent / local)
+        if Path(file).is_absolute() or Path(file).parts[0] == os.pardir:
+            raise findings.RefusedError(
+                f"includes {entry}, which this audit does not follow —",
+                [
+                    "it runs `mise lock` on a copy of the repository's own files, and",
+                    "an entry that is absolute or leaves the repository is none.",
+                ],
+                subject=config,
+            )
+        files.append(file)
+    return files
+
+
 def regenerated(held: list[str], scratch: Path, n: int) -> Path:
     """Copy one directory's locks to scratch and run `mise lock` there.
 
@@ -183,19 +226,16 @@ def regenerated(held: list[str], scratch: Path, n: int) -> Path:
 
     Raises:
         findings.RefusedError: `mise lock` failed, its output said first.
-            A file that cannot be read is `readable`'s.
+            A file that cannot be read is `readable`'s, an `include` it
+            cannot copy `included_by`'s, and a mise that cannot be started
+            `tool_run.unstarted`'s.
 
     """
     d = Path(held[0]).parent
     top = scratch / f"tree{n}"
     configs = [config_of(lock) for lock in held]
     trees = tracked.tracked(str(d / selections.LOCK_TREES))
-    included = [
-        str(d / entry)
-        for config in configs
-        for entry in readable(Path(config), mise_config.read).include
-        if "::" not in entry
-    ]
+    included = [file for config in configs for file in included_by(config)]
     for path in (*held, *configs, *included, *trees):
         copy = top / path
         copy.parent.mkdir(parents=True, exist_ok=True)
@@ -207,16 +247,18 @@ def regenerated(held: list[str], scratch: Path, n: int) -> Path:
         "MISE_CONFIG_DIR": str(scratch / "conf"),
         "MISE_TRUSTED_CONFIG_PATHS": str(scratch),
     }
-    done = subprocess.run(
-        ["mise", "lock"],
-        cwd=top / d,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
+    try:
+        done = subprocess.run(
+            ["mise", "lock"],
+            cwd=top / d,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+    except OSError as err:
+        tool_run.unstarted(err, "mise")
     if done.returncode:
-        print(done.stdout, end="", file=sys.stderr)
+        workflow_command.say_lines(decoded.shown_text(done.stdout), stream=sys.stderr)
         raise findings.RefusedError(
             f"CANNOT_JUDGE {' '.join(held)} — `mise lock` failed in",
             ["scratch (above). Not judged, not passed."],
@@ -230,14 +272,19 @@ def compared(lock: str, fresh: Path, candidates: Path | None) -> Verdict:
     A drifted lock is handed over to `candidates` when it is given.
 
     Returns:
-        Whether the two are the same, said as it is found.
+        Whether the two are the same, said as it is found; not judged where
+        one of the two is no lock, its refusal written.
 
     """
     if Path(lock).read_bytes() == fresh.read_bytes():
-        print(f"{TASK}: {lock} is what `mise lock` writes today")
+        workflow_command.say(f"{TASK}: {lock} is what `mise lock` writes today")
         return Verdict.SAME
     headline = f"{lock} is NOT what `mise lock` writes today."
-    named, diff = drift(lock, fresh)
+    try:
+        named, diff = drift(lock, fresh)
+    except decoded.UndecodableError as refused:
+        refused.write()
+        return Verdict.UNJUDGED
     findings.finding("", headline, named + diff)
     if candidates is not None:
         hand_over(candidates, lock, fresh, [headline, *named])
@@ -341,5 +388,5 @@ def main(argv: list[str]) -> int:
         )
     if changed or any(verdict is not Verdict.SAME for _, verdict in verdicts):
         return 1
-    print(f"{TASK}: ok — {len(found)} lock(s), working tree unchanged")
+    workflow_command.say(f"{TASK}: ok — {len(found)} lock(s), working tree unchanged")
     return 0

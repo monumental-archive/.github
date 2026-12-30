@@ -367,6 +367,16 @@ def test_an_untagged_preset_is_named(
     assert capfd.readouterr().err.splitlines() == red(f"{bare}{UNTAGGED}")
 
 
+def test_an_untagged_preset_beside_a_tagged_one_is_named(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Each reference of a config carries its version, not one of them (#3655)."""
+    both = f'["github>{CANON}#v1.2.3", "github>{CANON}:default"]\n'
+    config = planted.plant("renovate.json", both)
+    assert canon_pins.main([]) == 1
+    assert capfd.readouterr().err.splitlines() == red(f"{config}{UNTAGGED}")
+
+
 def test_checkouts_are_counted_and_named(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -483,6 +493,24 @@ def test_a_yaml_file_gone_from_the_disk_is_refused(planted: Planted) -> None:
         canon_pins.main([])
     assert str(refused.value) == "[Errno 2] No such file or directory: 'a.yml'"
     assert (refused.value.subject, refused.value.status) == ("a.yml", 2)
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ("include = \n", "Invalid value (at line 1, column 11)"),
+        ("include = 1\n", "include is not a list"),
+    ],
+)
+def test_a_mise_config_that_does_not_decode_is_refused(
+    planted: Planted, text: str, said: str
+) -> None:
+    """As a YAML file that does not parse is: its subject, status 2 (#3655)."""
+    planted.plant("mise.toml", text)
+    with pytest.raises(findings.RefusedError) as refused:
+        canon_pins.main([])
+    assert str(refused.value) == said
+    assert (refused.value.subject, refused.value.status) == ("mise.toml", 2)
 
 
 def test_the_refusal_is_the_launchers_finding(

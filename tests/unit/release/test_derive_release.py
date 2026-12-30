@@ -133,10 +133,10 @@ def test_the_facts_are_derived_and_split(
     capfd: pytest.CaptureFixture[str], stele: Stele
 ) -> None:
     """Stele's facts and epoch are outputs; its other lines print."""
-    stele.says("facts=planted\\nlicence: MIT\\nepoch=1\\nauthor: org\\n", 0)
+    stele.says("facts=a=b\\nlicence: MIT\\nepoch=1\\nauthor: org\\n", 0)
     assert facts(stele) == 0
     assert capfd.readouterr().out == "licence: MIT\nauthor: org\n"
-    assert stele.output.read_text() == "facts=planted\nepoch=1\n"
+    assert stele.output.read_text() == "facts=a=b\nepoch=1\n"
     assert stele.calls() == [
         [
             "derive",
@@ -252,6 +252,16 @@ def test_a_vex_input_not_set_is_refused(
     assert not stele.log.exists()
 
 
+@pytest.mark.parametrize("basename", ["", "edtf"])
+def test_a_repository_of_another_shape_is_refused(stele: Stele, basename: str) -> None:
+    """Before stele runs, whatever the documents are named by (#3723)."""
+    with pytest.raises(
+        findings.RefusedError, match=r"^'repo' is not a repository's owner/name$"
+    ):
+        derive_release.vex({**vex_env(basename), "GITHUB_REPOSITORY": "repo"})
+    assert not stele.log.exists()
+
+
 def test_an_undecided_advisory_fails_the_step(stele: Stele) -> None:
     """Stele refuses the VEX: its status is the step's."""
     stele.says("", STELE_FAILED)
@@ -278,3 +288,31 @@ def test_the_vex_derivation_prints_as_stele_does(
     stele.says("vex: 3 statements\\n", 0)
     assert stele.derive("vex", vex_env("")) == 0
     assert capfd.readouterr().out == "vex: 3 statements\n"
+
+
+def test_only_a_named_output_with_a_value_is_one(
+    capfd: pytest.CaptureFixture[str], stele: Stele
+) -> None:
+    """Another name's value is printed, and so is the name of one alone."""
+    stele.says("licence=MIT\\nfacts\\nepoch=1\\n", 0)
+    assert facts(stele) == 0
+    assert capfd.readouterr().out == "licence=MIT\nfacts\n"
+    assert stele.output.read_text() == "epoch=1\n"
+
+
+def test_only_a_newline_ends_a_line_of_the_facts(
+    capfd: pytest.CaptureFixture[str], stele: Stele
+) -> None:
+    """A U+0085 in a description is the description's, not a line's end (#3651)."""
+    stele.says('facts={"d":"a\u0085b"}\\nlicence: a\u2028b\\n', 0)
+    assert facts(stele) == 0
+    assert stele.output.read_text() == 'facts={"d":"a\u0085b"}\n'
+    assert capfd.readouterr().out == "licence: a\u2028b\n"
+
+
+def test_facts_that_are_not_text_are_refused(stele: Stele) -> None:
+    """Bytes that are not UTF-8 are the reader's refusal, and no output."""
+    stele.says("facts=\\0377\\n", 0)
+    with pytest.raises(findings.RefusedError, match="not UTF-8"):
+        facts(stele)
+    assert not stele.output.read_text()

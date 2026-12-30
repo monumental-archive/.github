@@ -53,14 +53,13 @@ its session capped (`whole_session`).
 import os
 import signal
 import subprocess
-import sys
 import tempfile
 import time
 from contextlib import contextmanager, nullcontext, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import findings, limits
+from belt import decoded, findings, limits
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -121,19 +120,17 @@ def stops_held() -> Generator[list[int]]:
         raise SystemExit(128 + stops[0])
 
 
-def ps(*options: str) -> str:
+def ps(*options: str) -> bytes:
     """Ask `ps`, in a session of its own.
 
     So a stop sent to the leg's group while the session is being ended
     does not end the asking.
 
     Returns:
-        What it printed, a byte that is no text replaced.
+        What it printed.
 
     """
-    return subprocess.check_output(
-        ["ps", *options], errors="replace", start_new_session=True
-    )
+    return subprocess.check_output(["ps", *options], start_new_session=True)
 
 
 def members(leader: int) -> list[int]:
@@ -147,7 +144,7 @@ def members(leader: int) -> list[int]:
 
     """
     found = []
-    for line in ps("-A", "-o", "pid=,stat=").splitlines():
+    for line in decoded.lines(decoded.load_text(ps("-A", "-o", "pid=,stat="))):
         pid, state = line.split()
         with suppress(ProcessLookupError, PermissionError):
             if not state.startswith("Z") and os.getsid(int(pid)) == leader:
@@ -172,7 +169,8 @@ def left_running(name: str, pids: list[int]) -> None:
     for pid in pids:
         # `ps` fails for a process that has gone since it was listed.
         with suppress(subprocess.CalledProcessError):
-            named.append(f"{pid} {ps('-o', 'command=', '-p', str(pid)).strip()}")
+            command = decoded.shown_text(ps("-o", "command=", "-p", str(pid)))
+            named.append(f"{pid} {command.strip()}")
     if named:
         findings.finding("", f"left running after {name}: {', '.join(named)}")
 
@@ -243,7 +241,7 @@ def in_session(
     """Run a tool to its end in a session of its own, and end the session.
 
     Returns:
-        The tool's exit status, and all its session wrote.
+        The tool's exit status, and all its session wrote, as text to show.
 
     """
     with tempfile.NamedTemporaryFile() as scratch:
@@ -251,7 +249,7 @@ def in_session(
         with started(argv, env, cwd, cap, output) as tool:
             while tool.running():
                 time.sleep(TICK)
-        return tool.process.returncode, output.read_text()
+        return tool.process.returncode, decoded.shown_text(output.read_bytes())
 
 
 def echoed(argv: list[str], env: dict[str, str]) -> int:
@@ -263,7 +261,6 @@ def echoed(argv: list[str], env: dict[str, str]) -> int:
         The tool's exit status.
 
     """
-    sys.stdout.flush()
     with started(argv, env, None, None, None) as tool:
         while tool.running():
             time.sleep(TICK)

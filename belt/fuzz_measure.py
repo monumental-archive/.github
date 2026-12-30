@@ -48,10 +48,12 @@ from belt import (
     rustc,
     tracked,
     typed_std,
+    workflow_command,
 )
 
-# `go tool cover -func`'s closing line: `total:  (statements)  <pct>%`.
-TOTAL = re.compile(r"^total:\s+\S+\s+(\S+)", re.MULTILINE)
+# `go tool cover -func`'s closing line: `total:  (statements)  <pct>%`,
+# the percent as Go prints it, to one decimal.
+TOTAL = re.compile(r"^total:\s+\S+\s+([0-9]{1,3}\.[0-9])%$", re.MULTILINE)
 
 # The lines of a failed step's log printed before its finding.
 TAIL = 40
@@ -80,9 +82,9 @@ def logged(
         ).returncode
     if status == 0:
         return True
-    lines = log.read_bytes().decode(errors="replace").splitlines()
+    lines = decoded.lines(decoded.shown_text(log.read_bytes()))
     for line in lines[-TAIL:]:
-        print(line, file=sys.stderr)
+        workflow_command.say(line, stream=sys.stderr)
     return False
 
 
@@ -145,7 +147,9 @@ def toolchain() -> Toolchain:
     """
     verbose = gate_cache_key.rustc_verbose()
     hosts = [
-        s.removeprefix("host: ") for s in verbose.splitlines() if s.startswith("host: ")
+        s.removeprefix("host: ")
+        for s in decoded.lines(verbose)
+        if s.startswith("host: ")
     ]
     host = hosts[0] if hosts else ""
     llvm_cov = rustc.sysroot() / "lib" / "rustlib" / host / "bin" / "llvm-cov"
@@ -168,21 +172,21 @@ def build_dir(tools: Toolchain) -> Path:
 
     Raises:
         findings.RefusedError: cargo's account could not be read, or
-            its target_directory is not a string, named by the reader
-            (#1676), or is empty.
+            its target_directory is no path, named by the reader (#1676),
+            or is empty.
 
     """
     document = cargo_workspace.workspace(("--manifest-path", "fuzz/Cargo.toml"))
-    named = decoded.as_str(
+    named = decoded.as_path(
         document.get("target_directory"),
         "cargo metadata's target_directory for fuzz/",
     )
-    if not named:
+    if named == Path():
         raise findings.RefusedError(
             "cargo metadata named no target_directory for fuzz/ — nowhere to build into"
         )
     digest = gate_cache_key.directory_digest(tools.verbose)
-    return Path(named) / f"coverage-{digest}"
+    return named / f"coverage-{digest}"
 
 
 def replayed(
@@ -210,7 +214,7 @@ def replayed(
     """
     build = build_dir(tools)
     root = Path.cwd().resolve()
-    sources = [str(root / f) for f in tracked.tracked("*.rs", ":!fuzz/fuzz_targets/**")]
+    sources = [str(root / f) for f in tracked.files("*.rs", ":!fuzz/fuzz_targets/**")]
     coverage = Path("fuzz/coverage")
     made = not coverage.exists()
     shutil.rmtree(coverage / target / "raw", ignore_errors=True)
@@ -256,8 +260,9 @@ def rust(leg: str, target: str, corpus: Path, log: Path) -> str:
         The percent.
 
     Raises:
-        findings.RefusedError: the corpus is empty, or llvm-cov counted
-            no line; a step's own failure is raised as the step raises it.
+        findings.RefusedError: the corpus is empty, llvm-cov counted no
+            line, or it covered a number of them that is no share; a
+            step's own failure is raised as the step raises it.
 
     """
     if not corpus.is_dir() or not any(p.is_file() for p in corpus.rglob("*")):
@@ -270,6 +275,10 @@ def rust(leg: str, target: str, corpus: Path, log: Path) -> str:
         raise findings.RefusedError(
             f"{leg}: llvm-cov counted no tracked line (count '{count}') — a",
             [READS_NOTHING],
+        )
+    if not 0 <= covered <= count:
+        raise findings.RefusedError(
+            f"{leg}: llvm-cov covered {covered} of {count} tracked line(s)"
         )
     return format(covered * 100 / count, ".16g")
 
@@ -300,7 +309,8 @@ def go(leg: str, module: str, package: str, name: str, log: Path) -> str:
         ],
         module,
     )
-    coverpkg = ",".join(p for p in pkgs.decode().splitlines() if p)
+    imported = decoded.lines(decoded.load_text(pkgs))
+    coverpkg = ",".join(path for path in imported if path)
     if not coverpkg:
         raise findings.RefusedError(
             f"{leg}: go list named no package of the module for ./{package}"
@@ -331,11 +341,12 @@ def go(leg: str, module: str, package: str, name: str, log: Path) -> str:
             stdout=subprocess.PIPE,
         )
     # A failed report reads as no total: the profile then decides nothing.
-    total = TOTAL.search(cover.stdout.decode()) if cover.returncode == 0 else None
-    pct = typed_std.required(total, 1).removesuffix("%") if total else ""
-    if not pct:
+    total = None
+    if cover.returncode == 0:
+        total = TOTAL.search(decoded.load_text(cover.stdout))
+    if total is None:
         raise findings.RefusedError(
             f"{leg}: could not read a total from the Go profile — a",
             [READS_NOTHING],
         )
-    return pct
+    return typed_std.required(total, 1)

@@ -59,6 +59,18 @@ directory it is given to tar whole. mise reads a restored tool by the
 `.mise.backend.toml` in its own directory. `belt gate-cache-key built` says
 whether a job built one: with none, nothing is saved.
 
+MISE'S COPY OF THE CANON IS NAMED ELSEWHERE, AND CHECKED HERE (#3594). A
+repository's mise configs include the belt from the canon, and what mise
+fetched of it is an entry of its own, restored before any mise starts and so
+before this command can run: `.github/actions/mise-includes` names it, and has
+its account. `belt gate-cache-key includes` holds the directories named there
+before the entry is saved (#3820). One that is not in the directory
+`mise cache path` prints is red. Where a tracked mise config takes anything
+from the canon by address, one that is not there after the gate is red too:
+an entry saved without it is matched exactly from then on, and every job
+would go on fetching. The canon includes itself by path, so mise fetches
+none of it, no directory is looked for, and nothing is saved.
+
 The fallback prefix stops before the mise version: a mise bump restores
 the previous tools and the action installs the one binary that changed.
 `name` is the hand-moved part of the key (#1165) and stays the
@@ -79,9 +91,8 @@ fallback prefix alike: a toolchain change misses, and a fallback only
 ever restores an entry the same compiler filled. No `rustc` is red,
 never an empty digest: the step runs only where a cargo cache does.
 
-EVERY COVERAGE DIRECTORY NAMES ITS COMPILER (#1877). `digest` prints
-the first 16 hex characters of the same digest, for the pinned `rustc`
-(under RUSTUP_TOOLCHAIN when the caller sets it), and every coverage
+EVERY COVERAGE DIRECTORY NAMES ITS COMPILER (#1877). `directory_digest`
+is the first 16 hex characters of the same digest, and every coverage
 CARGO_TARGET_DIR ends in it. It is no longer the correctness guard:
 `cargo llvm-cov report` reads every workspace executable in the
 directory, and each measurement cleans the workspace's own first
@@ -89,7 +100,7 @@ directory, and each measurement cleans the workspace's own first
 compiler or a version bump. The digest keeps the nightly
 `rust-branches` leg, whose one-shot command cleans its own directory,
 away from the stable leg's executables, and keeps each compiler's
-dependencies warm. Same red branches as `cargo`.
+dependencies warm.
 
 THE CARGO KEY NAMES EVERY DECLARED INPUT, ONCE (#2045). An entry is
 saved only by a default-branch run that missed, and never written back,
@@ -140,7 +151,17 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, inputs, pinned, selections, tracked
+from belt import (
+    decoded,
+    findings,
+    identity,
+    inputs,
+    mise_config,
+    pinned,
+    selections,
+    tracked,
+    workflow_command,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -192,7 +213,7 @@ class Mise(NamedTuple):
 
     version: str
     # Its data directory, the one the cache holds (#3303).
-    data: str
+    data: Path
 
 
 def answered(source: bytes) -> Mise:
@@ -207,7 +228,7 @@ def answered(source: bytes) -> Mise:
     """
     answer = decoded.as_object(decoded.load_json(source), "the answer")
     dirs = decoded.as_object(answer.get("dirs"), "dirs")
-    data = decoded.as_str(dirs.get("data"), "dirs.data")
+    data = decoded.as_path(dirs.get("data"), "dirs.data")
     named = decoded.as_str(answer.get("version"), "version")
     released = RELEASED.match(named)
     if released is None:
@@ -240,8 +261,38 @@ def reported() -> Mise:
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
             f"{asked} did not name mise's version and data directory: {err}",
-            os.fsdecode(done.stderr).splitlines(),
+            decoded.lines(decoded.shown_text(done.stderr)),
         ) from err
+
+
+# The question whose answer is mise's cache directory.
+CACHE_PATH = ("mise", "cache", "path")
+
+
+def cache_directory() -> Path:
+    """Ask mise where it keeps its cache (#3594).
+
+    Returns:
+        The directory, whether or not it is there yet.
+
+    Raises:
+        findings.RefusedError: mise cannot be started, or did not say.
+
+    """
+    command = " ".join(CACHE_PATH)
+    try:
+        done = subprocess.run(CACHE_PATH, capture_output=True)
+    except OSError as err:
+        raise findings.RefusedError(f"`{command}` could not run: {err}") from err
+    if done.returncode != 0:
+        raise findings.RefusedError(
+            f"`{command}` exited {done.returncode}",
+            decoded.lines(decoded.shown_text(done.stderr)),
+        )
+    said = printed(command, done.stdout).strip()
+    if not said:
+        raise findings.RefusedError(f"`{command}` printed no directory")
+    return decoded.as_path(said, f"what `{command}` printed")
 
 
 def image(env: Mapping[str, str]) -> str:
@@ -263,7 +314,7 @@ class Facts(NamedTuple):
     # The digest of the repository's mise configs and locks.
     config: str
     # mise's data directory, which the cache is of.
-    data: str
+    data: Path
 
 
 def names(name: str, env: Mapping[str, str], facts: Facts) -> dict[str, str]:
@@ -285,7 +336,7 @@ def names(name: str, env: Mapping[str, str], facts: Facts) -> dict[str, str]:
     }
 
 
-def built_paths(data: str) -> list[str]:
+def built_paths(data: Path) -> list[str]:
     """Spell where mise keeps the tools a compiler built (#3460).
 
     Returns:
@@ -295,15 +346,31 @@ def built_paths(data: str) -> list[str]:
     return [f"{data}/installs/{backend}-*" for backend in BUILT]
 
 
-def built(data: str) -> bool:
+def built(data: Path) -> bool:
     """Say whether an entry would hold a tool.
 
     Returns:
         True where the data directory has one that was built.
 
     """
-    installs = Path(data) / "installs"
+    installs = data / "installs"
     return any(any(installs.glob(f"{backend}-*")) for backend in BUILT)
+
+
+def printed(command: str, output: bytes) -> str:
+    """Read what a command printed, as text.
+
+    Returns:
+        The text.
+
+    Raises:
+        findings.RefusedError: it is not UTF-8, naming the command.
+
+    """
+    try:
+        return decoded.load_text(output)
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(f"`{command}` printed text that is {err}") from err
 
 
 RELEASE = re.compile(r"^release: \S+$", re.MULTILINE)
@@ -359,14 +426,15 @@ def rustc_verbose(env: Mapping[str, str] | None = None) -> str:
     """
     asked = [pinned.toolchain("rustc"), "-vV"]
     try:
-        done = subprocess.run(asked, capture_output=True, text=True, env=env)
+        done = subprocess.run(asked, capture_output=True, env=env)
     except OSError as err:
         raise findings.RefusedError(str(err)) from err
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"rustc -vV exited {done.returncode}: {done.stderr.strip()}",
+            f"rustc -vV exited {done.returncode}:"
+            f" {decoded.shown_text(done.stderr).strip()}",
         )
-    return done.stdout
+    return printed("rustc -vV", done.stdout)
 
 
 # The cargo inputs a tracked file can carry (#2045): the manifests and
@@ -425,6 +493,9 @@ MISE_CONFIGS = (
     ".tool-versions",
     "mise/include/*.toml",
 )
+# The configs mise reads at a repository's root (#3459): an include in any
+# of them is one mise takes.
+MISE_TOML = tuple(p for p in MISE_CONFIGS if p.endswith(".toml"))
 # The canon commit a config takes the belt at, which names no tool.
 BELT_REF = re.compile(rb"(\.git//mise/[^?\"]*\?ref=)[0-9a-f]{40}")
 
@@ -482,12 +553,14 @@ def compiler_identity(command: str) -> str:
     if found is None:
         return ABSENT
     real = os.path.realpath(found)
-    done = subprocess.run([real, "--version"], capture_output=True, text=True)
+    asked = f"{command} --version"
+    done = subprocess.run([real, "--version"], capture_output=True)
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"{command} --version exited {done.returncode}: {done.stderr.strip()}",
+            f"{asked} exited {done.returncode}:"
+            f" {decoded.shown_text(done.stderr).strip()}",
         )
-    return f"{real}\n{done.stdout}"
+    return f"{real}\n{printed(asked, done.stdout)}"
 
 
 def clang_driver(env: Mapping[str, str]) -> str | None:
@@ -504,10 +577,10 @@ def clang_driver(env: Mapping[str, str]) -> str | None:
         return shutil.which("clang")
     if shutil.which("xcrun") is None:
         return None
-    done = subprocess.run(["xcrun", "--find", "clang"], capture_output=True, text=True)
+    done = subprocess.run(["xcrun", "--find", "clang"], capture_output=True)
     if done.returncode != 0:
         return None
-    return done.stdout.strip() or None
+    return printed("xcrun --find clang", done.stdout).strip() or None
 
 
 def libc_identity() -> str:
@@ -520,10 +593,11 @@ def libc_identity() -> str:
     """
     if shutil.which("ldd") is None:
         return ABSENT
-    done = subprocess.run(["ldd", "--version"], capture_output=True, text=True)
-    if done.returncode != 0 or not done.stdout.strip():
+    done = subprocess.run(["ldd", "--version"], capture_output=True)
+    if done.returncode != 0:
         return ABSENT
-    return done.stdout.splitlines()[0]
+    said = printed("ldd --version", done.stdout)
+    return decoded.lines(said)[0] if said.strip() else ABSENT
 
 
 def toolchain(env: Mapping[str, str]) -> str:
@@ -562,6 +636,7 @@ class Args(argparse.Namespace):
 
     cache: str
     name: str
+    paths: str
 
 
 def parse(argv: list[str] | None) -> Args:
@@ -578,29 +653,17 @@ def parse(argv: list[str] | None) -> Args:
     tool = caches.add_parser("tool", help="name the tool cache (#1406)")
     tool.add_argument("name", help="the cache's hand-moved name (#1165)")
     caches.add_parser("built", help="say whether the job built a tool (#3460)")
+    copy = caches.add_parser(
+        "includes", help="hold where mise's copy of the canon is, before a save (#3594)"
+    )
+    copy.add_argument("paths", help="the directories the entry is of, one a line")
     caches.add_parser(
         "cargo", help="digest the compiler and the inputs the cargo caches hold"
-    )
-    caches.add_parser(
-        "digest", help="print the compiler's short digest, for a directory (#1877)"
     )
     return parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
-
-
-def write_outputs(out: dict[str, str]) -> None:
-    """Append a step's outputs to GITHUB_OUTPUT, which the runner names.
-
-    One of several lines stands between delimiters, as GitHub reads it.
-    """
-    lines = "".join(
-        f"{k}<<{NAME}\n{v}\n{NAME}\n" if "\n" in v else f"{k}={v}\n"
-        for k, v in out.items()
-    )
-    with Path(inputs.required("GITHUB_OUTPUT")).open("a") as fh:
-        fh.write(lines)
 
 
 def cargo(env: Mapping[str, str]) -> int:
@@ -619,22 +682,69 @@ def cargo(env: Mapping[str, str]) -> int:
         named = cargo_inputs(Path.cwd(), env)
     except OSError as err:
         raise findings.RefusedError(str(err)) from err
-    write_outputs({"digest": digest, "inputs": named})
-    print(f"{NAME}: {digest} for {verbose.splitlines()[0]}, inputs {named}")
+    workflow_command.assign(
+        Path(inputs.required("GITHUB_OUTPUT")), {"digest": digest, "inputs": named}
+    )
+    workflow_command.say(
+        f"{NAME}: {digest} for {decoded.lines(verbose)[0]}, inputs {named}"
+    )
     return 0
 
 
-def digest() -> int:
-    """Print the compiler's short digest, for a coverage directory (#1877).
+def takes_the_canon() -> bool:
+    """Say whether a tracked mise config takes anything from the canon by address.
 
-    A compiler that cannot be named is refused, and nothing is printed
-    on stdout.
+    Returns:
+        True where mise fetches the canon for this repository.
+
+    """
+    canon = identity.repository()
+    return any(
+        entry.path
+        for name in tracked.tracked(*MISE_TOML)
+        for entry in mise_config.remote_entries(Path(name), canon)
+    )
+
+
+# What names the directories `includes` is given.
+COPY_ACTION = ".github/actions/mise-includes"
+
+
+def includes(paths: str) -> int:
+    """Hold an entry's directories to mise's cache, and say if it has a copy.
+
+    Each is compared as the system resolves it: a runner's TEMP on Windows is
+    a short name of the directory mise spells out, or the other way round.
 
     Returns:
         0.
 
+    Raises:
+        findings.RefusedError: one is not in mise's cache directory, or is not
+            there though mise fetched the canon.
+
     """
-    print(directory_digest(rustc_verbose()))
+    said = cache_directory()
+    named = [Path(line) for line in decoded.lines(paths)]
+    for path in named:
+        if path.parent.resolve() != said.resolve():
+            raise findings.RefusedError(
+                f"mise caches in {said}, and the gate keeps {path}",
+                [f"{COPY_ACTION} names the directory for each system"],
+            )
+    kept = takes_the_canon()
+    if kept and (gone := [str(path) for path in named if not path.is_dir()]):
+        raise findings.RefusedError(
+            f"a mise config includes the canon, and there is no {', no '.join(gone)}",
+            [f"{COPY_ACTION} names each directory mise keeps its copy in"],
+        )
+    workflow_command.assign(
+        Path(inputs.required("GITHUB_OUTPUT")),
+        {"kept": "true" if kept else "false"},
+    )
+    workflow_command.say(
+        f"{NAME}: {'a copy to keep' if kept else 'nothing fetched, no entry'}"
+    )
     return 0
 
 
@@ -654,12 +764,17 @@ def main(argv: list[str], now: float | None = None) -> int:
     env = os.environ
     if args.cache == "cargo":
         return cargo(env)
-    if args.cache == "digest":
-        return digest()
+    if args.cache == "includes":
+        return includes(args.paths)
     if args.cache == "built":
         kept = built(reported().data)
-        write_outputs({"built": "true" if kept else "false"})
-        print(f"{NAME}: {'a tool to keep' if kept else 'nothing built, no entry'}")
+        workflow_command.assign(
+            Path(inputs.required("GITHUB_OUTPUT")),
+            {"built": "true" if kept else "false"},
+        )
+        workflow_command.say(
+            f"{NAME}: {'a tool to keep' if kept else 'nothing built, no entry'}"
+        )
         return 0
     try:
         plat = target(platform.system(), platform.machine())
@@ -670,6 +785,8 @@ def main(argv: list[str], now: float | None = None) -> int:
     mise = reported()
     facts = Facts(mise.version, plat, clock, config, mise.data)
     out = names(args.name, env, facts)
-    write_outputs(out)
-    print(f"{NAME}: {out['key']} (fallback {out['prefix']}, of {facts.data})")
+    workflow_command.assign(Path(inputs.required("GITHUB_OUTPUT")), out)
+    workflow_command.say(
+        f"{NAME}: {out['key']} (fallback {out['prefix']}, of {facts.data})"
+    )
     return 0

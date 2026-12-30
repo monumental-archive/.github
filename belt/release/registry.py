@@ -43,7 +43,14 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, inputs, typed_std, workflow_command
+from belt import (
+    decoded,
+    findings,
+    inputs,
+    typed_std,
+    version_order,
+    workflow_command,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -55,7 +62,7 @@ ORIGIN = f"https://{REGISTRY}"
 
 # imagetools create silently ignored --annotation before buildx 0.12
 # (docker/buildx#1965), and so did a build's index: annotations.
-BUILDX_FLOOR = (0, 12)
+BUILDX_FLOOR = ("0", "12")
 
 OCI_INDEX = "application/vnd.oci.image.index.v1+json"
 INDEX_ACCEPT = f"{OCI_INDEX}, application/vnd.docker.distribution.manifest.list.v2+json"
@@ -133,12 +140,18 @@ class Registry:
             The finished command.
 
         Raises:
-            findings.RefusedError: the command exited non-zero.
+            findings.RefusedError: the command exited non-zero, or an
+                argument is one no process can be given (a NUL in a fact).
 
         """
-        done = subprocess.run(
-            ["docker", *args], input=stdin, stdout=stdout, env=self.env
-        )
+        try:
+            done = subprocess.run(
+                ["docker", *args], input=stdin, stdout=stdout, env=self.env
+            )
+        except ValueError as e:
+            raise findings.RefusedError(
+                f"docker {' '.join(args[:3])} cannot be started: {e}", annotate=True
+            ) from None
         if done.returncode != 0:
             raise findings.RefusedError(
                 f"docker {' '.join(args[:3])} exited {done.returncode}", annotate=True
@@ -300,6 +313,16 @@ class Repository:
         )
 
 
+def ordered(release: tuple[str, str]) -> list[tuple[int, str]]:
+    """Read a major and a minor as what orders as their numbers.
+
+    Returns:
+        Each part, as `version_order.number` reads it.
+
+    """
+    return [version_order.number(part) for part in release]
+
+
 def buildx_floor(version_output: str) -> None:
     """Refuse a buildx that would drop index annotations silently.
 
@@ -311,16 +334,15 @@ def buildx_floor(version_output: str) -> None:
 
     """
     line = version_output.partition("\n")[0]
-    found = re.search(r"(\d+)\.(\d+)\.\d+", line)
+    found = re.search(r"([0-9]+)\.([0-9]+)\.[0-9]+", line)
     have = (
-        (int(typed_std.required(found, 1)), int(typed_std.required(found, 2)))
-        if found
-        else None
+        (typed_std.required(found, 1), typed_std.required(found, 2)) if found else None
     )
-    if have is None or have < BUILDX_FLOOR:
-        shown = f"{have[0]}.{have[1]}" if have else "unknown"
+    if have is None or ordered(have) < ordered(BUILDX_FLOOR):
+        shown = ".".join(have) if have else "unknown"
         raise findings.RefusedError(
-            f"buildx {shown} < 0.12: index annotations would be dropped silently",
+            f"buildx {shown} < {'.'.join(BUILDX_FLOOR)}: index annotations would be"
+            " dropped silently",
             annotate=True,
         )
 
@@ -388,7 +410,7 @@ def read_metadata_digest(path: Path, refusal: str) -> str:
         digest = decoded.as_str(
             meta.get("containerimage.digest"), "containerimage.digest"
         )
-    except (OSError, decoded.UndecodableError) as e:
+    except decoded.UndecodableError as e:
         raise findings.RefusedError(
             f"{refusal}: {e}", subject=str(path), annotate=True
         ) from None
@@ -419,7 +441,7 @@ def push(reg: Registry, args: Args) -> int:
     """
     index = args.pg is not None
     if index:
-        buildx_floor(reg.docker("buildx", "version").decode())
+        buildx_floor(decoded.load_text(reg.docker("buildx", "version")))
     reg.login()
     meta = (
         Path(args.metadata_file)
@@ -468,7 +490,7 @@ def read_digest(path: Path) -> str | None:
     """
     try:
         text = decoded.text_file(path)
-    except OSError, decoded.UndecodableError:
+    except decoded.UndecodableError:
         return None
     digest = text.rstrip("\n")
     return digest if DIGEST.fullmatch(digest) else None
@@ -532,12 +554,6 @@ def index_bytes(dry_run: bytes) -> bytes:
     return body
 
 
-def write_outputs(path: str, outputs: dict[str, str]) -> None:
-    """Append `key=value` lines to the step's GITHUB_OUTPUT."""
-    with Path(path).open("a") as f:
-        f.writelines(f"{k}={v}\n" for k, v in outputs.items())
-
-
 def assemble(reg: Registry, args: Args) -> int:
     """Assemble the per-architecture digests into one index, by digest.
 
@@ -553,7 +569,7 @@ def assemble(reg: Registry, args: Args) -> int:
         findings.RefusedError: the registry answered another digest, or none.
 
     """
-    buildx_floor(reg.docker("buildx", "version").decode())
+    buildx_floor(decoded.load_text(reg.docker("buildx", "version")))
     image = f"{REGISTRY}/{reg.need('GITHUB_REPOSITORY').lower()}"
     digests = read_arch_digests(Path(args.digests), ["amd64", "arm64"])
     reg.login()
@@ -578,8 +594,8 @@ def assemble(reg: Registry, args: Args) -> int:
     # registry-subjects: one index, one leg. The class varies nothing
     # above the per-architecture builds folded here, so the target is the
     # publisher's name for the whole of it.
-    write_outputs(
-        reg.need("GITHUB_OUTPUT"),
+    workflow_command.assign(
+        Path(reg.need("GITHUB_OUTPUT")),
         {
             "image": image,
             "digest": index,

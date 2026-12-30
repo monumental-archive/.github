@@ -21,7 +21,7 @@ import os
 import re
 from pathlib import Path, PurePath
 
-from belt import decoded, findings, tracked, typed_std
+from belt import decoded, findings, tracked, typed_std, workflow_command
 from belt import typescript_properties as properties
 from belt.skipped import Skip, skipped
 
@@ -245,7 +245,9 @@ def time_bounds(name: str, text: str) -> list[str]:
         what = "vitest's timeout option" if vitest else "fast-check's timeout"
         found.append((at, what))
     return [
-        restates(name, text[:at].count("\n") + 1, what) for at, what in sorted(found)
+        # The text to the match's first character ends in the match's line.
+        restates(name, len(decoded.lines(text[: at + 1])), what)
+        for at, what in sorted(found)
     ]
 
 
@@ -261,7 +263,7 @@ def restated(name: str, text: str) -> list[str]:
 
     """
     found = []
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in enumerate(decoded.lines(text), 1):
         for match in RESTATED.finditer(line):
             what = typed_std.group(match, 1) or (
                 re.sub(r"\s+", "", typed_std.required(match, 2)) + "()"
@@ -280,7 +282,7 @@ def imported(name: str, text: str) -> list[str]:
     return [
         f"{name}:{number}: imports {typed_std.required(match, 1)}"
         " but is not a *.prop.test.{ts,tsx,mts,cts} file"
-        for number, line in enumerate(text.splitlines(), 1)
+        for number, line in enumerate(decoded.lines(text), 1)
         for match in IMPORT.finditer(line)
     ]
 
@@ -296,7 +298,7 @@ def lint_findings(files: list[str]) -> list[str]:
     for name in files:
         try:
             text = decoded.text_file(Path(name))
-        except (OSError, decoded.UndecodableError) as err:
+        except decoded.UndecodableError as err:
             found.append(f"{name}: {err}")
             continue
         path = PurePath(name)
@@ -317,7 +319,7 @@ def sources() -> list[str] | Skip:
     """
     if "fast-check" not in properties.lock_pins():
         return Skip("no fast-check in a tracked lockfile")
-    return tracked.tracked(properties.NOT_VENDORED, *SOURCES) or Skip(
+    return tracked.files(properties.NOT_VENDORED, *SOURCES) or Skip(
         "no TypeScript or JavaScript tracked"
     )
 
@@ -338,7 +340,7 @@ def lint(files: list[str]) -> int:
             "properties live in *.prop.test.* files and take the belt's bounds:",
             found,
         )
-    print(f"{LABEL}: {len(files)} file(s) clean")
+    workflow_command.say(f"{LABEL}: {len(files)} file(s) clean")
     return 0
 
 

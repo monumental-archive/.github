@@ -36,10 +36,9 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, mise_config, shell_tree
+from belt import decoded, findings, mise_config, shell_tree, tracked, workflow_command
 from belt.shell_ceiling import CEILING, counted
 from belt.skipped import skipped
-from belt.tracked import tracked
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -110,7 +109,7 @@ def task_weight(source: str) -> int:
         The number the ceiling is held against.
 
     """
-    lines = [x for x in source.splitlines() if counted(x)]
+    lines = [x for x in decoded.lines(source) if counted(x)]
     if lines and lines[0].strip() == STRICT:
         lines = lines[1:]
     return len(lines)
@@ -353,8 +352,8 @@ def opens(source: str) -> bool:
         is neither blank nor a comment is strict mode.
 
     """
-    first, *rest = source.split("\n")
-    return first == SHEBANG and next(filter(counted, rest), None) == STRICT
+    rest = iter(decoded.lines(source))
+    return next(rest, None) == SHEBANG and next(filter(counted, rest), None) == STRICT
 
 
 def unopened(bodies: list[TaskBody]) -> list[str]:
@@ -429,7 +428,7 @@ def task_ceiling(files: list[str]) -> int:
             " unanswered or sets a variable it loses there",
         )
         return 1
-    print(f"task-shell: every task body fits {CEILING} lines")
+    workflow_command.say(f"task-shell: every task body fits {CEILING} lines")
     return 0
 
 
@@ -443,7 +442,7 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt task-shell", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    files = tracked(*TASK_SHELL)
+    files = tracked.files(*TASK_SHELL)
     if not files:
         return skipped("no mise config or task file tracked")
     return task_ceiling(files)

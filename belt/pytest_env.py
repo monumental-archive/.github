@@ -22,7 +22,7 @@ Imported, never run; stdlib only.
 import shutil
 import subprocess
 
-from belt import findings
+from belt import decoded, findings
 from belt.tree import MISE
 
 # The project's directory in the belt, and its venv's interpreter.
@@ -67,9 +67,9 @@ def python(*, subject: str = "") -> str:
             suite,
         ],
         capture_output=True,
-        text=True,
     )
     if done.returncode:
         msg = f"the pytest environment ({project}) cannot be built from its lock:"
-        raise findings.RefusedError(msg, done.stderr.splitlines(), subject=subject)
+        said = decoded.lines(decoded.shown_text(done.stderr))
+        raise findings.RefusedError(msg, said, subject=subject)
     return str(project.joinpath(*INTERPRETER))

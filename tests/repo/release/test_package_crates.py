@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 
 from belt import decoded, workflow_yaml
 from tests.repo import support as repo_support
+from tests.support.workflow_command import read_back
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -80,14 +81,13 @@ def test_every_packaged_crate_is_hashed_and_planned(
             ["bash", "-c", step_body(name)], env=environ, cwd=tmp_path, check=True
         )
     subjects = [
-        f"{hashlib.sha256(f'{m} packaged\n'.encode()).hexdigest()}"
-        f"  {m}-{VERSION}.crate\n"
+        f"{hashlib.sha256(f'{m} packaged\n'.encode()).hexdigest()}  {m}-{VERSION}.crate"
         for m in MEMBERS
     ]
-    assert outputs.read_text() == (
-        f"subjects<<SUBJECTS_EOF\n{''.join(subjects)}SUBJECTS_EOF\n"
-        f"leg-subjects<<LEGS_EOF\n{''.join(f'crate {s}' for s in subjects)}LEGS_EOF\n"
-    )
+    assert read_back(outputs.read_text()) == [
+        ("subjects", "\n".join(subjects)),
+        ("leg-subjects", "\n".join(f"crate {s}" for s in subjects)),
+    ]
     assert decoded.load_json((tmp_path / "plan" / "plan.json").read_bytes()) == [
         {
             "class": "rust-crate",

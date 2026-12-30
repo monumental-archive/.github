@@ -11,6 +11,22 @@
     a run a person cancelled.
   - `superseded.json`: monumental-archive/.github job 159812757381, in
     a run a newer one replaced.
+- `biome-2.6.11/`, 2026-12-29 (#3665): the report biome 2.6.11 writes to
+  `--reporter-file` under `--reporter=json`, on macOS arm64, as
+  `tests/unit/test_biome.py` reads it, unedited beyond the whitespace
+  biome formats JSON to and each diagnostic's list of advice, empty in
+  all of them and left out: its key is one the spelling lint refuses.
+  `bad.ts` holds the byte ff, `a.ts` one clean
+  export, and `package-lock.json` an empty object.
+  - `unread.json`: `biome ci bad.ts`, which ended 1.
+  - `unread-beside.json`: `biome ci a.ts bad.ts`, which ended 0.
+  - `check-unread-beside.json`: `biome check --write a.ts bad.ts`,
+    which ended 0.
+  - `unread-and-findings.json`: `biome ci a.ts bad.ts lint.ts`, which
+    ended 1; `lint.ts` holds a `debugger` and a `==`, and is not in
+    biome's form.
+  - `none.json`, `check-none.json`: `biome ci package-lock.json` and
+    `biome check --write package-lock.json`; each ended 1.
 - `cargo-deny-0.22.3-std-replacements/`, 2026-12-26 (#3279): what
   `cargo-deny deny --manifest-path Cargo.toml --config <file> --format
   json check bans` writes to stderr, cargo-deny 0.22.3, the config
@@ -58,6 +74,16 @@
   bump of gitsign to 0.18.1, a tag with no release, so each of its
   platform tables holds a provenance and no download. `mise lock`
   2026.12.20 writes the same entry. It ends `.txt` as the lock above does.
+- `mise-2026.12.22-pipx-yamllint-1.38.0/`, 2026-12-30 (#3618): what `mise
+  lock --upgrade` writes, mise 2026.12.22 and uv 0.14.0, over an empty
+  `mise.lock` and a `mise.toml` that pins `"pipx:yamllint" = "1.38.0"`
+  alone, with an empty global config, unedited.
+  `tests/unit/test_toolbelt_lock.py` plants each under its own name; here
+  they end `.txt`, so that the canon's linters do not read them as TOML of
+  its own.
+  - `lock.txt`: `mise.lock`.
+  - `uv-lock.txt`, `pyproject.txt`: `uv.lock` and `pyproject.toml` in
+    `.mise/locks/pipx-yamllint/1.38.0/`.
 - `shard-times/`, 2026-12-08 (#2664): each runner's own report of
   each unit's time, as `tests/unit/test_shard_times.py` reads it, captured
   on macOS arm64 and unedited beyond the whitespace biome formats JSON
@@ -165,7 +191,10 @@
   - `exchange.json`: the bytes `stryker serve stdio` read (`sent`) and
     wrote (`received`), each as one JSON string, since a message's
     header ends in CRLF: `configure`, then `discover` for
-    `src/grade.ts` lines 5 to 7, `src/site.ts` and `src/types.ts`.
+    `src/grade.ts` lines 5 to 7, `src/site.ts` and `src/types.ts`. Sent
+    again on 2026-12-30 with `./` before each path (#3724), from the
+    sources the reports hold and an interface; the answer was the same
+    to the byte.
     `refused` is what it wrote where `configFilePath` was `none.json`.
   - `vitest-list.json`: `vitest list --filesOnly --json`.
   - `typescript-<k>-of-4.json`: what `belt mutants-typescript gate` kept
@@ -176,6 +205,31 @@
     every test, `stryker run stryker.config.json --inPlace --mutate
     <the five files> --concurrency 2 --reporters
     json,progress-append-only`.
+- `stryker-10.1.1-population/exchange.json`, 2026-12-30 (#3724): what
+  `stryker serve stdio` 10.1.1 answered `discover` about one scratch
+  project's `mutate` list, on node 24.12.0 and macOS arm64, unedited but
+  for the project's own directory, written `/probe` in `log`. The
+  project: `npm install --save-exact @stryker-mutator/core@10.1.1
+  @stryker-mutator/vitest-runner@10.1.1 vitest@5.1.2`;
+  `stryker.config.json`
+  `{"testRunner":"vitest","plugins":["@stryker-mutator/vitest-runner"],"mutate":["src/**/*.{ts,tsx}","!src/**/*.test.ts"]}`;
+  one function of an `if` in each of `src/one.ts`, `src/sub/two.tsx`,
+  `src/01.ts`, `src/1.ts`, `src/{01..03}.ts`, `src/one.test.ts` and
+  `src/.hid/three.ts`; and `src/types.ts`, an interface under a
+  `// Stryker disable next-line all`. Each exchange has the `mutate`
+  list it ran under, the files named (`among`, null for none), the bytes
+  the server wrote (`received`) and what it logged (`log`), a line for
+  each file from the belt's plugin, `comments`. `whole` names no file;
+  `named` names two; `range` and `nothing` run under another list.
+  The rest are of a second project, the same but for its
+  list, `*.ts` and `src/**/*.ts`, and its files, each
+  `export const n = 1 + 2;`: `src/a*b.ts`, `src/a?b.ts`, `src/[id].ts`,
+  `src/(group).ts`, `src/{1..3}.ts`, `src/a!b.ts`, `src/one.ts`, `!a.ts`
+  and `#a.ts`, and beside them `a.ts`, `src/axb.ts`, `axxb`, `i`,
+  `group`, `1` and `ab`, most of which the same names match as globs: a
+  listing asked for each of the first nine, under its own name, spelled by
+  `stryker_discover.literal`, and `entries`, whose `mutate` list is a
+  range of each.
 - `stryker-10.2.0-probe/`, 2026-12-24 (#3121): what StrykerJS 10.2.0
   made of two scratch projects, on node 24.12.0 and macOS arm64,
   unedited beyond the whitespace biome formats JSON to and three paths:

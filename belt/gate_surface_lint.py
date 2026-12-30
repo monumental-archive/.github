@@ -30,6 +30,7 @@ from belt import (
     rust_task,
     selections,
     tracked,
+    workflow_command,
 )
 from belt.skipped import skipped
 
@@ -62,7 +63,7 @@ def main(argv: list[str]) -> int:
         raise findings.RefusedError(
             "the publish path is not what the gate checks", found
         )
-    print(
+    workflow_command.say(
         f"{NAME}: {len(surface)} crate(s) compiled by the gate, and the publish path"
         " builds no others"
     )

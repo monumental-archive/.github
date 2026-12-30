@@ -30,7 +30,7 @@ import difflib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, tracked, typed_std
+from belt import decoded, findings, tracked, typed_std, workflow_command
 from belt.skipped import skipped
 
 if TYPE_CHECKING:
@@ -96,7 +96,7 @@ def pinned(text: str) -> list[str]:
         Its lines that are not comments, in file order.
 
     """
-    return [line for line in text.splitlines() if not line.startswith("#")]
+    return [line for line in decoded.lines(text) if not line.startswith("#")]
 
 
 def mapped(table: dict[str, object]) -> list[str]:
@@ -125,14 +125,14 @@ def coverage(pin: list[str], names: list[str]) -> Iterator[findings.RefusedError
     """Hold the mappings to the pin, both ways.
 
     The pin equals the page by now, so each of its lines is
-    `id tick-count`.
+    `id tick-count`; an id may hold a space, as the page wrote it.
 
     Yields:
         A refusal naming the pinned ids nothing maps or declines, then
         one naming the mapped ids the pin lacks; none when both hold.
 
     """
-    ids = [line.split()[0] for line in pin]
+    ids = [line.rpartition(" ")[0] for line in pin]
     uncovered = [i for i in ids if i not in names]
     stale = [i for i in names if i not in ids]
     if uncovered:
@@ -220,7 +220,7 @@ def judge() -> int:
                 mappings = decoded.toml_file(Path(REQUIREMENTS))
                 refused.extend(coverage(pin, mapped(mappings)))
             if not refused:
-                print(
+                workflow_command.say(
                     f"{TAG}: {len(pin)} requirement(s), matrix unchanged, all covered"
                 )
                 return 0

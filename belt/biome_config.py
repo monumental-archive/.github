@@ -69,7 +69,7 @@ import posixpath
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import biome_domains, findings, tsconfig
+from belt import biome_domains, findings, tracked, tsconfig, workflow_command
 from belt.decoded import (
     UndecodableError,
     as_array,
@@ -80,7 +80,6 @@ from belt.decoded import (
     load_json,
 )
 from belt.selections import NOT_LOCK_TREES, VENDOR
-from belt.tracked import tracked
 from belt.tree import MISE
 
 if TYPE_CHECKING:
@@ -241,7 +240,7 @@ def declared_packages(manifests: list[Path]) -> dict[str, list[str]]:
     for manifest in manifests:
         try:
             document = json_file(manifest)
-        except OSError, UndecodableError:
+        except UndecodableError:
             continue
         if not is_object(document):
             continue
@@ -560,11 +559,10 @@ def run(
         ) from bad
     args.out.write_text(json.dumps(config, indent=2) + "\n")
     named = ", ".join(sorted(claimed)) if claimed else "none"
-    print(
+    workflow_command.say(
         f"{NAME}: domains claimed: {named}; {silenced} nursery rule(s) off; "
         f"noNodejsModules off for {len(node.files)} file(s) "
-        f"in {node.projects} Node project(s)",
-        flush=True,
+        f"in {node.projects} Node project(s)"
     )
 
 
@@ -574,7 +572,7 @@ def write_config(args: Args) -> None:
     What it cannot read is its reader's refusal, tsc missing or a
     tsconfig it refuses included.
     """
-    manifests = [Path(path) for path in tracked(*MANIFESTS)]
+    manifests = [Path(path) for path in tracked.files(*MANIFESTS)]
     projects = tsconfig.projects()
     if projects:
         tsconfig.require()

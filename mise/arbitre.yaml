@@ -25,6 +25,7 @@ config-secrets:
 config-variables:
   - GATE_SHARDS
   - GATE_MUTANTS
+  - FUZZ_SECONDS
   - RELEASE_APP_CLIENT_ID
   - PROPOSE_APP_CLIENT_ID
   - AUDIT_APP_CLIENT_ID
@@ -133,6 +134,10 @@ ignores:
   - rule: missing-timeout
     file: .github/workflows/repo-deep-tests.yml
     job: python-properties
+    allow-unused: true
+  - rule: missing-timeout
+    file: .github/workflows/repo-deep-tests.yml
+    job: python-fuzz
     allow-unused: true
   - rule: missing-timeout
     file: .github/workflows/repo-deep-tests.yml

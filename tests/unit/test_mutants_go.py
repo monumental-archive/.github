@@ -48,7 +48,7 @@ import pytest
 from belt import decoded, findings, go_toolchain, launcher, limits, mutants_go
 from belt.mutation_tools import GOMU
 from belt.skipped import Skip
-from tests.support import sessions, standins
+from tests.support import sessions, standins, trees
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -676,11 +676,11 @@ def test_what_gomu_says_is_in_the_log_as_it_is_said(
     planted: Planted, flushed: Callable[[], support.Flushed]
 ) -> None:
     """Flushed, so a shard that is cut off shows how far it came (#3165)."""
-    planted.said.write_bytes(b"gomu: testing 1 mutants\nhalf a line \xe9")
+    planted.said.write_bytes(b"gomu: testing 1 mutants\nhalf a\rline \xe9")
     planted.report(KILLED)
     out = flushed()
     assert planted.run_leg().returncode == 0
-    said = "gomu: testing 1 mutants\nhalf a line \ufffd"
+    said = "gomu: testing 1 mutants\nhalf a\\rline \\xe9\n"
     assert out.getvalue() == said + summary_line((1, 1, 0, 0, 0, 0))
     assert said in out.at
 
@@ -733,19 +733,42 @@ def test_gomu_is_waited_for_to_its_end(
     assert mutants_go.gomu(tools, ["run"]) == "first\nlast\n"
 
 
+def test_a_line_gomu_writes_in_two_is_one_line_of_the_log(
+    session_tree: sessions.Tree,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Its first half is read alone, and waits for the rest (#3700)."""
+    sessions.bare(monkeypatch)
+    tool = session_tree.tool("printf 'one '\nsleep 0.5\necho line\n")
+    tools = go_toolchain.Toolchain(tool, tool, session_tree.env)
+    assert mutants_go.gomu(tools, ["run"]) == "one line\n"
+    assert capfd.readouterr().out == "one line\n"
+
+
+def test_a_lone_carriage_return_of_gomus_is_in_its_line(
+    session_tree: sessions.Tree,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """In the log and in what is read, beside a byte that is no text (#3679)."""
+    sessions.bare(monkeypatch)
+    tool = session_tree.tool("printf 'a\\rb \\377\\n'\n")
+    tools = go_toolchain.Toolchain(tool, tool, session_tree.env)
+    assert mutants_go.gomu(tools, ["run"]) == "a\rb \\xff\n"
+    assert capfd.readouterr().out == "a\\rb \\xff\n"
+
+
 def test_a_gomu_that_could_not_tell_is_red_with_its_output(planted: Planted) -> None:
     """Its exit 2: the last 40 lines, whatever report it left."""
-    lines = [f"line {n} \ufffd" for n in range(50)]
-    planted.said.write_bytes(
-        "\n".join(lines).encode().replace(b"\xef\xbf\xbd", b"\xe9")
-    )
+    planted.said.write_bytes(b"\n".join(b"line %d \xe9" % n for n in range(50)))
     planted.env["PLANT_GOMU_STATUS"] = "2"
     planted.report(KILLED)
     got = planted.run_leg()
     assert got.returncode == 1
     assert got.stderr == (
         f"{LABEL}: gomu exited 2; the end of its output:\n"
-        + "".join(f"  {line}\n" for line in lines[-40:])
+        + "".join(f"  line {n} \\xe9\n" for n in range(10, 50))
     )
 
 
@@ -911,6 +934,24 @@ def test_a_failing_go_list_is_red(planted: Planted) -> None:
     assert got.stderr == f"{LABEL}: go list exited 1\n"
 
 
+def test_a_line_that_is_no_package_is_red(planted: Planted) -> None:
+    """A path and no directory: go's line in the refusal (#3660)."""
+    planted.report(KILLED)
+    planted.listing.write_text(f"{MODULE}\n")
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stderr == f"{LABEL}: go list named no directory: {MODULE}\n"
+
+
+def test_a_file_no_path_can_hold_is_red(planted: Planted) -> None:
+    """A NUL in a name go lists (#3685)."""
+    planted.report(KILLED)
+    planted.listing.write_text(f"{MODULE}/a\t{planted.root}/a\ta\0.go\n")
+    got = planted.run_leg()
+    assert got.returncode == 1
+    assert got.stderr == "audit:mutants: a file go list names is not a path\n"
+
+
 def isolated(planted: Planted, *names: str) -> str:
     """Make a PATH holding only mise and the named stubs from the shims.
 
@@ -945,12 +986,13 @@ def test_a_missing_gomu_is_red_with_its_install(planted: Planted) -> None:
 
 
 def test_a_mise_shim_naming_no_binary_is_red(planted: Planted) -> None:
-    """`mise which gomu` printing nothing leaves no binary to run."""
+    """`mise which gomu` printing nothing after a start leaves none to run."""
     planted.env["PATH"] = f"{planted.mise}{os.pathsep}{planted.env['PATH']}"
     planted.env["PLANT_REAL_GOMU"] = ""
     got = planted.run_leg()
     assert got.returncode == 1
     assert got.stderr == (
+        "mise ERROR shim refused: version\n"
         f"{LABEL}: gomu missing — the belt pins it lazy; install it by name:\n"
         "    MISE_ENV=go mise install go:github.com/sivchari/gomu/cmd/gomu\n"
     )
@@ -1184,6 +1226,21 @@ def test_a_record_above_the_line_explains_its_mutant_and_is_counted(
     assert planted.run_leg() == Ran(0, summary_line((2, 1, 0, 0, 0, 1)), "")
 
 
+@pytest.mark.parametrize("inside", ["-", "\f", "\x85", "\u2028", "\r"])
+def test_a_character_in_a_comment_moves_no_record(inside: str) -> None:
+    """Go counts newlines alone, so the record's line is gomu's (#3566)."""
+    source = (
+        f"package p\n\n// a {inside} b\nfunc f(x, y int) bool {{\n"
+        "\t//mutants:equivalent conditional_binary 11 < <= why\n"
+        "\treturn x < y\n}\n"
+    )
+    records = mutants_go.records_in("a.go", decoded.load_text(source.encode()))
+    mutant = mutants_go.Mutant("a.go", 6, 11, "conditional_binary", "<", "<=", 1, 2)
+    verdict = mutants_go.classify([mutants_go.Result(mutant, "SURVIVED", "", "")])
+    mutants_go.explain(mutants_go.sound(records, {"a.go"}), verdict, None)
+    assert ([r.site for r in records], verdict.survived, verdict.red) == ([6], [], [])
+
+
 def test_a_trailing_record_explains_its_own_line(planted: Planted) -> None:
     """Code before the comment: the record's site is its own line."""
     planted.above(trailing=f" {SAME}")
@@ -1354,6 +1411,12 @@ def test_a_record_in_a_file_gomu_does_not_mutate_is_red(planted: Planted) -> Non
         f"{LABEL}: a/a_test.go:2: //mutants:equivalent is in no mutated file\n"
         f"{LABEL}: b/b.go:6: //mutants:equivalent is in no mutated file\n" + RED_TAIL,
     )
+
+
+def test_a_source_gone_from_the_tree_holds_no_record() -> None:
+    """Deleted and not staged: passed over, and the next is read (#3704)."""
+    with trees.standing({"a.go": None, "b.go": f"package b {SAME}\n"}):
+        assert [record.path for record in mutants_go.read_records()] == ["b.go"]
 
 
 # --- the recorded runs ---
@@ -2122,6 +2185,15 @@ def test_a_record_nothing_can_match_is_the_listings_to_name(
     assert (got.stderr, got.returncode, bool(said)) == (want, int(red), not red)
 
 
+def test_a_count_no_tree_has_is_no_total(gated: Planted) -> None:
+    """More digits than Python reads: refused, never a traceback (#3660)."""
+    changing(gated, "a/a.go")
+    gated.said.write_text(f"Total: {'9' * 5000} mutant(s) across 1 file(s)\n")
+    got, output = gated.listed()
+    assert (got.returncode, output) == (1, {})
+    assert got.stderr == f"{GATED}: gomu's dry run says no total\n"
+
+
 def test_a_malformed_record_is_red_in_the_listing(gated: Planted) -> None:
     """Anywhere in the tree, whatever the change touches."""
     gated.write("b/b_test.go", f"package b\n{SAME}\n")
@@ -2164,6 +2236,17 @@ def test_an_argument_is_a_usage_error(
     assert ended.value.code == support.USAGE
     said = "invalid choice: 'go' (choose from 'listing', 'gate', 'verdict')"
     assert said in capfd.readouterr().err
+
+
+@pytest.mark.parametrize("runners", ["0", "-1", "x"])
+def test_the_listing_takes_a_count_of_runners(
+    capfd: pytest.CaptureFixture[str], runners: str
+) -> None:
+    """None, or fewer, is a usage error, as in the Rust leg (#3660)."""
+    with pytest.raises(SystemExit) as ended:
+        mutants_go.main(["listing", runners])
+    assert ended.value.code == support.USAGE
+    assert "is not a positive whole number" in capfd.readouterr().err
 
 
 # --- the records' text ---
@@ -2231,6 +2314,8 @@ def test_a_record_is_its_mutant_its_reason_and_its_site(
         (" return 12 0", "return", "12 0"),
         (" return the sign is total", "return", "the sign is total"),
         (" return 2nd value is why", "return", "2nd value is why"),
+        # A column no line has: more digits than Python reads (#3660).
+        (f" return {'1' * 5000} a b", "return", f"{'1' * 5000} a b"),
     ],
 )
 def test_a_record_without_the_three_fields_names_no_mutant(

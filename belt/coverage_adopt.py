@@ -40,6 +40,7 @@ from belt import (
     findings,
     mise_tasks,
     tracked,
+    workflow_command,
 )
 
 LABEL = "coverage:adopt"
@@ -95,7 +96,7 @@ def legs() -> list[str] | None:
     """
     with coverage_run.overriding({"ORG_COVERAGE_DISCOVER": "1"}):
         if not coverage_measure.lines(LABEL, "probe"):
-            print(NOTHING)
+            workflow_command.say(NOTHING)
             return None
         out = coverage_measure.lines(LABEL, "all")
     out += coverage_measure.lines(LABEL, "pgrx")
@@ -103,7 +104,7 @@ def legs() -> list[str] | None:
         if os.environ.get("FUZZ_TOOLCHAIN"):
             out += coverage_measure.lines(LABEL, "rust-branches")
         else:
-            print(NO_NIGHTLY)
+            workflow_command.say(NO_NIGHTLY)
     if tracked.has("go.mod"):
         out.append(coverage_go_branches.measure())
     return out

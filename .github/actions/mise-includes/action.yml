@@ -1,0 +1,75 @@
+---
+# Name the cache entry of mise's copy of the canon (#3594).
+#
+# A repository's mise configs include the belt from the canon at a commit, and
+# mise clones the canon's repository from github.com, once for the files they
+# include and the belt's tasks together, before it runs anything. It keeps the
+# clone under its cache directory, and a job that has the copy clones nothing.
+# So each job that starts mise under the repository's own config restores the
+# copy first, and a refusal or a stall from github.com no longer ends it there.
+#
+# This action names the entry, and holds no cache step: a cache belongs to the
+# workflow that runs it, which alone can say why its path is unattested
+# (#3124). The job restores it with an `actions/cache/restore` of its own, on
+# an exact match only, both steps after the checkout and before any that
+# starts mise: jdx/mise-action runs `mise ls` in the checkout whatever its
+# `install` says. For that reason it installs nothing and asks mise nothing.
+# ci.yml's `gate` job saves the entry, on a push to the default branch.
+#
+# THE KEY is the runner's system and architecture and a digest of the
+# repository's mise configs, which hold the canon commit and name each file
+# included at it. mise reads a kept copy for the commit it was made at and for
+# no other, so an entry can be of no use and never of the wrong commit.
+#
+# THE PATH is mise's default cache directory for each system, from its
+# documentation (docs/directories.md), and two directories in it: the clone,
+# from which mise runs the belt's tasks, and the included files it read from
+# it. mise prints its cache directory and has no command for the two names, so
+# a row of tests/repo/release/test_gate_caches.py holds those to what the
+# pinned mise writes. Before the entry is saved, `belt gate-cache-key includes`
+# is red on a directory outside mise's cache directory, and on one that is not
+# there in a repository that includes the canon by address (#3820).
+#
+# WHAT THE ENTRY SPENDS is what the gate's tool cache does (ci.yml, "Restore
+# the tool cache"): mise does not fetch a copy it holds again, so a poisoned
+# entry could change what a belt task runs. Accepted for the same reasons: a
+# job that restores it signs and publishes nothing; only a run of the default
+# branch writes an entry another run reads; and `gate (source controls)` runs
+# from the canon's own tree, where no cache reaches. A job that signs or
+# publishes clones (#117), and so does one that writes a lock another job
+# commits (repo-dependencies.yml's `lock-follow` and `lock-idempotent`), since
+# what mise reads of the canon decides what it resolves into the lock.
+name: mise-includes
+description: >-
+  Name the cache entry of what mise fetched of the canon for this
+  repository's configs, for a job to restore before it starts mise
+outputs:
+  key:
+    description: The entry's key, to be matched exactly
+    value: ${{ steps.name.outputs.key }}
+  path:
+    description: The directories the entry is of, one a line
+    value: ${{ steps.name.outputs.path }}
+runs:
+  using: composite
+  steps:
+    - name: Name mise's copy of the canon
+      id: name
+      shell: bash
+      env:
+        KEY: mise-includes-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('mise.toml', 'mise.*.toml', '.config/mise/**') }}
+      run: |
+        set -euo pipefail
+        case "${RUNNER_OS:?}" in
+          macOS) cache="${HOME:?}/Library/Caches/mise" ;;
+          Windows) cache="$(cygpath --mixed "${TEMP:?}")/mise" ;;
+          *) cache="${HOME:?}/.cache/mise" ;;
+        esac
+        {
+          echo "key=${KEY}"
+          echo "path<<DIRECTORIES"
+          echo "${cache}/config-includes"
+          echo "${cache}/remote-git-tasks-cache"
+          echo "DIRECTORIES"
+        } >> "${GITHUB_OUTPUT:?}"
+...

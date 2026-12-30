@@ -98,43 +98,53 @@ red. The CPU limit on a mutant stays mutmut's own.
 
 SHARDS: MUTANTS_SHARD=k/n, 1 <= k <= n (belt/shard.py, the one reader,
 #2199) takes every n-th of the population's units, sorted, from the
-k-th, and runs mutmut on those units' mutants; each shard pays the
-baseline run once. A unit is a module in the weekly run and a function
-in the gate, named `module` or `module:function`. Unset is 1/1, every
-unit, and so is the canon's default count (mise/gate-shards.toml,
-#2405), which a repository raises in its GATE_SHARDS variable (#3245).
-It is not ORG_SHARD: the repository's tests, which mutmut runs, read
-that for their own share.
+k-th, and runs mutmut on them; each shard pays the baseline run once. A
+unit is a module in the weekly run, whose pragma check asks about the
+files a shard mutates whole, and a mutant in the gate (#3829), so there
+no two shards differ by more than one mutant, and one function's are
+shared between them. Unset is 1/1, every unit, and so is the canon's
+default count (mise/gate-shards.toml, #2405), which a repository raises
+in its GATE_SHARDS variable (#3245). It is not ORG_SHARD: the
+repository's tests, which mutmut runs, read that for their own share.
 
-A SHARD'S POPULATION IS ITS MUTANTS, read from mutmut's own list
+A WEEKLY SHARD'S POPULATION IS ITS MUTANTS, read from mutmut's own list
 (`mutmut results --all true`) whatever the run's exit (#2405). A module
 with no function has no mutant, and mutmut refuses a run that holds
-none; its list still names every mutant it generated, and it has no
-command that lists them before a run. So a list that names mutants,
-none of them this shard's, is a shard that holds none: green, as a
-shard that holds no module is. A list naming one of this shard's is
-judged by the run's exit and then the verdict; a list naming no mutant
-at all is red. The totals job holds that the population is not empty.
+none; its list still names every mutant it generated. So a list that
+names mutants, none of them this shard's, is a shard that holds none:
+green, as a shard that holds no module is. A list naming one of this
+shard's is judged by the run's exit and then the verdict; a list naming
+no mutant at all is red. The totals job holds that the population is not
+empty.
 
 TWO USES, ONE VERDICT. `audit:mutants` judges every module, weekly. The
 gate (`gate`, `test:python-mutants`, #2698) judges what a change touches,
-BY FUNCTION AND NOT BY LINE (#3089): mutmut takes patterns of mutants'
-names, which hold a module and a function and no line, so every mutant
-of a function the change touches is judged, and a survivor anywhere in
-it is red whoever wrote it. One in an untouched function is the weekly
-run's. Only the population differs: the functions belt/mutation_diff.py's
-`functions` names in the adopted files, in place of every module, so a
-large module spreads over the shards. The log names the functions a
-shard judges. A change can touch fewer functions than there are shards,
-or none that holds a mutant: such a shard is green, as above. The gate's
-plan asks `runners` first, and starts no more than there are functions
-touched: none for a change to a module's constants, imports or docstring,
-where mutmut makes no mutant (#3059). mutmut's limit on a mutant stands
-in the gate too: it is CPU time, so it does not depend on how loaded the
-runner is.
+BY FUNCTION AND NOT BY LINE (#3089): a mutant's name holds its module and
+its function and no line, so every mutant of a function the change
+touches is judged, and a survivor anywhere in it is red whoever wrote
+it. One in an untouched function is the weekly run's. Only the
+population differs: the mutants of the functions belt/mutation_diff.py's
+`functions` names in the adopted files, in place of every module. The
+log names the functions a shard judges, each with its count. mutmut's
+limit on a mutant stands in the gate too: it is CPU time, so it does not
+depend on how loaded the runner is.
 
-    belt mutants-python      judge every module of this shard
-    belt mutants-python gate judge this shard of the functions a change touches
+THE GATE'S MUTANTS ARE LISTED WITHOUT A TEST (#3829), as a pragma's are:
+mutmut generates a scratch copy of the files that hold a touched
+function, and its list names each mutant. Every shard lists them the same
+way, and hands mutmut the names of its own. mutmut judges the mutants it
+is named and no other, and one it was named and does not list is red.
+
+THE GATE LISTS BEFORE A RUNNER STARTS (#3829). `listing`, a job of its
+own, counts that population and starts one runner for every SLICE of it
+(belt/mutation_diff.py), and none for none, as Rust's and Go's do. The
+gate's plan asks `runners` first, and starts no listing for a change that
+touches no function: one to a module's constants, imports or docstring,
+where mutmut makes no mutant (#3059).
+
+    belt mutants-python             judge every module of this shard
+    belt mutants-python listing <n> say which runners to start, n at most
+    belt mutants-python gate        judge this shard of a change's mutants
 """
 
 from __future__ import annotations
@@ -159,6 +169,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from belt import (
+    arguments,
     decoded,
     findings,
     limits,
@@ -166,16 +177,18 @@ from belt import (
     mutation_pragmas,
     pytest_env,
     pytest_run,
+    python_source,
     session,
     shard,
+    tracked,
     typed_std,
+    workflow_command,
 )
 from belt.mutation_diff import label
 from belt.skipped import Skip, skipped
-from belt.tracked import has, tracked
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable
 
 # The leg's language: the subject of its findings, as its label names it.
 LANGUAGE = "python"
@@ -184,6 +197,8 @@ SETUP = "setup.cfg"
 COPY = "mutants"
 # A mutant the memory cap killed, in this leg's word: mutmut has none.
 CAPPED = "ended by the memory cap"
+# A mutant the run was named and its list does not hold, in the leg's word.
+UNLISTED = "not listed"
 KILLED = frozenset({"killed", "timeout", CAPPED})
 SURVIVED = "survived"
 EXIT_RED = 1
@@ -236,7 +251,7 @@ class Progress:
         self.draw(first)
         for line in lines:
             # A return and a newline together leave the status standing.
-            print(self.text or self.status, flush=True)
+            workflow_command.say(self.text or self.status)
             self.text = self.status = self.written = ""
             self.draw(line)
         if self.clock() >= self.due:
@@ -257,7 +272,7 @@ class Progress:
     def write(self) -> None:
         """Write the latest status, unless it was the last thing written."""
         if self.status != self.written:
-            print(self.status, flush=True)
+            workflow_command.say(self.status)
             self.written = self.status
             self.due = self.clock() + MINUTE
 
@@ -275,8 +290,7 @@ class Pragma(NamedTuple):
     """
 
     path: str
-    line: int
-    comment: str
+    comment: python_source.Comment
     function: str
 
     def key(self) -> tuple[str, str]:
@@ -301,16 +315,17 @@ def configuration() -> dict[str, str] | Skip:
 
     """
     parser = configparser.ConfigParser()
-    if has(SETUP):
+    if tracked.has(SETUP):
         try:
             parser.read_string(decoded.text_file(Path(SETUP)))
-        except (OSError, configparser.Error) as bad:
+            # A value is interpolated as it is read, and can refuse it.
+            if parser.has_section("mutmut"):
+                return dict(parser.items("mutmut"))
+        except (decoded.UnreadableError, configparser.Error) as bad:
             raise findings.RefusedError(
                 f"does not parse: {bad}", subject=SETUP
             ) from bad
-    if not parser.has_section("mutmut"):
-        return Skip(f"no mutmut configuration tracked ({SETUP} [mutmut])")
-    return dict(parser.items("mutmut"))
+    return Skip(f"no mutmut configuration tracked ({SETUP} [mutmut])")
 
 
 def source_paths(keys: dict[str, str]) -> list[str]:
@@ -324,7 +339,7 @@ def source_paths(keys: dict[str, str]) -> list[str]:
         Each source path.
 
     """
-    return [line for line in keys.get("source_paths", "").split("\n") if line]
+    return [line for line in decoded.lines(keys.get("source_paths", "")) if line]
 
 
 def module_of(path: str) -> str:
@@ -338,35 +353,6 @@ def module_of(path: str) -> str:
     if parts[-1] == "__init__":
         parts.pop()
     return ".".join(parts)
-
-
-def pattern(unit: str) -> str:
-    """Name a unit's mutants as mutmut matches them.
-
-    A mutant is `<module>.x<mangled function>__mutmut_<n>`, so a
-    module's pattern reaches its functions and none of a submodule's,
-    and a function's reaches that function alone.
-
-    Returns:
-        The pattern.
-
-    """
-    module, _, function = unit.partition(":")
-    if not function:
-        return f"{module}.x*"
-    owner, _, name = function.rpartition(".")
-    mangled = f"xǁ{owner}ǁ{name}" if owner else f"x_{name}"
-    return f"{module}.{mangled}__mutmut_*"
-
-
-def patterns(units: list[str]) -> list[str]:
-    """Name each unit's mutants as mutmut matches them.
-
-    Returns:
-        One pattern per unit.
-
-    """
-    return [pattern(unit) for unit in units]
 
 
 def function_of(name: str) -> tuple[str, str]:
@@ -392,27 +378,11 @@ def listed(text: str) -> dict[str, str]:
 
     """
     out: dict[str, str] = {}
-    for line in text.splitlines():
+    for line in decoded.lines(text):
         found = RESULT.fullmatch(line)
         if found:
             out[typed_std.required(found, 1)] = typed_std.required(found, 2).strip()
     return out
-
-
-def results(every: dict[str, str], units: list[str]) -> dict[str, str]:
-    """Keep the mutants of this shard's units, each for its exact unit.
-
-    Returns:
-        Each of this shard's mutants' status, by name.
-
-    """
-    mine = set(units)
-    kept: dict[str, str] = {}
-    for name, status in every.items():
-        module, function = function_of(name)
-        if module in mine or f"{module}:{function}" in mine:
-            kept[name] = status
-    return kept
 
 
 def verdict(judged: dict[str, str]) -> list[tuple[str, str, list[str]]]:
@@ -462,8 +432,17 @@ def environment() -> dict[str, str]:
     Returns:
         The environment mutmut is started in.
 
+    Raises:
+        findings.RefusedError: the caller's `PYTEST_ADDOPTS` is no list of
+            words.
+
     """
-    given = shlex.split(os.environ.get("PYTEST_ADDOPTS", ""))
+    try:
+        given = shlex.split(os.environ.get("PYTEST_ADDOPTS", ""))
+    except ValueError as bad:
+        raise findings.RefusedError(
+            f"PYTEST_ADDOPTS does not parse: {bad}", subject=LANGUAGE
+        ) from bad
     added = shlex.join([*given, "-c", str(pytest_run.CONFIG)])
     return os.environ | {"PYTEST_ADDOPTS": added}
 
@@ -478,8 +457,10 @@ def mutmut(venv: str, *words: str) -> list[str]:
     return [venv, "-m", "mutmut", *words]
 
 
-def mutate(venv: str, tree: Path, units: list[str]) -> tuple[int, int]:
-    """Run mutmut on a tree's units' mutants, its progress the job's log.
+def mutate(venv: str, tree: Path, named: list[str]) -> tuple[int, int]:
+    """Run mutmut on a tree's named mutants, its progress the job's log.
+
+    Each is a mutant's name, or a pattern of several's.
 
     The status it ended on is written however the run ends, a stop the
     leg was sent included.
@@ -489,7 +470,7 @@ def mutate(venv: str, tree: Path, units: list[str]) -> tuple[int, int]:
         it (`limits.noted`).
 
     """
-    argv = mutmut(venv, "run", *patterns(units))
+    argv = mutmut(venv, "run", *named)
     progress = Progress(time.monotonic)
     with (
         tempfile.TemporaryDirectory() as scratch,
@@ -515,9 +496,18 @@ def listing(venv: str, tree: Path) -> str:
     Returns:
         What `mutmut results --all true` prints.
 
+    Raises:
+        findings.RefusedError: it is not text.
+
     """
     argv = mutmut(venv, "results", "--all", "true")
-    return subprocess.run(argv, capture_output=True, text=True, cwd=tree).stdout
+    done = subprocess.run(argv, capture_output=True, cwd=tree)
+    try:
+        return decoded.load_text(done.stdout)
+    except decoded.UndecodableError as bad:
+        raise findings.RefusedError(
+            f"mutmut's list does not read: {bad}", subject=LANGUAGE
+        ) from bad
 
 
 def show(venv: str, name: str) -> None:
@@ -544,10 +534,8 @@ def tests_ran(venv: str, name: str) -> None:
 
     """
     argv = mutmut(venv, "tests-for-mutant", name)
-    done = subprocess.run(
-        argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
-    )
-    said = done.stdout.splitlines()
+    done = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    said = decoded.lines(decoded.shown_text(done.stdout))
     if done.returncode != 0:
         raise findings.RefusedError(
             f"mutmut tests-for-mutant {name} exited {done.returncode}:",
@@ -555,7 +543,7 @@ def tests_ran(venv: str, name: str) -> None:
             subject=LANGUAGE,
         )
     for test in said or ["none recorded"]:
-        print(f"    tests ran: {test}", file=sys.stderr)
+        workflow_command.say(f"    tests ran: {test}", stream=sys.stderr)
 
 
 def survivor(venv: str, name: str) -> None:
@@ -631,7 +619,7 @@ def at_cap(judged: dict[str, str], paths: dict[str, str]) -> dict[str, str]:
     read = functools.cache(codes)
     told = dict(judged)
     for name, status in judged.items():
-        with suppress(OSError, decoded.UndecodableError):
+        with suppress(decoded.UndecodableError):
             if (
                 status == "segfault"
                 and read(kept_for(name, paths)).get(name) == -signal.SIGKILL
@@ -656,7 +644,7 @@ def endings(names: list[str], paths: dict[str, str]) -> list[str]:
         meta = kept_for(name, paths)
         try:
             lines.append(f"{name}: {ending(name, read(meta))}")
-        except (OSError, decoded.UndecodableError) as bad:
+        except decoded.UndecodableError as bad:
             findings.finding(str(meta), f"the ending of {name} does not read: {bad}")
             lines.append(name)
     return lines
@@ -695,11 +683,11 @@ def held(path: str) -> list[Pragma]:
     source = decoded.text_file(Path(path))
     now = mutation_diff.texts(source.encode(), path)
     found = []
-    for line, comment in mutation_pragmas.pragmas(Path(path)):
-        bare = mutation_pragmas.without(source, line, comment)
+    for comment in mutation_pragmas.pragmas(Path(path)):
+        bare = mutation_pragmas.without(source, [comment])
         gone = mutation_diff.texts(bare.encode(), path)
         holder = next((name for name in now if gone[name] != now[name]), "")
-        found.append(Pragma(path, line, comment, holder))
+        found.append(Pragma(path, comment, holder))
     return found
 
 
@@ -719,32 +707,29 @@ def rounds(pragmas: list[Pragma]) -> list[list[Pragma]]:
     ]
 
 
-def counted(every: dict[str, str]) -> Counter[tuple[str, str]]:
-    """Count each function's mutants in mutmut's list.
+def counted(every: Iterable[str]) -> Counter[tuple[str, str]]:
+    """Count each function's mutants among some names.
 
     Returns:
         The count by module and function.
 
     """
-    return Counter(function_of(name) for name in every)
+    return Counter(map(function_of, every))
 
 
-def generated(venv: str, dropped: list[Pragma]) -> Counter[tuple[str, str]]:
-    """Have mutmut generate the pragmas' files without them, running no test.
+def generated(venv: str, sources: dict[str, str]) -> list[str]:
+    """Have mutmut generate some files' mutants, running no test.
+
+    Each file is given by its path, with the text to mutate.
 
     Returns:
-        Each function's count of mutants.
+        Each mutant's name.
 
     Raises:
         findings.RefusedError: mutmut did not generate them, with its
             words.
 
     """
-    sources: dict[str, str] = {}
-    for pragma in dropped:
-        path = pragma.path
-        source = sources.get(path) or decoded.text_file(Path(path))
-        sources[path] = mutation_pragmas.without(source, pragma.line, pragma.comment)
     with tempfile.TemporaryDirectory() as scratch:
         copy = Path(scratch)
         for path, source in sources.items():
@@ -759,11 +744,27 @@ def generated(venv: str, dropped: list[Pragma]) -> Counter[tuple[str, str]]:
         if GENERATED not in said:
             raise findings.RefusedError(
                 f"mutmut run exited {status} before it had generated the mutants"
-                f" a pragma may hide{limits.blame(limits.noted(cap.capped))}:",
-                said.splitlines(),
+                f"{limits.blame(limits.noted(cap.capped))}:",
+                decoded.lines(said),
                 subject=LANGUAGE,
             )
-        return counted(listed(listing(venv, copy)))
+        return [*listed(listing(venv, copy))]
+
+
+def bared(dropped: list[Pragma]) -> dict[str, str]:
+    """Read the pragmas' files as they would be without them.
+
+    Returns:
+        Each file's text, by its path.
+
+    """
+    comments: dict[str, list[python_source.Comment]] = defaultdict(list)
+    for pragma in dropped:
+        comments[pragma.path].append(pragma.comment)
+    return {
+        path: mutation_pragmas.without(decoded.text_file(Path(path)), held)
+        for path, held in comments.items()
+    }
 
 
 def stale(venv: str, files: list[str]) -> bool:
@@ -782,11 +783,11 @@ def stale(venv: str, files: list[str]) -> bool:
     written = counted(listed(listing(venv, Path.cwd())))
     found = []
     for dropped in rounds(pragmas):
-        without = generated(venv, dropped)
+        without = counted(generated(venv, bared(dropped)))
         found += [p for p in dropped if without[p.key()] == written[p.key()]]
     for pragma in sorted(found):
         findings.finding(
-            f"{pragma.path}:{pragma.line}",
+            f"{pragma.path}:{pragma.comment.line}",
             "removing this pragma alone adds no mutant",
         )
     return bool(found)
@@ -812,7 +813,8 @@ def adoption() -> list[str] | Skip:
         raise findings.RefusedError(
             f"{SETUP} [mutmut] names no source_paths", subject=LANGUAGE
         )
-    return tracked(*(str(Path(s) / "*.py") for s in sources))
+    where = f"a line of {SETUP} [mutmut] source_paths"
+    return tracked.files(*(str(decoded.as_path(s, where) / "*.py") for s in sources))
 
 
 def prepare() -> list[str] | Skip:
@@ -838,13 +840,19 @@ def prepare() -> list[str] | Skip:
     else:
         if isinstance(files, Skip):
             return files
-        if mutation_pragmas.main(files) != 0:
-            refused.append(
-                findings.RefusedError(
-                    "a pragma above is refused; nothing was mutated", subject=LANGUAGE
+        try:
+            status = mutation_pragmas.main(files)
+        except findings.RefusedError as unread:
+            refused.append(unread)
+        else:
+            if status != 0:
+                refused.append(
+                    findings.RefusedError(
+                        "a pragma above is refused; nothing was mutated",
+                        subject=LANGUAGE,
+                    )
                 )
-            )
-        if tracked(f"{COPY}/"):
+        if tracked.tracked(f"{COPY}/"):
             refused.append(
                 findings.RefusedError(
                     f"{COPY}/ is tracked; mutmut writes its copy there",
@@ -860,135 +868,227 @@ def prepare() -> list[str] | Skip:
     raise ExceptionGroup(label(LANGUAGE), refused)
 
 
-def judge(venv: str, mine: list[str], where: str, files: list[str]) -> int:
-    """Run mutmut on this shard's units and judge what it found.
+class Ran(NamedTuple):
+    """A run of mutmut's: its exit, what the memory cap ended, and its list.
 
-    The files are the adopted ones, which hold every unit.
+    `capped` is 0 where the cap ended nothing of it, and `every` is each
+    mutant's status, by name.
+    """
+
+    status: int
+    capped: int
+    every: dict[str, str]
+
+
+def ran(venv: str, named: list[str]) -> Ran:
+    """Run mutmut on the checkout's named mutants, and read its list.
 
     A copy left by an earlier run is removed first, so the list read
     is this run's alone.
 
-    mutmut's list is read whatever the run's exit: the one place the
-    leg looks past mutmut's status, and only to tell a shard with no
-    mutant from a run that failed (#2405).
+    Returns:
+        The run, its list read whatever its exit.
+
+    """
+    shutil.rmtree(COPY, ignore_errors=True)
+    tree = Path.cwd()
+    status, capped = mutate(venv, tree, named)
+    return Ran(status, capped, listed(listing(venv, tree)))
+
+
+def nothing(where: str, held: str) -> int:
+    """Say that a shard holds nothing of what there is to judge.
 
     Returns:
-        0 when every mutant was killed or the shard holds none, 1
-        otherwise.
+        0: it is green.
+
+    """
+    workflow_command.say(f"{label(LANGUAGE)}: shard {where} holds none of the {held}")
+    summary(where, "0\t0\t0\t0\tshard")
+    return 0
+
+
+def judge(
+    venv: str, done: Ran, judged: dict[str, str], where: str, files: list[str]
+) -> int:
+    """Judge this shard's mutants by what the run found of each.
+
+    The files are the adopted ones, which hold every mutant.
+
+    Returns:
+        0 when every mutant was killed, 1 otherwise.
 
     Raises:
         findings.RefusedError: mutmut's run failed, or it generated no
             mutant.
 
     """
-    shutil.rmtree(COPY, ignore_errors=True)
-    tree = Path.cwd()
-    status, capped = mutate(venv, tree, mine)
-    every = listed(listing(venv, tree))
-    judged = results(every, mine)
-    if every and not judged:
-        print(
-            f"{label(LANGUAGE)}: shard {where} holds none of the {len(every)} mutant(s)"
-        )
-        summary(where, "0\t0\t0\t0\tshard")
-        return 0
-    if status != 0:
+    if done.status != 0:
         raise findings.RefusedError(
-            f"mutmut run exited {status}{limits.blame(capped)}; see above",
+            f"mutmut run exited {done.status}{limits.blame(done.capped)}; see above",
             subject=LANGUAGE,
         )
-    if not every:
+    if not judged:
         raise findings.RefusedError("mutmut generated no mutant", subject=LANGUAGE)
     paths = {module_of(path): path for path in files}
-    if capped:
+    if done.capped:
         judged = at_cap(judged, paths)
     counts = Counter(judged.values())
     killed = sum(counts[status] for status in KILLED)
     summary(where, f"{len(judged)}\t{killed}\t{len(judged) - killed}\t0\tshard")
     red = report(venv, judged, paths)
-    print(
+    workflow_command.say(
         f"{label(LANGUAGE)}: {len(judged)} mutant(s), {killed} killed"
         f" ({counts[CAPPED]} by the memory cap), shard {where}"
     )
     return EXIT_RED if red else 0
 
 
-def touched(files: list[str], base: str) -> list[str]:
+def weekly(venv: str, k: int, n: int, files: list[str]) -> int:
+    """Judge shard k of n of every module, and its files' pragmas.
+
+    A module's pattern reaches its functions, and a submodule's only
+    where that is named with a leading `x`, so what is judged is read
+    from each mutant's own module.
+
+    mutmut's list is read before the run's exit: the one place the leg
+    looks past mutmut's status, and only to tell a shard with no mutant
+    from a run that failed (#2405).
+
+    Returns:
+        0 when every mutant was killed and every pragma hides one, or
+        the shard holds no mutant, 1 otherwise.
+
+    """
+    where = f"{k}/{n}"
+    every = sorted({module_of(path) for path in files})
+    mine = every[k - 1 :: n]
+    if not mine:
+        return nothing(where, f"{len(every)} module(s)")
+    done = ran(venv, [f"{module}.x*" for module in mine])
+    judged = {
+        name: status
+        for name, status in done.every.items()
+        if function_of(name)[0] in mine
+    }
+    if done.every and not judged:
+        status = nothing(where, f"{len(done.every)} mutant(s)")
+    else:
+        status = judge(venv, done, judged, where, files)
+    if stale(venv, [path for path in files if module_of(path) in mine]):
+        return EXIT_RED
+    return status
+
+
+def touched(files: list[str], base: str) -> dict[str, list[str]]:
     """Name the functions a change touches in the adopted files.
 
     Returns:
-        Each as `module:function`, sorted by module and then by name.
+        The names, by the file that holds them, each file with one.
 
     """
     changed = set(mutation_diff.changed(base))
     named = {
-        (module_of(path), name)
-        for path in files
-        if path in changed
-        for name in mutation_diff.functions(path, base)
+        path: mutation_diff.functions(path, base) for path in files if path in changed
     }
-    return [f"{module}:{name}" for module, name in sorted(named)]
+    return {path: names for path, names in named.items() if names}
+
+
+def population(venv: str, files: list[str]) -> list[str]:
+    """List the mutants of the functions the change touches, running no test.
+
+    Returns:
+        Each mutant's name, sorted.
+
+    """
+    named = touched(files, mutation_diff.measured(LANGUAGE))
+    if not named:
+        return []
+    every = generated(venv, {path: decoded.text_file(Path(path)) for path in named})
+    functions = {(module_of(path), name) for path in named for name in named[path]}
+    return sorted(name for name in every if function_of(name) in functions)
+
+
+def gate(venv: str, k: int, n: int, files: list[str]) -> int:
+    """Judge shard k of n of the mutants of the functions a change touches.
+
+    Returns:
+        0 when every mutant was killed or the shard holds none, 1
+        otherwise.
+
+    """
+    where = f"{k}/{n}"
+    every = population(venv, files)
+    mine = every[k - 1 :: n]
+    held = f"{len(every)} mutant(s)"
+    if not mine:
+        return nothing(where, held)
+    workflow_command.say(
+        f"{label(LANGUAGE)}: shard {where} judges {len(mine)} of {held}:"
+    )
+    for (module, function), count in counted(mine).items():
+        workflow_command.say(f"  {module}:{function}: {count}")
+    done = ran(venv, mine)
+    judged = {name: done.every.get(name, UNLISTED) for name in mine}
+    return judge(venv, done, judged, where, files)
+
+
+def list_mutants(most: int) -> int:
+    """Count the mutants the gate judges, and say which shards to start.
+
+    They go to the step's output, no more than `most`.
+
+    Returns:
+        0: they are written, or the leg skips.
+
+    """
+    files = prepare()
+    if isinstance(files, Skip):
+        return skipped(files.why, subject=LANGUAGE)
+    count = len(population(pytest_env.python(subject=LANGUAGE), files))
+    workflow_command.say(f"{label(LANGUAGE)}: {count} mutant(s) listed")
+    mutation_diff.start(count, count, most)
+    return 0
 
 
 def runners(base: str, count: int) -> int:
-    """Say how many of the leg's runners a change needs (#3059, #3089).
+    """Say how many of the leg's runners a change needs (#3059).
 
     Returns:
-        One for each function touched, `count` at the most; 0 where the
-        leg would skip or the change touches no function.
+        `count`, or 0 where the leg would skip or the change touches no
+        function.
 
     """
     files = adoption()
     if isinstance(files, Skip):
         return 0
-    return min(count, len(touched(files, base)))
+    return count if touched(files, base) else 0
 
 
 def run(k: int, n: int, *, gating: bool) -> int:
     """Run the leg on shard k of n, whole or in the gate.
 
     Returns:
-        0 when every mutant of the shard was killed and, in the weekly
-        run, every pragma of its modules hides one, or the leg skips; 1
-        otherwise.
+        0 when the shard is green or the leg skips, 1 otherwise.
 
     """
-    where = f"{k}/{n}"
     files = prepare()
     if isinstance(files, Skip):
-        summary(where, "skipped")
+        summary(f"{k}/{n}", "skipped")
         return skipped(files.why, subject=LANGUAGE)
-    if gating:
-        kind = "function(s)"
-        every = touched(files, mutation_diff.measured(LANGUAGE))
-    else:
-        kind = "module(s)"
-        every = sorted({module_of(f) for f in files})
-    mine = every[k - 1 :: n]
-    if not mine:
-        print(f"{label(LANGUAGE)}: shard {where} holds none of the {len(every)} {kind}")
-        summary(where, "0\t0\t0\t0\tshard")
-        return 0
-    if gating:
-        share = f"{len(mine)} of {len(every)} {kind}"
-        print(f"{label(LANGUAGE)}: shard {where} judges {share}:")
-        for unit in mine:
-            print(f"  {unit}")
-    venv = pytest_env.python(subject=LANGUAGE)
-    status = judge(venv, mine, where, files)
-    if not gating and stale(venv, [f for f in files if module_of(f) in mine]):
-        return EXIT_RED
-    return status
+    judging = gate if gating else weekly
+    return judging(pytest_env.python(subject=LANGUAGE), k, n, files)
 
 
 class Args(argparse.Namespace):
     """The command's arguments, typed as parsed."""
 
     mode: str | None
+    runners: int
 
 
 def main(argv: list[str]) -> int:
-    """Run the leg on the shard MUTANTS_SHARD names.
+    """Run the leg on the shard MUTANTS_SHARD names, or list the gate's.
 
     Returns:
         The leg's status.
@@ -1001,13 +1101,20 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="belt mutants-python", description="Run this shard's Python mutants"
     )
-    parser.add_subparsers(dest="mode").add_parser(
-        "gate", help="judge the functions the change touches"
+    modes = parser.add_subparsers(dest="mode")
+    modes.add_parser("gate", help="judge the functions the change touches")
+    lists = modes.add_parser(
+        "listing", help="count the mutants the gate judges, for GITHUB_OUTPUT"
+    )
+    lists.add_argument(
+        "runners", type=arguments.count, help="the most runners it may start"
     )
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
+    if args.mode == "listing":
+        return list_mutants(args.runners)
     try:
         named = shard.parse(os.environ.get(SHARD, ""), SHARD)
     except findings.RefusedError as bad:

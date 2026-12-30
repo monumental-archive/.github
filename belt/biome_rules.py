@@ -52,7 +52,7 @@ from __future__ import annotations
 import argparse
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import biome_domains, decoded, findings, typed_std
+from belt import biome_domains, decoded, findings, typed_std, workflow_command
 from belt.skipped import skipped
 from belt.tree import MISE
 
@@ -269,10 +269,9 @@ def judge(version: str, schema: bytes) -> None:
         refused.append(group)
     if refused:
         raise ExceptionGroup(task, refused)
-    print(
+    workflow_command.say(
         f"{task}: biome {version}: all {len(rules.nursery)} nursery rules are named,"
-        f" and every domain the {len(rules.stable)} stable rules carry",
-        flush=True,
+        f" and every domain the {len(rules.stable)} stable rules carry"
     )
 
 

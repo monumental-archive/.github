@@ -26,6 +26,7 @@ ruff = "0.17.8"
 # Python type checking (#1604): mypy at its strictest, the owner's
 # ruling on a three-way measurement (ty, pyright, mypy) in
 # docs/tooling-verdicts.md. A pipx: exception: PyPI-only, no aqua
-# package; its five dependencies are unhashed in mise.lock. The config is delivered (mise/mypy.ini) and
-# lint:python-types runs it, in `ci`.
+# package; it and its five dependencies are locked by hash, in the tree
+# its lock entry names under .mise/locks/ (#3618). The config is
+# delivered (mise/mypy.ini) and lint:python-types runs it, in `ci`.
 "pipx:mypy" = "2.5.0"

@@ -146,6 +146,36 @@ def test_a_carriage_return_ends_no_line() -> None:
     assert script.comments == {2: Comment(" b", alone=False)}
 
 
+def test_a_comment_past_the_columns_shfmt_counts_is_placed() -> None:
+    """Shfmt gives column 0 past 16383: what stands in front is read all the same."""
+    far = b" " * 20000
+    script = shell_tree.read(far + b"# a\nx" + far + b"# b\n", "x")
+    assert script.comments == {
+        1: Comment(" a", alone=True),
+        2: Comment(" b", alone=False),
+    }
+
+
+def test_a_line_past_those_shfmt_counts_is_refused() -> None:
+    """Shfmt gives line 0 past 262143, which would name another line."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        shell_tree.read(b"\n" * 262143 + b"x\n", "a/b")
+    assert (refused.value.subject, str(refused.value)) == (
+        "a/b",
+        "a command is on no line shfmt counts",
+    )
+
+
+def test_a_script_nested_too_deep_is_refused_by_its_name() -> None:
+    """The bound is the JSON reader's, and the file is said."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        shell_tree.read(b"$(" * 200 + b"x" + b")" * 200, "a/b")
+    assert (refused.value.subject, str(refused.value)) == (
+        "a/b",
+        f"nested deeper than {decoded.MAX_DEPTH} levels",
+    )
+
+
 def test_the_name_picks_the_dialect() -> None:
     """A `.bats` file is read as bats, which bash does not parse."""
     source = b'@test "x" {\n  # y\n  true\n}\n'
@@ -175,12 +205,23 @@ def test_a_script_shfmt_cannot_parse_is_refused_in_its_words() -> None:
     )
 
 
-AT = {"Line": 1, "Col": 1}
+def test_a_name_that_is_not_utf8_is_not_repeated() -> None:
+    """Shfmt prints the name's own bytes, and the words after it are its finding."""
+    with pytest.raises(shell_tree.UnparsedError) as refused:
+        shell_tree.read(b"if\n", "a\udcff")
+    assert (refused.value.subject, str(refused.value)) == (
+        "a\udcff",
+        "1:1: `if` must be followed by a statement list",
+    )
+
+
+AT = {"Line": 1, "Offset": 0}
 CALL = {"Type": "CallExpr", "Pos": AT}
 OUT_OF_SHAPE = [
     ({"Hash": None, "Text": "x"}, "a comment's Hash is not an object"),
     ({"Hash": {"Line": "1"}, "Text": "x"}, "a comment's Line is not an integer"),
-    ({"Hash": {"Line": 1}, "Text": "x"}, "a comment's Col is not an integer"),
+    ({"Hash": {"Line": 1}, "Text": "x"}, "a comment's Offset is not an integer"),
+    ({"Hash": {"Line": 0, "Offset": 0}}, "a comment is on no line shfmt counts"),
     ({"Hash": AT, "Text": 1}, "a comment's Text is not a string"),
     ({"Type": "CallExpr"}, "a command's Pos is not an object"),
     (CALL | {"Assigns": 1}, "a command's Assigns is not a list"),
@@ -192,6 +233,11 @@ OUT_OF_SHAPE = [
     (CALL | {"Args": [{"Pos": 1}]}, "a word's Pos is not an object"),
     (CALL | {"Args": [{"Pos": AT, "Parts": 1}]}, "a word's Parts is not a list"),
     (CALL | {"Args": [{"Pos": AT, "Parts": [1]}]}, "a word is not an object"),
+    (CALL | {"Args": [{"Pos": AT, "Parts": [{}]}]}, "a word's Type is not a string"),
+    (
+        CALL | {"Args": [{"Pos": AT, "Parts": [{"Type": []}]}]},
+        "a word's Type is not a string",
+    ),
     (
         CALL | {"Args": [{"Pos": AT, "Parts": [{"Type": "Lit", "Value": 1}]}]},
         "a word's Value is not a string",
@@ -219,4 +265,4 @@ def test_a_node_out_of_shape_is_refused_by_name(
     monkeypatch.setenv("PATH", str(tmp_path), prepend=":")
     with pytest.raises(decoded.UndecodableError) as caught:
         shell_tree.read(b"# x\n", "x.sh")
-    assert str(caught.value) == message
+    assert (str(caught.value), caught.value.subject) == (message, "x.sh")

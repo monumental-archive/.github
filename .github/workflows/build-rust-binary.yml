@@ -144,7 +144,7 @@ jobs:
         # One derivation, its target table and its tests (#1385).
         run: |
           python -I "${CANON_PATH:?}" matrix targets rust-binary -- \
-            "${UNTRUSTED_TARGETS}" >> "${GITHUB_OUTPUT}"
+            "${UNTRUSTED_TARGETS}"
   build:
     name: Build and smoke ${{ matrix.target }}
     needs: plan
@@ -191,7 +191,7 @@ jobs:
         run: |
           python -I "${CANON_PATH:?}" caller-pins install \
             --input-of "every class that ships a Rust binary" \
-            rust cargo-auditable >> "${GITHUB_OUTPUT}"
+            rust cargo-auditable
       - name: Install mise and the caller's pinned toolchain
         uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
@@ -199,7 +199,7 @@ jobs:
           # v0.18.2 darwin leg pulled same-day mise 2026.8.4 while every
           # pinned site ran 2026.8.3 (#117: nothing unpinned on an attested
           # path, the installer included).
-          version: 2026.12.20
+          version: 2026.12.22
           # No tool cache anywhere downstream of a signature.
           cache: false
           # Only what this job's steps call (#1333): the release path is
@@ -340,10 +340,8 @@ jobs:
             --class rust-binary --expected /dev/stdin --dir dist \
             --subjects-out "${RUNNER_TEMP}/subjects" --leg-subjects-out "${RUNNER_TEMP}/legs" \
             <<< "${EXPECTED}"
-          {
-            echo "subjects<<SUBJECTS_EOF" && cat "${RUNNER_TEMP}/subjects" && echo "SUBJECTS_EOF"
-            echo "leg-subjects<<LEGS_EOF" && cat "${RUNNER_TEMP}/legs" && echo "LEGS_EOF"
-          } >> "${GITHUB_OUTPUT}"
+          python -I "${CANON_PATH:?}" step-output text subjects < "${RUNNER_TEMP}/subjects"
+          python -I "${CANON_PATH:?}" step-output text leg-subjects < "${RUNNER_TEMP}/legs"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !inputs.repro }}
         with:

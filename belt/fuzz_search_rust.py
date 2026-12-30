@@ -7,8 +7,9 @@ belt/fuzz_measure.py.
 Run from the repository root. A tree with no fuzz/Cargo.toml tracked is
 skipped, `audit:fuzz: no fuzz/, skipped`, unless FUZZ_TARGET names a
 target, which is red, naming it (#2706). FUZZ_SECONDS is each target's whole
-budget, the belt's and no repository's (#1899): 1800 by default, and
-one run gets all of it. FUZZ_TARGET, where set, names the one target to
+budget, the repository's own where it names one (#3807): 18000 by default,
+and one run gets all of it; less than one is refused, since libFuzzer reads
+0 as no limit. FUZZ_TARGET, where set, names the one target to
 search, as repo-deep-tests.yml's matrix runs it, one runner per target.
 Unset, every target is searched, as a local run does; a name the search
 cannot find is red, naming it. A failing target is named and the run
@@ -49,6 +50,7 @@ from belt import (
     pinned,
     rust_task,
     tracked,
+    workflow_command,
 )
 from belt.skipped import skipped
 
@@ -86,9 +88,11 @@ def _listed(argv: list[str], prefix: str) -> bool:
         Whether it succeeded and printed a line starting `prefix`.
 
     """
-    done = subprocess.run(argv, capture_output=True, text=True)
-    lines = done.stdout.splitlines()
-    return done.returncode == 0 and any(line.startswith(prefix) for line in lines)
+    done = subprocess.run(argv, capture_output=True)
+    if done.returncode != 0:
+        return False
+    lines = decoded.lines(decoded.load_text(done.stdout))
+    return any(line.startswith(prefix) for line in lines)
 
 
 def nightly() -> str:
@@ -170,11 +174,12 @@ def targets() -> list[str]:
 
     """
     listed = subprocess.run(
-        [pinned.toolchain("cargo"), "fuzz", "list"], stdout=subprocess.PIPE, text=True
+        [pinned.toolchain("cargo"), "fuzz", "list"], stdout=subprocess.PIPE
     )
     if listed.returncode != 0:
         raise findings.RefusedError("cargo fuzz list failed (above)")
-    names = [name for name in listed.stdout.splitlines() if name]
+    listing = decoded.lines(decoded.load_text(listed.stdout))
+    names = [name for name in listing if name]
     one = os.environ.get("FUZZ_TARGET")
     if one and one not in names:
         fuzz_search.unknown(
@@ -233,7 +238,8 @@ def build(target: str, env: dict[str, str], work: Path) -> None:
     refusals pass through.
 
     Raises:
-        findings.RefusedError: the sanitized build fails.
+        findings.RefusedError: the sanitized build fails, or a tool the
+            measurement asks does, its own words above.
 
     """
     built = subprocess.run(
@@ -244,8 +250,13 @@ def build(target: str, env: dict[str, str], work: Path) -> None:
     corpus = work / target
     fuzz_corpus.copy(target, corpus)
     leg = audit_legs.leg_name(target)
-    figure = fuzz_measure.rust(leg, target, corpus, work / f"{leg}.log")
-    print(f"{TASK}: {target} built, and its corpus reaches {figure}%")
+    try:
+        figure = fuzz_measure.rust(leg, target, corpus, work / f"{leg}.log")
+    except subprocess.CalledProcessError as err:
+        raise findings.RefusedError(
+            f"{target}: its corpus could not be measured (above)"
+        ) from err
+    workflow_command.say(f"{TASK}: {target} built, and its corpus reaches {figure}%")
 
 
 class Search:
@@ -289,10 +300,9 @@ class Search:
             self.failed.append(f"{target}(corpus)")
             return
         before = listed(artifacts)
-        print(
+        workflow_command.say(
             f"{TASK}: {target} for {self.secs}s under AddressSanitizer"
-            f" ({self.toolchain})",
-            flush=True,
+            f" ({self.toolchain})"
         )
         # finds/ first: libFuzzer writes what it finds into the first
         # directory. Each line is stamped with its second, for the summary.
@@ -426,7 +436,7 @@ class Search:
             )
         if self.crashed:
             return 1
-        print(f"{TASK}: all targets ran {self.secs}s clean under ASan")
+        workflow_command.say(f"{TASK}: all targets ran {self.secs}s clean under ASan")
         return 0
 
 

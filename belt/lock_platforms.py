@@ -42,7 +42,7 @@ import argparse
 import pathlib
 from typing import TYPE_CHECKING
 
-from belt import findings, mise_config, selections, workflow_yaml
+from belt import findings, mise_config, selections, workflow_command, workflow_yaml
 from belt.decoded import (
     UndecodableError,
     as_object,
@@ -297,16 +297,19 @@ def readable[T](path: pathlib.Path, read: Callable[[pathlib.Path], T]) -> T:
 
     Raises:
         findings.RefusedError: the system could not read the file, or
-            `decoded` refused it, ending EXIT_UNREADABLE.
+            `decoded` refused it, ending EXIT_UNREADABLE. It names the file
+            the refusal does, which can be one a config includes.
 
     """
     try:
         return read(path)
+    # `read` is any reader: a copy's bytes raise the system's own error.
     except (OSError, UndecodableError) as err:
+        refused = err.subject if isinstance(err, UndecodableError) else ""
         raise findings.RefusedError(
             f"cannot be read — {err}",
             ["a file this cannot read is not one it may pass"],
-            subject=str(path),
+            subject=refused or str(path),
             status=EXIT_UNREADABLE,
         ) from err
 
@@ -395,7 +398,7 @@ def covered(
             report(lock, platforms, missing)
             red = 1
             continue
-        print(
+        workflow_command.say(
             f"{NAME}: {len(entries)} configured entries with platform tables"
             f" in {lock} cover {','.join(sorted(platforms))}"
         )

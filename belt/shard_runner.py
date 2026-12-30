@@ -116,6 +116,8 @@ from belt import (
     pytest_env,
     pytest_run,
     shard,
+    tool_run,
+    workflow_command,
 )
 
 if TYPE_CHECKING:
@@ -392,17 +394,42 @@ def run_out(argv: list[str], env: Mapping[str, str] = os.environ) -> bytes:
 
     Raises:
         findings.RefusedError: it failed, naming the command.
+            `tool_run.unstarted`'s when it cannot be started.
 
     """
-    done = subprocess.run(pinned.resolved(argv), capture_output=True, env=env)
+    try:
+        done = subprocess.run(pinned.resolved(argv), capture_output=True, env=env)
+    except OSError as err:
+        tool_run.unstarted(err, argv[0])
     if done.returncode != 0:
         # pytest reports a collection error on its standard output.
-        sys.stderr.write((done.stdout + done.stderr).decode(errors="replace"))
+        workflow_command.say_lines(decoded.shown_text(done.stdout), stream=sys.stderr)
+        workflow_command.say_lines(decoded.shown_text(done.stderr), stream=sys.stderr)
         raise findings.RefusedError(
             f"`{' '.join(argv)}` failed (exit {done.returncode}),"
             " so the share cannot be listed"
         )
     return done.stdout
+
+
+def run_text(argv: list[str], env: Mapping[str, str]) -> str:
+    """Run a listing command, as `run_out` does, for the text it prints.
+
+    Returns:
+        The text.
+
+    Raises:
+        findings.RefusedError: what it printed is not UTF-8, naming the
+            command.
+
+    """
+    printed = run_out(argv, env)
+    try:
+        return decoded.load_text(printed)
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(
+            f"`{' '.join(argv)}` did not print text: {err}"
+        ) from err
 
 
 def vitest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
@@ -455,7 +482,7 @@ def vitest_files(listing: bytes) -> list[str]:
         for index, entry in enumerate(entries):
             where = f"listing[{index}]"
             file = decoded.as_object(entry, where).get("file")
-            path = Path(decoded.as_str(file, f"{where}.file")).resolve()
+            path = decoded.as_path(file, f"{where}.file").resolve()
             files.add(path.relative_to(root, walk_up=True).as_posix())
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
@@ -555,11 +582,11 @@ def unpacked(archive: str, env: Mapping[str, str]) -> list[str]:
         The arguments `cargo nextest list` and `run` take for it.
 
     """
-    target = decoded.as_str(
+    target = decoded.as_path(
         cargo_workspace.workspace(env=env).get("target_directory"),
         "cargo metadata's target_directory",
     )
-    where = ["--extract-to", str(Path(target).parent), "--extract-overwrite"]
+    where = ["--extract-to", str(target.parent), "--extract-overwrite"]
     return ["--archive-file", archive, *where]
 
 
@@ -634,28 +661,47 @@ def escaped(name: str) -> str:
     )
 
 
+def matched(binary: str, suite: object) -> list[str]:
+    """Read the tests one binary of a nextest listing selects.
+
+    Returns:
+        `<binary-id> <test>` for every test whose filter matches, by name.
+        A shape that is not nextest's is the decoder's refusal.
+
+    """
+    held = decoded.as_object(suite, binary)
+    cases = decoded.as_object(held.get("testcases"), "testcases")
+    out: list[str] = []
+    for name, case in sorted(cases.items()):
+        match = decoded.as_object(
+            decoded.as_object(case, name).get("filter-match"), "filter-match"
+        )
+        if match.get("status") == "matches":
+            out.append(f"{binary} {name}")
+    return out
+
+
 def matching(listing: bytes) -> list[str]:
     """Read the tests a `cargo nextest list --message-format json` selects.
 
     Returns:
-        `<binary-id> <test>` for every test whose filter matches, by
-        binary id, then test name: the order nextest deals in.
+        Each binary's `matched`, by binary id: the order nextest deals in.
+
+    Raises:
+        findings.RefusedError: the listing is not nextest's, naming what is
+            wrong.
 
     """
-    doc = decoded.as_object(decoded.load_json(listing), "nextest list")
-    suites = decoded.as_object(doc.get("rust-suites"), "rust-suites")
-    out = []
-    for binary, suite in sorted(suites.items()):
-        cases = decoded.as_object(
-            decoded.as_object(suite, binary).get("testcases"), "testcases"
-        )
-        for name, case in sorted(cases.items()):
-            match = decoded.as_object(
-                decoded.as_object(case, name).get("filter-match"), "filter-match"
-            )
-            if match.get("status") == "matches":
-                out.append(f"{binary} {name}")
-    return out
+    try:
+        doc = decoded.as_object(decoded.load_json(listing), "the listing")
+        suites = decoded.as_object(doc.get("rust-suites"), "rust-suites")
+        shares = [*itertools.starmap(matched, sorted(suites.items()))]
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(
+            "`cargo nextest list --message-format json` is not nextest's listing:"
+            f" {err}"
+        ) from err
+    return [*itertools.chain(*shares)]
 
 
 def go_test(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
@@ -671,7 +717,7 @@ def go_test(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
     flags, patterns = go_parted(run.rest[:end])
     build = [w for flag in flags if go_name(flag[0]) in GO_BUILD for w in flag]
     listing = [*run.head, "list", *build, *(patterns or ["."])]
-    every = sorted(run_out(listing, env).decode().split())
+    every = sorted(run_text(listing, env).split())
     mine = shard.dealt(every, k, n)
     shard.report("go test", " ".join(patterns or ["."]), every, mine)
     if not mine:
@@ -748,10 +794,8 @@ def pytest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
         "--verbosity=-1",
         *("-o", "verbosity_test_cases=-1"),
     ])
-    files = {listed(line) for line in run_out(listing, env).decode().splitlines()} - {
-        ""
-    }
-    every = sorted(files)
+    lines = decoded.lines(run_text(listing, env))
+    every = sorted({listed(line) for line in lines} - {""})
     mine = shard.dealt(every, k, n)
     shard.report("pytest", " ".join(run.rest), every, mine)
     if not mine:

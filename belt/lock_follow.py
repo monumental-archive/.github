@@ -44,11 +44,17 @@ wrote, its words the finding.
 import argparse
 import os
 import shutil
-import subprocess
-import sys
 from pathlib import Path
 
-from belt import findings, mise_config, selections, toolbelt_lock, tracked
+from belt import (
+    findings,
+    mise_config,
+    selections,
+    tool_run,
+    toolbelt_lock,
+    tracked,
+    workflow_command,
+)
 from belt.skipped import skipped
 
 # What `mise lock` starts for a `pipx:` tool, by the keys of
@@ -60,12 +66,12 @@ def mise(environments: str, *args: str) -> None:
     """Run mise on the tree, unlocked, its output the command's own.
 
     Raises:
-        findings.RefusedError: mise exited with any status but 0.
+        findings.RefusedError: mise exited with any status but 0. One that
+            cannot be started is `tool_run.run`'s.
 
     """
-    sys.stdout.flush()
     env = os.environ | {"MISE_LOCKED": "0", "MISE_ENV": environments}
-    status = subprocess.run(["mise", *args], env=env).returncode
+    status = tool_run.run(["mise", *args], env)
     if status:
         raise findings.RefusedError(f"`mise {' '.join(args)}` exited {status}")
 
@@ -132,7 +138,7 @@ def main(argv: list[str]) -> int:
     if handed:
         hand_over(Path(handed), moved)
     for path in moved:
-        print(f"{'wrote' if Path(path).exists() else 'removed'} {path}")
+        workflow_command.say(f"{'wrote' if Path(path).exists() else 'removed'} {path}")
     if not moved:
-        print("every lock is current")
+        workflow_command.say("every lock is current")
     return 0

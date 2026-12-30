@@ -26,7 +26,7 @@ import argparse
 import subprocess
 import sys
 
-from belt import findings, go_modules, pinned
+from belt import decoded, findings, go_modules, pinned, workflow_command
 from belt.skipped import Skip, skipped
 
 NAME = "lint:go-fuzz-seeds"
@@ -42,7 +42,7 @@ def owners(listed: str) -> list[str]:
     """
     targets = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
     packages: list[str] = []
-    for line in listed.splitlines():
+    for line in decoded.lines(listed):
         if line.startswith("Fuzz"):
             targets = True
             continue
@@ -68,21 +68,20 @@ def module(directory: str) -> int:
         [pinned.toolchain("go"), "test", "-list", TARGETS, "./..."],
         cwd=directory,
         stdout=subprocess.PIPE,
-        text=True,
     )
-    listed = done.stdout
     if done.returncode != 0:
-        sys.stderr.write(listed)
+        workflow_command.say_lines(decoded.shown_text(done.stdout), stream=sys.stderr)
         raise findings.RefusedError(
             f"go test -list failed in {directory} — the fuzz targets cannot be"
             " enumerated"
         )
-    count = sum(1 for line in listed.splitlines() if line.startswith("Fuzz"))
+    listed = decoded.load_text(done.stdout)
+    count = sum(1 for line in decoded.lines(listed) if line.startswith("Fuzz"))
     if count == 0:
         return 0
     packages = owners(listed)
     if not packages:
-        sys.stderr.write(listed)
+        workflow_command.say_lines(listed, stream=sys.stderr)
         raise findings.RefusedError(
             f"{count} target(s) listed in {directory} but no package line owns them"
         )
@@ -110,5 +109,5 @@ def main(argv: list[str]) -> int:
     total = sum(module(directory) for directory in directories)
     if total == 0:
         return skipped("no Go fuzz targets")
-    print(f"{NAME}: {total} target(s) built, seed corpora clean")
+    workflow_command.say(f"{NAME}: {total} target(s) built, seed corpora clean")
     return 0

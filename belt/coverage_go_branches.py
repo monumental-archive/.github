@@ -34,15 +34,23 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import coverage_floor, findings, go_toolchain, tracked
+from belt import (
+    coverage_floor,
+    decoded,
+    findings,
+    go_toolchain,
+    tracked,
+    workflow_command,
+)
 from belt.go_toolchain import run_tool
 from belt.skipped import Skip, skipped
 
 if TYPE_CHECKING:
     from decimal import Decimal
 
-# The third word of gobco's `Condition coverage:` line.
-COUNT = re.compile(r"([0-9]+)/([0-9]+)")
+# The third word of gobco's `Condition coverage:` line, each count at most
+# what a 64-bit counter prints.
+COUNT = re.compile(r"([0-9]{1,20})/([0-9]{1,20})")
 LEG = "go-branches"
 NOTHING_READ = "measurement that reads nothing must not become a floor"
 
@@ -87,7 +95,7 @@ def count(where: str, report: str) -> tuple[int, int]:
     """
     read = [
         words[2:]
-        for words in map(str.split, report.splitlines())
+        for words in map(str.split, decoded.lines(report))
         if words[:2] == ["Condition", "coverage:"]
     ]
     found = COUNT.fullmatch(read[0][0]) if len(read) == 1 and read[0] else None
@@ -127,10 +135,10 @@ def measure() -> str:
         raise findings.RefusedError(f"go list exited {listed.returncode}")
     here = f"{Path.cwd()}/"
     covered = total = 0
-    for directory in listed.stdout.splitlines():
+    for directory in decoded.lines(listed.stdout):
         where = directory.removeprefix(here)
         done = run_tool([gobco], env, Path(directory))
-        sys.stderr.write(done.stdout)
+        workflow_command.say_lines(done.stdout, stream=sys.stderr)
         if done.returncode:
             raise findings.RefusedError(
                 f"gobco failed in {where} — a suite that does not pass",

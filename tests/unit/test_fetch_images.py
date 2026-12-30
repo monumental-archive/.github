@@ -15,8 +15,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import fetch_images, launcher, tool_run
+from belt import fetch_images, findings, launcher, tool_run
 from tests.support import shared as support
+from tests.support.answering import Answer, Call, answering
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -321,3 +322,27 @@ def test_no_image_named_is_a_usage_error(
     assert err.splitlines()[-1] == (
         "belt fetch-images: error: the following arguments are required: IMAGE"
     )
+
+
+@pytest.mark.parametrize(
+    ("fails", "said"),
+    [
+        ("version", "docker's daemon does not answer: no \\xff"),
+        (
+            "pull",
+            f"could not fetch the test image {DATABASE} after 5 attempts: no \\xff",
+        ),
+    ],
+)
+def test_docker_output_that_is_not_utf8_is_refused_by_name(
+    fails: str, said: str
+) -> None:
+    """Its words are escaped, and what it prints that nobody reads is no fault."""
+
+    def docker(call: Call) -> Answer:
+        failed = call.argv[1] in {fails, "image"}
+        return Answer(int(failed), out=b"\xff", err=b"no \xff\n")
+
+    with answering(docker), pytest.raises(findings.RefusedError) as refused:
+        fetch_images.fetch([DATABASE])
+    assert str(refused.value) == said

@@ -2,15 +2,16 @@
 
 The helper: a variable the suite's process carries reaches a fixture
 only if INHERITED or a named tool extension names it; a row's override
-always does, and the home is the row's or the suite's. A tool is found
-on the search path as an absolute path, its link kept, and a missing
-one is red by name; a git-only path starts git and nothing else; the
-`rustc` stand-in answers for its toolchain. The law's readers, each on
-planted source: every way to plant a tree or ask git for a plain
-listing is found, and what the law allows is not. The rows that need
-the canon's tree (the environment's whole allow list, task files,
-`config_lines`, `tracked`, CANON, `source`, the planters, and the law
-over the tracked test files) are tests/repo/test_support.py's.
+always does, and the home is the row's or the suite's. A mise that a row
+starts writes its shims in the run's directory, never the machine's
+(#3815). A tool is found on the search path as an absolute path, its
+link kept, and a missing one is red by name; a git-only path starts git
+and nothing else; the `rustc` stand-in answers for its toolchain. The
+law's readers, each on planted source: every way to plant a tree or ask
+git for a plain listing is found, and what the law allows is not. The
+rows that need the canon's tree (the environment's whole allow list,
+task files, `config_lines`, `tracked`, CANON, `source`, the planters,
+and the law over the tracked test files) are tests/repo/test_support.py's.
 """
 
 import contextlib
@@ -21,6 +22,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from belt import decoded
 from tests.support import shared as support
 from tests.support.laws import (
     PLANTED,
@@ -82,6 +84,29 @@ def test_an_unknown_tool_is_refused(env: support.Env) -> None:
     """A tool nobody measured has no extension to borrow."""
     with pytest.raises(KeyError):
         env(tools=("no-such-tool",))
+
+
+@pytest.mark.parametrize("child", [False, True], ids=["the suite's own", "a child's"])
+def test_mise_writes_its_shims_in_the_runs_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env, *, child: bool
+) -> None:
+    """Never the machine's own, which a stand-in would take over (#3815).
+
+    mise is asked for its directories alone: `doctor` ends 1 where it has
+    advice for the machine, and its answer is whole either way.
+    """
+    monkeypatch.setenv("MISE_OFFLINE", "1")
+    done = subprocess.run(
+        ["mise", "doctor", "-J"],
+        cwd=tmp_path,
+        env=env(MISE_OFFLINE="1") if child else os.environ,
+        capture_output=True,
+        check=False,
+    )
+    said = decoded.as_object(decoded.load_json(done.stdout), "mise doctor")
+    named = decoded.as_object(said["dirs"], "dirs")
+    assert named["shims"] == os.environ["MISE_SHIMS_DIR"]
+    assert named["shims"] != str(decoded.as_path(named["data"], "data") / "shims")
 
 
 @contextlib.contextmanager

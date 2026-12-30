@@ -52,9 +52,11 @@ denominator with no reason at any site:
 - `thresholds.break` is a score: the measure is never one, and a break
   makes StrykerJS exit non-zero over a run that judged everything.
 
-Each is red by name. The weekly run gives StrykerJS an ignorer of its
-own (below), which excludes nothing: each mutant it leaves out is another
-shard's, and one of the shard's own that is left out is red by name.
+Each is red by name, and so is an entry of `mutate` with a mutation range
+(`file:1-5`): the leg takes whole files. The weekly run gives StrykerJS an
+ignorer of its own (below), which excludes nothing: each mutant it leaves
+out is another shard's, and one of the shard's own that is left out is red
+by name.
 `incremental: true` is red too, for another reason:
 EVERY MUTANT, EVERY WEEK, incremental mode is refused. A runner starts
 with no earlier results, so it would read as on and do nothing, and a
@@ -96,14 +98,16 @@ say which process it killed, so the match is by signal: where the cap ended
 anything in the run, such a mutant is one the cap killed (`read_outcome`),
 and with nothing ended it was not judged.
 
-THE CONFIG'S `mutate` LIST is expanded, in order, against the tracked
-files: an entry adds what it matches and an entry starting with `!`
-subtracts, as StrykerJS reads the list. Matching is StrykerJS's
-minimatch, spelled for `PurePosixPath.full_match`: braces expanded, a
-wildcard never matching a name that starts with `.`, `\x` a literal `x`.
-Red by name: an entry with a mutation range (`file:1-5`), since the leg
-takes whole files; an extglob, which `full_match` cannot spell; and a
-list that matches no tracked file.
+THE CONFIG'S `mutate` LIST is StrykerJS's to read, and the leg reads no
+pattern of it (#3724): `population` lists, and the belt's plugin
+(belt/stryker_dealt.mjs, `comments`) notes each file StrykerJS reads. A
+file with no mutant is in the notes and in no answer, and it can hold a
+disable comment that hides nothing. The weekly run names no file, so the
+listing is of the whole list, and one that names no file is red; the gate
+names the files the change edits, and StrykerJS reads those of them that
+are in the list. A file StrykerJS lists a mutant of and the plugin noted
+nothing of is red by name. What counts is what is on disk: in a checkout,
+the tracked files.
 
 THE WEEKLY RUN, `audit:mutants`, judges every mutant, SHARDED BY MUTANT
 (#3121). The cost is in the mutants and not in the files: under a static
@@ -137,9 +141,11 @@ node between, which are another's.
 THE GATE (`gate`, `test:typescript-mutants`, #2977) judges the lines a
 change adds or rewrites, by StrykerJS's own line ranges: each file of
 the `mutate` list the change touches goes to `--mutate` as `file:a-b`,
-one range per run of lines (belt/mutation_diff.py's `added`), escaped so
-minimatch reads it literally. A file whose name StrykerJS's command line
-cannot carry (a comma, or a trailing range) is red by name. A survivor
+one range per run of lines (belt/mutation_diff.py's `edited`), spelled so
+StrykerJS reads its name literally (`literal`, belt/stryker_discover.py). A
+file no pattern names (a comma in braces, or a backslash) is red by name,
+here and in the weekly run, and so is one StrykerJS's command line cannot
+carry (a comma, or a trailing range). A survivor
 there is red whoever wrote the line. StrykerJS takes a mutant when the
 code it replaces lies wholly inside a range (10.2.0,
 `locationIncluded`), so a change of one line of an expression over
@@ -157,9 +163,8 @@ none, and blanks one there: nothing on disk changes. One listing asks
 about one comment of every file, so there are as many as the most comments
 a file holds, and one more. Asked, and red by name:
 
-- weekly, of the files that hold the words `Stryker disable`, every
-  `n`-th, apart from the pieces: a file whose code lost its last mutant
-  is in none;
+- weekly, of the files that hold a disable comment, every `n`-th, apart
+  from the pieces: a file whose code lost its last mutant is in none;
 - in the gate, of each such file of the list that the change adds a line
   to or takes one from, by `listing`, or by the one runner where no
   listing runs before it.
@@ -182,21 +187,24 @@ lists nothing that reads, or leaves the tree changed. `verdict` then judges
 them all, in a job of its own, and is red by name where a shard of `n` wrote
 no result or listed other mutants than the first.
 
-HOW MUCH THE GATE JUDGES. The plan asks `runners` first (#3059): none
-for a change that adds no line to a file of the list, unless it takes one
-from a file that may hold a disable comment (#3154), and the repository's
-count for any other (#3115). The gate judges the first CAP
-of those lines, in path order, a run that crosses the cap cut at it.
-`verdict` names each range left out in its log and the run's summary,
-and the weekly run judges it.
+HOW MUCH THE GATE JUDGES. The plan asks `runners` first (#3059): the
+repository's count (#3115) for a change to any file of a kind StrykerJS
+can parse (KINDS), and none for any other. Whether the `mutate` list holds
+the file is not asked there, since the plan has no StrykerJS (#3724): a
+change to a test file alone starts the listing job, or the one runner,
+which finds no mutant and ends. A kind a later StrykerJS adds is red by
+name wherever the leg reads one. The gate judges the first CAP of the
+lines a change adds, in path order, a run that crosses the cap cut at it.
+`verdict` names each range left out in its log and the run's summary, and
+the weekly run judges it.
 
 ONE JOB LISTS BEFORE SEVERAL RUNNERS START (#3115). The plan cannot say
-whether those lines hold a mutant: it has no `node_modules`, so no
-StrykerJS. Where the count is above 1, `listing` does, in a job of its
-own: it writes the count of mutants to the step's output `mutants`, and
-no runner starts for 0, nor `verdict`, so it then names what the cap
-left out itself. It lists what `gate` lists, through the one function
-both call (`listed`).
+whether those lines are in the list or hold a mutant: it has no
+`node_modules`, so no StrykerJS. Where the count is above 1, `listing`
+does, in a job of its own: it writes the count of mutants to the step's
+output `mutants`, and no runner starts for 0, nor `verdict`, so it then
+names what the cap left out itself. It lists what `gate` lists, through
+the one function both call (`listed`).
 
 PROGRESS IN THE JOB LOG. StrykerJS's output, with its
 `progress-append-only` reporter, is copied to the log as it runs, so a
@@ -275,7 +283,6 @@ import argparse
 import contextlib
 import json
 import os
-import posixpath
 import re
 import shlex
 import shutil
@@ -284,7 +291,7 @@ import tempfile
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import IO, TYPE_CHECKING, NamedTuple
 
 from belt import (
@@ -345,14 +352,21 @@ COMMENTS = "comments"
 NOTE = re.compile(rf"^\S+ \(\d+\) WARN {COMMENTS} (?P<note>.*)$", re.MULTILINE)
 # The repository's own vitest, asked for its test files.
 VITEST = ("node_modules/.bin/vitest", "list", "--filesOnly", "--json")
-# One gate runner's result, by its shard.
-RESULT = re.compile(r"typescript-(\d+)-of-(\d+)\.json")
+# One gate runner's result, by its shard: a matrix has 256 jobs at most, so
+# neither number has a fourth digit.
+RESULT = re.compile(r"typescript-(\d{1,3})-of-(\d{1,3})\.json")
 # The most added lines the gate judges; the weekly run judges the rest.
 CAP = 1000
-# What every disable comment holds, by StrykerJS's own expression for one
-# (10.2.0, `directive-bookkeeper.ts`). A string can hold it too, so it says
-# only which files StrykerJS is asked about.
-DISABLE = b"Stryker disable"
+# The kinds of file StrykerJS can parse, by its own table (`getFormat`,
+# 10.1.1, `parsers/create-parser.ts`): it refuses any other.
+KINDS = (
+    *(".js", ".jsx", ".mjs", ".cjs"),
+    *(".ts", ".mts", ".cts", ".tsx"),
+    *(".vue", ".html", ".htm", ".svelte"),
+)
+# StrykerJS's own spelling of a mutation range (`mutate-pattern-constants`,
+# 10.1.1): `file:startLine[:startColumn]-endLine[:endColumn]`.
+RANGE = re.compile(r"(.*?):((\d+)(?::(\d+))?-(\d+)(?::(\d+))?)$")
 # How a line of its `progress-append-only` reporter starts (10.2.0).
 PROGRESS = "Mutation testing "
 # How much of StrykerJS's output a run that judged nothing shows again.
@@ -418,6 +432,8 @@ class StrykerConfig:
     # `thresholds.break` is set.
     sets_break: bool
     incremental: bool
+    # Each entry of `mutate` that carries a mutation range.
+    ranged: tuple[str, ...]
 
 
 def read_config(config: object) -> StrykerConfig | None:
@@ -441,6 +457,7 @@ def read_config(config: object) -> StrykerConfig | None:
         sets_break=decoded.is_object(thresholds)
         and thresholds.get("break") is not None,
         incremental=config.get("incremental") is True,
+        ranged=tuple(filter(RANGE.match, mutate)) if decoded.is_strings(mutate) else (),
     )
 
 
@@ -496,12 +513,13 @@ def check_config(path: str) -> None:
     Raises:
         findings.RefusedError: the config is not readable JSON.
         ExceptionGroup: each refused or missing setting, then the
-            remedy, then `incremental`, each a `findings.RefusedError`.
+            remedy, then `incremental` and each entry of `mutate` with a
+            range, each a `findings.RefusedError`.
 
     """
     try:
         config = read_config(decoded.json_file(Path(path)))
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise findings.RefusedError(f"not readable JSON: {err}", subject=path) from err
     found = refused_settings(config)
     refused = refusals(f"{path} {line}" for line in found)
@@ -521,174 +539,14 @@ def check_config(path: str) -> None:
                 subject=LANGUAGE,
             )
         )
+    if config is not None:
+        refused += refusals(
+            f"`mutate` entry '{entry}' carries a mutation range; the leg takes"
+            " whole files"
+            for entry in config.ranged
+        )
     if refused:
         raise ExceptionGroup(path, refused)
-
-
-# StrykerJS's own spelling of a mutation range (`mutate-pattern-constants`,
-# 10.1.1): `file:startLine[:startColumn]-endLine[:endColumn]`.
-RANGE = re.compile(r"(.*?):((\d+)(?::(\d+))?-(\d+)(?::(\d+))?)$")
-EXTGLOB = re.compile(r"[?*+@!]\(")
-# One character of a pattern, or a backslash and the character it escapes.
-TOKEN = re.compile(r"\\.|.", re.DOTALL)
-# What `full_match` spells another way: an escape, and a class's `[^`.
-RESPELLED = re.compile(r"\\(.)|\[\^", re.DOTALL)
-
-
-def groups(pattern: str) -> list[tuple[int, int]]:
-    r"""Find every brace pair of a pattern, `\{` and `\}` never one.
-
-    Returns:
-        Each pair's opening and closing index, by opening index.
-
-    """
-    opened: list[int] = []
-    pairs: list[tuple[int, int]] = []
-    for token in TOKEN.finditer(pattern):
-        if token[0] == "{":
-            opened.append(token.start())
-        elif token[0] == "}" and opened:
-            pairs.append((opened.pop(), token.start()))
-    return sorted(pairs)
-
-
-def braces(pattern: str) -> list[str]:
-    """Expand a pattern's braces as minimatch does.
-
-    A brace with a comma is a list, `{1..3}` and `{a..c}` are ranges,
-    and a brace with neither is literal, while the braces inside it
-    still expand.
-
-    Returns:
-        Every pattern the braces spell, in order.
-
-    """
-    for start, end in groups(pattern):
-        items = alternatives(pattern[start + 1 : end])
-        if items is not None:
-            head, tail = pattern[:start], pattern[end + 1 :]
-            return [x for item in items for x in braces(head + item + tail)]
-    return [pattern]
-
-
-def span(a: int, b: int) -> list[int]:
-    """Count from a to b, either way, both ends included.
-
-    Returns:
-        The values, in order from a.
-
-    """
-    return list(range(a, b + 1)) or list(range(a, b - 1, -1))
-
-
-def alternatives(body: str) -> list[str] | None:
-    """Split a brace's body into its alternatives.
-
-    Returns:
-        The alternatives, or None when the brace is literal.
-
-    """
-    numbers = re.fullmatch(r"(-?\d+)\.\.(-?\d+)", body)
-    if numbers:
-        return [str(x) for x in span(int(numbers[1]), int(numbers[2]))]
-    letters = re.fullmatch(r"([a-zA-Z])\.\.([a-zA-Z])", body)
-    if letters:
-        return [chr(x) for x in span(ord(letters[1]), ord(letters[2]))]
-    items: list[str] = []
-    depth, start = 0, 0
-    for token in TOKEN.finditer(body):
-        if token[0] == "{":
-            depth += 1
-        elif token[0] == "}":
-            depth -= 1
-        elif token[0] == "," and depth == 0:
-            items.append(body[start : token.start()])
-            start = token.end()
-    return [*items, body[start:]] if items else None
-
-
-def full_match_spelling(pattern: str) -> str:
-    r"""Spell a minimatch glob for `PurePosixPath.full_match`.
-
-    `\x` becomes `x`, bracketed where `x` is `*`, `?` or `[`, and a `[^`
-    class becomes `[!`.
-
-    Returns:
-        The pattern `full_match` reads the same way.
-
-    """
-
-    def spelled(found: re.Match[str]) -> str:
-        literal = found[1]
-        if literal is None:
-            return "[!"
-        return f"[{literal}]" if literal in "*?[" else literal
-
-    return RESPELLED.sub(spelled, pattern)
-
-
-def matches(path: str, pattern: str) -> bool:
-    """Say whether minimatch, with `dot: false`, matches a file to a glob.
-
-    A name starting with `.` is matched only by a pattern part that
-    itself starts with `.`, so `**` and `*` never reach one.
-
-    Returns:
-        True when the file matches.
-
-    """
-    pure = PurePosixPath(path)
-    if not pure.full_match(full_match_spelling(pattern)):
-        return False
-    dotted = [part for part in pattern.split("/") if part.startswith(".")]
-    return all(
-        any(PurePosixPath(name).full_match(full_match_spelling(p)) for p in dotted)
-        for name in pure.parts
-        if name.startswith(".")
-    )
-
-
-def relative(pattern: str, root: str) -> str:
-    """Resolve a pattern against the tree, as StrykerJS does.
-
-    Returns:
-        The pattern relative to the tree's top; one outside it stays
-        absolute, so it matches no tracked file, each relative.
-
-    """
-    return posixpath.normpath(posixpath.join(root, pattern)).removeprefix(root + "/")
-
-
-def expand(mutate: list[str], files: list[str], root: str) -> list[str]:
-    """Expand `mutate` against the tracked files, in its own order.
-
-    Returns:
-        The files to mutate, sorted.
-
-    Raises:
-        findings.RefusedError: an entry has a range or an extglob, or
-            the list matches no file.
-
-    """
-    chosen: set[str] = set()
-    for entry in mutate:
-        negate = entry.startswith("!")
-        glob = entry.removeprefix("!")
-        if RANGE.match(glob):
-            raise findings.RefusedError(
-                f"`mutate` entry '{entry}' carries a mutation range; the leg"
-                " takes whole files"
-            )
-        if EXTGLOB.search(glob):
-            raise findings.RefusedError(
-                f"`mutate` entry '{entry}' is an extglob, which the leg cannot expand"
-            )
-        globs = [relative(x, root) for x in braces(glob)]
-        hit = {f for f in files if any(matches(f, g) for g in globs)}
-        chosen = chosen - hit if negate else chosen | hit
-    if not chosen:
-        raise findings.RefusedError("`mutate` matches no tracked file")
-    return sorted(chosen)
 
 
 # The lines of each file a change adds: what the gate judges of it.
@@ -709,25 +567,24 @@ def argument(selection: Selection) -> str:
     """Spell files as one argument of StrykerJS's, each read literally.
 
     Returns:
-        The files, escaped, joined by commas; one selected by its lines
+        The files, joined by commas; one selected by its lines
         is named once per run of them.
 
     Raises:
         findings.RefusedError: a file's name cannot be carried.
 
     """
-    for path in selection:
+    names: list[str] = []
+    for path, runs in selection.items():
+        name = literal(path)
         if "," in path or RANGE.match(path):
             raise findings.RefusedError(
                 f"{path}: StrykerJS's command line cannot name this file (a comma,"
                 " or a trailing range)",
                 subject=LANGUAGE,
             )
-    return ",".join(
-        name
-        for path, runs in selection.items()
-        for name in (ranges(literal(path), runs) or [literal(path)])
-    )
+        names += ranges(name, runs) or [name]
+    return ",".join(names)
 
 
 def capped(lines: Lines) -> tuple[Lines, Lines]:
@@ -760,23 +617,6 @@ def settings(path: str) -> dict[str, object]:
     return decoded.as_object(decoded.json_file(Path(path)), path)
 
 
-def population(path: str, among: Container[str] | None = None) -> list[str]:
-    """Read the config and name the files its `mutate` list holds.
-
-    Returns:
-        The whole list, or the files of it that are among some.
-
-    Raises:
-        findings.RefusedError: the list cannot be expanded.
-
-    """
-    mutate = settings(path).get("mutate")
-    if not decoded.is_strings(mutate):
-        raise findings.RefusedError(f"{path} names no `mutate` list")
-    every = expand(mutate, tracked.tracked(), Path.cwd().as_posix())
-    return every if among is None else [file for file in every if file in among]
-
-
 @contextlib.contextmanager
 def refusing() -> Generator[None]:
     """Refuse a list or a file that cannot be read.
@@ -792,7 +632,7 @@ def refusing() -> Generator[None]:
     """
     try:
         yield
-    except OSError as err:
+    except (OSError, decoded.UnreadableError) as err:
         raise findings.RefusedError(str(err), subject=LANGUAGE) from err
     except findings.RefusedError as err:
         raise findings.RefusedError(str(err), subject=err.subject or LANGUAGE) from err
@@ -1094,7 +934,7 @@ def said(outcomes: list[Outcome], statuses: Container[str], otherwise: str) -> s
 
     """
     reasons = (one.reason for one in outcomes if one.status in statuses)
-    return next(filter(None, reasons), otherwise).splitlines()[0]
+    return decoded.lines(next(filter(None, reasons), otherwise))[0]
 
 
 def class_ended(verdict: Verdict, mutant: Mutant, outcomes: list[Outcome]) -> None:
@@ -1180,22 +1020,22 @@ def conclude(verdict: Verdict) -> None:
 
     """
     for survivor in verdict.survived:
-        print(f"{label(LANGUAGE)}: survived: {survivor.where}")
+        workflow_command.say(f"{label(LANGUAGE)}: survived: {survivor.where}")
         for test in survivor.tests or ("none recorded",):
-            print(f"    tests ran: {test}")
+            workflow_command.say(f"    tests ran: {test}")
     for where in verdict.not_covered:
-        print(f"{label(LANGUAGE)}: not covered: {where}")
-    print(
+        workflow_command.say(f"{label(LANGUAGE)}: not covered: {where}")
+    workflow_command.say(
         f"{label(LANGUAGE)}: {verdict.total} mutants, {verdict.killed} killed,"
         f" {len(verdict.survived)} survived, {len(verdict.not_covered)} not covered,"
         f" {verdict.not_viable} not viable, {verdict.excluded} excluded"
     )
     for line in verdict.timed_out:
-        print(f"{label(LANGUAGE)}: timed out: {line}")
+        workflow_command.say(f"{label(LANGUAGE)}: timed out: {line}")
     for line in verdict.at_cap:
-        print(f"{label(LANGUAGE)}: {CAPPED}: {line}")
+        workflow_command.say(f"{label(LANGUAGE)}: {CAPPED}: {line}")
     at_limit = len(verdict.timed_out) + len(verdict.at_cap)
-    print(
+    workflow_command.say(
         f"{label(LANGUAGE)}: {at_limit} of the {verdict.killed} killed ended at a"
         f" limit, {len(verdict.at_cap)} of them the memory cap, with no test failed"
     )
@@ -1265,14 +1105,14 @@ def reading(heading: str) -> Generator[None]:
     try:
         yield
     except (OSError, subprocess.CalledProcessError) as err:
-        print(f"not read: {err}")
+        workflow_command.say(f"not read: {err}")
     workflow_command.endgroup()
 
 
 def disk() -> None:
     """Say what is on the disk: its free space, and what Docker holds (#2994)."""
     with reading("disk"):
-        print(disk_free())
+        workflow_command.say(disk_free())
     if shutil.which("docker") is None:
         return
     for asked in (["docker", "system", "df", "-v"], ["docker", "ps", "--size"]):
@@ -1333,7 +1173,7 @@ def copied(line: bytes) -> str:
     said = line.decode(errors="replace").removesuffix("\n")
     if said.startswith(PROGRESS):
         said = f"{said}, {disk_free()}"
-    print(said, flush=True)
+    workflow_command.say(said)
     return said
 
 
@@ -1446,7 +1286,7 @@ def taken() -> object:
         return None
     try:
         return decoded.json_file(report)
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise findings.RefusedError(
             f"StrykerJS's report could not be read: {err}", subject=REPORT
         ) from err
@@ -1521,64 +1361,92 @@ def adoption() -> str | Skip:
     return Skip(f"no {ADOPTION} tracked")
 
 
-def holding(files: Iterable[str]) -> list[str]:
-    """Name the files that may hold a disable comment, by their text.
+def parsed(path: str) -> bool:
+    """Say whether StrykerJS can parse a file, by its name.
 
     Returns:
-        The files that hold its words, in the order given.
+        True where its kind is one of KINDS, in either case.
 
     """
-    return [path for path in files if DISABLE in Path(path).read_bytes()]
+    return path.lower().endswith(KINDS)
 
 
-class Commented(NamedTuple):
-    """Some files' mutants, and the line of each of their disable comments."""
+class Population(NamedTuple):
+    """The files of the `mutate` list StrykerJS read, and what they hold."""
 
     listing: Listing
+    # Each file, sorted, a file with no mutant too, and the line of each of
+    # its disable comments.
     comments: dict[str, list[int]]
 
 
-def commented(
-    config: dict[str, object], files: list[str], blanked: dict[str, int]
-) -> Commented:
-    """List files whole, one disable comment of each blanked where named.
-
-    The plugin blanks it in StrykerJS's parse alone, by its index in the
-    file's own: nothing on disk changes.
+def noted(log: str) -> dict[str, list[int]]:
+    """Read what the plugin noted of each file StrykerJS read.
 
     Returns:
-        The mutants, and the comments StrykerJS's parse holds.
+        Each file, sorted, and the line of each of its disable comments.
 
     """
-    absolute = {path: str(Path.cwd() / path) for path in files}
-    told = {absolute[path]: index for path, index in blanked.items()}
+    here = f"{Path.cwd().as_posix()}/"
+    comments: dict[str, list[int]] = {}
+    for found in NOTE.finditer(log):
+        said = decoded.load_json(typed_std.required(found, "note").encode())
+        note = decoded.as_object(said, "a plugin's note")
+        name = decoded.as_str(note.get("path"), "a plugin's note's path")
+        path = name.removeprefix(here)
+        lines = decoded.as_array(note.get("lines"), f"what the plugin read of {path}")
+        comments[path] = [
+            decoded.as_int(line, f"a comment's line in {path}") for line in lines
+        ]
+    return dict(sorted(comments.items()))
+
+
+def population(
+    config: dict[str, object],
+    among: Iterable[str] | None = None,
+    blanked: dict[str, int] | None = None,
+) -> Population:
+    """List the files of the `mutate` list whole, or those of it among some.
+
+    StrykerJS reads the list, and the plugin notes each file it reads. The
+    plugin blanks one disable comment of each file `blanked` names, by its
+    index in the file's own, in StrykerJS's parse alone: nothing on disk
+    changes.
+
+    Returns:
+        The files, their mutants and their comments.
+
+    Raises:
+        findings.RefusedError: the list names no file, the plugin noted
+            nothing of a file StrykerJS lists a mutant of, or StrykerJS read
+            a file of a kind not in KINDS.
+
+    """
+    told = {str(Path.cwd() / path): index for path, index in (blanked or {}).items()}
+    asked = None if among is None else dict.fromkeys(among, ())
     with tempfile.TemporaryDirectory() as scratch:
         written(scratch, ADOPTION, json.dumps(plugged(config, COMMENTS, told)))
-        whole = dict.fromkeys(files, ())
-        answer = stryker_discover.discover(STRYKER, str(Path(scratch, ADOPTION)), whole)
-    notes = [
-        decoded.as_object(
-            decoded.load_json(typed_std.required(note, "note").encode()),
-            "a plugin's note",
+        answer = stryker_discover.discover(STRYKER, str(Path(scratch, ADOPTION)), asked)
+    listing = stryker_discover.read_listing(answer.files)
+    comments = noted(answer.log)
+    unread = sorted({mutant.path for mutant in listing} - comments.keys())
+    if unread:
+        raise findings.RefusedError(
+            f"StrykerJS lists mutants of {unread[0]}, and the belt's plugin noted"
+            " nothing of it"
         )
-        for note in NOTE.finditer(answer.log)
-    ]
-    lines = {note.get("path"): note.get("lines") for note in notes}
-    return Commented(
-        stryker_discover.read_listing(answer.files),
-        {
-            path: [
-                decoded.as_int(line, f"a comment's line in {path}")
-                for line in decoded.as_array(
-                    lines.get(name), f"what the plugin read of {path}"
-                )
-            ]
-            for path, name in absolute.items()
-        },
-    )
+    unknown = [path for path in comments if not parsed(path)]
+    if unknown:
+        raise findings.RefusedError(
+            f"StrykerJS reads {unknown[0]}, a kind of file the leg does not know;"
+            " add it to KINDS (belt/mutants_typescript.py)"
+        )
+    if among is None and not comments:
+        raise findings.RefusedError("`mutate` names no file StrykerJS reads")
+    return Population(listing, comments)
 
 
-def stale(files: list[str]) -> list[findings.RefusedError]:
+def stale(files: Population) -> list[findings.RefusedError]:
     """Ask StrykerJS which disable comments of some files hide no mutant (#3154).
 
     A comment is stale when every mutant the file's comments exclude is
@@ -1589,18 +1457,16 @@ def stale(files: list[str]) -> list[findings.RefusedError]:
         One refusal per stale comment, by file and line.
 
     """
-    if not files:
-        return []
+    listing, comments = files
+    excluded = {m: why for m, why in listing.items() if why is not None}
+    found: list[tuple[str, int]] = []
     with refusing():
         config = settings(ADOPTION)
-        listing, comments = commented(config, files, {})
-        excluded = {m: why for m, why in listing.items() if why is not None}
-        found: list[tuple[str, int]] = []
-        for index in range(max(map(len, comments.values()))):
+        for index in range(max(map(len, comments.values()), default=0)):
             blanked = {
                 path: index for path, lines in comments.items() if index < len(lines)
             }
-            without = commented(config, [*blanked], blanked).listing
+            without = population(config, blanked, blanked).listing
             changed = {m.path for m, _ in excluded.items() - without.items()}
             found += [
                 (path, comments[path][index]) for path in blanked if path not in changed
@@ -1611,69 +1477,48 @@ def stale(files: list[str]) -> list[findings.RefusedError]:
     )
 
 
-def stranded(base: str) -> list[findings.RefusedError]:
-    """Ask about the disable comments of each file a change edits.
-
-    A line it adds or takes away can leave one that hides nothing.
-
-    Returns:
-        `stale`'s refusals.
-
-    """
-    with refusing():
-        touched = holding(population(ADOPTION, mutation_diff.edited(base)))
-    return stale(touched)
-
-
 def runners(base: str, count: int) -> int:
     """Say how many of the leg's runners a change needs (#3059, #3115).
 
-    A deleted line holds no mutant, and can leave a disable comment that
-    hides none (#3154). A list that cannot be shared out is `refusing`'s
-    refusal.
+    Which files the `mutate` list names is StrykerJS's to say (#3724), and
+    the plan has none to ask.
 
     Returns:
-        `count`, or 0 where the leg would skip, or where the change adds
-        no line to a file of the `mutate` list and takes none from one
-        that may hold a disable comment.
+        `count`, or 0 where the leg would skip or no file changed that
+        StrykerJS can parse.
 
     """
     if isinstance(adoption(), Skip):
         return 0
-    lines = mutation_diff.edited(base)
-    with refusing():
-        touched = population(ADOPTION, lines)
-        due = any(lines[path] for path in touched) or holding(touched)
-    return count if due else 0
+    return count if any(map(parsed, mutation_diff.changed(base))) else 0
 
 
 def weekly(k: int, n: int, summary_dir: str | None) -> None:
     """Judge every mutant dealt to this shard, under every test.
 
     A shard with none to judge runs nothing. The run's config is kept out
-    of the tree, and goes however the run ends. The files that may hold a
+    of the tree, and goes however the run ends. The files that hold a
     disable comment are shared out by themselves: one with no mutant left
     is in no piece.
     """
     with refusing():
         config = settings(ADOPTION)
-        every = dict.fromkeys(population(ADOPTION), ())
-        files = stryker_discover.discover(STRYKER, ADOPTION, every).files
-        listing = stryker_discover.read_listing(files)
-        asked = holding(every)[k - 1 :: n]
+        listing, comments = population(config)
+        holders = [path for path, lines in comments.items() if lines]
+        asked = {path: comments[path] for path in holders[k - 1 :: n]}
         dealt = pieces(listing)[k - 1 :: n]
         mine = {mutant: listing[mutant] for piece in dealt for mutant in piece.mutants}
         live = live_places(mine)
         running = dealt_config(config, dealt, live)
     shard = f"{label(LANGUAGE)}: shard {k}/{n}"
-    print(f"{shard}: {len(mine)} of {len(listing)} mutants")
+    workflow_command.say(f"{shard}: {len(mine)} of {len(listing)} mutants")
 
     def judging(report: object, capped: int) -> None:
         judge(mine, read_report(report, REPORT, capped), k, n, summary_dir)
 
-    with beside(LANGUAGE, stale(asked)):
+    with beside(LANGUAGE, stale(Population(listing, asked))):
         if not live:
-            print(f"{shard}: nothing to run")
+            workflow_command.say(f"{shard}: nothing to run")
             judge(mine, [], k, n, summary_dir)
             return
         with tempfile.TemporaryDirectory() as scratch:
@@ -1704,6 +1549,10 @@ def result(files: object, report: object, capped: int, left: list[str]) -> str:
 class Listed(NamedTuple):
     """What the gate judges of a change, and the mutants it holds."""
 
+    # The files of the `mutate` list the change edits, one it only takes
+    # lines from too: a line gone can leave a disable comment that hides
+    # nothing (#3154).
+    touched: Population
     judged: Lines
     # Each range the cap leaves to the weekly run, as printed.
     left: list[str]
@@ -1719,17 +1568,20 @@ def listed(base: str) -> Listed:
     listing StrykerJS does not give.
 
     Returns:
-        The lines, cut at the cap, and their mutants.
+        The files, their lines, cut at the cap, and the lines' mutants.
 
     """
-    lines = mutation_diff.added(base)
+    edited = mutation_diff.edited(base)
+    lines = {path: runs for path, runs in edited.items() if parsed(path)}
     with refusing():
+        touched = population(settings(ADOPTION), lines)
         judged, rest = capped({
-            path: lines[path] for path in population(ADOPTION, lines)
+            path: runs for path, runs in lines.items() if path in touched.comments
         })
         left = [name for path, runs in rest.items() for name in ranges(path, runs)]
         files = stryker_discover.discover(STRYKER, ADOPTION, judged).files
-        return Listed(judged, left, files, stryker_discover.read_listing(files))
+        listing = stryker_discover.read_listing(files)
+        return Listed(touched, judged, left, files, listing)
 
 
 def gate(k: int, n: int, results: str) -> None:
@@ -1745,21 +1597,22 @@ def gate(k: int, n: int, results: str) -> None:
     with refusing():
         every = shard_runner.vitest_files(shard_runner.run_out([*VITEST]))
     mine = every[k - 1 :: n]
-    print(f"{shard}: {len(mine)} of {len(every)} test files")
-    judged, left, files, listing = listed(base)
-    print(f"{shard}: {len(listing)} mutants listed")
+    workflow_command.say(f"{shard}: {len(mine)} of {len(every)} test files")
+    touched, judged, left, files, listing = listed(base)
+    workflow_command.say(f"{shard}: {len(listing)} mutants listed")
 
     def keep(report: object, capped: int) -> None:
         text = result(files, report, capped, left)
         written(results, f"typescript-{k}-of-{n}.json", text)
 
-    with beside(LANGUAGE, stranded(base) if n == 1 else []):
+    with beside(LANGUAGE, stale(touched) if n == 1 else []):
         if listing and mine:
-            tests = argument(dict.fromkeys(mine, ()))
-            selecting = ["--mutate", argument(judged), "--testFiles", tests]
+            with refusing():
+                tests = argument(dict.fromkeys(mine, ()))
+                selecting = ["--mutate", argument(judged), "--testFiles", tests]
             mutated(keep, ADOPTION, selecting)
         else:
-            print(f"{shard}: nothing to run")
+            workflow_command.say(f"{shard}: nothing to run")
             keep(None, 0)
 
 
@@ -1792,7 +1645,7 @@ def read_result(path: Path) -> Result:
             read_report(kept.get("report"), str(path), capped),
             [decoded.as_str(item, f"left[{index}]") for index, item in enumerate(left)],
         )
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise findings.RefusedError(
             f"not a runner's result: {err}", subject=str(path)
         ) from err
@@ -1802,7 +1655,7 @@ def leave(left: list[str]) -> None:
     """Name each range the cap left out, in the log and the run's summary."""
     for lines in left:
         said = f"left to the weekly run: {lines}"
-        print(f"{label(LANGUAGE)}: {said}")
+        workflow_command.say(f"{label(LANGUAGE)}: {said}")
         job_summary.item(f"`{said}`")
 
 
@@ -1819,7 +1672,9 @@ def gathered(directory: str) -> list[Result]:
 
     """
     names = [RESULT.fullmatch(path.name) for path in Path(directory).glob("*")]
-    found = {(int(name[1]), int(name[2])): name[0] for name in names if name}
+    named = {(int(name[1]), int(name[2])): name[0] for name in names if name}
+    # A runner is one of its own count: any other name is none's result.
+    found = {(k, n): name for (k, n), name in named.items() if 1 <= k <= n}
     if not found:
         raise findings.RefusedError(
             f"no runner wrote a result in {directory}", subject=LANGUAGE
@@ -1833,9 +1688,9 @@ def gathered(directory: str) -> list[Result]:
         for k, n in every
         if (k, n) in found
     }
-    (named, first), *others = results.items()
+    (leading, first), *others = results.items()
     refused += [
-        f"runner {other} did not list the mutants runner {named} did"
+        f"runner {other} did not list the mutants runner {leading} did"
         for other, result in others
         if (result.listing, result.left) != (first.listing, first.left)
     ]
@@ -1894,12 +1749,13 @@ def count_mutants() -> int:
         return skipped(skip.why, subject=findings.leg(label(LANGUAGE)))
     base = mutation_diff.measured(LANGUAGE)
     found = listed(base)
-    print(f"{label(LANGUAGE)}: {len(found.listing)} mutants listed")
+    workflow_command.say(f"{label(LANGUAGE)}: {len(found.listing)} mutants listed")
     if not found.listing:
         leave(found.left)
-    with Path(inputs.required("GITHUB_OUTPUT")).open("a") as out:
-        out.write(f"mutants={len(found.listing)}\n")
-    refused = stranded(base)
+    workflow_command.assign(
+        Path(inputs.required("GITHUB_OUTPUT")), {"mutants": f"{len(found.listing)}"}
+    )
+    refused = stale(found.touched)
     if refused:
         raise ExceptionGroup(label(LANGUAGE), refused)
     return 0

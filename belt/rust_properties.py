@@ -46,23 +46,31 @@ file, 2 on a usage error (a seed proptest would not read), and the
 
 import argparse
 import os
-import random
 import re
 import subprocess
 from pathlib import Path, PurePosixPath
 
-from belt import decoded, findings, mise_tasks, selections
+from belt import (
+    decoded,
+    findings,
+    mise_tasks,
+    property_seed,
+    selections,
+    workflow_command,
+)
 from belt.skipped import Skip, skipped
 
-EXIT_USAGE = 2
 NAME = "proptest"
 # The first release that reads PROPTEST_RNG_SEED: absent from
 # src/test_runner/config.rs at v1.4.0, v1.5.0 and v1.6.0, present at
 # v1.7.0 (read at each release tag, 2026-11-21).
 MINIMUM = (1, 7, 0)
-VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$")
-SEED = re.compile(r"^[0-9]+$")
-SEED_BITS = 64
+# A number of either is a u64 to the tool that reads it, 20 digits at most.
+VERSION = re.compile(
+    r"([0-9]{1,20})\.([0-9]{1,20})\.([0-9]{1,20})(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?"
+)
+# Every seed is below this: proptest takes a u64.
+SEED_BOUND = 2**64
 
 
 def vendored(path: str) -> bool:
@@ -107,10 +115,10 @@ def locked(root: Path, files: list[str]) -> tuple[list[tuple[str, str]], list[st
     for name in files:
         try:
             pins += [(name, v) for v in versions(root / name)]
+        except decoded.UnreadableError as err:
+            unreadable.append(str(err))
         except decoded.UndecodableError as err:
             unreadable.append(f"{name}: {err}")
-        except OSError as err:
-            unreadable.append(str(err))
     return pins, unreadable
 
 
@@ -141,26 +149,11 @@ def below_minimum(version: str) -> bool:
         True when it is below 1.7.0.
 
     """
-    match = VERSION.match(version)
+    match = VERSION.fullmatch(version)
     if match is None:
         return True
     core = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
     return core < MINIMUM or (core == MINIMUM and match.group(4) is not None)
-
-
-def seed(given: str | None) -> int | None:
-    """Choose the run's seed.
-
-    Returns:
-        The given seed, or 64 random bits where none is given; None
-        where the given one is not a seed proptest reads (a u64).
-
-    """
-    if not given:
-        return random.getrandbits(SEED_BITS)
-    if not SEED.match(given) or int(given) >= 1 << SEED_BITS:
-        return None
-    return int(given)
 
 
 LABELS = {"lint": "lint:rust-properties", "audit": "audit:rust-properties"}
@@ -185,7 +178,9 @@ def lint(label: str, pins: list[tuple[str, str]]) -> int:
     if low:
         raise findings.RefusedError(SLOW, [*low, UPDATE])
     for name, version in pins:
-        print(f"{label}: {name}: {NAME} {version}, reads the belt's seed")
+        workflow_command.say(
+            f"{label}: {name}: {NAME} {version}, reads the belt's seed"
+        )
     return 0
 
 
@@ -225,30 +220,22 @@ def audit(label: str, pins: list[tuple[str, str]]) -> int:
 
     Returns:
         The `test` task's status; 1 with no `test` task or a mise that
-        cannot list the tasks, 2 on a seed proptest would not read,
-        either of those or both said before anything runs.
+        cannot list the tasks, said before anything runs. A malformed
+        seed is a refusal.
 
     """
-    runnable = defines_test_task(pins)
-    given = os.environ.get("ORG_PROPERTY_SEED")
-    chosen = seed(given)
-    if chosen is None:
-        findings.finding(
-            "", f"ORG_PROPERTY_SEED must be an integer from 0 to 2^64-1, got '{given}'"
-        )
-        return EXIT_USAGE
-    if not runnable:
+    seed = property_seed.read(os.environ, SEED_BOUND)
+    if not defines_test_task(pins):
         return 1
-    print(f"{label}: seed {chosen} (reproduce: ORG_PROPERTY_SEED={chosen})", flush=True)
+    workflow_command.say(f"{label}: seed {seed} (reproduce: ORG_PROPERTY_SEED={seed})")
     status = subprocess.run(
         ["mise", "run", "test"],
-        env=os.environ | {"ORG_PROPERTY_SEED": str(chosen)},
+        env=os.environ | {"ORG_PROPERTY_SEED": str(seed)},
     ).returncode
     if status != 0:
         findings.finding(
             "",
-            f"seed {chosen} — ORG_PROPERTY_SEED={chosen} mise run test"
-            " reproduces it and",
+            f"seed {seed} — ORG_PROPERTY_SEED={seed} mise run test reproduces it and",
             [
                 (
                     "writes proptest's line into <file>.proptest-regressions"

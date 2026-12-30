@@ -20,6 +20,7 @@ the roots named by belt/rust_workspaces.py, so a crate outside the root
 workspace is formatted, linted and fixed like any other. A cargo-fuzz
 harness is built the way cargo-fuzz builds it, with `--cfg fuzzing`, in
 a pass of its own; every other crate is built without it (#2093, #2930).
+Where the run is offline, no cargo makes a request (belt/offline.py).
 
 The task's reasoning for each step rides beside the step below. The
 steps every Rust task's helper shares (the compile surface, the pgrx
@@ -44,13 +45,16 @@ from typing import TYPE_CHECKING
 
 from belt import (
     clippy_ladder,
+    decoded,
     findings,
     mise_config,
+    offline,
     pinned,
     rust_suppressions,
     rust_workspaces,
     selections,
     tracked,
+    workflow_command,
 )
 from belt.cargo_env import NO_DEBUG
 from belt.colour import COLOUR
@@ -119,8 +123,7 @@ def clippy_pass(argv: Sequence[str], env: Mapping[str, str]) -> tuple[int, list[
     ) as proc:
         for raw in proc.stdout or ():
             line = raw.decode(errors="backslashreplace")
-            sys.stdout.write(line)
-            sys.stdout.flush()
+            workflow_command.say(line.removesuffix("\n"))
             kept.append(line)
     return proc.returncode, kept
 
@@ -173,10 +176,7 @@ def rustfmt_skips(sources: list[str]) -> list[str]:
     """
     skips: list[str] = []
     for name in sources:
-        try:
-            text = Path(name).read_bytes()
-        except OSError:
-            continue
+        text = Path(name).read_bytes()
         if WHOLE_FILE.search(text):
             skips.append(f"{name}(whole-file)")
         elif NARROW.search(text) and b"rustfmt-skip:" not in text:
@@ -213,26 +213,26 @@ def format_check(root: str) -> int:
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        errors="backslashreplace",
     )
+    said = decoded.shown_text(done.stdout)
     # Both of rustfmt's config failure modes are WARNINGS that exit 0
     # (measured): an unknown key, and a nightly-only option on a stable
     # toolchain. Either formats to a weaker standard behind a green gate,
     # so the warnings are the check and the exit code is only half of it.
     # Both are read from the one run, and one run can hold both (#2500).
     found: list[str] = []
-    if WARNING.search(done.stdout):
+    if WARNING.search(said):
         found.append(
             "rustfmt warned — an ignored option means a weaker format, silently"
         )
     if done.returncode != 0:
         found.append("formatting differs from the org's — run 'mise run fix:rust'")
     if found:
-        sys.stderr.write(done.stdout)
+        workflow_command.say_lines(said, stream=sys.stderr)
         for message in found:
             findings.finding(root, message)
         return 1
-    print(f"{findings.task_name()}: {root}: formatting clean")
+    workflow_command.say(f"{findings.task_name()}: {root}: formatting clean")
     return 0
 
 
@@ -333,7 +333,7 @@ def checks_before_clippy(installed: list[str], manifests: list[str]) -> None:
             " mise.rust.toml:",
             [PIN],
         )
-    sources = tracked.tracked(":!vendor/**", "*.rs")
+    sources = tracked.files(":!vendor/**", "*.rs")
     skips = rustfmt_skips(sources)
     if skips:
         findings.finding(
@@ -527,10 +527,14 @@ def verdict(seen: Population, root: str) -> int:
     # so that no run of this task can read as a whole workspace when it
     # was not one (#726). Each line names its workspace (#2004).
     said = f"{findings.task_name()}: {root}:"
-    print(f"{said} {len(seen.linted)} crate(s) linted:{joined(seen.linted)}")
+    workflow_command.say(
+        f"{said} {len(seen.linted)} crate(s) linted:{joined(seen.linted)}"
+    )
     if seen.extensions:
         named = joined(seen.extensions)
-        print(f"{said} pgrx extension(s), linted by lint:pg-clippy:{named}")
+        workflow_command.say(
+            f"{said} pgrx extension(s), linted by lint:pg-clippy:{named}"
+        )
     return 1 if lacked or unheld else seen.status
 
 
@@ -589,7 +593,9 @@ def cargo_legs(installed: list[str], *, formats: bool = False) -> int:
         findings.finding("", f"red:{joined(red)}")
     if status != 0:
         return status
-    print(f"{findings.task_name()}: clean at {clippy_ladder.described()}")
+    workflow_command.say(
+        f"{findings.task_name()}: clean at {clippy_ladder.described()}"
+    )
     return 0
 
 
@@ -701,7 +707,7 @@ def fix_extensions(
         if status != 0:
             return status
     fixed = joined([f"{crate.name}(pg{major})" for crate, major in pairs])
-    print(f"fix:rust: {root}: pgrx extension(s) fixed:{fixed}")
+    workflow_command.say(f"fix:rust: {root}: pgrx extension(s) fixed:{fixed}")
     return 0
 
 
@@ -772,7 +778,9 @@ def fix_leg() -> int:
         status = fix_root(root, flags) or status
     if status != 0:
         return status
-    print("fix:rust: applied what is machine-applicable — the rest is judgement")
+    workflow_command.say(
+        "fix:rust: applied what is machine-applicable — the rest is judgement"
+    )
     return 0
 
 
@@ -803,7 +811,7 @@ def fix_root(root: str, flags: list[str]) -> int:
         str(MISE / "rustfmt.toml"),
     ])
     if formatted == 0:
-        print(f"fix:rust: {root}: formatted")
+        workflow_command.say(f"fix:rust: {root}: formatted")
     return status or formatted
 
 
@@ -889,7 +897,9 @@ def fix_workspace(
         status = status or fix_harness(root, crate, flags)
     if status != 0:
         return status
-    print(f"fix:rust: {root}:{joined(fixing) or ' none'} rewritten where clippy could")
+    workflow_command.say(
+        f"fix:rust: {root}:{joined(fixing) or ' none'} rewritten where clippy could"
+    )
     return fix_extensions(root, pairs, majors, flags) if pairs else 0
 
 
@@ -932,6 +942,7 @@ def main(argv: list[str]) -> int:
     found = manifests()
     if isinstance(found, Skip):
         return skipped(found.why)
+    os.environ.update(offline.given(offline.CARGO))
     if args.mode == "lint":
         return lint(found)
     return clippy() if args.mode == "clippy" else fix()

@@ -64,6 +64,9 @@ BASES_ROWS = [
     pytest.param(f"  \tfrom {PINNED}\n", [PINNED], id="indented-lowercase"),
     pytest.param("FROM\nFROMAGE x\n# FROM x\n", [], id="not-a-from-line"),
     pytest.param(f"FROM {PINNED}\r\n", [PINNED], id="crlf"),
+    pytest.param(
+        f"# a\rFROM rust:1\nFROM {PINNED}\n", [PINNED], id="lone-carriage-return"
+    ),
 ]
 
 
@@ -355,3 +358,10 @@ def test_from_digests_flushes_its_one_line(
     out = flushed()
     assert from_digests.main([]) == 0
     assert out.at[-1:] == [f"{line}\n"]
+
+
+def test_every_blank_that_opens_a_from_line_splits_it(tmp_path: Path) -> None:
+    """A form feed or a vertical tab is no word, nor part of one (#3658)."""
+    path = tmp_path / "Dockerfile"
+    path.write_text("\f FROM\va:1\n\v\tFROM b:1\f\n")
+    assert dockerfile_bases.bases(str(path)) == ["a:1", "b:1"]

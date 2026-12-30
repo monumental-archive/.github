@@ -61,7 +61,7 @@ import os
 import time
 from dataclasses import dataclass
 
-from belt import decoded, findings, identity, pinned
+from belt import decoded, findings, identity, pinned, workflow_command
 from belt.release import forge
 from belt.release.record_draft import MARKER
 from belt.skipped import skipped
@@ -116,15 +116,15 @@ def releases(repo: str) -> list[Release]:
     for item in forge.listed(endpoint):
         stamp = decoded.as_str(item.get("created_at"), endpoint)
         try:
-            created = dt.datetime.fromisoformat(stamp)
-        except ValueError as err:
+            created = int(dt.datetime.fromisoformat(stamp).timestamp())
+        except (ValueError, OverflowError) as err:
             raise findings.RefusedError(str(err)) from None
         body = item.get("body")
         found.append(
             Release(
                 tag=decoded.as_str(item.get("tag_name"), endpoint),
                 draft=item.get("draft") is True,
-                created=int(created.timestamp()),
+                created=created,
                 recorded=body is not None and MARKER in decoded.as_str(body, endpoint),
             )
         )
@@ -360,10 +360,9 @@ def walk(owner: str, probe_repo: str, now: dt.datetime) -> int:
         )
     if findings.written() > before:
         return 1
-    print(
+    workflow_command.say(
         f"{TASK}: visibility proven in {probe_repo}, {len(names)} repo(s) walked,"
-        f" {drafts} draft(s): {recorded} recorded, {young} in flight",
-        flush=True,
+        f" {drafts} draft(s): {recorded} recorded, {young} in flight"
     )
     return 0
 

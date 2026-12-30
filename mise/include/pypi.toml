@@ -2,9 +2,10 @@
 # (#3580): what a task that names `pypi` may start beside the base, which
 # holds the interpreter and uv. They are not in the base because every job
 # that takes the canon action installs the base whole, and a job that signs
-# installs nothing from a package index: the lock holds such a tool's
-# version and no checksum. A repository takes this file by one `include`
-# line in its own mise.pypi.toml, which locks it in mise.pypi.lock.
+# installs nothing from a package index: the lock holds a hash for each
+# package such a tool installs (#3618), and no provenance. A repository
+# takes this file by one `include` line in its own mise.pypi.toml, which
+# locks it in mise.pypi.lock and the trees that names under .mise/locks/.
 
 [tools]
 # REUSE compliance (#316): the tool the api.reuse.software badge runs,
