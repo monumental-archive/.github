@@ -14,15 +14,17 @@ The gate runs offline and allows the finding (belt/deny_lint.py). Apart
 from audit:deny too: that task is also a release's triage, and a
 replaceable crate must never stop a release.
 
-THE CHECK IS THE CANON'S: the config is the delivered
-mise/deny-std-replacements.toml, which holds the one table, and after it
-the targets the repository tests and ships (belt/deny_config.py, #3861).
-No repository's deny.toml is read.
+THE CHECK IS THE CANON'S, one table, the delivered
+mise/deny-std-replacements.toml. It stands after the config every
+cargo-deny task of the belt takes (belt/deny_config.py, #3861), so this one
+judges every feature too, on the same targets. A repository's deny.toml
+holds the lists of its tree alone, and none can turn the check off.
 
 THE VERDICT IS READ FROM THE JSON, which cargo-deny writes to stderr,
 and never from the exit status: cargo-deny logs a list it could not
 fetch or load and exits 0 all the same (measured, 0.22.3). A diagnostic
-of severity `error` is a finding on the workspace's lock. A `log` line of
+of severity `error` with the check's own code is a finding on the
+workspace's lock; one with another is lint:deny's to say. A `log` line of
 level ERROR is a refusal, and so is a scan with no `summary` line:
 nothing was judged.
 
@@ -54,6 +56,8 @@ from belt.tree import MISE
 
 CHECK = MISE / "deny-std-replacements.toml"
 SCAN = ("--format", "json", "check", "bans")
+# What cargo-deny names the check's finding.
+CODE = "replaced-in-std"
 
 
 @dataclass(frozen=True)
@@ -82,22 +86,23 @@ def decode(output: bytes) -> Scan:
     A line of another shape raises decoded's UndecodableError.
 
     Returns:
-        The message of each diagnostic of severity `error` and of each
-        log line of level ERROR, in order, and whether a summary came.
+        The message of each diagnostic of severity `error` that names a
+        replaced crate and of each log line of level ERROR, in order, and
+        whether a summary came.
 
     """
     lines = [line(source) for source in decoded.lines(output)]
 
-    def messages(kind: str, key: str, value: str) -> tuple[str, ...]:
+    def messages(kind: str, **wanted: str) -> tuple[str, ...]:
         return tuple(
             decoded.as_str(fields.get("message"), "fields.message")
             for each, fields in lines
-            if each == kind and fields.get(key) == value
+            if each == kind and all(fields.get(k) == v for k, v in wanted.items())
         )
 
     return Scan(
-        found=messages("diagnostic", "severity", "error"),
-        errors=messages("log", "level", "ERROR"),
+        found=messages("diagnostic", severity="error", code=CODE),
+        errors=messages("log", level="ERROR"),
         finished=any(kind == "summary" for kind, _ in lines),
     )
 
@@ -132,10 +137,11 @@ def judged(output: bytes, lock: str) -> tuple[str, ...]:
     return scan.found
 
 
-def audit_root(manifest: str, config: Path) -> bool:
+def audit_root(manifest: str, built: list[str], scratch: Path) -> bool:
     """Scan one workspace against the upstream list.
 
-    A scan that judged nothing is `judged`'s refusal, and a cargo-deny that
+    A file beside it that is not lists alone is `deny_config.repository`'s
+    refusal, a scan that judged nothing `judged`'s, and a cargo-deny that
     cannot be started `tool_run.unstarted`'s.
 
     Returns:
@@ -143,6 +149,8 @@ def audit_root(manifest: str, config: Path) -> bool:
         cargo could not fetch the root, its words above.
 
     """
+    document = deny_config.repository(manifest, built) + CHECK.read_bytes()
+    config = deny_config.write(document, scratch / CHECK.name)
     on = ("--manifest-path", manifest)
     if deny_lint.run(pinned.toolchain("cargo"), "fetch", "--locked", "--quiet", *on):
         return False
@@ -176,8 +184,8 @@ def main(argv: list[str]) -> int:
     found = deny_audit.locks()
     if isinstance(found, Skip):
         return skipped(found.why)
-    roots = deny_lint.workspaces()
-    document = deny_config.composed(deny_config.targets(), CHECK.read_bytes())
+    roots, built = deny_lint.workspaces(), deny_config.targets()
     with tempfile.TemporaryDirectory() as scratch:
-        config = deny_config.write(document, Path(scratch, CHECK.name))
-        return deny_lint.walked(roots, lambda root: audit_root(root, config))
+        return deny_lint.walked(
+            roots, lambda root: audit_root(root, built, Path(scratch))
+        )

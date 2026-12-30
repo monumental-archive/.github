@@ -3,5 +3,6 @@
 # cargo-deny's upstream list. The empty table turns the check on at the
 # tool's defaults, `scope = "workspace"` and `level = "deny"`. It is
 # delivered, never copied: no repository's deny.toml may state it. The
-# belt adds the targets (belt/deny_config.py, #3861).
+# belt adds it to the config every cargo-deny task takes
+# (belt/deny_config.py, #3861).
 [bans.std-replacements]

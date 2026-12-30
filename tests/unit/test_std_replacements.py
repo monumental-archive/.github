@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from belt import decoded, findings, launcher, std_replacements
+from belt import deny_config, findings, launcher, std_replacements
 from tests.support import shared as support
 from tests.support import standins
 
@@ -72,13 +72,14 @@ class Planted:
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(self.root)
 
-    def workspace(self, directory: str, scan: str) -> None:
+    def workspace(self, directory: str, scan: str, lists: str = "") -> None:
         """Track a workspace in `directory`, for which cargo-deny writes `scan`."""
         manifest = Path(directory) / "Cargo.toml"
         planted = self.root / manifest
         planted.parent.mkdir(exist_ok=True)
         planted.write_text("[workspace]\n")
         planted.with_name("Cargo.lock").write_text("")
+        planted.with_name("deny.toml").write_text(lists)
         (self.scans / str(manifest).replace("/", "-")).write_text(scan)
         self.track(self.root)
 
@@ -198,7 +199,7 @@ def test_output_that_is_not_json_is_red(
         ("[]", "the line is not an object"),
         ('{"type":"summary"}', "fields is not an object"),
         (
-            '{"type":"diagnostic","fields":{"severity":"error"}}',
+            '{"type":"diagnostic","fields":{"severity":"error","code":"replaced-in-std"}}',
             "fields.message is not a string",
         ),
         (
@@ -217,12 +218,12 @@ def test_a_line_of_another_shape_is_refused_by_name(line: str, why: str) -> None
     )
 
 
-def test_the_scan_is_handed_the_belt_s_check_and_the_targets(
+def test_the_scan_is_handed_the_composed_config_and_the_check(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A deny.toml beside the manifest is not read; the scan is online."""
-    (planted.root / "deny.toml").write_text("not TOML\n")
-    planted.workspace("", recorded("clean"))
+    """The root's lists and the policy whole, then the one table; online."""
+    lists = '[[bans.skip]]\ncrate = "a"\n'
+    planted.workspace("", recorded("clean"), lists)
     assert audited(capfd)[0] == 0
     on = "--manifest-path Cargo.toml"
     fetched, scanned = planted.calls()
@@ -232,10 +233,27 @@ def test_the_scan_is_handed_the_belt_s_check_and_the_targets(
     assert (start, asked) == (f"cargo-deny deny {on}", "--format json check bans")
     assert config.endswith("/deny-std-replacements.toml")
     assert not Path(config).exists(), "the config outlived the task"
-    assert decoded.toml_file(planted.scans / "config") == {
-        "bans": {"std-replacements": {}},
-        "graph": {"targets": [{"triple": "x86_64-unknown-linux-gnu"}]},
-    }
+    policy = deny_config.policy(["x86_64-unknown-linux-gnu"], scripts=False)
+    check = std_replacements.CHECK.read_text()
+    assert (planted.scans / "config").read_text() == f"{lists}\n{policy}{check}"
+
+
+def test_an_error_that_names_no_replaced_crate_is_not_this_audit_s() -> None:
+    """The config is the gate's, so a ban is lint:deny's to say."""
+    lines = recorded("replaced").encode().splitlines(keepends=True)
+    lines[0] = lines[0].replace(b'"replaced-in-std"', b'"duplicate"')
+    assert std_replacements.judged(b"".join(lines), "Cargo.lock") == (ONCE,)
+
+
+def test_a_root_with_no_lists_is_refused_on_its_directory(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """As every cargo-deny task refuses it, before cargo-deny starts."""
+    planted.workspace("a", recorded("clean"))
+    (planted.root / "a" / "deny.toml").unlink()
+    planted.track(planted.root)
+    assert audited(capfd) == (1, "", f"{TASK}: a: {deny_config.NO_LISTS}\n")
+    assert planted.calls() == []
 
 
 def test_a_clean_scan_is_green(

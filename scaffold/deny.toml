@@ -24,8 +24,8 @@
 
 # A repository with a fuzz harness uncomments these two (#2930). The build
 # script of libfuzzer-sys compiles the libFuzzer runtime every target links,
-# so no harness exists without it. The first entry is what turns that check
-# on: once it is there, every other crate with a build script needs its own.
+# so no harness exists without it. Every crate with a build script needs an
+# entry of its own.
 # [[bans.build.allow-build-scripts]]
 # crate = "libfuzzer-sys"
 

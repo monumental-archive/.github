@@ -6,46 +6,47 @@ describes that tree and nothing else: the entries of LISTS, each a table of
 an array under a header of its own, so each has room for its reason. An
 empty file is a tree with nothing to list.
 
-cargo-deny reads one file, so each task that starts it hands it what
-`composed` makes, written outside the tree:
+cargo-deny reads one file, so every task that starts it hands it what
+`repository` composes, written outside the tree: the repository's file,
+byte for byte, then the policy with its two lines filled. The repository's
+is first, so the line cargo-deny names is that line of its file.
 
-1. the repository's file, byte for byte. It is first, so the line
-   cargo-deny names is that line of the repository's file;
-2. the canon's part;
-3. the targets the check covers, `targets()`.
+- `targets` is `targets()`: those the repository tests or ships, since a
+  crate only another target compiles needs no allowance. They are the one
+  each platform of its `shards.toml` compiles for, or of the canon's
+  default where it names none (belt/gate_table.py).
+- `allow-build-scripts` is `[]` where the repository lists none, and left
+  out where it lists one, whose header defines the key. With no key at all
+  cargo-deny lets every build script run, so no list has to say none.
 
-`repository` is `lint:deny`'s and `audit:deny`'s config (belt/deny_lint.py,
-belt/deny_audit.py): the lists, then the policy. A key that is not a list is
-the org's, and is refused by name before cargo-deny starts. So an advisory
-`ignore` is refused too (#1926): the decision is the canon's security/vex/,
-keyed by advisory, package and version, and an ignore would be a second
-copy keyed by the advisory alone. A list written in another form (`skip =
-[...]` under `[bans]`) opens a table the policy opens, so the two are no
-TOML document, and the file is refused.
+A key that is not a list is the org's, and is refused by name before
+cargo-deny starts. So an advisory `ignore` is refused too (#1926): the
+decision is the canon's security/vex/, keyed by advisory, package and
+version, and an ignore would be a second copy keyed by the advisory alone.
+A list written in another form (`skip = [...]` under `[bans]`) opens a table
+the policy opens, so the two are no TOML document, and the file is refused.
 
-`audit:std-replacements` (belt/std_replacements.py) composes no
-repository's file: its canon's part is a check of its own.
-
-A crate only a target nobody builds compiles needs no allowance, so the
-targets are those the repository tests or ships: the one each platform of
-its `shards.toml` compiles for, or of the canon's default where it names
-none, and that of each Rust shipment its `.github/canon.toml` declares
-(belt/notices_owed.py's `declared`, #3853).
+The readers here start no tool but git.
 
 Imported, never run; stdlib only.
 """
 
+import json
 from pathlib import Path, PurePosixPath
 
-from belt import decoded, findings, gate_shard, notices_owed, tracked
+from belt import decoded, findings, gate_table, tracked
 from belt.tree import MISE
 
 POLICY = MISE / "deny-org.toml"
+# The policy's two lines to fill.
+TARGETS = "targets = <targets>\n"
+SCRIPTS = "allow-build-scripts = <none>\n"
 # What a repository's file may hold, each an array of tables.
+ALLOWED = "bans.build.allow-build-scripts"
 LISTS = (
     "bans.skip",
     "bans.skip-tree",
-    "bans.build.allow-build-scripts",
+    ALLOWED,
     "bans.build.bypass",
     "licenses.exceptions",
 )
@@ -78,60 +79,59 @@ def beside(manifest: str, name: str) -> str:
 
 
 def targets() -> list[str]:
-    """Derive the targets the repository tests or ships.
+    """Derive the targets the repository tests.
 
-    A `shards.toml` that holds a defect is `gate_shard.read_platforms`'s
-    refusal, and a shipment that cannot be read `notices_owed.declared`'s.
+    A `shards.toml` that holds a defect is `gate_table.read_platforms`'s
+    refusal.
 
     Returns:
-        Each target once: the platforms', then the shipments', in the order
-        the files name them.
+        Each target once, in the order the file names them.
 
     """
-    costs = gate_shard.load()
-    named = gate_shard.read_platforms(
-        tracked.tracked(gate_shard.FILE), Path(), costs.images
+    platforms = gate_table.read_platforms(
+        tracked.tracked(gate_table.FILE), Path(), gate_table.images()
     )
-    tested = [HOSTS[platform] for platform in named or costs.platforms]
-    shipped = [
-        each.shipment.target
-        for each in notices_owed.declared()
-        if each.language == "rust"
-    ]
-    return list(dict.fromkeys(tested + shipped))
+    tested = [HOSTS[platform] for platform in platforms or gate_table.platforms()]
+    return list(dict.fromkeys(tested))
 
 
-def foreign(table: dict[str, object], above: str = "") -> list[str]:
-    """Find the keys of a repository's file that are not its to hold.
+def named(table: dict[str, object], above: str = "") -> list[str]:
+    """Name what a repository's file holds: each list, and each other key.
 
     Returns:
-        Each one's dotted name, in the file's order. A list that is not an
-        array is refused by `decoded`'s reader, naming it.
+        The dotted names, in the file's order. A list that is not an array
+        is refused by `decoded`'s reader, naming it.
 
     """
     found: list[str] = []
     for key, value in table.items():
         name = f"{above}{key}"
-        if name in LISTS:
-            decoded.as_array(value, name)
-        elif decoded.is_object(value) and any(
+        if decoded.is_object(value) and any(
             each.startswith(f"{name}.") for each in LISTS
         ):
-            found += foreign(value, f"{name}.")
-        else:
-            found.append(name)
+            found += named(value, f"{name}.")
+            continue
+        if name in LISTS:
+            decoded.as_array(value, name)
+        found.append(name)
     return found
 
 
-def composed(built: list[str], *parts: bytes) -> bytes:
-    """Join the parts of a config, and after them the targets.
+def policy(built: list[str], *, scripts: bool) -> str:
+    """Fill the policy's two lines.
+
+    `scripts` says that the repository's file lists a build script.
 
     Returns:
-        The document, the first part unchanged at its top.
+        The policy, whole.
 
     """
-    graph = "".join(f'\n[[graph.targets]]\ntriple = "{target}"\n' for target in built)
-    return b"\n".join([*parts, graph.encode()])
+    return (
+        POLICY
+        .read_text()
+        .replace(TARGETS, f"targets = {json.dumps(built)}\n")
+        .replace(SCRIPTS, "" if scripts else "allow-build-scripts = []\n")
+    )
 
 
 def repository(manifest: str, built: list[str]) -> bytes:
@@ -152,10 +152,10 @@ def repository(manifest: str, built: list[str]) -> bytes:
     if not tracked.has(config):
         raise findings.RefusedError(NO_LISTS, subject=manifest.rpartition("/")[0])
     try:
-        own = foreign(decoded.toml_file(Path(config)))
+        held = named(decoded.toml_file(Path(config)))
     except decoded.UndecodableError as bad:
         raise findings.RefusedError(str(bad), subject=config) from bad
-    if own:
+    if own := [name for name in held if name not in LISTS]:
         raise ExceptionGroup(
             f"{config} holds the org's policy",
             [
@@ -168,7 +168,8 @@ def repository(manifest: str, built: list[str]) -> bytes:
                 for name in own
             ],
         )
-    document = composed(built, Path(config).read_bytes(), POLICY.read_bytes())
+    rest = policy(built, scripts=ALLOWED in held)
+    document = Path(config).read_bytes() + f"\n{rest}".encode()
     try:
         decoded.load_toml(document)
     except decoded.UndecodableError as bad:

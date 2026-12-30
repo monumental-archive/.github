@@ -42,6 +42,7 @@ from belt import (
     decoded,
     findings,
     gate_shard,
+    gate_table,
     mise_config,
     queue_head,
     shard,
@@ -447,7 +448,7 @@ class Repository:
             found |= PROPERTY[task]
         if self.platforms is not None:
             named: Table = {"platforms": self.platforms}
-            found[gate_shard.FILE] = prop_toml.written(named)
+            found[gate_table.FILE] = prop_toml.written(named)
         return found
 
     @property
@@ -587,25 +588,6 @@ def test_a_plans_rows_are_in_one_matrix_each(tree: Repository) -> None:
     )
     labels = collections.Counter(row["label"] for row in [*compiling, *shards])
     assert {*slots.values(), *first.values(), *labels.values()} == {1}
-
-
-# J: the platforms' file.
-@given(
-    st.text(max_size=8) | prop_toml.document("platforms", "test").map(prop_toml.written)
-)
-@example('platforms = ["linux-x64"]')
-def test_any_platforms_file_is_platforms_or_refused(text: str) -> None:
-    """Typed by hand: platforms the gate has, each once, or a refusal."""
-    with tempfile.TemporaryDirectory() as scratch:
-        root = Path(scratch)
-        (root / gate_shard.FILE).write_text(text)
-        files = [gate_shard.FILE]
-        red = words(lambda: gate_shard.read_platforms(files, root, COSTS.images))
-        if red:
-            return
-        got = gate_shard.read_platforms(files, root, COSTS.images)
-    assert decoded.load_toml(text.encode()).get("platforms", []) == got
-    assert len(set(got) & COSTS.images.keys()) == len(got)
 
 
 # C: one workflow's counts by language.

@@ -1,8 +1,9 @@
 # The org's dependency policy, of every Rust workspace (#3861): bans,
 # licences and sources in `lint:deny`, advisories in `audit:deny`. It is
 # delivered, never copied. A repository's deny.toml holds the lists that
-# describe its tree, and belt/deny_config.py hands cargo-deny those lists,
-# this file and the targets the repository tests and ships, as one config.
+# describe its tree, and belt/deny_config.py hands cargo-deny those lists
+# and this file as one config. Two lines here are the belt's to fill, and
+# each stands once: `targets = <targets>` and `allow-build-scripts = <none>`.
 # docs/dependency-track.md, "The gate: lint:deny", says what each part is
 # for.
 
@@ -10,6 +11,9 @@
 # With default features alone, a subtree only a feature brings in is
 # checked by nothing.
 all-features = true
+# The targets the repository tests or ships. A crate only another target
+# compiles is in no build of the repository's.
+targets = <targets>
 
 [advisories]
 # The only exit is a decision in security/vex/, keyed by advisory, package
@@ -72,6 +76,9 @@ include-path-dependencies = true
 unused = "deny"
 
 [bans.build]
+# `[]` where the repository lists no build script, and no line where it lists
+# one: with the key absent, cargo-deny lets every build script run.
+allow-build-scripts = <none>
 # What a build runs is reviewed: a file of a crate with a build script or a
 # procedural macro that is an executable, or a script by its extension or
 # its first line, is let through by name, in the repository's

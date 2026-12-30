@@ -370,11 +370,9 @@ def test_each_root_is_handed_its_own_lists_and_the_policy(
         Path(f"{planted.log}.{root.replace('/', '-')}.deny.toml").read_bytes()
         for root in ROOTS
     ]
-    policy = deny_config.POLICY.read_bytes()
-    built = ["x86_64-unknown-linux-gnu"]
+    policy = deny_config.policy(["x86_64-unknown-linux-gnu"], scripts=False)
     assert handed == [
-        deny_config.composed(built, files[name].encode(), policy)
-        for name in ("deny.toml", "fuzz/deny.toml")
+        f"{files[name]}\n{policy}".encode() for name in ("deny.toml", "fuzz/deny.toml")
     ]
 
 

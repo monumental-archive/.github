@@ -41,12 +41,14 @@ else, each entry a table under a header of its own with its reason:
 `[[licenses.exceptions]]`. A workspace with nothing to list has an empty
 file, and any other key is refused by name before cargo-deny starts.
 `belt/deny_config.py` composes what cargo-deny reads, outside the tree:
-the repository's lists, then the policy, then the targets. The lists are
+the repository's lists, then the policy, two lines of which it fills: the
+targets, and an empty list of build scripts where the repository lists
+none, since cargo-deny lets every one run with no list. The lists are
 first, so a line cargo-deny names is that line of the repository's file.
 
 The targets are derived: the one each platform of the repository's
-`shards.toml` compiles for (x86-64 Linux where it names none), and that
-of each shipment its `.github/canon.toml` declares. A crate that only
+`shards.toml` compiles for (x86-64 Linux where it names none), and each
+its `.github/canon.toml` declares for a class it ships. A crate that only
 another target compiles is in no build of the repository's, so it needs
 no allowance.
 
@@ -135,8 +137,8 @@ The policy, maximally defensible:
 
 - **bans.build**: a file a crate's build would run, an executable or a
   script, is denied unless the repository's `[[bans.build.bypass]]` names
-  it. Where a repository lists build scripts, a crate that has one and is
-  not listed is denied.
+  it. A crate with a build script the repository does not list is denied, and
+  one that lists none has none allowed.
 
 `cargo fetch --locked` precedes the check: fetching pinned inputs is the
 same category as fetching the toolchain — the result is fully determined
@@ -181,13 +183,13 @@ clones the list while it runs and nothing pins it, so it is an audit's
 and never the gate's (#3279). It runs weekly from
 `repo-dependencies.yml`, in every repository with a `Cargo.lock`.
 
-**The check is the canon's.** Its config is the delivered
-`mise/deny-std-replacements.toml`, which holds the one table at the
-tool's defaults, with the targets the gate's config has: a direct
-dependency of a workspace member that is on the list is a finding, unless
-the member declares a `rust-version` older than the replacement. No
-repository's `deny.toml` is read for it, so none can turn it on, off or
-down.
+**The check is the canon's.** It is the delivered
+`mise/deny-std-replacements.toml`, one table at the tool's defaults, after
+the config the gate composes, so it judges every feature on the same
+targets: a direct dependency of a workspace member that is on the list is
+a finding, unless the member declares a `rust-version` older than the
+replacement. A `deny.toml` holds lists alone, so none can turn it on, off
+or down.
 
 **A list that could not be read is red.** cargo-deny logs that failure
 and still exits 0 with `bans ok`, so the exit status is not read. The

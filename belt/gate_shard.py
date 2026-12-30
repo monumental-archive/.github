@@ -136,7 +136,8 @@ which the plan marks (`first`), re-reads the closure from mise itself and
 reds when it differs from the one the plan read.
 
 THE TEST LEG RUNS ON EVERY PLATFORM THE REPOSITORY NAMES (#2932), in one
-tracked file at its root, `shards.toml` (FILE), which holds nothing else:
+tracked file at its root, `shards.toml`, which holds nothing else
+(belt/gate_table.py reads it):
 
     platforms = ["linux-x64", "linux-arm64"]
 
@@ -242,8 +243,6 @@ VARIABLE = "GATE_SHARDS"
 COUNTS = "ORG_GATE_SHARDS"
 # Where the coverage job is handed the rows the plan job laid out (#3245).
 ROWS = "ORG_GATE_ROWS"
-# The test leg's platforms, a tracked file at the repository's root (#2932).
-FILE = "shards.toml"
 LINTS = "lint:*"
 AUDITS = "audit:*"
 # The one lint of the belt's own tools whose verdict is mise's on the
@@ -323,8 +322,7 @@ def load(path: Path = gate_table.TABLE) -> Costs:
     """
     doc = decoded.toml_file(path)
     shards = decoded.as_object(doc.get("shards"), "shards")
-    named = decoded.as_array(shards.get("platforms"), "shards.platforms")
-    platforms = [decoded.as_str(p, "shards.platforms") for p in named]
+    platforms = gate_table.platforms(path)
     lint_shards = decoded.as_int(shards.get("lint"), "shards.lint")
     ceiling = decoded.as_int(shards.get("ceiling"), "shards.ceiling")
     languages: dict[str, dict[str, int]] = {}
@@ -344,66 +342,6 @@ def load(path: Path = gate_table.TABLE) -> Costs:
             f" most {MATRIX_LIMIT}"
         )
     return Costs(platforms, gate_table.images(path), lint_shards, ceiling, languages)
-
-
-def platforms_of(value: object, images: dict[str, str], red: list[str]) -> list[str]:
-    """Read the test leg's platforms from the repository's file.
-
-    Returns:
-        The platforms, in the file's order; none where the value is no
-        list of them. Each defect is added to `red`, and the caller
-        refuses a file that has one.
-
-    """
-    if not decoded.is_strings(value) or not value:
-        red.append(f"{FILE}: platforms = {value!r} is not a list of platforms")
-        return []
-    known = ", ".join(images)
-    red += [
-        f"{FILE}: platforms: {name}: not a platform the gate has ({known})"
-        for name in value
-        if name not in images
-    ]
-    red += [
-        f"{FILE}: platforms: {name}: named {n} times"
-        for name, n in collections.Counter(value).items()
-        if n > 1
-    ]
-    return value
-
-
-def read_platforms(files: list[str], root: Path, images: dict[str, str]) -> list[str]:
-    """Read the repository's file where it is tracked.
-
-    Returns:
-        The platforms it names, or none where it names none or the tree
-        tracks no file.
-
-    Raises:
-        findings.RefusedError: the file does not read or decode.
-        ExceptionGroup: a refusal for each key the file may not hold, and
-            each defect of its platforms.
-
-    """
-    if FILE not in files:
-        return []
-    try:
-        doc = decoded.toml_file(root / FILE)
-    except decoded.UndecodableError as err:
-        raise findings.RefusedError(str(err), subject=FILE) from err
-    red = [
-        f"{FILE}: {key}: not a key the file holds (platforms); a shard count is"
-        f" the Actions variable {VARIABLE}'s"
-        for key in doc
-        if key != "platforms"
-    ]
-    named = "platforms" in doc
-    platforms = platforms_of(doc["platforms"], images, red) if named else []
-    if red:
-        raise ExceptionGroup(
-            f"{FILE} holds defects", [findings.RefusedError(line) for line in red]
-        )
-    return platforms
 
 
 def count(value: object, where: str, ceiling: int, red: list[str]) -> int | None:
@@ -643,7 +581,7 @@ def unlocked(platforms: list[str], root: Path) -> list[str]:
         held = lock_platforms.installed(root / config, lock)
         missing = lock_platforms.lacking(*held, platforms)
         red += [
-            f"{FILE}: platforms: {name}: {lock.name} has no entry there for"
+            f"{gate_table.FILE}: platforms: {name}: {lock.name} has no entry there for"
             f" {', '.join(f'{tool}@{version}' for tool, version in missing[name])}"
             for name in platforms
             if name in missing
@@ -665,10 +603,10 @@ def plan(
     Raises:
         ExceptionGroup: a refusal for each defect in the task graph, and
             each platform the tree's lock does not cover; the repository's
-            file is read_platforms' refusal, and its variable read_counts'.
+            file is gate_table.read_platforms' refusal, and its variable read_counts'.
 
     """
-    named_platforms = read_platforms(files, root, costs.images)
+    named_platforms = gate_table.read_platforms(files, root, costs.images)
     counts = read_counts(text, costs.ceiling)
     tasks = mise_config.task_table(files, root)
     red = unlocked(named_platforms, root)

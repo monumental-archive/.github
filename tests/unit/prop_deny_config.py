@@ -77,7 +77,7 @@ def policy_of(document: Table) -> Table:
     """Take the lists out of a composed document.
 
     Returns:
-        What is left: the policy, its graph with the targets.
+        What is left: the policy, its two lines filled.
 
     """
     kept: Table = {}
@@ -99,15 +99,15 @@ def policy_of(document: Table) -> Table:
 
 
 def policy() -> Table:
-    """Read the policy, with the targets every example is composed for.
+    """Read the policy as it is filled for BUILT, its lists taken out.
 
     Returns:
         Its document.
 
     """
-    triples = [{"triple": target} for target in BUILT]
-    graph = {"graph": {"all-features": True, "targets": triples}}
-    return decoded.toml_file(deny_config.POLICY) | graph
+    return policy_of(
+        decoded.load_toml(deny_config.policy(BUILT, scripts=True).encode())
+    )
 
 
 @given(LISTED, st.sampled_from(["", "\n", "# why"]))
@@ -120,6 +120,9 @@ def test_any_lists_compose(drawn: dict[str, list[Table]], end: str) -> None:
     assert policy_of(whole) == policy()
     for name in deny_config.LISTS:
         assert repr(under(whole, name)) == repr(drawn.get(name))
+    build = decoded.as_object(decoded.as_object(whole["bans"], "")["build"], "")
+    # With no key at all, cargo-deny lets every build script run.
+    assert "allow-build-scripts" in build
 
 
 @given(

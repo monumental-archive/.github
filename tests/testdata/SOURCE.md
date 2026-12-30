@@ -41,6 +41,12 @@
   - `clean.jsonl`: a package that depends on `bitflags` at 1 and at 2,
     neither on the list, run with `--log-level info`: `INFO` log lines
     and a duplicate-version diagnostic of severity `warning`; exit 0.
+- `std-replacement-data/all.bin`, 2026-12-30 (#3861): the list of crates
+  the standard library replaces, as cargo-deny 0.22.3 clones it: the file
+  of that name on the branch `collated` of EmbarkStudios/
+  std-replacement-data, at 680f11e098e077b2107e066085baecde0e700c72,
+  unedited. `tests/repo/test_deny_lint.py` serves it from a repository of
+  its own.
 - `clippy-1.100.1-lint-names/`, 2026-12-25 (#3236): what `cargo clippy
   -q --all-targets --keep-going` prints, both streams, at Rust 1.100.1
   for a scratch crate that writes a lint name clippy does not hold in

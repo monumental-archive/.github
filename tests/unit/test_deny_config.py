@@ -9,15 +9,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import (
-    decoded,
-    deny_config,
-    findings,
-    gate_table,
-    launcher,
-    notices_owed,
-)
-from belt.release.notices import Shipment
+from belt import decoded, deny_config, findings, gate_table, launcher
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -70,6 +62,16 @@ def plant(
     return planted
 
 
+def filled(*, scripts: bool) -> dict[str, object]:
+    """Read the policy as it is filled for LINUX.
+
+    Returns:
+        Its document.
+
+    """
+    return decoded.load_toml(deny_config.policy(LINUX, scripts=scripts).encode())
+
+
 def refusals(manifest: str) -> list[findings.RefusedError]:
     """Compose a config that is refused.
 
@@ -93,7 +95,7 @@ def test_the_lists_are_first_and_unchanged_and_the_whole_decodes(
     plant({"deny.toml": LISTED})
     document = deny_config.repository("Cargo.toml", LINUX)
     assert document.startswith(LISTED + b"\n")
-    policy = decoded.toml_file(deny_config.POLICY)
+    policy = filled(scripts=True)
     lists = decoded.load_toml(LISTED)
     whole = decoded.load_toml(document)
     bans, own = (decoded.as_object(each["bans"], "bans") for each in (policy, lists))
@@ -104,19 +106,41 @@ def test_the_lists_are_first_and_unchanged_and_the_whole_decodes(
     assert whole == policy | {
         "bans": bans | own | {"build": build[0] | build[1]},
         "licenses": licences[0] | licences[1],
-        "graph": {"all-features": True, "targets": [{"triple": LINUX[0]}]},
     }
 
 
-def test_an_empty_file_is_the_policy(
+def test_an_empty_file_is_the_policy_with_no_build_script_allowed(
     plant: Callable[[dict[str, bytes]], None],
 ) -> None:
-    """A tree with nothing to list is held to the policy alone."""
+    """A tree with nothing to list: with no key, cargo-deny allows every one."""
     plant({"deny.toml": b""})
     whole = decoded.load_toml(deny_config.repository("Cargo.toml", LINUX))
-    policy = decoded.toml_file(deny_config.POLICY)
-    graph = {"all-features": True, "targets": [{"triple": LINUX[0]}]}
-    assert whole == policy | {"graph": graph}
+    assert whole == filled(scripts=False)
+    bans = decoded.as_object(whole["bans"], "bans")
+    assert decoded.as_object(bans["build"], "build")["allow-build-scripts"] == []
+
+
+@pytest.mark.parametrize("line", [deny_config.TARGETS, deny_config.SCRIPTS])
+def test_the_policy_holds_each_line_to_fill_once(line: str) -> None:
+    """Whole, so that nothing is left of it when it is filled."""
+    assert deny_config.POLICY.read_text().splitlines(keepends=True).count(line) == 1
+
+
+def test_the_policy_is_filled() -> None:
+    """The targets as given, and a line for no build script or none at all."""
+    built = [*LINUX, "x86_64-pc-windows-msvc"]
+    graph = {"all-features": True, "targets": built}
+    documents = [
+        decoded.load_toml(deny_config.policy(built, scripts=scripts).encode())
+        for scripts in (True, False)
+    ]
+    assert [each["graph"] for each in documents] == [graph, graph]
+    builds = [
+        decoded.as_object(decoded.as_object(each["bans"], "bans")["build"], "build")
+        for each in documents
+    ]
+    assert builds[1] == builds[0] | {"allow-build-scripts": []}
+    assert "allow-build-scripts" not in builds[0]
 
 
 @pytest.mark.parametrize(
@@ -218,28 +242,6 @@ def test_a_tree_that_names_no_platform_has_the_canon_s(
     """x86-64 Linux: the gate's own default."""
     plant(files)
     assert deny_config.targets() == LINUX
-
-
-def test_the_targets_of_the_shipments_follow_the_platforms_once_each(
-    plant: Callable[[dict[str, bytes]], None], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """One two shipments share, or a platform has, is named once; Go's is none."""
-    plant({"shards.toml": b'platforms = ["windows-x64", "linux-arm64"]\n'})
-    shipped = [
-        notices_owed.Declared("rust", Shipment(["cli"], "x86_64-unknown-linux-musl")),
-        notices_owed.Declared("rust", Shipment(["cli"], "x86_64-pc-windows-msvc")),
-        notices_owed.Declared("go", Shipment(["./cmd"], "linux-amd64")),
-        notices_owed.Declared("rust", Shipment(["pg"], "aarch64-unknown-linux-gnu")),
-        notices_owed.Declared("rust", Shipment(["www"], "wasm32-unknown-unknown")),
-        notices_owed.Declared("rust", Shipment(["img"], "x86_64-unknown-linux-musl")),
-    ]
-    monkeypatch.setattr(notices_owed, "declared", lambda: shipped)
-    assert deny_config.targets() == [
-        "x86_64-pc-windows-msvc",
-        "aarch64-unknown-linux-gnu",
-        "x86_64-unknown-linux-musl",
-        "wasm32-unknown-unknown",
-    ]
 
 
 def test_a_config_is_written_whole_where_it_is_asked_for(tmp_path: Path) -> None:
