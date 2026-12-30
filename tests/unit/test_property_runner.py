@@ -274,7 +274,7 @@ def test_each_file_that_failed_is_named_and_the_rest_run(
 def test_a_file_s_process_reports_its_status_and_all_it_printed(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Pytest's own command, run as the runner is: isolated, both streams kept.
+    """Pytest run as the runner is, isolated: both streams as they came.
 
     The belt's tree is on its path, so the plugin loads, though no variable
     says so; it reads no input, and writes no bytecode beside the file.
@@ -283,7 +283,7 @@ def test_a_file_s_process_reports_its_status_and_all_it_printed(
     (tmp_path / "prop_x.py").write_text(
         "import os, sys\n\n\n"
         "def test_x():\n"
-        "    os.write(1, b'\\xff out ')\n"
+        "    os.write(1, b'\\xff one\\rout ')\n"
         "    os.write(2, b'err ')\n"
         "    assert sys.stdin.read() == ''\n"
         "    assert 'PYTHONPATH' not in os.environ\n"
@@ -294,7 +294,7 @@ def test_a_file_s_process_reports_its_status_and_all_it_printed(
     )
     status, said = property_runner.alone([*argv, "-s"])
     assert (status, [p.name for p in tmp_path.iterdir()]) == (1, ["prop_x.py"]), said
-    assert "\\xff out err " in said
+    assert "\\xff one\rout err " in said
     assert "SystemExit: 3" in said
     assert "Warning" not in said
 
@@ -609,6 +609,22 @@ def test_a_shard_runs_on_one_worker(
     assert pools == [1]
     assert [argv[-1] for argv in alone.calls] == ["prop_a.py", "prop_c.py"]
     assert not any("--junitxml" in argv for argv in alone.calls)
+
+
+def test_the_report_a_shard_keeps_is_a_testcase_a_file_and_no_more(
+    tmp_path: Path,
+) -> None:
+    """The whole document, its names escaped."""
+    reports = [tmp_path / "0.xml", tmp_path / "1.xml"]
+    for report, file in zip(reports, ("a.py", "b&amp;.py"), strict=True):
+        report.write_text(
+            f'<testsuites><testcase file="{file}" time="2"/></testsuites>'
+        )
+    property_runner.join(reports, tmp_path / "joined.xml")
+    assert (tmp_path / "joined.xml").read_text() == (
+        '<testsuites><testcase file="a.py" time="2.0"/>'
+        '<testcase file="b&amp;.py" time="2.0"/></testsuites>'
+    )
 
 
 def test_a_recording_shard_times_each_file_its_processes_reported(

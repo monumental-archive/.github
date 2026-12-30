@@ -111,7 +111,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, fuzz_search, pytest_run, session, shard, shard_times
+from belt import (
+    decoded,
+    findings,
+    fuzz_search,
+    pytest_run,
+    session,
+    shard,
+    shard_times,
+)
 from belt.skipped import skipped
 from belt.tree import ROOT
 
@@ -310,10 +318,8 @@ def alone(argv: list[str]) -> tuple[int, str]:
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
-        errors="backslashreplace",
     )
-    return done.returncode, done.stdout
+    return done.returncode, decoded.shown_text(done.stdout)
 
 
 def join(reports: list[Path], out: Path) -> None:
