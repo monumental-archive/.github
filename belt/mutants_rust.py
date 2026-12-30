@@ -837,13 +837,20 @@ class Measurement:
     built: set[Path]
 
 
+# A blank rustc did not write inside a name: it escapes those.
+BARE_BLANK = re.compile(r"(?<!\\) ")
+
+
 def sources_read(folder: Path) -> set[Path]:
     r"""Read which files the compiler read, from a build's dep-info (#3360).
 
     rustc writes a `.d` file beside what it builds, in make's form, and in it
     a rule of its own for each file it read: the path, its blanks written
-    `\ `, and a colon. A relative path is from the workspace root, the
-    working directory. One no path can name is `decoded`'s refusal.
+    `\ `, and a colon. Every other line that ends in a colon has a blank of
+    its own: the rule of what was built, after its target, where the last
+    file's name ends in one, and a variable the build read, after its `#`. A
+    relative path is from the workspace root, the working directory. One no
+    path can name is `decoded`'s refusal.
 
     Returns:
         Each file, resolved: none where the build left no dep-info.
@@ -855,7 +862,7 @@ def sources_read(folder: Path) -> set[Path]:
         ).resolve()
         for info in folder.rglob("*.d")
         for line in decoded.lines(decoded.text_file(info))
-        if line.endswith(":")
+        if line.endswith(":") and BARE_BLANK.search(line) is None
     }
 
 

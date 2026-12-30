@@ -1232,6 +1232,16 @@ def test_a_path_with_a_blank_is_read_whole(
     }
 
 
+def test_only_a_files_own_rule_names_a_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The last file's colon ends the build's rule too, and a variable's its line."""
+    monkeypatch.chdir(tmp_path)
+    variable = "\n# env-dep:ENDS=x:\n"
+    (tmp_path / "a.d").write_text(dep_info("src/a b:") + variable)
+    assert helper.sources_read(tmp_path) == {tmp_path / "src" / "a b:"}
+
+
 def test_a_relative_path_is_under_the_workspace_root(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
