@@ -107,42 +107,55 @@ def fields(value: object, where: str) -> list[str]:
     return listed
 
 
-def canon_defaults(path: pathlib.Path) -> dict[str, list[str]]:
-    """Read the declared default of each target input in the canon's publish.yml.
+def canon_defaults(path: pathlib.Path) -> dict[str, object]:
+    """Read the default of each input a workflow of the canon's declares.
 
     Returns:
-        input name -> the targets its default names.
-
-    Raises:
-        findings.RefusedError: an input is absent or declares no default.
+        input name -> its default, as YAML holds it; no key for an input
+        that declares none.
 
     """
     trigger = inner(workflow_yaml.document(path), "on")
     inputs = inner(inner(trigger, "workflow_call"), "inputs")
-    out: dict[str, list[str]] = {}
-    for name in CLASS_INPUT.values():
-        spec = inner(inputs, name)
-        if "default" not in spec:
-            raise findings.RefusedError(
-                f"{TARGETS} — {path}: no default declared for input {name}",
-                DECLARE,
-                status=EXIT_UNREADABLE,
-            )
-        out[name] = fields(spec["default"], f"{path} {name} default")
-    return out
+    return {
+        name: spec["default"]
+        for name in inputs
+        if "default" in (spec := inner(inputs, name))
+    }
 
 
-def targets_of(
-    wf: pathlib.Path, inputs: dict[str, object], defaults: dict[str, list[str]]
-) -> list[tuple[str, str, str]]:
-    """Resolve one publish call's declared binary targets.
+def targets(cls: str, value: object, where: str) -> dict[str, str]:
+    """Read the targets declared for a binary class.
 
     Returns:
-        (platform key, target, source) for every declared target.
+        target -> the platform key of the runner that builds it.
 
     Raises:
         findings.RefusedError: a declaration `fields` cannot read, or one
             that names a target no runner platform is known for.
+
+    """
+    platforms, _ = matrix.TARGETS[cls]
+    listed = fields(value, f"{where} {CLASS_INPUT[cls]}")
+    for target in listed:
+        if target not in platforms:
+            raise findings.RefusedError(
+                f"{TARGETS} — {where}: {cls} target {target!r} has no known"
+                " runner platform",
+                DECLARE,
+                status=EXIT_UNREADABLE,
+            )
+    return {target: platforms[target] for target in listed}
+
+
+def targets_of(
+    wf: pathlib.Path, inputs: dict[str, object], defaults: dict[str, object]
+) -> list[tuple[str, str, str]]:
+    """Resolve one publish call's declared binary targets.
+
+    Returns:
+        (platform key, target, source) for every declared target; one that
+        cannot be read is `targets`'s refusal.
 
     """
     classes = fields(inputs["classes"], f"{wf} classes") if "classes" in inputs else []
@@ -151,26 +164,18 @@ def targets_of(
         name = CLASS_INPUT.get(cls)
         if name is None:
             continue
-        platforms, _ = matrix.TARGETS[cls]
-        if name in inputs:
-            targets, origin = fields(inputs[name], f"{wf} {name}"), name
-        else:
-            targets, origin = defaults[name], f"{name}, the canon default"
-        for target in targets:
-            key = platforms.get(target)
-            if key is None:
-                raise findings.RefusedError(
-                    f"{TARGETS} — {wf}: {cls} target {target!r} has no known"
-                    " runner platform",
-                    DECLARE,
-                    status=EXIT_UNREADABLE,
-                )
-            out.append((key, target, f"{wf} ({cls}: {origin})"))
+        origin = name if name in inputs else f"{name}, the canon default"
+        out += [
+            (key, target, f"{wf} ({cls}: {origin})")
+            for target, key in targets(
+                cls, (defaults | inputs).get(name), str(wf)
+            ).items()
+        ]
     return out
 
 
 def declared(
-    workflows: list[pathlib.Path], defaults: dict[str, list[str]]
+    workflows: list[pathlib.Path], defaults: dict[str, object]
 ) -> tuple[dict[str, list[str]], list[str]]:
     """Collect the platforms every publish call declares.
 

@@ -810,11 +810,16 @@ TARGET_INPUTS = (
 
 
 def test_the_canon_defaults_are_read(tmp_path: Path) -> None:
-    """Each target input's default, comment and quotes stripped."""
-    got = lock_platforms.canon_defaults(publish(tmp_path, TARGET_INPUTS))
+    """Each input's default as YAML holds it, and no key for one with none."""
+    more = (
+        "      dry-run:\n        default: false\n"
+        "      classes:\n        required: true\n"
+    )
+    got = lock_platforms.canon_defaults(publish(tmp_path, TARGET_INPUTS + more))
     assert got == {
-        "binary-targets": ["x86_64-apple-darwin"],
-        "go-targets": ["darwin-arm64"],
+        "binary-targets": "x86_64-apple-darwin",
+        "go-targets": "darwin-arm64",
+        "dry-run": False,
     }
 
 
@@ -828,41 +833,15 @@ def test_the_canon_defaults_are_read(tmp_path: Path) -> None:
             '"on":\n  workflow_call:\n  workflow_dispatch:\n' + TARGET_INPUTS,
             id="inputs of another trigger",
         ),
-        pytest.param(
-            '"on":\n  workflow_call:\n    inputs:\n      binary-targets:\n'
-            "      go-targets:\n        default: linux-amd64\n",
-            id="no default of its own",
-        ),
     ],
 )
-def test_an_input_with_no_default_is_refused(tmp_path: Path, text: str) -> None:
-    """No default for binary-targets: refused, the input named."""
+def test_a_workflow_that_takes_no_input_has_no_default(
+    tmp_path: Path, text: str
+) -> None:
+    """Another trigger's are not a caller's to leave out."""
     path = tmp_path / "publish.yml"
     path.write_text(text)
-    with pytest.raises(findings.RefusedError) as refused:
-        lock_platforms.canon_defaults(path)
-    assert (str(refused.value), refused.value.detail, refused.value.status) == (
-        f"{TARGETS} — {path}: no default declared for input binary-targets",
-        DECLARE,
-        2,
-    )
-
-
-def test_a_default_that_is_no_string_is_refused(tmp_path: Path) -> None:
-    """The default named, with what it holds."""
-    path = publish(
-        tmp_path, TARGET_INPUTS.replace("x86_64-apple-darwin # the one", "true")
-    )
-    with pytest.raises(findings.RefusedError) as refused:
-        lock_platforms.canon_defaults(path)
-    assert (str(refused.value), refused.value.detail, refused.value.status) == (
-        (
-            f"{TARGETS} — {path} binary-targets default: True is not a"
-            " comma-separated string"
-        ),
-        DECLARE,
-        2,
-    )
+    assert lock_platforms.canon_defaults(path) == {}
 
 
 @pytest.mark.parametrize(
@@ -896,8 +875,9 @@ def test_what_names_no_list_is_refused(value: object) -> None:
             "wf binary-targets: ['a']",
         ),
         ({"classes": None}, "wf classes: None"),
+        ({"classes": "go-binary"}, "wf go-targets: None"),
     ],
-    ids=["classes", "targets", "nothing under classes"],
+    ids=["classes", "targets", "nothing under classes", "no default"],
 )
 def test_a_declaration_is_refused_by_its_name(
     inputs: dict[str, object], named: str
@@ -920,6 +900,25 @@ def test_a_field_with_nothing_in_it_is_no_target() -> None:
     }
     with pytest.raises(findings.RefusedError, match="target '' has no known"):
         lock_platforms.targets_of(Path("wf"), inputs, {})
+
+
+def test_the_targets_of_a_class_name_their_platforms() -> None:
+    """Each once, by the build's own table; one it lacks is refused."""
+    declared = "darwin-arm64, linux-amd64,darwin-arm64"
+    assert lock_platforms.targets("go-binary", declared, "wf") == {
+        "darwin-arm64": "macos-arm64",
+        "linux-amd64": "linux-x64",
+    }
+    with pytest.raises(findings.RefusedError) as refused:
+        lock_platforms.targets("rust-binary", declared, "wf")
+    assert (str(refused.value), refused.value.detail, refused.value.status) == (
+        (
+            f"{TARGETS} — wf: rust-binary target 'darwin-arm64' has no known"
+            " runner platform"
+        ),
+        DECLARE,
+        2,
+    )
 
 
 def test_no_classes_is_no_target() -> None:
