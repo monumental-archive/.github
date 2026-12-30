@@ -106,6 +106,12 @@ def test_the_caller_s_file_starts_at_the_latest_tag(pauses: list[int]) -> None:
     assert pauses == [30, 30]
 
 
+def test_the_file_ends_where_the_git_ref_begins() -> None:
+    """A branch's own name may hold what parts the file from its ref."""
+    ref = f"{REPO}/.github/workflows/audit-repro.yml@refs/heads/x@refs/y.yml"
+    assert repro_latest.workflow_file(ref) == "audit-repro.yml"
+
+
 @pytest.mark.usefixtures("pauses")
 @pytest.mark.parametrize("ended", ["failure", "cancelled", "skipped", ""])
 def test_a_run_not_green_is_the_finding(ended: str) -> None:
