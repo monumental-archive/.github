@@ -22,7 +22,8 @@ inside a string is not a finding. A file that is not UTF-8 is named
 with decoded.py's reason; one that cannot be read, tokenized or parsed,
 or that nests deeper than Python's parser holds (python_runs.UNPARSED), is
 named as unreadable, and mypy names its syntax.
-belt python-types names each as `path:line: reason`, in one finding.
+belt python-types names each as `path:line: reason`, the line git's
+(belt/decoded.py), in one finding.
 """
 
 import ast
@@ -61,6 +62,20 @@ def comment_findings(text: str) -> list[tuple[int, str]]:
     return out
 
 
+def git_line(text: str, parsed: int) -> int:
+    """Give git's number for the line Python's parser puts a node on (#3698).
+
+    The parser ends a line at a lone carriage return too, and git at a
+    newline alone, so git has counted the newlines above the parser's line.
+
+    Returns:
+        The line, from 1.
+
+    """
+    above = io.StringIO(text, newline="").readlines()[: parsed - 1]
+    return 1 + "".join(above).count("\n")
+
+
 def name_findings(text: str) -> list[tuple[int, str]]:
     """Name every use of `no_type_check`, bare or as an attribute.
 
@@ -79,7 +94,7 @@ def name_findings(text: str) -> list[tuple[int, str]]:
         else:
             continue
         if name in SKIPPERS:
-            out.append((node.lineno, f"`{name}` skips type checking"))
+            out.append((git_line(text, node.lineno), f"`{name}` skips type checking"))
     return sorted(out)
 
 
