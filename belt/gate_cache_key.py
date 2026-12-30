@@ -64,9 +64,12 @@ repository's mise configs include the belt from the canon, and what mise
 fetched of it is an entry of its own, restored before any mise starts and so
 before this command can run: `.github/actions/mise-includes` names it, and has
 its account. `belt gate-cache-key includes` holds the directories named there
-to mise's own word before the entry is saved. A wrong one is red: saved, it
-would hold nothing, and every job would go on fetching. It says too whether
-mise keeps a copy at all; the canon includes itself by path, and has none.
+before the entry is saved (#3820). One that is not in the directory
+`mise cache path` prints is red. Where a tracked mise config takes anything
+from the canon by address, one that is not there after the gate is red too:
+an entry saved without it is matched exactly from then on, and every job
+would go on fetching. The canon includes itself by path, so mise fetches
+none of it, no directory is looked for, and nothing is saved.
 
 The fallback prefix stops before the mise version: a mise bump restores
 the previous tools and the action installs the one binary that changed.
@@ -151,7 +154,9 @@ from typing import TYPE_CHECKING, NamedTuple
 from belt import (
     decoded,
     findings,
+    identity,
     inputs,
+    mise_config,
     pinned,
     selections,
     tracked,
@@ -488,6 +493,9 @@ MISE_CONFIGS = (
     ".tool-versions",
     "mise/include/*.toml",
 )
+# The configs mise reads at a repository's root (#3459): an include in any
+# of them is one mise takes.
+MISE_TOML = tuple(p for p in MISE_CONFIGS if p.endswith(".toml"))
 # The canon commit a config takes the belt at, which names no tool.
 BELT_REF = re.compile(rb"(\.git//mise/[^?\"]*\?ref=)[0-9a-f]{40}")
 
@@ -683,8 +691,27 @@ def cargo(env: Mapping[str, str]) -> int:
     return 0
 
 
+def takes_the_canon() -> bool:
+    """Say whether a tracked mise config takes anything from the canon by address.
+
+    Returns:
+        True where mise fetches the canon for this repository.
+
+    """
+    canon = identity.repository()
+    return any(
+        entry.path
+        for name in tracked.tracked(*MISE_TOML)
+        for entry in mise_config.remote_entries(Path(name), canon)
+    )
+
+
+# What names the directories `includes` is given.
+COPY_ACTION = ".github/actions/mise-includes"
+
+
 def includes(paths: str) -> int:
-    """Hold an entry's directories to mise's cache, and say if any is there.
+    """Hold an entry's directories to mise's cache, and say if it has a copy.
 
     Each is compared as the system resolves it: a runner's TEMP on Windows is
     a short name of the directory mise spells out, or the other way round.
@@ -693,7 +720,8 @@ def includes(paths: str) -> int:
         0.
 
     Raises:
-        findings.RefusedError: one is not in mise's cache directory.
+        findings.RefusedError: one is not in mise's cache directory, or is not
+            there though mise fetched the canon.
 
     """
     said = cache_directory()
@@ -702,9 +730,14 @@ def includes(paths: str) -> int:
         if path.parent.resolve() != said.resolve():
             raise findings.RefusedError(
                 f"mise caches in {said}, and the gate keeps {path}",
-                [".github/actions/mise-includes names the directory for each system"],
+                [f"{COPY_ACTION} names the directory for each system"],
             )
-    kept = any(path.is_dir() for path in named)
+    kept = takes_the_canon()
+    if kept and (gone := [str(path) for path in named if not path.is_dir()]):
+        raise findings.RefusedError(
+            f"a mise config includes the canon, and there is no {', no '.join(gone)}",
+            [f"{COPY_ACTION} names each directory mise keeps its copy in"],
+        )
     workflow_command.assign(
         Path(inputs.required("GITHUB_OUTPUT")),
         {"kept": "true" if kept else "false"},

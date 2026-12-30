@@ -78,10 +78,10 @@ from pathlib import Path, PurePath
 from typing import TYPE_CHECKING, Literal
 
 from belt import (
-    canon_pins,
     citation,
     decoded,
     findings,
+    gate_cache_key,
     identity,
     project_licence,
     selections,
@@ -596,7 +596,7 @@ def overriding() -> None:
     The configs are every other one mise reads at the root, tracked.
     """
     decided = settings(str(SCAFFOLD / SETTINGS))
-    for path in tracked.tracked(*canon_pins.MISE, f":!{SETTINGS}"):
+    for path in tracked.tracked(*gate_cache_key.MISE_TOML, f":!{SETTINGS}"):
         both = decided & settings(path)
         if both:
             findings.finding(

@@ -11,6 +11,9 @@ generated environments and pins:
 - Judgment (J): whatever each tool of the runner prints and however it
   ends, the digests and the outputs are of its own words, or it is
   refused by name; an output is read back as it was written (#3663).
+- Judgment (J): whatever the mise configs include, mise's copy of the canon
+  is kept exactly where one of them takes it by address and every directory
+  named is there (#3820).
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -30,9 +33,9 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, findings
+from belt import decoded, findings, identity
 from belt import gate_cache_key as gk
-from tests.support import git_lists
+from tests.support import git_lists, prop_toml, trees
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.outcome import outcome
@@ -436,7 +439,34 @@ def test_the_cargo_caches_name_the_compiler_and_the_inputs(runner: Runner) -> No
     assert written["digest"] == hashlib.sha256(RUST).hexdigest()
 
 
+@st.composite
+def configs(draw: st.DrawFn) -> tuple[dict[str, str], bool]:
+    """Draw the tracked mise configs of a repository.
+
+    Returns:
+        Each one's text by its name, and whether one takes the canon by address.
+
+    """
+    canon = f"git::https://github.com/{identity.repository()}.git//"
+    source = st.sampled_from([canon, canon, "git::https://github.com/o/r.git//", ""])
+    path = st.sampled_from(["mise/include/base.toml", "mise/tasks"])
+    ref = st.sampled_from(["", f"?ref={'a' * 40}"])
+    entries = st.lists(st.builds("{}{}{}".format, source, path, ref), max_size=2)
+    names = st.sampled_from(["mise.toml", "mise.rust.toml", ".config/mise/config.toml"])
+    drawn = draw(st.dictionaries(names, st.tuples(entries, entries), max_size=2))
+    texts = {
+        name: prop_toml.written({
+            "include": include,
+            "task_config": {"includes": tasks},
+        })
+        for name, (include, tasks) in drawn.items()
+    }
+    listed = [entry for lists in drawn.values() for each in lists for entry in each]
+    return texts, any(entry.startswith(canon) for entry in listed)
+
+
 @given(
+    held=configs(),
     where=st.sampled_from(["cache", "elsewhere"]),
     named=st.lists(
         st.tuples(st.sampled_from(["cache", "elsewhere"]), st.sampled_from("ab")),
@@ -445,13 +475,18 @@ def test_the_cargo_caches_name_the_compiler_and_the_inputs(runner: Runner) -> No
     there=st.sets(st.sampled_from("ab")),
     status=st.sampled_from([0, 0, 0, 1, None]),
 )
-@example(where="cache", named=[("cache", "a")], there={"a"}, status=0)
 def test_what_a_config_includes_is_kept_where_mise_keeps_it(
-    *, where: str, named: list[tuple[str, str]], there: set[str], status: int | None
+    *,
+    held: tuple[dict[str, str], bool],
+    where: str,
+    named: list[tuple[str, str]],
+    there: set[str],
+    status: int | None,
 ) -> None:
-    """Kept where one is there; refused where one is not in mise's cache."""
-    with tempfile.TemporaryDirectory() as scratch:
-        root, out = Path(scratch), Path(scratch, "out")
+    """Refused where one is not in mise's cache, or is due and is not there."""
+    files, taken = held
+    with trees.standing(files) as root:
+        out = root / "out"
         for name in there:
             (root / "cache" / name).mkdir(parents=True)
 
@@ -461,15 +496,19 @@ def test_what_a_config_includes_is_kept_where_mise_keeps_it(
                 raise FileNotFoundError(2, "No such file or directory")
             return Answer(status, f"{root / where}\n".encode(), b"mise: \xff\n")
 
-        paths = "\n".join(str(root / held / name) for held, name in named)
-        with answering(told, GITHUB_OUTPUT=str(out)):
+        paths = "\n".join(str(root / parent / name) for parent, name in named)
+        with answering(told, real=["git"], GITHUB_OUTPUT=str(out)):
             got = ended("cache", lambda: gk.main(["includes", paths]))
         written = dict(read_back(out.read_text())) if out.exists() else {}
-    if status != 0 or any(held != where for held, _ in named):
+    missing = any(parent != "cache" or name not in there for parent, name in named)
+    if (
+        status != 0
+        or any(parent != where for parent, _ in named)
+        or (taken and missing)
+    ):
         assert (got.status, written) == (1, {})
         return
-    kept = any(held == "cache" and name in there for held, name in named)
-    assert (got.status, written) == (0, {"kept": "true" if kept else "false"})
+    assert (got.status, written) == (0, {"kept": "true" if taken else "false"})
 
 
 @given(st.binary(max_size=8))
