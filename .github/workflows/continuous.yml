@@ -640,7 +640,7 @@ jobs:
   sign:
     name: Sign image
     needs: assemble
-    uses: monumental-archive/signer/.github/workflows/sign.yml@426f5e9b8762244294cb3a4a56915e2f1cd3dedf # main
+    uses: monumental-archive/signer/.github/workflows/sign.yml@7db64a085987d0010189ddaea572d6ce6a9ef54c # main
     with:
       image-name: ${{ needs.assemble.outputs.image }}
       image-digest: ${{ needs.assemble.outputs.digest }}
