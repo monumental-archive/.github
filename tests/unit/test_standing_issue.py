@@ -1038,6 +1038,14 @@ def test_a_carriage_return_in_a_detail_stays_in_its_item() -> None:
     )
 
 
+def test_a_line_of_blanks_in_a_detail_stays_in_its_item() -> None:
+    """Text to Markdown, it would end the item and its fence (#3789)."""
+    blanks = ("a", "\u00a0", "\u2003", "\u001f", "", "**b**")
+    item = finding_records.Finding(1, "t", "", "m", blanks)
+    fenced = "\n  ```text\n  a\n  \u00a0\n  \u2003\n  \u001f\n\n  **b**\n  ```\n"
+    assert fenced in standing.listed_finding(item, detail=True)
+
+
 @pytest.mark.parametrize(
     "said", ["", SINCE.format(FIRST)], ids=["the first", "a later one"]
 )
