@@ -762,6 +762,8 @@ def test_no_text_closes_its_fence(text: str) -> None:
 
 
 @given(found=FINDING, detail=st.booleans())
+@example(found=finding_records.Finding(1, "", "", "", (" ",)), detail=True)
+@example(found=finding_records.Finding(1, "", "", "", ("\u00a0",)), detail=True)
 def test_a_finding_stays_in_its_item(
     *, found: finding_records.Finding, detail: bool
 ) -> None:
