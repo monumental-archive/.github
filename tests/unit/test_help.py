@@ -101,6 +101,9 @@ RULES = {
     "input-forwarding": "Judge every local reusable-workflow call site's forwarding",
     "installer-pinned": "Judge every tracked workflow and action",
     "inventory-digests": "Inventory each pushed digest from the registry",
+    "kept-examples": (
+        "Name the run whose example database a Python search starts from (#3808)."
+    ),
     "licence-texts": "Judge the tree's licence and its texts",
     "lock-arch": "Judge every tracked lock against the releases it names",
     "lock-follow": (
@@ -1205,17 +1208,18 @@ options:
   --crate-dir CRATE_DIR
 """,
     "property-runner": """\
-usage: belt property-runner [-h] {gate,audit} ...
+usage: belt property-runner [-h] {gate,audit,fuzz} ...
 
 Run the property files
 
 positional arguments:
-  {gate,audit}
-    gate        as test:python-properties
-    audit       as audit:python-properties
+  {gate,audit,fuzz}
+    gate             as test:python-properties
+    audit            as audit:python-properties
+    fuzz             as audit:python-fuzz
 
 options:
-  -h, --help    show this help message and exit
+  -h, --help         show this help message and exit
 """,
     "property-runner audit": """\
 usage: belt property-runner audit [-h] FILE [FILE ...]
@@ -1318,15 +1322,15 @@ options:
   -h, --help    show this help message and exit
 """,
     "python-properties": """\
-usage: belt python-properties [-h] {gate,audit}
+usage: belt python-properties [-h] {gate,audit,fuzz}
 
 Run the property files
 
 positional arguments:
-  {gate,audit}
+  {gate,audit,fuzz}
 
 options:
-  -h, --help    show this help message and exit
+  -h, --help         show this help message and exit
 """,
     "registry": """\
 usage: belt registry [-h] {push,assemble,tag} ...

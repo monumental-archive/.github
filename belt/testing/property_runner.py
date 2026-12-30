@@ -1,7 +1,7 @@
 """Run a repository's Hypothesis properties under the belt's profile.
 
-The runner of `test:python-properties` (the gate) and
-`audit:python-properties` (the deep tests), started by
+The runner of `test:python-properties` (the gate) and, in the deep tests,
+of `audit:python-properties` and `audit:python-fuzz`, started by
 `belt python-properties` on the pytest environment's interpreter (#1332,
 #2177, #2191). The profiles are the belt's
 (belt/testing/property_profiles.py), so no repository sets its own bounds:
@@ -12,9 +12,9 @@ The runner of `test:python-properties` (the gate) and
 - `audit`: a random seed, printed before anything runs and taken from
   ORG_PROPERTY_SEED when set; a larger `max_examples`; no example
   database, no deadline.
-- `fuzz`: the audit's guided pass, below.
+- `fuzz`: the search by coverage, below, which needs the database.
 
-EVERY FILE RUNS IN A PROCESS OF ITS OWN (#3780), under both profiles.
+EVERY FILE RUNS IN A PROCESS OF ITS OWN (#3780) in the gate and the audit.
 Hypothesis draws some inputs from the literals of every local module its
 process has loaded, so files that shared one would change each other's
 inputs. What a test draws is a function of its seed, its own file and the
@@ -24,26 +24,35 @@ failure reproduces from its seed. Each process's output is printed whole,
 in the order of the files, and a file whose process fails is named once
 every file has run.
 
-THE AUDIT THEN SEARCHES BY COVERAGE (#3671), whatever the random run found.
-HypoFuzz, which is part of Hypothesis, runs the same files on every core
-and steers by the branches each input reached (`hypothesis fuzz`). It has
-no end of its own, so its session is ended at FUZZ_SECONDS, five hours
-where the repository names no other (belt/fuzz_search.py's `budget`, the
-one the Rust and Go searches read), and it reports nothing: it records each
-failing input, and each test it could not run, in Hypothesis's example
-database, in this run's scratch directory. The pass's verdict is that
-record, and no input is tried a second time (#3806): Hypothesis's own run
-looks a test that is not parametrized up under another key than the
-fuzzer's, and finds nothing. A process of its own collects the tests as the
-search did and reads what the database holds for each (`recorded` in
-belt/testing/property_profiles.py).
-A failure the fuzzer tried again and has marked fixed is none. A fuzzer
-that ended before its budget searched less than it was asked to, and is red
-where the record names no failure; so is one that spent its budget before
-it reached a test, which recorded nothing at all. What the fuzzer and the
-tests under it print is kept in a file of the scratch directory, and
-printed above those two findings alone (#3725): a property may write to
-stderr for every input tried.
+THE SEARCH BY COVERAGE IS A MODE OF ITS OWN, `fuzz` (#3671, #3808).
+HypoFuzz, which is part of Hypothesis, runs the files on every core and
+steers by the branches each input reached (`hypothesis fuzz`). One session
+holds every file, since it moves its time to the tests still finding new
+behaviour among those it holds. It has no end of its own, so it is ended at
+FUZZ_SECONDS, five hours where the repository names no other
+(belt/fuzz_search.py's `budget`, the one the Rust and Go searches read).
+
+It starts from what the last search left, and adds to it: the example
+database, `examples` in the directory HYPOTHESIS_STORAGE_DIRECTORY names,
+Hypothesis's own variable, which repo-deep-tests.yml restores before the
+search and keeps after it. With the variable unset it starts from nothing,
+in a scratch directory. It tries the covering inputs and the failing ones
+the database holds first.
+
+It reports nothing: it records each failing input, and each test it could
+not run, in that database. The verdict is that record, and no input is
+tried a second time (#3806): Hypothesis's own run looks a test that is not
+parametrized up under another key than the fuzzer's, and finds nothing. A
+process of its own collects the tests as the search did and reads what the
+database holds for each (`recorded` in belt/testing/property_profiles.py).
+A failure the fuzzer tried again and has marked fixed is none, so a kept
+one is red until the code holds. A fuzzer that ended before its budget
+searched less than it was asked to, and is red where the record names no
+failure; so is one that spent its budget before it reached a test, which
+added no entry to the database, and whose record is then not read: it would
+be an earlier search's. What the fuzzer and the tests under it print is kept
+in a file beside the database, and printed above those two findings alone
+(#3725): a property may write to stderr for every input tried.
 
 No profile has a deadline or the `too_slow` health check: both
 measure wall time, and wall time on a shared runner is not a property of
@@ -97,7 +106,7 @@ launcher judges it by the findings it wrote, and a test may write one as
 the thing it tests.
 
 Usage:
-  belt property-runner gate|audit FILE...
+  belt property-runner gate|audit|fuzz FILE...
 
 Exits 0 when every property held, 1 when one failed or a file could not
 be run, 2 on a usage error.
@@ -139,7 +148,11 @@ EXIT_USAGE = 2
 # The default worker count's ceiling, and the variable that sets it.
 MAX_WORKERS = 8
 WORKERS = "ORG_TEST_WORKERS"
-LABELS = {"gate": "test:python-properties", "audit": "audit:python-properties"}
+LABELS = {
+    "gate": "test:python-properties",
+    "audit": "audit:python-properties",
+    "fuzz": "audit:python-fuzz",
+}
 # Every seed the audit draws is below this.
 SEED_BOUND = 2**64
 # Where Hypothesis keeps what it writes, read by each process it runs in.
@@ -161,14 +174,14 @@ READS = f"import sys; from {PLUGIN} import record; record(*sys.argv[1:])"
 # What is said of each kind of thing that record holds.
 SAID = {
     "input": (
-        "the guided pass found an input that fails it — commit it as an @example"
-        " row with its fix:"
+        "the search found an input that fails it — commit it as an @example row with"
+        " its fix:"
     ),
     "choices": (
-        "the guided pass found an input that fails it, and ended before it saved"
-        " more than its choices — commit it as an @example row with its fix:"
+        "the search found an input that fails it, and ended before it saved its"
+        " account, only the choices that make it — the next search tries it again:"
     ),
-    "unrun": "the guided pass could not run it:",
+    "unrun": "the search could not run it:",
 }
 
 
@@ -233,7 +246,7 @@ def arguments(
 
 
 def fuzzer(files: list[Path]) -> list[str]:
-    """Build the command the guided pass runs.
+    """Build the command the search by coverage runs.
 
     Returns:
         This environment's `hypothesis fuzz` over the files, on every core,
@@ -307,7 +320,7 @@ def found(files: list[Path], record: Path) -> int:
     )
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"the guided pass's record could not be read (exit {done.returncode}):",
+            f"the search's record could not be read (exit {done.returncode}):",
             decoded.lines(decoded.shown_text(done.stdout)),
         )
     facts = decoded.as_array(decoded.json_file(record), "the record")
@@ -316,6 +329,16 @@ def found(files: list[Path], record: Path) -> int:
         test, kind, told = (decoded.as_str(part, "a fact's part") for part in parts)
         findings.finding(test, SAID[kind], decoded.lines(told))
     return len(facts)
+
+
+def entries(database: Path) -> set[Path]:
+    """List what an example database holds: a directory a key, a file an entry.
+
+    Returns:
+        Each entry's file; none where there is no database.
+
+    """
+    return set(database.glob("*/*"))
 
 
 def guided(label: str, files: list[Path]) -> int:
@@ -330,12 +353,14 @@ def guided(label: str, files: list[Path]) -> int:
 
     """
     seconds = fuzz_search.budget()
-    workflow_command.say(f"{label}: guided pass, {seconds}s over {len(files)} file(s)")
+    workflow_command.say(f"{label}: {seconds}s over {len(files)} file(s)")
     storage = Path(os.environ[STORAGE])
+    storage.mkdir(parents=True, exist_ok=True)
     output = storage / "fuzzer.log"
+    before = entries(storage / "examples")
     ended = searched(fuzzer(files), seconds, output)
-    # HypoFuzz's first write, as each worker starts on its tests.
-    reached = (storage / "examples").is_dir()
+    # Each worker adds who it is, new in every run, as it starts on its tests.
+    reached = not entries(storage / "examples") <= before
     if reached and found(files, storage / "recorded.json"):
         return 1
     if ended is not None:
@@ -346,12 +371,10 @@ def guided(label: str, files: list[Path]) -> int:
     elif not reached:
         short = f"reached no test in its {seconds}s"
     else:
-        workflow_command.say(
-            f"{label}: guided pass ran its {seconds}s, no failing input saved"
-        )
+        workflow_command.say(f"{label}: ran its {seconds}s, no failing input saved")
         return 0
     workflow_command.say_lines(decoded.shown_text(output.read_bytes()))
-    findings.finding("", f"the guided pass {short}; its output is above")
+    findings.finding("", f"the search {short}; its output is above")
     return 1
 
 
@@ -433,7 +456,7 @@ def run(
     environ: dict[str, str],
     pytest_main: Callable[[list[str]], int] = pytest.main,
 ) -> int:
-    """Run the files under the profile, and the audit's guided pass after it.
+    """Run the files under the profile, or search them under `fuzz`.
 
     Returns:
         0 when every property held, 1 otherwise. A malformed seed is a
@@ -452,11 +475,13 @@ def run(
         )
     # Hypothesis's pytest plugin writes a patch of every failing example
     # under its storage directory, `.hypothesis` in the working tree by
-    # default: outside it, so the run leaves the tree as it found it.
-    os.environ[STORAGE] = tempfile.mkdtemp(prefix="org-hypothesis-")
+    # default: outside it, so the run leaves the tree as it found it. Only
+    # the search starts from what an earlier run left, where one is named.
+    if profile != "fuzz" or not os.environ.get(STORAGE):
+        os.environ[STORAGE] = tempfile.mkdtemp(prefix="org-hypothesis-")
     # And no bytecode beside the files: pytest's rewritten modules are
     # cached in `__pycache__` unless Python writes none, here and in
-    # each process a test or the guided pass starts.
+    # each process a test or the search starts.
     sys.dont_write_bytecode = True
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     collected = pytest_main([
@@ -473,6 +498,8 @@ def run(
         raise findings.RefusedError(
             f"pytest could not collect the files (exit {collected})"
         )
+    if profile == "fuzz":
+        return guided(label, files)
     held = each(profile, files, seed=seed, count=workers(environ))
     if held:
         workflow_command.say(f"{label}: {len(files)} file(s) held")
@@ -482,10 +509,7 @@ def run(
             f"seed {seed} — commit each falsifying example above"
             " as an @example row with its fix",
         )
-    failed = int(not held)
-    if profile == "audit":
-        return guided(label, files) or failed
-    return failed
+    return int(not held)
 
 
 class Args(argparse.Namespace):

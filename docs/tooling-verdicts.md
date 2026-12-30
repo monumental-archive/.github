@@ -34,7 +34,7 @@ honestly blocked on.
 | vitest's own coverage provider (the repository's, not the belt's) | The `typescript` and `typescript-branches` legs of the same ratchet (#1357): the repository's vitest under the provider its lockfile pins, lines and branches; the belt pins neither |
 | plpgsql_check (present in the org's database image, loaded only where a consumer's tests start the image with it preloaded; the belt pins nothing) | The `plpgsql` and `plpgsql-branches` legs of the same ratchet (#1547): `belt/plpgsql_coverage.py` reads the profiler's statement and branch coverage in each test database's teardown, through the repository's own `psql` or the client the call names, and merges every database's report (#2163) |
 | Hypothesis (`pipx:` backend via aqua-backed uv) | Python property testing (#1332): every tracked `prop_*.py`, fixed seed in the gate (`test:python-properties`), random seed and wider bounds in the deep tests (`audit:python-properties`) |
-| HypoFuzz (Hypothesis's own `fuzz` extra, in the belt's pytest environment) | Coverage-guided search over the same `prop_*.py` files (#3671): the second pass of `audit:python-properties`, for `FUZZ_SECONDS`, its verdict HypoFuzz's own record of the failures (#3806); never the gate |
+| HypoFuzz (Hypothesis's own `fuzz` extra, in the belt's pytest environment) | Coverage-guided search over the same `prop_*.py` files (#3671): `audit:python-fuzz`, for `FUZZ_SECONDS`, one session over every file, from the database the last run kept (#3808), its verdict HypoFuzz's own record of the failures (#3806); never the gate |
 | fast-check (the repository's, not the belt's) | TypeScript property testing (#1549): every tracked `*.prop.test.{ts,tsx,mts,cts}` under the repository's own vitest, fixed seed in the gate (`test:typescript-properties`), random seed and 10,000 runs in the deep tests (`audit:typescript-properties`), no per-test time limit in either (#2144), each property's seed and run count proven from what fast-check reports (#3057); `lint:typescript-properties` refuses an import outside a property file, a restated seed or run count, and a time a property sets itself; the belt pins neither tool |
 | proptest (the repository's, not the belt's) | Rust property testing (#1930): the repository's own `test` task draws from seed 1 in the gate (the belt's `[env]` sets `PROPTEST_RNG_SEED`), and from a fresh printed seed in the deep tests (`audit:rust-properties`); `lint:rust-properties` refuses a locked proptest below 1.7.0, which ignores the variable; the belt pins nothing |
 | cargo-fuzz (`cargo:` backend, the belt's `fuzz` environment) | Fuzz targets: in the gate (`lint:fuzz-build`, stable, no sanitizer) a build proof, a committed corpus required per target, and that corpus replayed once with no mutation (#1889); bounded runs under AddressSanitizer on the cron (`audit:fuzz`, repo-declared nightly), starting from the corpus the gate holds; on Linux those runs link with `-z nostart-stop-gc`, because the link `--careful` makes can lose part of the fuzzer's coverage tables and libFuzzer then refuses to start (#3132), until cargo-fuzz carries the setting: rust-fuzz/cargo-fuzz issue 197 (that error) and issue 422 (`--careful` not working), both open; every fuzz build the belt starts, in the gate and on the cron, takes cargo's own release profile and never the repository's, because one that asks for link-time optimisation leaves the sanitized target unlinked (#3163); on macOS every one of them names each coverage hook to the linker (`-U`), because Apple's refuses a dependency's `cdylib` while the hooks it calls are undefined (#3353); built from source by the repository's own toolchain, a cost only a repository that includes `mise/include/fuzz.toml` pays (#3460) |
@@ -5526,12 +5526,32 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   - **It runs none of pytest's hooks around a test**, only its fixtures.
     A repository whose hook clears the job's environment does not have it
     cleared here, so the belt takes its own variables out first.
-  - **So the pass is three steps** in `belt/testing/property_runner.py`:
-    start the fuzzer over the shard's files on every core, end its session
-    at `FUZZ_SECONDS`, and read its record. The record is the verdict. A
-    fuzzer that ended early, or never reached a test, is red as well. The
-    database is in the run's own scratch directory, so the gate and a
-    mutation run still record nothing (#3374).
+  - **So the search is three steps** in `belt/testing/property_runner.py`:
+    start the fuzzer over the files on every core, end its session at
+    `FUZZ_SECONDS`, and read its record. The record is the verdict. A
+    fuzzer that ended early, or never reached a test, is red as well: one
+    that reached none added no entry to the database. The gate, the random
+    run and a mutation run still record nothing (#3374).
+  - **It is a job of its own, on one runner, and its database is kept**
+    (#3808, 2026-12-30), as the Hypothesis project runs it. Until then it
+    was the second pass of each shard of `audit:python-properties`, and
+    started from nothing every night. The fuzzer moves its time to the
+    tests still finding new behaviour, which it can do only among the tests
+    one session holds. The database holds the covering inputs, the failing
+    ones and the progress, and a search tries what it holds first.
+    `repo-deep-tests.yml` keeps it as the artifact `hypothesis-example-db`,
+    Hypothesis's own name for it, whose newest one from the default branch
+    `belt kept-examples` names. A developer reads it with Hypothesis's
+    `GitHubArtifactDatabase`.
+  - **A failing input stays in the database**, and every search tries it
+    again until the code holds, when HypoFuzz marks it fixed. HypoFuzz writes
+    an input's choices first and its observation second, and passes over a
+    failure with no observation, so one whose search ended between the two
+    would be red every night, whatever the code became. The belt names it in
+    a finding and moves it to the test's corpus, which every search replays:
+    the next one records it whole while the code fails, and drops it once
+    the code holds. Refused: deleting it, since the next search might not
+    find it again on code that still fails.
   - **The record is read, and nothing is run a second time** (#3806,
     2026-12-30). The tests are collected as the fuzzer collects them
     (`hypothesis.extra.hypofuzz.collection`), in a process of its own, and
@@ -5548,8 +5568,10 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
     red: HypoFuzz keeps it, unshrunk. One in the state fixed is not: the
     fuzzer tried it again, and it held.
   - **Refused:** the dashboard, a server nobody would read; the fuzzer on
-    a pull request, since it is random and has no end; and the database
-    kept from one run to the next, where an entry would outlive its fix.
+    a pull request, since it is random and has no end; a database for each
+    shard, since a file changes shard when the list changes; and
+    `actions/cache` for the database, which shares its room with the gate's
+    entries, and which `GitHubArtifactDatabase` cannot read.
   - **Atheris was weighed and not taken:** 3.1.0 has wheels for cp312 to
     cp314 only, and it needs a harness written for every entry point where
     HypoFuzz needs none.

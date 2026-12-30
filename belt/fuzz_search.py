@@ -2,9 +2,9 @@
 
 belt/fuzz_search_rust.py (audit:fuzz) and belt/fuzz_search_go.py
 (audit:go-fuzz) both keep a find by this one rule, and report a run's
-length one way. The guided pass over the Python properties
-(belt/testing/property_runner.py, #3671) reads its budget here and keeps
-nothing.
+length one way. The search of the Python properties
+(audit:python-fuzz, belt/testing/property_runner.py, #3671) reads its
+budget here, and keeps its finds in Hypothesis's own database (#3808).
 
 The search never writes a find into the tracked corpus. A find is a
 candidate, and a candidate is kept only when it raises its target's
@@ -58,7 +58,7 @@ CRASHES = ("crash-", "timeout-", "oom-")
 # The lines of a log a crash's finding quotes, at most (#2120).
 QUOTED = 40
 
-# Each target's whole budget in seconds, and each guided pass's over the
+# Each target's whole budget in seconds, and the search's of the
 # Python properties, where the repository names none (#3807): five hours of
 # the six GitHub gives a job, the rest for what the job does outside its
 # search.

@@ -5,7 +5,9 @@ The example rows over the runner and its stand-in pytest are
 
 - Judgment (J): a run holds only where the collection and every file's
   own process did, and the audit's seed is the one given or a fresh one,
-  said, or refused before anything runs (#3663, #3774).
+  said, or refused before anything runs (#3663, #3774). A search holds
+  only where it ran its budget, added to its database and recorded no
+  failure, whatever an earlier search left there (#3808).
 - Refusal (R): any argument list that names no profile and a file is
   a usage error, exit 2, never a traceback.
 - Invariance (V): for any n, the shards 1/n to n/n partition the files:
@@ -206,7 +208,9 @@ class Fuzzer:
         self.argv, self.env = argv, env
         output.write_bytes(b"drawn \xff\n")
         if self.saves:
-            Path(env[property_runner.STORAGE], "examples").mkdir()
+            entry = Path(env[property_runner.STORAGE], "examples/key/new")
+            entry.parent.mkdir(parents=True, exist_ok=True)
+            entry.touch()
         yield self
 
 
@@ -229,6 +233,8 @@ class Said:
     fuzzed: int | None
     ends: int
     saved: bool
+    # Whether the search is given a database an earlier one left.
+    kept: bool
 
 
 TEST = st.from_regex(r"prop_[a-z]{1,3}\.py::test_[a-z]{1,3}", fullmatch=True)
@@ -254,9 +260,20 @@ SAID = st.builds(
     fuzzed=st.none() | st.integers(0, 2 * SECONDS),
     ends=st.sampled_from([0, 7]),
     saved=st.sampled_from([True, True, False]),
+    kept=st.booleans(),
 )
 HELD = Said(
-    [], 0, 0, [], [(0, b"")], timed=False, workers=1, fuzzed=None, ends=0, saved=True
+    refused=[],
+    collected=0,
+    read=0,
+    recorded=[],
+    ran=[(0, b"")],
+    timed=False,
+    workers=1,
+    fuzzed=None,
+    ends=0,
+    saved=True,
+    kept=False,
 )
 FOUND = ("prop_x.py::test_x", "input", "n=1")
 
@@ -324,8 +341,13 @@ def run_of(profile: str, environ: dict[str, str], said: Said) -> Did:
 
     with tempfile.TemporaryDirectory() as scratch:
         reports = Path(scratch, "reports")
+        kept_in = Path(scratch, "storage")
+        if said.kept:
+            (kept_in / "examples/key").mkdir(parents=True)
+            (kept_in / "examples/key/old").touch()
         env = {
             "FUZZ_SECONDS": str(SECONDS),
+            property_runner.STORAGE: str(kept_in) if said.kept else "",
             shard.VARIABLE: "1/2",
             shard.TASK: "t",
             shard.REPORTS: str(reports) if said.timed else "",
@@ -351,14 +373,79 @@ def run_of(profile: str, environ: dict[str, str], said: Said) -> Did:
     return Did(done, here, alone, reads, pools, fuzzer, times)
 
 
-# A whole run: what the collection says, the run, and the guided pass.
+def ran(did: Did, said: Said, profile: str) -> list[str]:
+    """Hold a run of the files, each alone, to what each did.
+
+    Returns:
+        How each line of what it refuses starts.
+
+    """
+    label = property_runner.LABELS[profile]
+    assert (did.fuzzer.argv, did.reads) == ([], [])
+    # Every file has run, alone, and is printed whole in the files' order.
+    files = [f"prop_{i}.py" for i in range(len(said.ran))]
+    assert sorted(did.alone) == files
+    assert did.pools == [said.workers]
+    # One worker, as a named shard has, takes them in turn.
+    assert said.workers > 1 or [*did.alone] == files
+    assert "".join(decoded.shown_text(out) for _, out in said.ran) in did.done.out
+    assert did.times == (
+        {f"prop_{i}.py": 2.5 for i, (status, _) in enumerate(said.ran) if not status}
+        if said.timed
+        else None
+    )
+    red = [
+        f"{label}: prop_{i}.py: pytest exited {status}; "
+        for i, (status, _) in enumerate(said.ran)
+        if status
+    ]
+    held = f"{label}: {len(said.ran)} file(s) held\n" in did.done.out
+    assert held is (not red)
+    return [*red, f"{label}: seed 7 "] if red and profile == "audit" else red
+
+
+def searched(did: Did, said: Said) -> list[str]:
+    """Hold a search to what the fuzzer did and recorded.
+
+    Returns:
+        How each line of what it refuses starts.
+
+    """
+    label = property_runner.LABELS["fuzz"]
+    assert did.fuzzer.argv[1] == "fuzz"
+    assert (did.alone, did.pools, did.times) == ({}, [], None)
+    # What a search that added nothing recorded is an earlier one's, or none.
+    assert len(did.reads) == said.saved
+    if said.saved and said.read:
+        return [f"{label}: the search's record could not be read", "  said"]
+    if said.saved and said.recorded:
+        return [
+            line
+            for test, kind, told in said.recorded
+            for line in (
+                f"{label}: {test}: {property_runner.SAID[kind]}",
+                *(f"  {x}" for x in told.splitlines()),
+            )
+        ]
+    # Its budget is spent, or it ended first with a status of its own. At the
+    # budget's own second it has ended too, and says its status.
+    if said.fuzzed is not None and said.fuzzed <= SECONDS:
+        return [f"{label}: the search ended before its {SECONDS}s (exit {said.ends})"]
+    if not said.saved:
+        return [f"{label}: the search reached no test in its {SECONDS}s"]
+    return []
+
+
+# A whole run: what the collection says, then the files' own, or the search.
 @given(st.sampled_from(sorted(property_runner.LABELS)), SAID)
 @example("audit", HELD)
-@example("audit", dataclasses.replace(HELD, saved=False))
-@example("audit", dataclasses.replace(HELD, fuzzed=SECONDS))
-@example("audit", dataclasses.replace(HELD, fuzzed=0))
-@example("audit", dataclasses.replace(HELD, fuzzed=0, recorded=[FOUND, FOUND]))
-@example("audit", dataclasses.replace(HELD, recorded=[FOUND], read=1))
+@example("fuzz", HELD)
+@example("fuzz", dataclasses.replace(HELD, saved=False))
+@example("fuzz", dataclasses.replace(HELD, saved=False, kept=True))
+@example("fuzz", dataclasses.replace(HELD, fuzzed=SECONDS))
+@example("fuzz", dataclasses.replace(HELD, fuzzed=0))
+@example("fuzz", dataclasses.replace(HELD, fuzzed=0, recorded=[FOUND, FOUND]))
+@example("fuzz", dataclasses.replace(HELD, recorded=[FOUND], read=1))
 @example(
     "audit",
     dataclasses.replace(
@@ -377,47 +464,8 @@ def test_a_run_holds_only_where_every_part_of_it_did(profile: str, said: Said) -
         assert (len(did.here), did.alone, did.times) == (1, {}, None)
         assert (done.status, done.err) == (1, "".join(f"{label}: {x}\n" for x in lines))
         return
-    # Every file has run, alone, and is printed whole in the files' order.
-    files = [f"prop_{i}.py" for i in range(len(said.ran))]
-    assert sorted(did.alone) == files
-    assert did.pools == [said.workers]
-    # One worker, as a named shard has, takes them in turn.
-    assert said.workers > 1 or [*did.alone] == files
-    assert "".join(decoded.shown_text(out) for _, out in said.ran) in done.out
-    assert did.times == (
-        {f"prop_{i}.py": 2.5 for i, (status, _) in enumerate(said.ran) if not status}
-        if said.timed
-        else None
-    )
-    red = [
-        f"{label}: prop_{i}.py: pytest exited {status}; "
-        for i, (status, _) in enumerate(said.ran)
-        if status
-    ]
-    held = f"{label}: {len(said.ran)} file(s) held\n" in done.out
-    assert held is (not red)
-    if profile == "audit":
-        red += [f"{label}: seed 7 "] if red else []
-        assert did.fuzzer.argv[1] == "fuzz"
-        # Its budget is spent, or it ended first with a status of its own.
-        # At the budget's own second it has ended too, and says its status.
-        early = said.fuzzed is not None and said.fuzzed <= SECONDS
-        # What a search that reached no test recorded is never read.
-        assert len(did.reads) == said.saved
-        if said.saved and said.read:
-            red.append(f"{label}: the guided pass's record could not be read")
-            red.append("  said")
-        elif said.saved and said.recorded:
-            for test, kind, told in said.recorded:
-                red.append(f"{label}: {test}: {property_runner.SAID[kind]}")
-                red += [f"  {line}" for line in told.splitlines()]
-        elif early:
-            ended_first = f"ended before its {SECONDS}s (exit {said.ends})"
-            red.append(f"{label}: the guided pass {ended_first}")
-        elif not said.saved:
-            red.append(f"{label}: the guided pass reached no test in its {SECONDS}s")
     assert len(did.here) == 1
-    assert profile == "audit" or not did.reads
+    red = searched(did, said) if profile == "fuzz" else ran(did, said, profile)
     assert done.status == (1 if red else 0)
     got = done.err.splitlines()
     assert len(got) == len(red)

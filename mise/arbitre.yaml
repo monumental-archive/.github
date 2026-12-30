@@ -137,6 +137,10 @@ ignores:
     allow-unused: true
   - rule: missing-timeout
     file: .github/workflows/repo-deep-tests.yml
+    job: python-fuzz
+    allow-unused: true
+  - rule: missing-timeout
+    file: .github/workflows/repo-deep-tests.yml
     job: typescript-properties
     allow-unused: true
   - rule: missing-timeout

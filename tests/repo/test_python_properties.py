@@ -7,9 +7,9 @@ rows are the repository's. The environment is the real one, built with
 the uv found on PATH, as the gate finds it: a stub could not print
 Hypothesis's own falsifying example, which is what a failing row exists
 to assert. The command's own decisions, over a stand-in environment,
-are tests/unit/test_python_properties.py's. No row runs the audit: it
-starts a fuzzer, which is random and which a clock ends (#3671), so its
-rows are tests/unit/test_property_runner.py's, over a stand-in.
+are tests/unit/test_python_properties.py's. No row runs the search by
+coverage: it starts a fuzzer, which is random and which a clock ends
+(#3671), so its rows are tests/unit/test_property_runner.py's.
 
 This file never imports Hypothesis: it runs the environment's
 interpreter as a subprocess, so the ordinary suite stays runnable on

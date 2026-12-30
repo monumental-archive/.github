@@ -14,9 +14,9 @@ They live here and nowhere else, so no repository sets its own bounds:
   no example database, no deadline.
 - `audit`: a random seed (property_runner.py chooses and prints it);
   a larger `max_examples`; no example database, no deadline.
-- `fuzz`: the audit's guided pass (#3671), under HypoFuzz, which needs a
+- `fuzz`: the search by coverage (#3671), under HypoFuzz, which needs a
   database: Hypothesis's default one, `examples` in the storage directory
-  the runner made for this run.
+  the runner was given, or made for the run (#3808).
 
 No profile has a deadline or the `too_slow` health check: both measure
 wall time, and wall time on a shared runner is not a property of the code.
@@ -32,7 +32,7 @@ An address differs in every process, and so would a seed made from one
 container: `dict[str, X]`, with `X` imported under `TYPE_CHECKING`. A
 `type` alias prints its own name.
 
-The guided pass's verdict is read here too (#3806). `recorded` collects
+The search's verdict is read here too (#3806). `recorded` collects
 the tests as the search did, with HypoFuzz's own collection, and asks its
 database, through the two modules its dashboard reads, for what the search
 recorded against each. The keys are the fuzzer's, so none has to agree
@@ -220,7 +220,10 @@ def recorded(args: list[str]) -> list[Recorded]:
     A failure in the state fixed is none: the fuzzer tries a saved one
     again, and moves it there once the code holds. A failing input is saved
     before its observation, so a search ended between the two leaves an
-    input alone, which is given as the choices that make it.
+    input alone, which is given as the choices that make it. The fuzzer passes
+    over such a failure at the start of a search, so it is moved to the test's
+    corpus, which the fuzzer does try there (#3808): the next search records
+    it whole while the code fails, and drops it once the code holds.
 
     Returns:
         Each failing input, shrunk or not yet, with its reason and its
@@ -233,10 +236,12 @@ def recorded(args: list[str]) -> list[Recorded]:
         nodeid: object = target.nodeid
         test, key, held = str(nodeid), target.database_key, target.database
         for state in (FailureState.SHRUNK, FailureState.UNSHRUNK):
-            for choices in held.failures(state=state).fetch(key):
+            for choices in list(held.failures(state=state).fetch(key)):
                 seen = held.failure_observations(state=state).fetch(key, choices)
                 if seen is None:
                     facts.append(Recorded(test, "choices", repr(choices)))
+                    held.failures(state=state).delete(key, choices)
+                    held.corpus.save(key, choices)
                 else:
                     why = (seen.status_reason, seen.metadata.traceback)
                     told = "\n".join(filter(None, (seen.representation, *why)))
