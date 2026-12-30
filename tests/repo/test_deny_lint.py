@@ -1,0 +1,246 @@
+"""The cargo-deny tasks run as mise runs them, before the real tool (#3861).
+
+What cargo-deny says of a tree under a config is a fact of the real tool,
+so these rows start a task's file on a planted workspace with the one the
+belt pins. Nothing is fetched: a crate of the registry's is one the tree
+vendors, and the list of crates the standard library replaces is recorded
+(testdata/SOURCE.md) and cloned from a repository of the row's own. The
+decisions of the belt's own code are tests/unit/'s.
+"""
+
+import json
+import subprocess
+from pathlib import Path
+from typing import TYPE_CHECKING, Protocol
+
+import pytest
+
+from tests.repo import support as repo_support
+
+if TYPE_CHECKING:
+    from tests.support import shared as support
+
+# A crate only a build for Windows compiles, and the class that ships one.
+WINDOWS = {
+    "Cargo.toml": (
+        '[package]\nname = "alone"\nversion = "0.1.0"\nedition = "2024"\n'
+        "publish = false\n"
+        "[target.'cfg(windows)'.dependencies]\nservice = { path = \"service\" }\n"
+        "[workspace]\n"
+    ),
+    "Cargo.lock": (
+        'version = 4\n\n[[package]]\nname = "alone"\nversion = "0.1.0"\n'
+        'dependencies = [\n "service",\n]\n\n'
+        '[[package]]\nname = "service"\nversion = "0.1.0"\n'
+    ),
+    "service/Cargo.toml": (
+        '[package]\nname = "service"\nversion = "0.1.0"\nedition = "2024"\n'
+        "publish = false\n"
+    ),
+    "service/src/lib.rs": "",
+}
+SHIPS = """\
+default-branch = "main"
+[workflows."publish.yml"]
+classes = "rust-binary"
+"""
+LIST = Path(__file__).parents[1] / "testdata" / "std-replacement-data" / "all.bin"
+CRATE = {
+    "Cargo.toml": (
+        '[package]\nname = "alone"\nversion = "0.1.0"\nedition = "2024"\n'
+        "publish = false\n"
+    ),
+    "Cargo.lock": 'version = 4\n\n[[package]]\nname = "alone"\nversion = "0.1.0"\n',
+    "src/lib.rs": "",
+}
+
+
+class Linted(Protocol):
+    """The `linted` fixture: a task on a workspace with this deny.toml."""
+
+    def __call__(
+        self,
+        lists: str,
+        files: dict[str, str] | None = None,
+        task: str = "lint:deny",
+        **given: str,
+    ) -> subprocess.CompletedProcess[str]:
+        """Plant the workspace, `files` over its own; run the task, `given` set."""
+        ...
+
+
+def vendored(name: str, version: str, use: str, **more: str) -> dict[str, str]:
+    """Write a workspace that takes a crate of the registry from beside it.
+
+    `use` is what its requirement says beside the version, and `more` the
+    crate's own files at its root.
+
+    Returns:
+        The workspace's files.
+
+    """
+    checksum = "0" * 64
+    crate = {
+        "Cargo.toml": (
+            f'[package]\nname = "{name}"\nversion = "{version}"\n'
+            'edition = "2024"\nlicense = "MIT"\n'
+        ),
+        "src/lib.rs": "",
+        ".cargo-checksum.json": json.dumps({"files": {}, "package": checksum}),
+        **more,
+    }
+    return {
+        "Cargo.toml": (
+            f"{CRATE['Cargo.toml']}[dependencies]\n"
+            f'{name} = {{ version = "{version}"{use} }}\n'
+        ),
+        "Cargo.lock": (
+            'version = 4\n\n[[package]]\nname = "alone"\nversion = "0.1.0"\n'
+            f'dependencies = [\n "{name}",\n]\n\n'
+            f'[[package]]\nname = "{name}"\nversion = "{version}"\n'
+            'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+            f'checksum = "{checksum}"\n'
+        ),
+        ".cargo/config.toml": (
+            '[source.crates-io]\nreplace-with = "beside"\n'
+            '[source.beside]\ndirectory = "vendor"\n'
+        ),
+        **{f"vendor/{name}/{path}": text for path, text in crate.items()},
+    }
+
+
+@pytest.fixture
+def linted(
+    tmp_path: Path,
+    env: support.Env,
+    track: support.Track,
+    task_run: repo_support.TaskRunner,
+    machine_pins: None,
+) -> Linted:
+    """Give a row its runner.
+
+    Returns:
+        The runner: the finished run, both streams captured.
+
+    """
+    del machine_pins
+
+    def run(
+        lists: str,
+        files: dict[str, str] | None = None,
+        task: str = "lint:deny",
+        **given: str,
+    ) -> subprocess.CompletedProcess[str]:
+        tree = tmp_path / "tree"
+        for name, text in (CRATE | (files or {}) | {"deny.toml": lists}).items():
+            (tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (tree / name).write_text(text)
+        track(tree)
+        as_mise = task_run(task)
+        return subprocess.run(
+            as_mise.argv,
+            cwd=tree,
+            env=env(**given) | as_mise.env,
+            capture_output=True,
+            text=True,
+        )
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("lists", "said"),
+    [
+        (
+            '[[bans.build.allow-build-scripts]]\ncrate = "gone"\n',
+            "error[unmatched-allow-build-script]",
+        ),
+        ('[[bans.skip]]\ncrate = "gone"\n', "error[unmatched-skip]"),
+        ('[[bans.skip]]\ncrate = "alone"\n', "error[unnecessary-skip]"),
+        ('[[bans.skip-tree]]\ncrate = "gone"\n', "error[unmatched-skip-root]"),
+    ],
+)
+def test_an_allowance_nothing_uses_is_red_on_its_line(
+    linted: Linted, lists: str, said: str
+) -> None:
+    """In cargo-deny's words, at the line of the repository's own file."""
+    done = linted(f"# why\n{lists}")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert said in done.stderr
+    assert "/deny.toml:3:10\n" in done.stderr
+
+
+@pytest.mark.parametrize("listed", [False, True])
+def test_a_build_script_is_red_unless_the_repository_lists_it(
+    linted: Linted, *, listed: bool
+) -> None:
+    """No list means none allowed, where cargo-deny alone would let it run."""
+    files = vendored("scripted", "1.0.0", "", **{"build.rs": "fn main() {}\n"})
+    entry = '[[bans.build.allow-build-scripts]]\ncrate = "scripted"\n'
+    done = linted(entry if listed else "", files)
+    assert done.returncode == int(not listed), done.stdout + done.stderr
+    assert ("error[build-script-not-allowed]" in done.stderr) is not listed
+
+
+def test_an_optional_dependency_std_replaces_is_named(
+    linted: Linted, tmp_path: Path, track: support.Track
+) -> None:
+    """Every feature is judged: on the default ones it is not in the graph."""
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    (upstream / "all.bin").write_bytes(LIST.read_bytes())
+    track(upstream)
+    for command in (["commit", "-qm", "the list"], ["branch", "-M", "collated"]):
+        subprocess.run(["git", *command], cwd=upstream, check=True)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    done = linted(
+        "",
+        vendored("once_cell", "1.21.4", ", optional = true"),
+        task="audit:std-replacements",
+        TMPDIR=str(scratch),
+        GIT_CONFIG_COUNT="1",
+        GIT_CONFIG_KEY_0=f"url.{upstream.as_uri()}.insteadOf",
+        GIT_CONFIG_VALUE_0="https://github.com/embarkstudios/std-replacement-data",
+    )
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert done.stderr == (
+        "audit:std-replacements: Cargo.lock: crate 'once_cell = 1.21.4' is"
+        " partially or fully replaced in std and/or core\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("shipped", "said"),
+    [
+        ("", "error[unmatched-skip]"),
+        (SHIPS, "error[unmatched-skip]"),
+        (
+            f'{SHIPS}binary-targets = "x86_64-pc-windows-msvc"\n',
+            "error[unnecessary-skip]",
+        ),
+    ],
+)
+def test_the_graph_is_that_of_the_targets_tested_or_shipped(
+    linted: Linted, shipped: str, said: str
+) -> None:
+    """A crate for Windows is in the graph where a release ships for Windows."""
+    files = WINDOWS | ({".github/canon.toml": shipped} if shipped else {})
+    done = linted('[[bans.skip]]\ncrate = "service"\n', files)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert said in done.stderr
+
+
+def test_a_skip_tree_that_hides_nothing_is_red(linted: Linted) -> None:
+    """cargo-deny says nothing of it, so the belt does."""
+    done = linted('[[bans.skip-tree]]\ncrate = "alone"\n')
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "error[" not in done.stderr
+    assert "lint:deny: skip-tree no longer needed: alone\n" in done.stderr
+
+
+def test_the_scaffold_s_stub_is_green(linted: Linted) -> None:
+    """The file every repository copies, as it is copied."""
+    done = linted((repo_support.CANON / "scaffold" / "deny.toml").read_text())
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout == "bans ok, licenses ok, sources ok\n"

@@ -31,26 +31,51 @@ problems at the moment a dependency enters. Already org-wide.
 
 ### The gate: `lint:deny` (cargo-deny — bans, licenses, sources)
 
-Deterministic over each workspace's `Cargo.lock` + the `deny.toml`
-committed beside its manifest (scaffold-copied, like every stub), and
-offline: cargo-deny is started with `--offline`, and the gate judges no
-list that has to be fetched. The crates the standard library replaces
-are such a list, so they are the weekly `audit:std-replacements`' to
-report, and a `[bans.std-replacements]` table in a `deny.toml` decides
-nothing (#3279).
+**The policy is the org's, and the lists are the tree's (#3861).** The
+policy is one file, `mise/deny-org.toml`, delivered like the config of
+every other tool only the belt runs. A repository's `deny.toml`, beside
+each workspace's manifest, holds what describes that tree and nothing
+else, each entry a table under a header of its own with its reason:
+`[[bans.skip]]`, `[[bans.skip-tree]]`,
+`[[bans.build.allow-build-scripts]]`, `[[bans.build.bypass]]` and
+`[[licenses.exceptions]]`. A workspace with nothing to list has an empty
+file, and any other key is refused by name before cargo-deny starts.
+`belt/deny_config.py` composes what cargo-deny reads, outside the tree:
+the repository's lists, then the policy, two lines of which it fills: the
+targets, and an empty list of build scripts where the repository lists
+none, since cargo-deny lets every one run with no list. The lists are
+first, so a line cargo-deny names is that line of the repository's file.
+
+The targets are derived: the one each platform of the repository's
+`shards.toml` compiles for (x86-64 Linux where it names none), and each
+its `.github/canon.toml` declares for a class it ships. A crate that only
+another target compiles is in no build of the repository's, so it needs
+no allowance.
+
+Deterministic over each workspace's `Cargo.lock`, those tracked files and
+the policy of the canon's commit the gate pins, and offline: cargo-deny
+is started with `--offline`, and the gate judges no list that has to be
+fetched. The crates the standard library replaces are such a list, so
+they are the weekly `audit:std-replacements`' to report (#3279).
+
+**Every warning is red.** cargo-deny exits 0 on an allowance nothing
+uses, such as a build script allowed for a crate that is not in the
+graph, and it would let the crate through if one of that name came back.
+So the gate runs it with `-D warnings`.
+
 Rust-only by nature, universal by guard: no tracked `Cargo.lock` → skip
 clean. `Cargo.lock` present but cargo absent → loud failure, never a
 vacuous green.
 
-**One run per workspace, one policy file per dependency graph
+**One run per workspace, one file of lists per dependency graph
 (#2009).** The tree's workspace roots come from
 belt/rust_workspaces.py (#2004), and each root is checked with
-`--manifest-path` and `--config` naming the `deny.toml` beside it; every
-root runs past a red one. The root's file cannot serve a second graph:
-its allowances are sized to the graph it was written for, and cargo-deny
-reds an allowance a graph never encounters. The path is passed rather
-than found by cargo-deny's upward search, so a workspace that forgot its
-file is red by name instead of silently taking the parent's.
+`--manifest-path` and `--config` naming what is composed from the
+`deny.toml` beside it; every root runs past a red one. The root's file
+cannot serve a second graph: its allowances are sized to the graph it was
+written for, and one a graph never encounters is red. The path is passed
+rather than found by cargo-deny's upward search, so a workspace that
+forgot its file is red by name instead of silently taking the parent's.
 
 **A fuzz harness is in the one graph (#2930).** `lint:fuzz-build` holds
 a cargo-fuzz crate to be a member of the repository's workspace, so its
@@ -65,9 +90,12 @@ because it is test tooling and not something the repository ships
 
 The policy, maximally defensible:
 
-- **licenses**: pure allowlist (the only shape the current config format
-  offers — `unlicensed`/`copyleft`/`allow-osi-fsf-free` were removed
-  upstream). Anything not allowed is denied by default.
+- **licenses**: pure allowlist, one for the org (the only shape the
+  current config format offers — `unlicensed`/`copyleft`/
+  `allow-osi-fsf-free` were removed upstream). Anything not allowed is
+  denied by default. A licence a repository needs is one line added to
+  `mise/deny-org.toml`; one that a single crate alone may have is a
+  `[[licenses.exceptions]]` of that repository's.
 
 - **sources**: crates.io only. `unknown-registry = "deny"`,
   `unknown-git = "deny"` — where dependencies come from is a gated
@@ -91,19 +119,26 @@ The policy, maximally defensible:
   forces a duplicate, the exit is a written `[[bans.skip]]` entry citing
   the upstream issue: an exception with a name and a reason, in one
   place, the repository whose tree it describes. Since #445 that
-  exception also EXPIRES: `lint:deny` removes each skip in turn and
-  re-runs, so an entry that has stopped doing anything fails the gate
-  by name rather than sitting there forever.
+  exception also EXPIRES: an entry that has stopped doing anything fails
+  the gate by name rather than sitting there forever. cargo-deny warns of
+  each itself, but for a `skip-tree` whose root is in the graph and hides
+  no duplicate, so `lint:deny` removes each of those in turn and re-runs.
 
-  **This file is the org's only statement of that policy.**
+  **`mise/deny-org.toml` is the org's only statement of that policy.**
   `clippy::multiple_crate_versions` (cargo group) asserts the same rule
   and is therefore allowed in the canon's `clippy.toml`, with the reason
   recorded there. It is not a weakening: the two tools differ in *where
-  their exception lists live*. `deny.toml` is per workspace, so a skip
+  their exception lists live*. A `deny.toml` is per workspace, so a skip
   describes the one tree it belongs to; the canon's `clippy.toml` is a
   single file shared org-wide, so recording a duplicate there would
   silently exempt every other repo from a rule they never broke. One
-  policy, one home, at the layer that can describe a single tree.
+  policy, one home, and each exception at the layer that can describe a
+  single tree.
+
+- **bans.build**: a file a crate's build would run, an executable or a
+  script, is denied unless the repository's `[[bans.build.bypass]]` names
+  it. A crate with a build script the repository does not list is denied, and
+  one that lists none has none allowed.
 
 `cargo fetch --locked` precedes the check: fetching pinned inputs is the
 same category as fetching the toolchain — the result is fully determined
@@ -111,8 +146,8 @@ by the lock, so gate eligibility holds. cargo-deny then runs offline.
 
 ### The cron: `audit:deny` (advisories)
 
-`cargo deny check advisories`, once per workspace against the
-`deny.toml` beside it, the `lint:deny` loop — RustSec feed,
+`cargo deny check advisories`, once per workspace with the config
+composed for it, the `lint:deny` loop — RustSec feed,
 network-bound, structurally outside the gate. stele's `--subject` is
 that workspace's lock (`Cargo.lock` at the root): a label, since
 the join is on the package version. It runs on the Monday cadence but
@@ -132,12 +167,12 @@ status is not read: it is 1 for a finding and a failure alike, and a
 scan that did not finish is stele's `CANNOT_JUDGE`.
 
 A repository keeps **no advisory `ignore`** in its `deny.toml`:
-`lint:deny` refuses one in the gate, naming it. cargo-deny's `ignore`
+`[advisories]` is the policy's, so `lint:deny` refuses one in the gate,
+as it does any key that is not a list. cargo-deny's `ignore`
 is keyed by the advisory alone, so it excused the advisory at every
 version, and it was a second copy of a decision the canon holds —
 an ignore with no decision stayed green, a decision with no ignore
-stayed red. An entry keyed by `crate` (a yanked version) names no
-advisory and is not refused.
+stayed red.
 
 ### The cron: `audit:std-replacements` (crates the standard library replaces)
 
@@ -148,17 +183,18 @@ clones the list while it runs and nothing pins it, so it is an audit's
 and never the gate's (#3279). It runs weekly from
 `repo-dependencies.yml`, in every repository with a `Cargo.lock`.
 
-**The check is the canon's.** Its config is the delivered
-`mise/deny-std-replacements.toml`, which holds the one table at the
-tool's defaults: a direct dependency of a workspace member that is on
-the list is a finding, unless the member declares a `rust-version` older
-than the replacement. No repository's `deny.toml` is read for it, so
-none can turn it on, off or down.
+**The check is the canon's.** It is the delivered
+`mise/deny-std-replacements.toml`, one table at the tool's defaults, after
+the config the gate composes, so it judges every feature on the same
+targets: a direct dependency of a workspace member that is on the list is
+a finding, unless the member declares a `rust-version` older than the
+replacement. A `deny.toml` holds lists alone, so none can turn it on, off
+or down.
 
 **A list that could not be read is red.** cargo-deny logs that failure
 and still exits 0 with `bans ok`, so the exit status is not read. The
-verdict is taken from its JSON: a diagnostic of severity `error` is a
-finding on the workspace's lock, and an `ERROR` log line, or a scan with
+verdict is taken from its JSON: a diagnostic with the check's own code is
+a finding on the workspace's lock, and an `ERROR` log line, or a scan with
 no summary, is a refusal, because nothing was judged.
 
 It is a task apart from `audit:deny`, which is also a release's triage:

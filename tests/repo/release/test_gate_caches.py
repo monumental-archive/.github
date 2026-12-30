@@ -91,7 +91,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, gate_shard, identity, tracked, workflow_yaml
+from belt import decoded, gate_shard, gate_table, identity, tracked, workflow_yaml
 from tests.repo import support as repo_support
 from tests.repo.release import test_job_installs as job_installs
 from tests.repo.release.test_job_installs import Job, Step, field, inputs, parsed, table
@@ -870,7 +870,7 @@ def test_no_two_rows_of_a_run_save_a_tool_cache_under_one_key(
         )
         + '[tasks.test]\ndepends = ["test:a", "test:b"]\nrun = "x"\n',
         "mise.lock": "",
-        gate_shard.FILE: 'platforms = ["linux-x64", "linux-arm64"]\n',
+        gate_table.FILE: 'platforms = ["linux-x64", "linux-arm64"]\n',
     }.items():
         (tmp_path / name).write_text(text)
     track(tmp_path)
@@ -2294,7 +2294,7 @@ def test_every_platform_has_a_row_that_saves_the_copy(
     files = {
         "mise.toml": '[tasks.test]\nrun = "x"\n',
         "mise.lock": "",
-        gate_shard.FILE: f"platforms = {platforms}\n",
+        gate_table.FILE: f"platforms = {platforms}\n",
     }
     if crate:
         files["Cargo.toml"] = '[package]\nname = "x"\n'

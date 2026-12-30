@@ -93,9 +93,10 @@ EXCLUSIONS = (
 #
 # blanket_clippy_restriction_lints fires because we enable the group on
 # purpose; allowed with that as its reason. multiple_crate_versions is
-# allowed because the duplicate policy is stated once, in the repo's
-# deny.toml at `multiple-versions = "deny"`: this list is org-wide, so
-# an exception here would exempt every repo (docs/dependency-track.md).
+# allowed because the duplicate policy is stated once, in
+# mise/deny-org.toml at `multiple-versions = "deny"`, with its exceptions
+# in the repo's deny.toml: this list is org-wide, so an exception here
+# would exempt every repo (docs/dependency-track.md).
 GROUPS = (
     "-D",
     "warnings",

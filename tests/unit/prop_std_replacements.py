@@ -3,9 +3,9 @@
 The properties of `test_std_replacements.py`'s fixed rows (#3665), over
 generated cargo-deny lines, cargo and cargo-deny answered in this process:
 
-- Conservation (C): each diagnostic of severity `error` is a finding and
-  each ERROR log line a refusal, in order, wherever they stand among
-  lines of any other kind.
+- Conservation (C): each diagnostic that names a replaced crate is a
+  finding and each ERROR log line a refusal, in order, wherever they
+  stand among lines of any other kind.
 - Refusal (R): output that is not lines of that shape is refused on the
   lock, and never ends in a traceback.
 - Conservation (C): every workspace is walked past a red one, and the
@@ -22,7 +22,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import decoded, findings, rust_workspaces, std_replacements
+from belt import decoded, deny_config, findings, rust_workspaces, std_replacements
 from tests.support import git_lists
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
@@ -30,8 +30,8 @@ from tests.support.prop_json import JSON
 
 TASK = "audit:std-replacements"
 LOCK = "a/Cargo.lock"
-# A line's type, its severity or level, and its message.
-type Line = tuple[str, str, str]
+# A line's type, its severity or level, its message, and its code.
+type Line = tuple[str, str, str, str]
 LEVELS = {
     "diagnostic": ["error", "warning", "note", "ERROR"],
     "log": ["ERROR", "INFO", "WARN", "error"],
@@ -40,12 +40,15 @@ LEVELS = {
 }
 LINE: st.SearchStrategy[Line] = st.sampled_from(sorted(LEVELS)).flatmap(
     lambda kind: st.tuples(
-        st.just(kind), st.sampled_from(LEVELS[kind]), st.text(min_size=1)
+        st.just(kind),
+        st.sampled_from(LEVELS[kind]),
+        st.text(min_size=1),
+        st.sampled_from([std_replacements.CODE, std_replacements.CODE, "duplicate"]),
     )
 )
 LINES = st.lists(LINE, max_size=6)
 # A scan cargo-deny finished ends with its summary.
-FINISHED = LINES.map(lambda lines: [*lines, ("summary", "error", "x")])
+FINISHED = LINES.map(lambda lines: [*lines, ("summary", "error", "x", "")])
 # Why cargo-deny could not be started.
 UNSTARTED = st.sampled_from([FileNotFoundError, NotADirectoryError])
 STATUS = st.just(0) | st.integers(min_value=-15, max_value=255)
@@ -61,10 +64,15 @@ def scan(lines: list[Line]) -> bytes:
     return "".join(
         json.dumps({
             "type": kind,
-            "fields": {"severity": level, "level": level, "message": message},
+            "fields": {
+                "severity": level,
+                "level": level,
+                "message": message,
+                "code": code,
+            },
         })
         + "\n"
-        for kind, level, message in lines
+        for kind, level, message, code in lines
     ).encode()
 
 
@@ -77,16 +85,18 @@ def read(lines: list[Line]) -> std_replacements.Scan:
     """
     return std_replacements.Scan(
         tuple(
-            m for kind, level, m in lines if (kind, level) == ("diagnostic", "error")
+            m
+            for kind, _, m, code in lines
+            if (kind, code) == ("diagnostic", std_replacements.CODE)
         ),
-        tuple(m for kind, level, m in lines if (kind, level) == ("log", "ERROR")),
-        any(kind == "summary" for kind, _, _ in lines),
+        tuple(m for kind, level, m, _ in lines if (kind, level) == ("log", "ERROR")),
+        any(kind == "summary" for kind, *_ in lines),
     )
 
 
 @given(LINES)
 def test_each_line_is_read_by_its_kind(lines: list[Line]) -> None:
-    """Only the two kinds judge, and only at their own level."""
+    """Only the two kinds judge, by the code of one and the level of the other."""
     assert std_replacements.decode(scan(lines)) == read(lines)
 
 
@@ -147,6 +157,8 @@ def test_every_workspace_is_walked(
 
     with answering(answer) as tools, pytest.MonkeyPatch.context() as patched:
         patched.setattr(rust_workspaces, "resolved", lambda: list(roots))
+        patched.setattr(deny_config, "targets", list)
+        patched.setattr(deny_config, "repository", lambda _root, _built: b"")
         got = ended(TASK, lambda: std_replacements.main([]))
     if not locks:
         assert got == (0, f"{TASK}: no Cargo.lock tracked, skipped\n", "")

@@ -5,9 +5,10 @@ tasks (#2160), its counts in GATE_SHARDS (#3245) and its platforms in
 shards.toml (#2932), and deals the `lint:*` tasks across the lint shards
 by the times the default branch kept (#2664). These rows hold the plan
 to the split (one row per task, a count per task, today's matrix where
-nothing is split), every refusal of the variable and the file to its
-message, and the lint deal to the stored times (the deal itself is
-belt/shard.py's, held in tests/unit/test_shard.py). The rows that read
+nothing is split), every refusal of the variable to its message (the
+file's are tests/unit/test_gate_table.py's), and the lint deal to the
+stored times (the deal itself is belt/shard.py's, held in
+tests/unit/test_shard.py). The rows that read
 the canon's own tree are tests/repo/test_gate_shard.py's.
 """
 
@@ -26,6 +27,7 @@ from belt import (
     decoded,
     findings,
     gate_shard,
+    gate_table,
     launcher,
     mise_config,
     shard,
@@ -136,8 +138,8 @@ class Planted:
         self.counts = counts
         if file is None:
             return ["mise.toml"]
-        (self.tree / gate_shard.FILE).write_text(file)
-        return ["mise.toml", gate_shard.FILE]
+        (self.tree / gate_table.FILE).write_text(file)
+        return ["mise.toml", gate_table.FILE]
 
     def plan(self, files: list[str]) -> list[dict[str, object]]:
         """Plan the tree's tracked files on the counts planted.
@@ -696,31 +698,6 @@ def test_a_platform_an_environments_lock_does_not_cover(
     ]
 
 
-@pytest.mark.parametrize(
-    ("value", "said"),
-    [
-        ("[]", ["platforms = [] is not a list of platforms"]),
-        (f'"{ARM}"', [f"platforms = '{ARM}' is not a list of platforms"]),
-        ("[1]", ["platforms = [1] is not a list of platforms"]),
-        (
-            f'["macos-x64", "{IMAGES[ARM]}"]',
-            [
-                f"platforms: macos-x64: not a platform the gate has ({X64}, {ARM})",
-                f"platforms: {IMAGES[ARM]}: not a platform the gate has ({X64}, {ARM})",
-            ],
-        ),
-        (f'["{ARM}", "{ARM}"]', [f"platforms: {ARM}: named 2 times"]),
-    ],
-    ids=["empty", "a string", "a number", "unknown", "twice"],
-)
-def test_platforms_that_are_none(
-    value: str, said: list[str], planted_state: Planted
-) -> None:
-    """A list that is no set of the gate's platforms: each defect red, by name."""
-    got = planted_state.red(THREE, file=f"platforms = {value}\n")
-    assert got == [f"shards.toml: {line}" for line in said]
-
-
 def test_a_property_file_with_no_lockfile_plans_no_row(plan_state: Plan) -> None:
     """The TypeScript task skips there, so the plan gives it no row (#2885)."""
     files = plan_state.plant(THREE)
@@ -869,47 +846,6 @@ def test_platforms_in_the_variable_is_refused(plan_state: Plan) -> None:
             "GATE_SHARDS: platforms: not a key the variable holds"
             " (lint, test, properties, mutants, deep-tests)"
         )
-    ]
-
-
-@pytest.mark.parametrize(
-    ("key", "text"),
-    [
-        ("lint", "lint = 4\n"),
-        ("test", '[test]\n"test:py" = 2\n'),
-        ("properties", '[properties]\n"test:python-properties" = 2\n'),
-        ("mutants", "[mutants]\npython = 2\n"),
-        ("deep-tests", "[deep-tests]\npython = 2\n"),
-    ],
-)
-def test_a_count_in_the_file_is_refused(
-    key: str, text: str, planted_state: Planted
-) -> None:
-    """A count has one home, and the file is not it (#3245): red, by name."""
-    assert planted_state.red(THREE, file=BOTH + text) == [
-        (
-            f"shards.toml: {key}: not a key the file holds (platforms); a shard"
-            " count is the Actions variable GATE_SHARDS's"
-        )
-    ]
-
-
-def test_every_defect_of_the_file_is_refused_together(plan_state: Plan) -> None:
-    """A runner label (#2940) and a platform that is none: a refusal for each."""
-    file = f'runners = ["{IMAGES[X64]}"]\nplatforms = ["macos-x64"]\n'
-    files = plan_state.plant(THREE, file=file)
-    with pytest.RaisesGroup(findings.RefusedError, findings.RefusedError) as caught:
-        plan_state.plan(files)
-    assert caught.value.message == "shards.toml holds defects"
-    assert [str(refusal) for refusal in caught.value.exceptions] == [
-        (
-            "shards.toml: runners: not a key the file holds (platforms); a shard"
-            " count is the Actions variable GATE_SHARDS's"
-        ),
-        (
-            "shards.toml: platforms: macos-x64: not a platform the gate has"
-            f" ({X64}, {ARM})"
-        ),
     ]
 
 
@@ -1267,27 +1203,10 @@ def test_the_table_reads_whole(tmp_path: Path) -> None:
     assert gate_shard.load(path) == want
 
 
-def test_a_file_that_does_not_decode_is_refused(planted_state: Planted) -> None:
-    """A shards.toml TOML cannot read is red, its reason named."""
-    got = planted_state.red(THREE, file="platforms = [")
-    assert got == ["shards.toml: Invalid value (at end of document)"]
-
-
 def test_a_variable_that_does_not_decode_is_refused(planted_state: Planted) -> None:
     """Text TOML cannot read is red, its reason named, never the defaults (#3245)."""
     got = planted_state.red(THREE, "lint = [")
     assert got == ["GATE_SHARDS: Invalid value (at end of document)"]
-
-
-def test_a_tracked_file_that_is_gone_is_refused(plan_state: Plan) -> None:
-    """A shards.toml git tracks and the tree lost is red, never the defaults."""
-    gone = plan_state.tree / gate_shard.FILE
-    with pytest.raises(findings.RefusedError, match=r".") as caught:
-        plan_state.plan([gate_shard.FILE])
-    assert (caught.value.subject, str(caught.value)) == (
-        "shards.toml",
-        f"[Errno 2] No such file or directory: '{gone}'",
-    )
 
 
 def test_a_leg_that_is_no_table_is_refused(planted_state: Planted) -> None:
@@ -1642,7 +1561,7 @@ def test_a_clippy_row_splits_no_leg(
 ) -> None:
     """A crate, whole on one other platform: nothing for the coverage job (#3361)."""
     files = {"mise.toml": "[tasks.test]\nrun = 'pytest'\n", **CRATE}
-    gate.plant({**files, gate_shard.FILE: f'platforms = ["{ARM}"]'}, track)
+    gate.plant({**files, gate_table.FILE: f'platforms = ["{ARM}"]'}, track)
     assert launcher.ended(lambda: gate_shard.main(["plan"])) == 0
     legs_line, *said = runner.outputs().splitlines()
     assert '"task":"lint-platform:rust"' in legs_line
@@ -1666,7 +1585,7 @@ def test_a_packed_tasks_rows_are_a_call_a_platform(
 ) -> None:
     """Each platform its own build and shards, and `rows` all but the builds (#3384)."""
     files = {"mise.toml": "[tasks.test]\nrun = 'cargo nextest run'\n", **CRATE}
-    gate.plant({**files, gate_shard.FILE: BOTH}, track)
+    gate.plant({**files, gate_table.FILE: BOTH}, track)
     gate.monkeypatch.setattr(gate_shard, "load", lambda: COSTS)
     gate.count("lint = 1\n[test]\ntest = 2\n")
     assert launcher.ended(lambda: gate_shard.main(["plan"])) == 0
@@ -2218,7 +2137,7 @@ def test_a_report_that_does_not_decode_carries_its_file(tmp_path: Path) -> None:
     )
 
 
-TWO = {"mise.toml": THREE, gate_shard.FILE: BOTH}
+TWO = {"mise.toml": THREE, gate_table.FILE: BOTH}
 
 
 def test_two_platforms_of_the_same_shards_are_each_whole(

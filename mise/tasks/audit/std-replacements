@@ -7,8 +7,9 @@
 # audit:*, not lint:*: cargo-deny clones the list while it runs, so a
 # crate added upstream fails unrelated work (#3279). Apart from
 # audit:deny, which also triages a release: a replaceable crate must
-# never stop one. The check is the canon's, from
-# mise/deny-std-replacements.toml, and never a repository's deny.toml.
+# never stop one. The check is the canon's,
+# mise/deny-std-replacements.toml, after the config every cargo-deny task
+# takes, so it judges every feature on the same targets (#3861).
 # The body is belt/std_replacements.py.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." std-replacements

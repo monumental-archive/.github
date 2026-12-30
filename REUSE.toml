@@ -39,6 +39,15 @@ SPDX-License-Identifier = "MIT OR Apache-2.0"
 
 [[annotations]]
 path = [
+  # EmbarkStudios/std-replacement-data's list (#3861).
+  "tests/testdata/std-replacement-data/all.bin",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "Copyright (c) 2026 The Rust Project Developers"
+SPDX-License-Identifier = "MIT OR Apache-2.0"
+
+[[annotations]]
+path = [
   # monumental-archive/stele's releases, their notes with them (#1948).
   "tests/testdata/release/stele-releases-v0.32.0.json",
 ]
