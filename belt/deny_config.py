@@ -96,7 +96,8 @@ def targets() -> list[str]:
         tracked.tracked(gate_table.FILE), Path(), gate_table.images()
     )
     tested = [HOSTS[platform] for platform in platforms or gate_table.platforms()]
-    return list(dict.fromkeys(tested + release_targets.declared("rust")))
+    shipped = release_targets.declared("rust")
+    return tested + [target for target in shipped if target not in tested]
 
 
 def named(table: dict[str, object], above: str = "") -> list[str]:
