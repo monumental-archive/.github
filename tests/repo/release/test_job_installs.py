@@ -1527,6 +1527,7 @@ DENY_RED = [
     "aqua:EmbarkStudios/cargo-deny",
     "github:monumental-archive/stele",
     "rust",
+    "yq",
 ]
 
 
