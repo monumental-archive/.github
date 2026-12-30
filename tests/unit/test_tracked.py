@@ -485,9 +485,10 @@ def test_a_pattern_or_a_directory_is_no_tracked_file(path: str) -> None:
 
 
 def test_a_name_spelled_as_a_pattern_is_that_file() -> None:
-    """A tracked `[a].md` is itself, and not `a.md`."""
-    with trees.standing({"[a].md": "", "b.md": None}, submodules=["sub"]):
+    """A tracked `[a].md` is itself, and not `a.md`; `-x` is no option."""
+    with trees.standing({"[a].md": "", "b.md": None, "-x": ""}, submodules=["sub"]):
         assert tracked.has("[a].md")
+        assert tracked.has("-x")
         assert tracked.has("b.md")
         assert tracked.has("sub")
         assert not tracked.has("a.md")
