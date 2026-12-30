@@ -91,6 +91,28 @@ def test_a_refused_pragma_alone_is_red(
     assert (status, err) == (1, f"{TASK}: {path}:1: {NO_REASON}\n{WHY}")
 
 
+def test_a_file_that_does_not_tokenize_alone_is_red(
+    tmp_path: Path,
+    as_task: Callable[[str], None],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """A site nobody checked: exit 1."""
+    as_task(TASK)
+    path = tmp_path / "f.py"
+    path.write_text("x = '''\n")
+    status = mp.main([str(path)])
+    _out, err = capfd.readouterr()
+    assert status == 1
+    assert err.startswith(f"{TASK}: {path}: could not tokenize: "), err
+
+
+def test_a_comment_that_says_half_of_a_pragma_is_none(tmp_path: Path) -> None:
+    """One comment holds both words, as mutmut reads it."""
+    path = tmp_path / "f.py"
+    path.write_text("x = 1  # pragma: no cover\ny = 2  # no mutate\n")
+    assert mp.pragmas(path) == []
+
+
 def test_a_file_that_is_not_there_is_refused(tmp_path: Path) -> None:
     """A site nobody checked, in the system's words and by its path."""
     path = tmp_path / "gone.py"
