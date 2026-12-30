@@ -7,6 +7,8 @@ asked of it and what was said.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from belt import launcher
@@ -28,9 +30,9 @@ STARTED = [
     *("--repo", REPO, "--ref", "v1.2.3"),
 ]
 ADDRESS = f"https://github.com/{REPO}/actions/runs/52819488010"
-WATCHED = [
-    *("gh", "run", "watch", "52819488010", "--repo", REPO),
-    *("--exit-status", "--interval", "30"),
+READ = [
+    *("gh", "run", "view", "52819488010", "--repo", REPO),
+    *("--json", "status,conclusion"),
 ]
 SAID = f"::notice::audit-repro.yml rebuilds v1.2.3: {ADDRESS}\n"
 # What gh 2.108.0 says of a workflow the tag holds without the trigger.
@@ -44,28 +46,46 @@ FOUND = Answer(out=b"HTTP/2.0 200 OK\r\n\r\nv1.2.3\n")
 
 
 STARTS = Answer(out=f"{ADDRESS}\n".encode())
-GREEN = Answer()
+RUNNING = Answer(out=b'{"conclusion":"","status":"in_progress"}\n')
+GREEN = Answer(out=b'{"conclusion":"success","status":"completed"}\n')
+RED = Answer(out=b'{"conclusion":"failure","status":"completed"}\n')
+BROKEN = Answer(1, err=b"failed to get run: HTTP 502\n")
 
 
 def run(
-    latest: Answer = FOUND, start: Answer = STARTS, watch: Answer = GREEN
+    *reads: Answer, latest: Answer = FOUND, start: Answer = STARTS
 ) -> tuple[int, Tools]:
     """End one run of the command, its findings recorded nowhere.
 
-    Each argument is what `gh` answers: for the latest release, for the
-    start of a workflow, and for the watch of its run.
+    Each argument is what `gh` answers: to each read of the run it started,
+    in order, for the latest release, and for the start of a workflow.
 
     Returns:
         Its status, and the commands it started and what was said.
 
     """
+    left = iter(reads)
 
-    def answer(call: Call) -> Answer:
-        return {"api": latest, "workflow": start, "run": watch}[call.argv[1]]
+    def answer(call: Call) -> Answer | None:
+        given = {"api": latest, "workflow": start}
+        return given.get(call.argv[1]) or next(left, None)
 
     with answering(answer, MISE_TASK_NAME=COMMAND, ORG_FINDINGS="") as tools:
         status = launcher.ended(lambda: repro_latest.main([]))
     return status, tools
+
+
+@pytest.fixture
+def pauses(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Keep each pause between two reads, and wait for none.
+
+    Returns:
+        Their seconds, in order.
+
+    """
+    kept: list[int] = []
+    monkeypatch.setattr(repro_latest, "time", SimpleNamespace(sleep=kept.append))
+    return kept
 
 
 @pytest.fixture
@@ -78,31 +98,59 @@ def _step(monkeypatch: pytest.MonkeyPatch) -> None:
 pytestmark = pytest.mark.usefixtures("_step")
 
 
-def test_the_caller_s_file_starts_at_the_latest_tag() -> None:
-    """The file GITHUB_WORKFLOW_REF names, and its run is watched to a green end."""
-    status, tools = run()
-    assert (status, tools.err) == (0, "")
-    assert [call.argv for call in tools.calls] == [ASKED, STARTED, WATCHED]
-    assert tools.out == SAID
+def test_the_caller_s_file_starts_at_the_latest_tag(pauses: list[int]) -> None:
+    """The file GITHUB_WORKFLOW_REF names, its run read until it is completed."""
+    status, tools = run(RUNNING, RUNNING, GREEN)
+    assert (status, tools.out, tools.err) == (0, SAID, "")
+    assert [call.argv for call in tools.calls] == [ASKED, STARTED, READ, READ, READ]
+    assert pauses == [30, 30]
 
 
-def test_a_red_run_is_the_finding() -> None:
-    """The run's address is where the digests are."""
-    status, tools = run(watch=Answer(1, b"X Same bytes, or say so loudly\n"))
-    assert (status, tools.out) == (1, f"{SAID}X Same bytes, or say so loudly\n")
+@pytest.mark.usefixtures("pauses")
+@pytest.mark.parametrize("ended", ["failure", "cancelled", "skipped", ""])
+def test_a_run_not_green_is_the_finding(ended: str) -> None:
+    """Whatever it ended as; the run's address is where the digests are."""
+    answer = f'{{"conclusion":"{ended}","status":"completed"}}'.encode()
+    status, tools = run(RUNNING, Answer(out=answer))
+    assert (status, tools.out) == (1, SAID)
     assert tools.err == (
         f"::error::{COMMAND}: v1.2.3 did not rebuild to the published bytes by its"
         f" own workflow: {ADDRESS}\n"
     )
 
 
-def test_a_watch_that_breaks_is_no_verdict() -> None:
-    """A forge that did not answer never reads as bytes that differ."""
-    status, tools = run(watch=Answer(1, err=b"failed to get run: HTTP 502\n"))
+def test_four_failed_reads_and_a_green_run_are_green(pauses: list[int]) -> None:
+    """The run goes on whatever the reads do."""
+    status, tools = run(*[BROKEN] * 4, GREEN)
+    assert (status, tools.err) == (0, "")
+    assert pauses == [30] * 4
+
+
+@pytest.mark.usefixtures("pauses")
+def test_a_read_that_answers_starts_the_count_again() -> None:
+    """Eight failed reads, never five in a row, leave the run's own verdict."""
+    status, tools = run(*[BROKEN] * 4, RUNNING, *[BROKEN] * 4, RED)
     assert status == 1
+    assert "did not rebuild to the published bytes" in tools.err
+
+
+@pytest.mark.usefixtures("pauses")
+@pytest.mark.parametrize(
+    ("unread", "why"),
+    [
+        (BROKEN, "failed to get run: HTTP 502"),
+        (Answer(out=b"[]"), "gh's answer is not an object"),
+        (Answer(out=b'{"conclusion":""}'), "status is not a string"),
+        (Answer(out=b'{"status":"completed"}'), "conclusion is not a string"),
+    ],
+)
+def test_five_failed_reads_in_a_row_are_no_verdict(unread: Answer, why: str) -> None:
+    """A forge that did not answer never reads as bytes that differ."""
+    status, tools = run(RUNNING, *[unread] * 5)
+    assert (status, tools.out) == (1, SAID)
     assert tools.err == (
-        f"::error::{COMMAND}: v1.2.3: the rebuild could not be watched to its end:"
-        f" {ADDRESS}\n  failed to get run: HTTP 502\n"
+        f"::error::{COMMAND}: v1.2.3: the rebuild could not be read to its end:"
+        f" {ADDRESS}\n" + f"  {why}\n" * 5
     )
 
 
@@ -110,7 +158,7 @@ def test_a_watch_that_breaks_is_no_verdict() -> None:
     "printed", [b"", f"see {ADDRESS}\n".encode(), f"{ADDRESS}/jobs\n".encode()]
 )
 def test_a_start_that_names_no_run_is_refused(printed: bytes) -> None:
-    """The run's address is a line of its own; without one nothing is watched."""
+    """The run's address is a line of its own; without one nothing is read."""
     status, tools = run(start=Answer(out=printed))
     assert (status, tools.out) == (1, "")
     assert tools.err == (

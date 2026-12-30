@@ -455,7 +455,7 @@ roll-forward.
   was judged. A finding that the release "cannot be rebuilt by its own
   workflow" has no such run: the tag holds no audit to start, and the
   next release is what clears it. One that the rebuild "could not be
-  watched to its end" is no verdict either: read the run at its address.
+  read to its end" is no verdict either: read the run at its address.
 
   In the run at the tag, the job "Same bytes, or say so loudly" names
   the release and the class. A finding there that it "could not be

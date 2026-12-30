@@ -18,11 +18,11 @@ tag cut before its repository adopted the audit holds no such workflow,
 so nothing of its builder is there to rebuild it: red by name until the
 next release.
 
-A WATCH THAT BREAKS IS NO VERDICT. `gh run watch` ends 1 for a run that
-is not green and says nothing of it on standard error; it ends 1 too
-where a read of the forge failed, and says why there. The second is said
-as itself, so a forge that did not answer never reads as bytes that
-differ.
+A READ THAT FAILS IS NO VERDICT. The run at the tag goes on whatever the
+reads of it do, so one that fails is read again. READS in a row are a
+refusal that says so, in `gh`'s words. The verdict is the run's own
+`conclusion` and nothing else, so a forge that did not answer never
+reads as bytes that differ.
 
 stdlib only.
 """
@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import re
 import subprocess
+import time
 from pathlib import PurePosixPath
 
 from belt import decoded, findings, inputs, pinned, workflow_command
@@ -40,9 +41,9 @@ from belt.release import forge, repro_resolve
 # The address of the run `gh workflow run` started, on a line of its own.
 RUN = re.compile(r"^https://\S+/actions/runs/[0-9]+$", re.MULTILINE | re.ASCII)
 
-# The seconds between two reads of the run. A rebuild takes minutes, and
-# `gh`'s own 3 would read the forge some hundreds of times in each.
+# The seconds between two reads of the run, and how many may fail in a row.
 INTERVAL = 30
+READS = 5
 
 
 def latest(repo: str) -> str:
@@ -110,38 +111,68 @@ def start(repo: str, file: str, tag: str) -> str:
     return named[0]
 
 
-def watch(repo: str, tag: str, address: str) -> None:
-    """Wait for the run at a tag to end, its jobs shown as they go.
+class UnreadError(Exception):
+    """One read of the run that gave no answer, `str()` saying why."""
+
+
+def conclusion(repo: str, address: str) -> str | None:
+    """Read once how the run at an address ended.
+
+    Returns:
+        Its conclusion, or None while it runs.
 
     Raises:
-        findings.RefusedError: it ended anything but green, or `gh` could
-            not watch it to its end.
+        UnreadError: `gh` refused, or its answer is not a run's.
 
     """
     done = subprocess.run(
         [
             pinned.tool("gh"),
             "run",
-            "watch",
+            "view",
             address.rpartition("/")[2],
             "--repo",
             repo,
-            "--exit-status",
-            "--interval",
-            str(INTERVAL),
+            "--json",
+            "status,conclusion",
         ],
-        stderr=subprocess.PIPE,
+        capture_output=True,
     )
-    if done.returncode == 0:
-        return
-    if words := decoded.shown_text(done.stderr).strip():
-        raise findings.RefusedError(
-            f"{tag}: the rebuild could not be watched to its end: {address}",
-            [words],
-            annotate=True,
-        )
+    if done.returncode != 0:
+        raise UnreadError(decoded.shown_text(done.stderr).strip())
+    try:
+        run = decoded.as_object(decoded.load_json(done.stdout), "gh's answer")
+        status = decoded.as_str(run.get("status"), "status")
+        ended = decoded.as_str(run.get("conclusion"), "conclusion")
+    except decoded.UndecodableError as err:
+        raise UnreadError(str(err)) from err
+    return ended if status == "completed" else None
+
+
+def wait(repo: str, tag: str, address: str) -> str:
+    """Read the run at an address until it has ended.
+
+    Returns:
+        Its conclusion.
+
+    Raises:
+        findings.RefusedError: READS reads in a row failed.
+
+    """
+    failed: list[str] = []
+    while len(failed) < READS:
+        try:
+            ended = conclusion(repo, address)
+        except UnreadError as err:
+            failed.append(str(err))
+        else:
+            if ended is not None:
+                return ended
+            failed.clear()
+        time.sleep(INTERVAL)
     raise findings.RefusedError(
-        f"{tag} did not rebuild to the published bytes by its own workflow: {address}",
+        f"{tag}: the rebuild could not be read to its end: {address}",
+        failed,
         annotate=True,
     )
 
@@ -150,10 +181,13 @@ def main(argv: list[str]) -> int:
     """Rebuild the latest release at its own tag, and end as that run does.
 
     An input not set, a latest release that cannot be read, a run that
-    does not start and one that is not green end it at the launcher.
+    does not start and one that cannot be read end it at the launcher.
 
     Returns:
         0: the run at the tag is green.
+
+    Raises:
+        findings.RefusedError: the run at the tag ended anything but green.
 
     """
     argparse.ArgumentParser(
@@ -165,5 +199,10 @@ def main(argv: list[str]) -> int:
     tag = latest(repo)
     address = start(repo, file, tag)
     workflow_command.notice(f"{file} rebuilds {tag}: {address}")
-    watch(repo, tag, address)
+    if wait(repo, tag, address) != "success":
+        raise findings.RefusedError(
+            f"{tag} did not rebuild to the published bytes by its own workflow:"
+            f" {address}",
+            annotate=True,
+        )
     return 0

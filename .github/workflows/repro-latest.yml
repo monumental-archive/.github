@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-26.04
     permissions:
       contents: read # reads the latest release
-      actions: write # starts the caller's workflow at the tag, and watches it
+      actions: write # starts the caller's workflow at the tag, and reads its run
     steps:
       - name: Resolve the canon tree (the ref the caller pinned)
         id: canon
