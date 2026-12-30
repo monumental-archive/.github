@@ -45,8 +45,9 @@ executable form:
    `mise run fix` writes those includes (#3860), in `mise.toml` and in
    each environment's file, below, at the commit and the version the gate
    stub pins. They stand above a marker line; what is below it is the
-   repository's own. `renovate.json` it writes whole: a rule a repository
-   needs goes in the org's preset.
+   repository's own. `renovate.json` is the repository's own file, held
+   only to extend the org's preset at a version (#3884); a rule that is
+   true of a kind of repository goes in the preset.
 
    The settings mise runs under are the canon's, in a generated file,
    `.config/mise/conf.d/canon.toml` (#3598): `mise run fix` writes it, and

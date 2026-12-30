@@ -31,10 +31,12 @@ written for two moments: wiring a repository in, and a release going wrong.
    section and, once `REUSE.toml` declares a licence,
    `SECURITY-INSIGHTS.yml`. An `.editorconfig` or a mise config the
    repository already has is left until it holds the line `fix` prints,
-   above the part that is its own. `git add` what it wrote, and lock the
+   above the part that is its own. A `renovate.json` it already has is
+   its own, and has to extend the org preset, by the line `fix` prints
+   where it does not (#3884). `git add` what it wrote, and lock the
    environments, as requirement 1 says. From then on `lint:canon-files`
-   holds each to its master: change `canon.toml` and run `mise run fix`,
-   never the file.
+   holds the canon's part of each to its master: change `canon.toml` and
+   run `mise run fix`, never that part.
 
    The rest is the repository's own, copied once from
    [`scaffold/`](../scaffold/), whose `README.md` has the list.

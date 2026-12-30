@@ -95,14 +95,16 @@ tracked file, `.github/canon.toml`: the default branch's name, and a
 table for each workflow the repository runs, named for its master in
 `workflow-templates/` and holding the `with:` inputs it passes, with the
 repository's comments on them. The canon pin stays where Renovate moves
-it, on the gate stub's `uses:` line, and every other workflow, each
-include of the belt in `mise.toml` and the `mise.<env>.toml` files, and
-the preset's version in `renovate.json` are written at that pin (#3860).
+it, on the gate stub's `uses:` line, and every other workflow, and each
+include of the belt in `mise.toml` and the `mise.<env>.toml` files, are
+written at that pin (#3860).
 What a repository may add to such a file is said in the file: its own
 part below the marker in `.editorconfig` and in the mise configs,
 everything outside the code-standard section in `CLAUDE.md`. Nobody edits
-the rest by hand. `renovate.json` takes no addition: a rule one kind of
-repository needs is the preset's.
+the rest by hand. `renovate.json` is the repository's own, and the canon
+holds one thing in it: that it extends the canon's preset, at the version
+Renovate moved it to (#3884). A rule that is true of a kind of repository
+still belongs in the preset, by review; the lint judges none.
 
 The canon's part of a mise config is root keys alone, a table's key
 written dotted (`task_config.includes`), so nothing a repository writes

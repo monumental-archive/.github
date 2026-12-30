@@ -7,7 +7,9 @@ delivered ones, read through the package.
 - T: what a held file keeps of its own (the version lefthook.yml names,
   what is below the marker of `.editorconfig` and of a mise config, all of
   CLAUDE.md but its one section) is in the rendering as it was, the rest
-  is the master's, and a second rendering changes nothing.
+  is the master's, and a second rendering changes nothing. A renovate.json
+  that extends the canon's preset is kept whole (#3884), and one of any
+  other shape is refused by its name.
 - T: a values file's branch and inputs read back from it, and from the
   workflow written from them, whose canon pins are the tree's.
 - R: a values file of any other shape is refused by its name.
@@ -50,6 +52,7 @@ from tests.support import prop_toml, trees
 from tests.support import prop_workflows as drawn
 from tests.support.ended import ended
 from tests.support.prop_damaged import broken
+from tests.support.prop_json import JSON
 from tests.support.prop_toml import VALUE
 
 if TYPE_CHECKING:
@@ -218,6 +221,48 @@ def test_all_of_claude_md_but_the_section_is_kept(
         tail = "\n" + "\n".join(rest) + last if rest else ""
         assert text == kept + ours + tail
     assert canon_files.sectioned(master, Held("CLAUDE.md", text)) == text
+
+
+VERSION = st.from_regex(r"v[0-9]\.[0-9]\.[0-9](-rc\.1)?", fullmatch=True)
+PRESET = VERSION.map(f"github>{CANON}#{{}}".format)
+# What names the canon's preset and is not it at a version.
+NEAR = st.sampled_from([
+    f"github>{CANON}",
+    f"github>{CANON}#main",
+    f"github>{CANON}:other#v1.2.3",
+    f"github>{CANON}x#v1.2.3",
+    f"xgithub>{CANON}#v1.2.3",
+])
+OWN = st.dictionaries(
+    st.sampled_from(["packageRules", "customManagers", "mise"]) | st.text(), JSON
+)
+EXTENDS = st.lists(PRESET | NEAR | JSON, max_size=3)
+
+
+@given(
+    OWN,
+    st.none() | EXTENDS | JSON,
+    st.sampled_from([None, 0, 2, "\t"]),
+    st.sampled_from(["", "\n", "\n\n"]),
+)
+def test_a_renovate_config_is_kept_whole_or_refused(
+    own: dict[str, object], extends: object, indent: int | str | None, last: str
+) -> None:
+    """Kept as written where its extends names the preset; else named."""
+    config = {**own, **({} if extends is None else {"extends": extends})}
+    held = Held("renovate.json", json.dumps(config, indent=indent) + last)
+    master = scaffold("renovate.json")
+    listed = config.get("extends", [])
+    if not decoded.is_array(listed):
+        with pytest.raises(decoded.UndecodableError) as unread:
+            canon_files.extending(master, held)
+        assert unread.value.subject == held.path
+    elif any(re.fullmatch(rf"github>{CANON}#v[0-9].*", str(each)) for each in listed):
+        assert canon_files.extending(master, held) == held.text
+    else:
+        with pytest.raises(UnderivedError) as refused:
+            canon_files.extending(master, held)
+        assert refused.value.subject == held.path
 
 
 # T: a workflow written from its table.
@@ -484,7 +529,7 @@ def test_lint_names_each_file_changed_since_fix_and_no_other(
         change = data.draw(changes(written))
         for name in written:
             if change.get(name) == "changed":
-                (root / name).write_text(f"# x\n{(root / name).read_text()}")
+                (root / name).write_text(f"\n{(root / name).read_text()}")
         trees.git(root, "add", "-A", "-f")
         for name, how in change.items():
             if how == "gone":
@@ -495,9 +540,13 @@ def test_lint_names_each_file_changed_since_fix_and_no_other(
     assert (fixed.status, fixed.err) == (0, "")
     assert re.findall(r"^fix:canon-files: (\S+): ", fixed.out, re.MULTILINE) == left
     assert f"fix:canon-files: {len(written)} file(s) are" in fixed.out
-    # Its own text above a master's section is kept, and an environment's
-    # config that is not tracked is none of the canon's.
-    kept = {("CLAUDE.md", "changed"), *((name, "untracked") for name in environments)}
+    # Its own text above a master's section is kept, and so is a Renovate
+    # config's; an environment's config that is not tracked is none of the
+    # canon's.
+    kept = {
+        *((name, "changed") for name in ("CLAUDE.md", "renovate.json")),
+        *((name, "untracked") for name in environments),
+    }
     red = {name for name, how in change.items() if (name, how) not in kept}
     named = re.findall(r"^lint:canon-files: (\S+): ", said.err, re.MULTILINE)
     assert sorted(named) == sorted({*red, *left})
