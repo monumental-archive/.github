@@ -2332,23 +2332,24 @@ So the two halves are split by who can honestly state them. The repo
 writes `biome.json` carrying `linter.domains` and nothing else, values
 `"all"` and nothing else, over the domains that are identity;
 `belt/biome_config.py` merges it with the org's rules and writes every
-`"none"` itself. A repo cannot write `"none"`, cannot name `project`,
-`types` or `test`, cannot carry a rule or an `overrides` block, and
-cannot stay silent about a framework its own package.json declares —
-that last one is the hole this mechanism would otherwise open, since
-silence would turn react's rules off for a React repo.
+`"none"` itself. A repo cannot write `"none"`, cannot name a domain that
+is the org's or no domain of biome's, cannot carry a rule or an
+`overrides` block, and cannot stay silent about a framework its own
+package.json declares — that last one is the hole this mechanism would
+otherwise open, since silence would turn react's rules off for a React
+repo.
 
 Which domains are identity is biome's metadata, not a judgement: each
-one is auto-enabled by a dependency, and `project` and `types`
-have no dependency trigger at all. `test` does and is still org-fixed,
-for the one reason worth arguing: a repo testing under `node:test`
-declares no runner package, and making `test` claimable would hand it a
-way to have no test rules and look conformant. `mise/biome-domains.tsv`
-records the table; `lint:biome-domains` re-derives every row
-from `biome explain` in the canon's own gate, and `audit:biome-rules`
-holds the domain LIST against the stable rules of the published
-schema, because a domain one of them carries and the table lacks would
-stay on everywhere.
+one is auto-enabled by a dependency, and the org's domains have no
+dependency trigger, `test` excepted. `test` has one and is still
+org-fixed, for the one reason worth arguing: a repo testing under
+`node:test` declares no runner package, and making `test` claimable
+would hand it a way to have no test rules and look conformant.
+`mise/biome-domains.tsv` records the table; `lint:biome-domains`
+re-derives every row from `biome explain` in the canon's own gate, and
+`audit:biome-rules` holds the domain LIST against the stable rules of
+the published schema, because a domain one of them carries and the
+table lacks would stay on everywhere.
 
 The generated config is what biome is run against, so the declaration
 never reaches the tool even if it lies: proven by planting a `biome.json`
