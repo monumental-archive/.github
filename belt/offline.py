@@ -26,10 +26,16 @@ ON = frozenset({"1", "true", "yes"})
 # cargo's own, which every command cargo starts inherits.
 CARGO = {"CARGO_NET_OFFLINE": "true"}
 # go's module proxy off, with no module let past it: one GOPRIVATE names is
-# otherwise fetched from its origin. And no checksum database, which go asks
-# at sum.golang.org, proxy or none, of a module it holds and go.sum does not
-# (both measured, go 1.27.5).
-GO = {"GOPROXY": "off", "GONOPROXY": "none", "GOSUMDB": "off"}
+# otherwise fetched from its origin. go asks the checksum database, proxy or
+# none, of a module it holds and go.sum does not, so the database is still
+# asked, at an address nothing can stand under: go refuses the module and
+# writes no go.sum. `GOSUMDB=off` would write a line nobody verified. (All
+# measured, go 1.27.5.)
+GO = {
+    "GOPROXY": "off",
+    "GONOPROXY": "none",
+    "GOSUMDB": "sum.golang.org file:///dev/null",
+}
 
 
 def asked() -> bool:
@@ -39,7 +45,13 @@ def asked() -> bool:
         True where the switch is on.
 
     """
-    return "MISE_OFFLINE" in os.environ and os.environ["MISE_OFFLINE"].lower() in ON
+    return (
+        os.environ.get(
+            "MISE_OFFLINE",
+            "",  # pragma: no mutate -- a default that is no word of ON reads as off, as "" does
+        ).lower()
+        in ON
+    )
 
 
 def given(switch: Mapping[str, str]) -> Mapping[str, str]:

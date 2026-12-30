@@ -304,7 +304,11 @@ def test_fix_fixes_then_formats_each_module(
 
 
 @pytest.mark.parametrize(
-    ("switch", "told"), [("1", "off,none,off"), ("0", "unset,unset,unset")]
+    ("switch", "told"),
+    [
+        ("1", "off,none,sum.golang.org file:///dev/null"),
+        ("0", "unset,unset,unset"),
+    ],
 )
 def test_go_makes_no_request_where_the_run_is_offline(
     tree: Tree,
@@ -313,7 +317,7 @@ def test_go_makes_no_request_where_the_run_is_offline(
     switch: str,
     told: str,
 ) -> None:
-    """No proxy, no module past it, no checksum database (#3753).
+    """No proxy, no module past it, no checksum database in reach (#3753).
 
     The lint's one run and the fix's two; online, each is as it was.
     """

@@ -49,5 +49,5 @@ def test_offline_a_tool_is_given_its_own_switch(
     assert offline.given(offline.GO) == {
         "GOPROXY": "off",
         "GONOPROXY": "none",
-        "GOSUMDB": "off",
+        "GOSUMDB": "sum.golang.org file:///dev/null",
     }
