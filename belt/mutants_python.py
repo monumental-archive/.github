@@ -2,11 +2,12 @@
 
 mutmut mutates a copy of the repository's package in `mutants/`, keeps
 its own map of which tests reach which function from one whole-suite run,
-and judges each mutant by the tests that run the line it changes. A mutant the tests still
-pass is a SURVIVOR, and a survivor is a named function to fix. The
-measure is no unexplained survivor, never a score (#1336): delete code
-it proves redundant, kill it with an assertion, or (the code must stay
-and no input can tell) exclude its line with a reason at the site.
+and judges each mutant by the tests that run the line it changes. A
+mutant the tests still pass is a SURVIVOR, and a survivor is a named
+function to fix. The measure is no unexplained survivor, never a score
+(#1336): delete code it proves redundant, kill it with an assertion, or
+(the code must stay and no input can tell) exclude its line with a reason
+at the site.
 
 ADOPTION IS MUTMUT'S OWN CONFIGURATION, tracked at the repository's
 root: a `[mutmut]` section in `setup.cfg`. Without one the leg skips
@@ -890,6 +891,17 @@ def prepare() -> list[str] | Skip:
     raise ExceptionGroup(label(LANGUAGE), refused)
 
 
+class RunFailedError(findings.RefusedError):
+    """A run of mutmut's that did not end well, or that the memory cap cut."""
+
+    def __init__(self, status: int, capped: int) -> None:
+        """Say its exit, and whether the cap ended part of it."""
+        super().__init__(
+            f"mutmut run exited {status}{limits.blame(capped)}; see above",
+            subject=LANGUAGE,
+        )
+
+
 class Ran(NamedTuple):
     """A run of mutmut's: its exit, what the memory cap ended, and its list.
 
@@ -917,19 +929,6 @@ def ran(venv: str, named: list[str]) -> Ran:
     return Ran(status, capped, listed(listing(venv, tree)))
 
 
-def failed(status: int, capped: int) -> findings.RefusedError:
-    """Say that a run of mutmut's did not end well.
-
-    Returns:
-        The refusal, for its caller to raise.
-
-    """
-    return findings.RefusedError(
-        f"mutmut run exited {status}{limits.blame(capped)}; see above",
-        subject=LANGUAGE,
-    )
-
-
 def nothing(where: str, held: str) -> int:
     """Say that a shard holds nothing of what there is to judge.
 
@@ -953,12 +952,12 @@ def judge(
         0 when every mutant was killed, 1 otherwise.
 
     Raises:
-        findings.RefusedError: mutmut's run failed, or it generated no
-            mutant.
+        RunFailedError: mutmut's run failed.
+        findings.RefusedError: it generated no mutant.
 
     """
     if done.status != 0:
-        raise failed(done.status, done.capped)
+        raise RunFailedError(done.status, done.capped)
     if not judged:
         raise findings.RefusedError(EMPTY, subject=LANGUAGE)
     paths = {module_of(path): path for path in files}
@@ -1091,8 +1090,9 @@ def build() -> int:
         0 when it is filled, or the leg skips.
 
     Raises:
-        findings.RefusedError: the package has no mutant, or the run failed
-            or the memory cap ended part of it, whose result would be kept.
+        RunFailedError: the run failed, or the memory cap ended part of it,
+            whose result would be kept.
+        findings.RefusedError: the package has no mutant.
 
     """
     files = prepare()
@@ -1111,7 +1111,7 @@ def build() -> int:
         raise findings.RefusedError(EMPTY, subject=LANGUAGE)
     status, capped = mutate(venv, Path.cwd(), [first])
     if status != 0 or capped:
-        raise failed(status, capped)
+        raise RunFailedError(status, capped)
     workflow_command.say(f"{label(LANGUAGE)}: {COPY}/ is filled")
     return 0
 

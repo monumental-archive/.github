@@ -684,10 +684,15 @@ def apart(step: Step) -> bool:
         mutants mutmut starts from (`kept_findings` does).
 
     """
-    return times(step) or kept(step) or flat(inputs(step).get("path", "")) in {
-        RESULTS_PATH,
-        COPY_PATH,
-    }
+    return (
+        times(step)
+        or kept(step)
+        or flat(inputs(step).get("path", ""))
+        in {
+            RESULTS_PATH,
+            COPY_PATH,
+        }
+    )
 
 
 def kept(step: Step) -> bool:

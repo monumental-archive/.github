@@ -16,9 +16,9 @@ its own and nothing on its path, and `PYTEST_ADDOPTS` ending with the
 belt's `-c` after a caller's value, in a session under a memory cap, which
 says which killed mutants are its own (#3211); its
 statuses written on as lines (#3177); the `mutants/` it starts from left
-as it is, and how `build` fills one (#3310). Which pragmas are asked about together, in what
-copy, and which are refused. The verdict and the readers of mutmut's
-names.
+as it is, and how `build` fills one (#3310). Which pragmas are asked about
+together, in what copy, and which are refused. The verdict and the readers
+of mutmut's names.
 The rows that run the real mutmut are tests/repo/test_mutants_python.py's.
 """
 

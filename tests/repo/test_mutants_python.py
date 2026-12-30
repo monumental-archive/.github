@@ -595,49 +595,27 @@ def pushed(
     return root
 
 
+type Verdict = tuple[int, list[str], str]
+
+
+@pytest.fixture
 def judged(
-    tree: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
-) -> tuple[int, str, str]:
-    """Judge the tree as a runner of the gate does.
-
-    Returns:
-        The status, what it printed and what it found.
-
-    """
-    monkeypatch.chdir(tree)
-    capfd.readouterr()
-    status = launcher.ended(lambda: mutants_python.main(["gate"]))
-    return status, *capfd.readouterr()
-
-
-@pytest.mark.parametrize(
-    ("change", "status", "mutants", "said"),
-    [
-        (edited, 1, 3, "Found 2 new or changed tests, "),
-        (extracted, 0, 3, ""),
-        (replaced, 0, 2, "1 test file(s) changed since the last run"),
-        (seeded, 0, 2, "changed; rerunning all mutants: tests/conftest.py\n"),
-        (edited_beside_a_file, 1, 3, "changed; rerunning all mutants: words.txt\n"),
-    ],
-    ids=lambda value: getattr(value, "__name__", None),
-)
-def test_a_run_from_the_kept_mutants_gives_the_verdict_of_one_from_nothing(
-    change: Callable[[Path], None],
-    status: int,
-    mutants: int,
-    said: str,
     pushed: Path,
     track: support.Track,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
-) -> None:
-    """In a tree checked out afresh, the kept directory's file times its own.
+) -> Callable[[Callable[[Path], None], str], tuple[Verdict, str]]:
+    """Judge a change to the push's tree as a runner of the gate does.
 
-    mutmut's own lines say what it made again: one module, and of the suite
-    the tests that reach the edited functions alone, or the whole.
+    Returns:
+        A function that makes the change in a tree checked out afresh, given
+        the push's `mutants/`, file times and all, where the tree is `kept`.
+        It returns the status, the leg's own lines and its findings, and all
+        that was printed.
+
     """
-    verdicts = {}
-    for name in ("nothing", "kept"):
+
+    def judge(change: Callable[[Path], None], name: str) -> tuple[Verdict, str]:
         tree = pushed.parent / name
         for args in (
             ("clone", "-q", str(pushed), str(tree)),
@@ -648,18 +626,54 @@ def test_a_run_from_the_kept_mutants_gives_the_verdict_of_one_from_nothing(
         track(tree)
         if name == "kept":
             shutil.copytree(pushed / "mutants", tree / "mutants")
-        done, out, err = judged(tree, monkeypatch, capfd)
-        lines = [line for line in out.splitlines() if line.startswith(GATED)]
-        verdicts[name] = (done, lines[1:], err)
-        assert ("(1 files mutated, 0 ignored, 2 unmodified)" in out) is (name == "kept")
-        assert ("rerunning all mutants" in out) is (
-            name == "kept" and "rerunning all mutants" in said
-        )
-        assert name == "nothing" or said in out
-    assert verdicts["kept"] == verdicts["nothing"]
-    done, lines, _ = verdicts["kept"]
-    assert done == status
-    assert lines[0] == f"{GATED}: shard 1/1 judges {mutants} of {mutants} mutant(s):"
+        monkeypatch.chdir(tree)
+        capfd.readouterr()
+        status = launcher.ended(lambda: mutants_python.main(["gate"]))
+        out, err = capfd.readouterr()
+        # Past the line that names the base.
+        _, *lines = [line for line in out.splitlines() if line.startswith(GATED)]
+        return (status, lines, err), out
+
+    return judge
+
+
+@pytest.mark.parametrize(
+    ("change", "want", "said"),
+    [
+        (edited, (1, 3), "Found 2 new or changed tests, "),
+        (extracted, (0, 3), "Found 1 new or changed tests, "),
+        (replaced, (0, 2), "1 test file(s) changed since the last run"),
+        (seeded, (0, 2), "changed; rerunning all mutants: tests/conftest.py\n"),
+        (
+            edited_beside_a_file,
+            (1, 3),
+            "changed; rerunning all mutants: words.txt\n",
+        ),
+    ],
+    ids=["edited", "extracted", "replaced", "seeded", "beside"],
+)
+def test_a_run_from_the_kept_mutants_gives_the_verdict_of_one_from_nothing(
+    change: Callable[[Path], None],
+    want: tuple[int, int],
+    said: str,
+    judged: Callable[[Callable[[Path], None], str], tuple[Verdict, str]],
+) -> None:
+    """The status, the counts and the findings, each alike.
+
+    mutmut's own lines say what it made again: one module, and of the suite
+    the tests that reach the edited functions alone, or the whole.
+    """
+    nothing, _ = judged(change, "nothing")
+    kept, out = judged(change, "kept")
+    assert kept == nothing
+    status, mutants = want
+    assert kept[0] == status
+    assert kept[1][0] == (
+        f"{GATED}: shard 1/1 judges {mutants} of {mutants} mutant(s):"
+    )
+    assert "(1 files mutated, 0 ignored, 2 unmodified)" in out
+    assert said in out
+    assert ("rerunning all mutants" in out) is ("rerunning all mutants" in said)
 
 
 def test_a_failed_run_with_the_shards_mutants_listed_is_red(

@@ -666,9 +666,7 @@ def mutmut() -> int:
     """
     lock = MISE / pytest_env.PROJECT / "uv.lock"
     digest = hashlib.sha256(lock.read_bytes()).hexdigest()
-    workflow_command.assign(
-        Path(inputs.required("GITHUB_OUTPUT")), {"digest": digest}
-    )
+    workflow_command.assign(Path(inputs.required("GITHUB_OUTPUT")), {"digest": digest})
     workflow_command.say(f"{NAME}: {digest} for the lock of mutmut")
     return 0
 

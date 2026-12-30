@@ -4,9 +4,9 @@ pytest, pytest-xdist, coverage, Hypothesis and mutmut are one
 environment, not five tools: coverage and mutmut run pytest in their
 own process, and pytest imports the workers and Hypothesis. So they
 are one uv project in the belt, `mise/pytest/`: pinned exact in its
-`pyproject.toml`, locked by hash in its `uv.lock`, both delivered like
-every belt config. Renovate's pep621 manager reads the pins and
-re-locks.
+`pyproject.toml`, locked by hash, and mutmut by its commit (#3310), in
+its `uv.lock`, both delivered like every belt config. Renovate's pep621
+manager reads the pins and re-locks.
 
 `python()` builds the environment, uv's default `.venv` beside
 the project, and names its interpreter. `--locked` refuses a lock
