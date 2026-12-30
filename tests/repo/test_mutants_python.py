@@ -7,7 +7,8 @@ and function, a mutant no test reaches red by name, one whose tests
 ended in an exception red with its code (#3198), a timeout green and
 counted killed, a shard's share, a shard with no mutant, the
 gate's listing and its judgement of a touched function alone (#2698,
-#3089), by the mutants a shard is dealt and no other (#3829), a run
+#3089), by the mutants a shard is dealt and no other (#3829), and alike
+from nothing and from the `mutants/` a push's `build` left (#3310), a run
 red at its baseline, a package with no mutant, and the canon's shape,
 a mutated package named `belt`. mutmut is given what it is designed
 for (#2706): its section names the unit suite, so a repository row
@@ -17,6 +18,7 @@ filter names it. The leg's own decisions are tests/unit/test_mutants_python.py's
 """
 
 import configparser
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -54,7 +56,7 @@ def test_spin() -> None:
     assert spin.spin(3) == 3
 """
 # Beside the chain's function in one module: one its test never checks,
-# and one under a decorator, where mutmut makes no mutant.
+# and one under a caching decorator, where mutmut makes no mutant.
 BESIDE = '''
 
 def weak(a: int) -> bool:
@@ -364,7 +366,7 @@ def test_the_gate_judges_the_touched_function_alone(
 def test_a_touched_function_that_holds_no_mutant_starts_no_run(
     beside: Callable[[str], None], capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """None is made under a decorator: mutmut's list names the others' alone."""
+    """None is made under a caching decorator: mutmut's list names the others' alone."""
     beside('"""Double."""')
     status = launcher.ended(lambda: mutants_python.main(["gate"]))
     out, err = capfd.readouterr()
@@ -457,6 +459,207 @@ def test_the_listing_counts_what_the_real_mutmut_generates(
     )
     assert output.read_text() == f"count={len(several)}\nshards=[1]\nof=1\n"
     assert not Path("mutants").exists()
+
+
+# A push's tree (#3310): a module the change is made to and one it leaves, a
+# function nothing reaches, and a file the tests read that is no Python.
+KEPT = {
+    "pkg/__init__.py": '"""A package."""\n',
+    "pkg/one.py": '''"""One."""
+
+
+def double(a: int) -> int:
+    """Double."""
+    return a * 2
+
+
+def old(a: int) -> int:
+    """Add three."""
+    return a + 3
+
+
+def weak(a: int) -> bool:
+    """Called, and its answer never checked."""
+    return a > 0
+
+
+def seed(a: int) -> int:
+    """Nothing calls this yet."""
+    return a + 7
+''',
+    "pkg/two.py": support.ADD,
+    "tests/__init__.py": "",
+    "tests/conftest.py": "import pytest\n\nfrom pkg import one\n",
+    "tests/test_one.py": """from pkg import one
+
+
+def test_double() -> None:
+    assert one.double(3) == 6
+
+
+def test_weak() -> None:
+    one.weak(5)
+""",
+    "tests/test_old.py": """from pkg import one
+
+
+def test_old() -> None:
+    assert one.old(2) == 5
+""",
+    "tests/test_two.py": """from pathlib import Path
+
+from pkg import two
+
+
+def test_add() -> None:
+    assert two.add(2, 3) == 5
+
+
+def test_words() -> None:
+    assert Path("words.txt").read_text()
+""",
+    "words.txt": "one\n",
+}
+DOUBLE = "    return a * 2\n"
+SEEDED = """
+
+@pytest.fixture(autouse=True)
+def _seeded() -> None:
+    assert one.seed(1) == 8
+"""
+
+
+def edited(tree: Path) -> None:
+    """Rewrite one function, and touch one that has survivors."""
+    module = tree / "pkg" / "one.py"
+    text = module.read_text().replace(DOUBLE, "    return a + a\n")
+    module.write_text(text.replace("Called, and", "It is called, and"))
+
+
+def extracted(tree: Path) -> None:
+    """Move a function's work into a helper no test names."""
+    module = tree / "pkg" / "one.py"
+    helper = f'\n\ndef twice(a: int) -> int:\n    """Double."""\n{DOUBLE}'
+    text = module.read_text().replace(DOUBLE, "    return twice(a)\n")
+    module.write_text(text + helper)
+
+
+def replaced(tree: Path) -> None:
+    """Delete a test file, and give its function another name and test."""
+    module = tree / "pkg" / "one.py"
+    module.write_text(module.read_text().replace("def old", "def fresh"))
+    test = tree / "tests" / "test_old.py"
+    text = test.read_text().replace("old", "fresh")
+    test.unlink()
+    (tree / "tests" / "test_fresh.py").write_text(text)
+
+
+def seeded(tree: Path) -> None:
+    """Have the conftest alone reach the function the change touches."""
+    module = tree / "pkg" / "one.py"
+    module.write_text(module.read_text().replace("calls this yet", "else calls this"))
+    conftest = tree / "tests" / "conftest.py"
+    conftest.write_text(conftest.read_text() + SEEDED)
+
+
+def edited_beside_a_file(tree: Path) -> None:
+    """Rewrite a function, and change the file a test reads."""
+    edited(tree)
+    (tree / "words.txt").write_text("two\n")
+
+
+@pytest.fixture
+def pushed(
+    tmp_path: Path, mutants_gate: Callable[[Path], None], track: support.Track
+) -> Path:
+    """Plant the push's tree and fill its `mutants/`, as the push's job does.
+
+    Its section says what the canon's does where a file has changed.
+
+    Returns:
+        The tree.
+
+    """
+    root = tmp_path / "push"
+    canon = configparser.ConfigParser()
+    canon.read_string((repo_support.CANON / "setup.cfg").read_text())
+    policy = canon.get("mutmut", "on_dependency_change")
+    setup = f"{support.MUTMUT_SETUP}also_copy = words.txt\n"
+    planted = KEPT | {"setup.cfg": f"{setup}on_dependency_change = {policy}\n"}
+    for name, text in planted.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    track(root)
+    mutants_gate(root)
+    assert mutants_python.main(["build"]) == 0
+    return root
+
+
+def judged(
+    tree: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> tuple[int, str, str]:
+    """Judge the tree as a runner of the gate does.
+
+    Returns:
+        The status, what it printed and what it found.
+
+    """
+    monkeypatch.chdir(tree)
+    capfd.readouterr()
+    status = launcher.ended(lambda: mutants_python.main(["gate"]))
+    return status, *capfd.readouterr()
+
+
+@pytest.mark.parametrize(
+    ("change", "status", "mutants", "said"),
+    [
+        (edited, 1, 3, "Found 2 new or changed tests, "),
+        (extracted, 0, 3, ""),
+        (replaced, 0, 2, "1 test file(s) changed since the last run"),
+        (seeded, 0, 2, "changed; rerunning all mutants: tests/conftest.py\n"),
+        (edited_beside_a_file, 1, 3, "changed; rerunning all mutants: words.txt\n"),
+    ],
+    ids=lambda value: getattr(value, "__name__", None),
+)
+def test_a_run_from_the_kept_mutants_gives_the_verdict_of_one_from_nothing(
+    change: Callable[[Path], None],
+    status: int,
+    mutants: int,
+    said: str,
+    pushed: Path,
+    track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """In a tree checked out afresh, the kept directory's file times its own.
+
+    mutmut's own lines say what it made again: one module, and of the suite
+    the tests that reach the edited functions alone, or the whole.
+    """
+    verdicts = {}
+    for name in ("nothing", "kept"):
+        tree = pushed.parent / name
+        for args in (
+            ("clone", "-q", str(pushed), str(tree)),
+            ("-C", str(tree), "update-ref", "refs/remotes/origin/main", "HEAD"),
+        ):
+            subprocess.run(["git", *args], env=support.environment(), check=True)
+        change(tree)
+        track(tree)
+        if name == "kept":
+            shutil.copytree(pushed / "mutants", tree / "mutants")
+        done, out, err = judged(tree, monkeypatch, capfd)
+        lines = [line for line in out.splitlines() if line.startswith(GATED)]
+        verdicts[name] = (done, lines[1:], err)
+        assert ("(1 files mutated, 0 ignored, 2 unmodified)" in out) is (name == "kept")
+        assert ("rerunning all mutants" in out) is (
+            name == "kept" and "rerunning all mutants" in said
+        )
+        assert name == "nothing" or said in out
+    assert verdicts["kept"] == verdicts["nothing"]
+    done, lines, _ = verdicts["kept"]
+    assert done == status
+    assert lines[0] == f"{GATED}: shard 1/1 judges {mutants} of {mutants} mutant(s):"
 
 
 def test_a_failed_run_with_the_shards_mutants_listed_is_red(

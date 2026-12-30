@@ -2396,7 +2396,8 @@ jobs:
   # above: the same switch, base and measure. mutmut selects by function
   # and not by line, so every mutant of a touched function is judged, and
   # the runners share them out by name, one function's between several
-  # (belt/mutants_python.py). Due as Rust's runners are: where the listing
+  # (belt/mutants_python.py). Each starts from the `mutants/` the push to the
+  # default branch left (#3310). Due as Rust's runners are: where the listing
   # passed and counted any.
   python-mutants:
     name: gate (python mutants ${{ matrix.shard }}/${{ needs.python-mutants-listing.outputs.of }})
@@ -2465,10 +2466,128 @@ jobs:
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
+      # Two commits of mutmut call themselves one version, so the entry names
+      # the lock mutmut is built from (belt/gate_cache_key.py).
+      - name: Name the mutmut the kept mutants are of
+        id: mutmut
+        run: mise run belt -- gate-cache-key mutmut
+
+      # unattested-path: same standing as the `gate` job's tool cache, whose
+      # marker says what restoring it spends: this job signs and publishes
+      # nothing either. `python-mutants-build` alone saves it (#3310), one
+      # entry a push under its commit, so a pull request takes the newest by
+      # the fallback. With none, mutmut makes it here.
+      - name: Restore the kept mutants (unsigned gate only)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: mutants
+          key: mutants-python-${{ runner.os }}-${{ steps.mutmut.outputs.digest }}-${{ github.sha }}
+          restore-keys: >-
+            ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
+            && format('mutants-python-{0}-{1}-', runner.os, steps.mutmut.outputs.digest) || '' }}
+
       - name: Mutate this shard of what the change touched, and name every unexplained survivor
         env:
           MUTANTS_SHARD: ${{ matrix.shard }}/${{ needs.python-mutants-listing.outputs.of }}
         run: mise run test:python-mutants
+
+  # THE MUTANTS PYTHON'S MUTATION STARTS FROM (#3310). mutmut generates the
+  # mutants of the whole package and runs the whole suite, to learn which
+  # test reaches which function, before the first mutant, and it is designed
+  # to start again from the `mutants/` an earlier run left. So the push to
+  # the default branch makes that directory (belt/mutants_python.py's
+  # `build`) and saves it for the runners above and repo-mutants.yml's.
+  # mutmut has no command that only prepares, so it judges one mutant,
+  # whose result nothing reads.
+  #
+  # It restores no `mutants/`: each entry is made from nothing, so nothing
+  # drifts from one to the next. It asks nothing of GATE_MUTANTS, since the
+  # weekly run reads no switch and starts from the same entry.
+  #
+  # The first two terms are ORG_GATE_CACHE_SAVE's own: a job's `if:` is
+  # given no `env`.
+  python-mutants-build:
+    name: gate (python mutation build)
+    needs: plan
+    if: >-
+      ${{ github.event_name == 'push'
+      && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      && needs.plan.outputs.python-mutants != 'false' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+      MISE_LOCKED: "1"
+    steps:
+      - name: Check out caller repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, as the runners have it.
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Before any step that starts mise (#3594).
+      - name: Name mise's copy of the canon
+        id: includes
+        uses: $/.github/actions/mise-includes
+
+      # unattested-path: same standing as the `gate` job's tool cache, whose
+      # marker says what restoring this entry spends too: this job signs and
+      # publishes nothing.
+      - name: Restore mise's copy of the canon
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.includes.outputs.path }}
+          key: ${{ steps.includes.outputs.key }}
+
+      - name: Install mise and the belt's Python
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.22
+          cache: false
+          install_args: python
+
+      # The first test row's entry (#3460): this job compiles no belt tool,
+      # and what its suite starts is what that row installed.
+      - name: Name the tool cache
+        id: tool-key
+        env:
+          # Before the cache is restored: this step installs nothing.
+          MISE_TASK_RUN_AUTO_INSTALL: "false"
+          SLOT: ${{ needs.plan.outputs.test-slot }}
+        run: mise run belt -- gate-cache-key tool "mise-v4-${SLOT}"
+
+      # unattested-path: same standing as the `gate` job's tool cache,
+      # whose marker says what restoring it spends: this job signs and
+      # publishes nothing either. The test row alone saves it (#3460).
+      - name: Restore the tool cache (unsigned gate only)
+        id: tool-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.tool-key.outputs.paths }}
+          key: ${{ steps.tool-key.outputs.key }}
+          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
+
+      # Two commits of mutmut call themselves one version, so the entry names
+      # the lock mutmut is built from (belt/gate_cache_key.py).
+      - name: Name the mutmut the kept mutants are of
+        id: mutmut
+        run: mise run belt -- gate-cache-key mutmut
+
+      - name: Make the mutants the mutation runners start from
+        env:
+          MISE_ENV: python
+        run: mise run belt -- mutants-python build
+
+      # unattested-path: the write half of the entry the mutation runners
+      # restore, on its standing (#3310). A build that failed ends the job
+      # before it, so an entry is always whole.
+      - name: Save the kept mutants (default branch only)
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: mutants
+          key: mutants-python-${{ runner.os }}-${{ steps.mutmut.outputs.digest }}-${{ github.sha }}
 
   # WHETHER THE TYPESCRIPT A CHANGE TOUCHES HOLDS A MUTANT, ASKED ONCE
   # (#3115). The plan cannot list the mutants, since it installs nothing
@@ -2732,6 +2851,7 @@ jobs:
       - go-mutants-build
       - python-mutants-listing
       - python-mutants
+      - python-mutants-build
       - typescript-mutants-listing
       - typescript-mutants
       - typescript-mutants-verdict
@@ -2812,6 +2932,9 @@ jobs:
               && vars.GATE_MUTANTS != 'off' }}
             python mutants=${{ needs.python-mutants.result }}=${{ needs.python-mutants-listing.result == 'success'
               && needs.python-mutants-listing.outputs.count != '0' }}
+            python mutation build=${{ needs.python-mutants-build.result }}=${{ github.event_name == 'push'
+              && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+              && needs.plan.outputs.python-mutants != 'false' }}
             typescript mutants listing=${{ needs.typescript-mutants-listing.result }}=${{ github.event_name == 'pull_request'
               && needs.plan.outputs.typescript-mutants != 'false' && needs.plan.outputs.typescript-mutants-of > 1
               && vars.GATE_MUTANTS != 'off' }}

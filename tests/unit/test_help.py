@@ -485,17 +485,18 @@ options:
   --legs LEGS
 """,
     "gate-cache-key": """\
-usage: belt gate-cache-key [-h] {tool,built,includes,cargo} ...
+usage: belt gate-cache-key [-h] {tool,built,includes,cargo,mutmut} ...
 
-Name the gate's caches: the tool cache, and the cargo caches' inputs.
+Name the gate's caches: the tool cache, and what the others are made from.
 
 positional arguments:
-  {tool,built,includes,cargo}
+  {tool,built,includes,cargo,mutmut}
     tool                name the tool cache (#1406)
     built               say whether the job built a tool (#3460)
     includes            hold where mise keeps its copy of the canon (#3594)
     cargo               digest the compiler and the inputs the cargo caches
                         hold
+    mutmut              digest the lock mutmut is built from (#3310)
 
 options:
   -h, --help            show this help message and exit
@@ -576,6 +577,12 @@ options:
 """,
     "gate-cache-key cargo": """\
 usage: belt gate-cache-key cargo [-h]
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "gate-cache-key mutmut": """\
+usage: belt gate-cache-key mutmut [-h]
 
 options:
   -h, --help  show this help message and exit
@@ -942,17 +949,25 @@ options:
   --gate      the gate's shards
 """,
     "mutants-python": """\
-usage: belt mutants-python [-h] {gate,listing} ...
+usage: belt mutants-python [-h] {gate,listing,build} ...
 
 Run this shard's Python mutants
 
 positional arguments:
-  {gate,listing}
-    gate          judge the functions the change touches
-    listing       count the mutants the gate judges, for GITHUB_OUTPUT
+  {gate,listing,build}
+    gate                judge the functions the change touches
+    listing             count the mutants the gate judges, for GITHUB_OUTPUT
+    build               fill the directory the runs start from, and judge
+                        nothing
 
 options:
-  -h, --help      show this help message and exit
+  -h, --help            show this help message and exit
+""",
+    "mutants-python build": """\
+usage: belt mutants-python build [-h]
+
+options:
+  -h, --help  show this help message and exit
 """,
     "mutants-python gate": """\
 usage: belt mutants-python gate [-h]

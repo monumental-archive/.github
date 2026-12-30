@@ -799,11 +799,21 @@ def test_the_runners_are_what_the_listing_names(
     assert leg["MUTANTS_SHARD"] == f"${{{{ matrix.shard }}}}/${{{{ {said}.of }}}}"
 
 
-# The build Rust's runners start from (#3370), made by the push.
+# What Rust's, Go's and Python's runners start from (#3370, #3460, #3310),
+# made by the push: each its job, and its line in the results.
 BUILD = "rust-mutants-build"
+KEPT = "python-mutants-build"
 
 
-def test_the_push_makes_the_build_and_ci_needs_it() -> None:
+@pytest.mark.parametrize(
+    ("language", "line"),
+    [
+        ("rust", "rust mutation build"),
+        ("go", "gomu build"),
+        ("python", "python mutation build"),
+    ],
+)
+def test_the_push_makes_the_build_and_ci_needs_it(language: str, line: str) -> None:
     """Due where the push may save a cache and the tree adopts, and only there.
 
     It asks nothing of the switch: the weekly run starts from it too.
@@ -811,9 +821,10 @@ def test_the_push_makes_the_build_and_ci_needs_it() -> None:
     env = decoded.as_object(workflow_yaml.document(WORKFLOW)["env"], "env")
     saving = " ".join(decoded.as_str(env["ORG_GATE_CACHE_SAVE"], "SAVE").split())
     saving = saving.removeprefix("${{ ").removesuffix(" }}")
-    asked = asked_by(BUILD)
-    assert asked == f"{saving} && needs.plan.outputs.rust-mutants != 'false'"
-    assert required("rust mutation build", BUILD, asked)
+    job = f"{language}-mutants-build"
+    asked = asked_by(job)
+    assert asked == f"{saving} && needs.plan.outputs.{language}-mutants != 'false'"
+    assert required(line, job, asked)
 
 
 def test_the_build_is_made_as_a_runner_makes_it() -> None:
@@ -829,6 +840,17 @@ def test_the_build_is_made_as_a_runner_makes_it() -> None:
     assert shared[-1]["name"] == "Name the compiler the cargo caches hold"
     assert workflow_yaml.steps(jobs[BUILD])[: len(shared)] == shared
     assert jobs[BUILD]["env"] == jobs["rust-mutants"]["env"]
+
+
+def test_the_kept_mutants_are_made_as_a_runner_starts() -> None:
+    """The runners' steps and environment, up to the restore of what this makes."""
+    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
+    shared = workflow_yaml.steps(jobs["python-mutants"])[:-2]
+    *first, make, save = workflow_yaml.steps(jobs[KEPT])
+    assert first == shared
+    assert make["run"] == "mise run belt -- mutants-python build"
+    assert save["name"] == "Save the kept mutants (default branch only)"
+    assert jobs[KEPT]["env"] == jobs["python-mutants"]["env"]
 
 
 @pytest.mark.parametrize(

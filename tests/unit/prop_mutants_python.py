@@ -37,6 +37,7 @@ from belt import (
     findings,
     mutants_python,
     mutation_diff,
+    pytest_env,
     pytest_run,
     session,
 )
@@ -521,6 +522,46 @@ SHARD = (
     | st.sampled_from(["", " ", " 1/2\n", "1", "a/b"])
     | VALUE
 )
+
+
+@given(
+    made=st.dictionaries(
+        st.sampled_from(["pkg/a.py", "pkg/b.py", "pkg/c.py"]),
+        st.lists(MUTANT.map(lambda one: mangled(*one)), max_size=2),
+        max_size=3,
+    ),
+    done=st.tuples(st.integers(0, 2), st.integers(0, 2)),
+)
+def test_a_build_is_of_the_first_mutant_or_refused(
+    made: dict[str, list[str]], done: tuple[int, int]
+) -> None:
+    """The first of the first file with one; and no run that did not end well."""
+    ran: list[list[str]] = []
+
+    def mutate(_venv: str, _tree: Path, named: list[str]) -> tuple[int, int]:
+        ran.append(named)
+        return done
+
+    def generated(_venv: str, sources: dict[str, str]) -> list[str]:
+        (path,) = sources
+        return made[path]
+
+    with (
+        trees.standing(dict.fromkeys(made, "")),
+        pytest.MonkeyPatch.context() as patched,
+        contextlib.redirect_stdout(io.StringIO()),
+    ):
+        patched.setattr(mutants_python, "prepare", lambda: [*made])
+        patched.setattr(pytest_env, "python", lambda subject: subject)
+        patched.setattr(mutants_python, "generated", generated)
+        patched.setattr(mutants_python, "mutate", mutate)
+        got = outcome(lambda: mutants_python.main(["build"]))
+    every = [name for names in made.values() for name in names]
+    assert ran == [every[:1]][: len(every)]
+    if every and done == (0, 0):
+        assert got == 0
+    else:
+        assert isinstance(got, findings.RefusedError)
 
 
 @given(

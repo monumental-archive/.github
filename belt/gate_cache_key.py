@@ -1,4 +1,4 @@
-r"""Name the gate's caches: the tool cache, and the cargo caches' inputs.
+r"""Name the gate's caches: the tool cache, and what the others are made from.
 
 The gate's tool cache used to be restored and saved by mise-action itself
 (`cache: true`). That action restores by EXACT key only — its
@@ -139,6 +139,13 @@ found, or an `ldd` that fails (Darwin, musl), is `absent`: a runner
 without it builds nothing that needs it. A compiler found that cannot
 report its version is red, as `rustc` is (#1864). `ImageVersion` is read
 nowhere.
+
+THE KEPT `mutants/` NAMES ITS MUTMUT BY THE LOCK (#3310). The directory the
+Python mutation jobs start from is trusted by mutmut where its own version
+made it, and two commits of mutmut call themselves one version. So `mutmut`
+prints the sha256 of the belt's `mise/pytest/uv.lock`, which holds mutmut
+by its commit and pytest and its plugins by their hashes. The workflow puts
+it in the key and in the fallback prefix alike, and the commit after it.
 """
 
 import argparse
@@ -159,10 +166,12 @@ from belt import (
     inputs,
     mise_config,
     pinned,
+    pytest_env,
     selections,
     tracked,
     workflow_command,
 )
+from belt.tree import MISE
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -616,6 +625,7 @@ def parse(argv: list[str] | None) -> Args:
     caches.add_parser(
         "cargo", help="digest the compiler and the inputs the cargo caches hold"
     )
+    caches.add_parser("mutmut", help="digest the lock mutmut is built from (#3310)")
     return parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
@@ -644,6 +654,22 @@ def cargo(env: Mapping[str, str]) -> int:
     workflow_command.say(
         f"{NAME}: {digest} for {decoded.lines(verbose)[0]}, inputs {named}"
     )
+    return 0
+
+
+def mutmut() -> int:
+    """Write the digest of the lock mutmut is built from (#3310).
+
+    Returns:
+        0.
+
+    """
+    lock = MISE / pytest_env.PROJECT / "uv.lock"
+    digest = hashlib.sha256(lock.read_bytes()).hexdigest()
+    workflow_command.assign(
+        Path(inputs.required("GITHUB_OUTPUT")), {"digest": digest}
+    )
+    workflow_command.say(f"{NAME}: {digest} for the lock of mutmut")
     return 0
 
 
@@ -720,6 +746,8 @@ def main(argv: list[str], now: float | None = None) -> int:
     env = os.environ
     if args.cache == "cargo":
         return cargo(env)
+    if args.cache == "mutmut":
+        return mutmut()
     if args.cache == "includes":
         return includes()
     if args.cache == "built":
