@@ -8,7 +8,8 @@ process:
   module, narrowed to the one named; one go cannot place in its module
   is named as failed, never searched.
 - Invariance (V): a copy is the tracked files as they stand on disk, a
-  link as a link; a file that cannot be copied is refused by name.
+  link as a link and one gone from disk left out; a file that cannot be
+  copied is refused by name.
 - Invariance (V): whatever each pass finds, crashes on and prints, the
   stage holds each failing input as a crash and the inputs the rule
   keeps, and nothing else; the run ends naming each target's failed step;
@@ -201,9 +202,10 @@ def test_the_targets_are_those_go_lists_and_places(
     ]
 
 
-# A tracked path on disk: a file, or a link.
-ON_DISK = st.dictionaries(
-    st.sampled_from(["a", "d/b", "d/e/c", "two words", "\u00e9"]),
+PATHS = st.sampled_from(["a", "d/b", "d/e/c", "two words", "\u00e9"])
+# A tracked path: a file, or a link.
+TRACKED = st.dictionaries(
+    PATHS,
     st.one_of(
         st.binary(max_size=5),
         st.binary(max_size=5),
@@ -212,12 +214,16 @@ ON_DISK = st.dictionaries(
 )
 
 
-@given(ON_DISK, st.sampled_from([None, None, None, b"a file"]))
+@given(TRACKED, st.sets(PATHS), st.sampled_from([None, None, None, b"a file"]))
 def test_a_copy_is_the_tracked_files_as_they_stand(
     files: dict[str, bytes | str],
+    gone: set[str],
     blocked: bytes | None,
 ) -> None:
-    """A link stays one; a file with no place to go is refused by name."""
+    """A link stays one, and what is gone from disk, file or link, is left out.
+
+    A file with no place to go is refused by name.
+    """
     links = {name: to for name, to in files.items() if isinstance(to, str)}
     whole = {name: x for name, x in files.items() if isinstance(x, bytes)}
     with (
@@ -228,13 +234,16 @@ def test_a_copy_is_the_tracked_files_as_they_stand(
             Path(name).parent.mkdir(parents=True, exist_ok=True)
             Path(name).symlink_to(to)
             trees.git(root, "add", "-f", "--", name)
+        for name in gone & files.keys():
+            Path(name).unlink()
+        standing = files.keys() - gone
         dest = Path(scratch) / "copy"
         if blocked:
             dest.write_bytes(blocked)
-        if blocked and files:
+        if blocked and standing:
             with pytest.raises(findings.RefusedError) as refused:
                 fuzz_search_go.copied(dest)
-            first = min(files, key=str.encode)
+            first = min(standing, key=str.encode)
             assert str(refused.value) == f"could not copy {first} to search it"
             return
         fuzz_search_go.copied(dest)
@@ -242,8 +251,8 @@ def test_a_copy_is_the_tracked_files_as_they_stand(
         there = {str(path.relative_to(dest)): str(path.readlink()) for path in copies}
         for path in copies:
             path.unlink()
-        assert there == links
-        assert held(dest) == whole
+        assert there == {name: to for name, to in links.items() if name in standing}
+        assert held(dest) == {name: x for name, x in whole.items() if name in standing}
 
 
 @dataclass(frozen=True)
