@@ -808,7 +808,10 @@ def listed_finding(item: finding_records.Finding, *, detail: bool) -> str:
     if not (detail and item.detail):
         return f"{line}\n"
     block = f"<details><summary>detail</summary>\n\n{fenced('\n'.join(item.detail))}"
-    return f"{line}\n\n{textwrap.indent(block, '  ')}\n\n  </details>\n"
+    # By default it leaves out what Python calls blank, a line of U+00A0 among
+    # them: text to Markdown, which would end the item and its fence (#3789).
+    inside = textwrap.indent(block, "  ", lambda each: each != "\n")
+    return f"{line}\n\n{inside}\n\n  </details>\n"
 
 
 def task_of(numbered: tuple[int, Listed]) -> str:
