@@ -31,9 +31,10 @@ cargo-pgrx names the extension. It reads nothing else of the tarball.
 Refusals, each on stderr as an error workflow command and exit 1:
 
 - a missing tarball: the extension build did not produce that cell;
+- a directory of notices that is a link or holds one, whatever it points
+  at: what writes them writes files and directories alone;
 - a tarball without its `lib` or `extension` directory, or without
   either directory of notices;
-- a notice that is a link to nothing: it would not be shipped;
 - a tarball whose `extension` directory does not hold one control file.
 
 THE RECIPE'S DOCKERFILE. The Dockerfile for one of the consumer
@@ -149,9 +150,9 @@ def stage_arch(tarball: Path, pg: str, arch_dir: Path, shown: str) -> None:
     propagates.
 
     Raises:
-        findings.RefusedError: the tarball is missing, lacks `lib`,
-            `extension` or a directory of notices, or holds a notice that
-            is a link to nothing.
+        findings.RefusedError: the tarball is missing, has a link among
+            its notices, or lacks `lib`, `extension` or a directory of
+            notices.
 
     """
     if not tarball.is_file():
@@ -164,22 +165,29 @@ def stage_arch(tarball: Path, pg: str, arch_dir: Path, shown: str) -> None:
     archives.extract(tarball, unpacked)
     lib = Path("pkgroot/usr/lib/postgresql") / pg / "lib"
     share = Path("pkgroot/usr/share/postgresql") / pg / "extension"
+    # Before what is missing: a directory of notices that is a link to
+    # nothing is a link, and named as one.
+    for rel in NOTICES:
+        notices = unpacked / rel
+        for entry in (notices, *sorted(notices.rglob("*"))):
+            if entry.is_symlink():
+                raise findings.RefusedError(
+                    f"{shown}: {entry.relative_to(unpacked)} is a link;"
+                    " notices are files and directories alone",
+                    annotate=True,
+                )
     for rel in (lib, share, *NOTICES):
         if not (unpacked / rel).is_dir():
             raise findings.RefusedError(f"{shown} has no {rel}", annotate=True)
-    for rel in NOTICES:
-        for notice in sorted((unpacked / rel).rglob("*")):
-            if not notice.exists():
-                raise findings.RefusedError(
-                    f"{shown}: {notice.relative_to(unpacked)} is a link to nothing",
-                    annotate=True,
-                )
-    image = arch_dir / "image"
-    shutil.copytree(unpacked / lib, image / "lib", symlinks=True)
-    shutil.copytree(unpacked / share, image / "share" / "extension", symlinks=True)
-    licences = image / "usr" / "share" / "licenses" / extension_name(unpacked / share)
-    for rel in NOTICES:
-        shutil.copytree(unpacked / rel, licences / rel)
+    licences = Path("usr/share/licenses") / extension_name(unpacked / share)
+    shipped = {
+        lib: Path("lib"),
+        share: Path("share/extension"),
+        **{rel: licences / rel for rel in NOTICES},
+    }
+    for rel, into in shipped.items():
+        # A link in the library's or the extension's directory ships as one.
+        shutil.copytree(unpacked / rel, arch_dir / "image" / into, symlinks=True)
 
 
 class Cell(NamedTuple):

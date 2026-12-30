@@ -100,7 +100,6 @@ from __future__ import annotations
 import argparse
 import html
 import os
-import random
 import subprocess
 import sys
 import tempfile
@@ -115,6 +114,7 @@ from belt import (
     decoded,
     findings,
     fuzz_search,
+    property_seed,
     pytest_run,
     session,
     shard,
@@ -132,7 +132,8 @@ EXIT_USAGE = 2
 MAX_WORKERS = 8
 WORKERS = "ORG_TEST_WORKERS"
 LABELS = {"gate": "test:python-properties", "audit": "audit:python-properties"}
-SEED = "ORG_PROPERTY_SEED"
+# Every seed the audit draws is below this.
+SEED_BOUND = 2**64
 # Where Hypothesis keeps what it writes, read by each process it runs in.
 STORAGE = "HYPOTHESIS_STORAGE_DIRECTORY"
 # The pytest plugin every run loads: the profiles and the refusals.
@@ -384,7 +385,8 @@ def run(
     """Run the files under the profile, and the audit's guided pass after it.
 
     Returns:
-        0 when every property held, 1 otherwise.
+        0 when every property held, 1 otherwise. A malformed seed is a
+        refusal.
 
     Raises:
         findings.RefusedError: pytest could not collect the files.
@@ -393,9 +395,10 @@ def run(
     label = LABELS[profile]
     seed = None
     if profile == "audit":
-        given = shard.number(environ.get(SEED))
-        seed = random.getrandbits(64) if given is None else given
-        workflow_command.say(f"{label}: seed {seed} (reproduce: {SEED}={seed})")
+        seed = property_seed.read(environ, SEED_BOUND)
+        workflow_command.say(
+            f"{label}: seed {seed} (reproduce: ORG_PROPERTY_SEED={seed})"
+        )
     # Hypothesis's pytest plugin writes a patch of every failing example
     # under its storage directory, `.hypothesis` in the working tree by
     # default: outside it, so the run leaves the tree as it found it.

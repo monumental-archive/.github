@@ -2,9 +2,9 @@
 # Name the cache entry of mise's copy of the canon (#3594).
 #
 # A repository's mise configs include the belt from the canon at a commit, and
-# mise clones the canon's repository from github.com for each file they
-# include and for the belt's tasks, before it runs anything. It keeps what it
-# read under its cache directory, and a job that has the copy clones nothing.
+# mise clones the canon's repository from github.com, once for the files they
+# include and the belt's tasks together, before it runs anything. It keeps the
+# clone under its cache directory, and a job that has the copy clones nothing.
 # So each job that starts mise under the repository's own config restores the
 # copy first, and a refusal or a stall from github.com no longer ends it there.
 #
@@ -22,9 +22,10 @@
 # no other, so an entry can be of no use and never of the wrong commit.
 #
 # THE PATH is mise's default cache directory for each system, from its
-# documentation (docs/directories.md), and the two directories in it that hold
-# what an include and a task directory fetched. `belt gate-cache-key includes`
-# holds them to mise's own word before the entry is saved.
+# documentation (docs/directories.md), and two directories in it: the clone,
+# from which mise runs the belt's tasks, and the included files it read from
+# it. `belt gate-cache-key includes` holds them to mise's own word before the
+# entry is saved.
 #
 # WHAT THE ENTRY SPENDS is what the gate's tool cache does (ci.yml, "Restore
 # the tool cache"): mise does not fetch a copy it holds again, so a poisoned
