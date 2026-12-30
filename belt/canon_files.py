@@ -41,9 +41,13 @@ so that nothing the repository writes below falls into a table of the
 canon's. What the master has below MARKER is guidance for a new
 repository, written only where the file is empty or not there.
 
-THE PIN of the belt's includes, commit and version, and the version of the
-preset `renovate.json` extends, are the gate stub's too: the one the tree
-holds, or the one this writes there. With neither, the master's stand.
+THE PIN of the belt's includes, commit and version, is the gate stub's too:
+the one the tree holds, or the one this writes there. With neither, the
+master's stands.
+
+THE RENOVATE CONFIG, `renovate.json`, is the repository's file (#3884). The
+canon holds one thing in it, that it extends the canon's preset, at whatever
+version it names, and writes the master where there is no file.
 
 THE SETTINGS, SETTINGS, are what the canon decides of a repository's mise
 config, a file of mise's own beside the repository's `mise.toml` (#3598).
@@ -129,7 +133,7 @@ EXACT = 2**53 - 1
 CALL = re.compile(
     r"^(    uses: (\S+)@.*\n)(?:    with:\n(?:      .*\n)+)?", re.MULTILINE
 )
-# A canon version, and the one lefthook.yml's remote names.
+# A canon version, as lefthook.yml's remote and renovate.json's preset name it.
 VERSIONED = r"v[\w.+-]+"
 VERSION = re.compile(rf"ref: {VERSIONED}")
 # The line the canon's part of a file ends at, where the rest is the
@@ -367,6 +371,43 @@ def sectioned(master: str, held: Held) -> str:
     return text[: found.start()] + section + ("\n" + rest if rest else "")
 
 
+def extending(master: str, held: Held) -> str:
+    """Render renovate.json, the repository's own where it extends the preset.
+
+    Renovate moves the preset's version a release after the gate stub's
+    pin, so whichever the file names is kept, as every other key is.
+
+    Returns:
+        The held file as it is; the master where there is no file.
+
+    Raises:
+        decoded.UndecodableError: the held file does not decode, or its
+            `extends` is no list; the subject is the file.
+        UnderivedError: it does not extend the canon's preset.
+
+    """
+    if not held.text:
+        return master
+    try:
+        config = decoded.as_object(
+            decoded.load_json(held.text.encode()), "the document"
+        )
+        extends = decoded.as_array(config.get("extends", []), "extends")
+    except decoded.UndecodableError as err:
+        raise decoded.UndecodableError(str(err), subject=held.path) from None
+    preset = re.compile(rf"github>{re.escape(identity.repository())}#{VERSIONED}")
+    if any(isinstance(each, str) and preset.fullmatch(each) for each in extends):
+        return held.text
+    raise UnderivedError(
+        "does not extend the canon's preset",
+        [
+            "add this to its `extends`:",
+            *(f'"{found[0]}"' for found in preset.finditer(master)),
+        ],
+        subject=held.path,
+    )
+
+
 # Each file that is not a workflow, and how it is rendered from its master
 # and what the repository holds. An environment's mise config is one more
 # where the repository tracks it (`environments`).
@@ -379,7 +420,7 @@ RENDERED: dict[str, Callable[[str, Held], str]] = {
     "lefthook.yml": versioned,
     "mise.linux.toml": whole,
     "mise.toml": marked,
-    "renovate.json": whole,
+    "renovate.json": extending,
 }
 # Those the canon's own tree takes too (#3598): what the canon decides of a
 # tree's mise config, since mise runs the canon as it runs any repository.
@@ -414,21 +455,18 @@ def pin(workflows: Iterable[str], canon: str) -> str | None:
 
 
 def at(master: str, pinned: str | None) -> str:
-    """Write the tree's pin where a master takes the belt or the preset.
+    """Write the tree's pin where a master includes the belt.
 
     Returns:
-        The master, each include at the pin's commit and version and the
-        preset at its version; as it is where there is no pin, or one with
-        no version, which lint:canon-pins refuses on the gate stub.
+        The master, each include at the pin's commit and version; as it is
+        where there is no pin, or one with no version, which
+        lint:canon-pins refuses on the gate stub.
 
     """
     found = None if pinned is None else PINNED.match(pinned)
     if found is None:
         return master
-    sha, version = found[1], found[2]
-    text = master.replace(UNPINNED, f'?ref={sha}", # {version}')
-    preset = rf"(github>{re.escape(identity.repository())}#){VERSIONED}"
-    return re.sub(preset, rf"\g<1>{version}", text)
+    return master.replace(UNPINNED, f'?ref={found[1]}", # {found[2]}')
 
 
 def environments() -> list[str]:
