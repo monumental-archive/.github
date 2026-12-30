@@ -235,7 +235,7 @@ def a_function(name: str, returns: str = "INT /* i32 */", args: str = "") -> str
     """Return one pgrx-shaped function statement.
 
     pgrx's own spacing and banners, copied from the real capture: the
-    double space after CREATE is what `FUNC_RE` has to tolerate, so a
+    double space after CREATE is what the reader has to tolerate, so a
     fixture that tidied it would stop testing the thing.
 
     Returns:
@@ -460,11 +460,14 @@ def test_a_quoted_name_may_hold_a_parenthesis(derive: Derive, real: Real) -> Non
 def test_an_unclosed_argument_list_is_refused_by_name(
     derive: Derive, real: Real
 ) -> None:
-    """A function whose arguments never close is not guessed at."""
+    """A function whose arguments never close is not guessed at.
+
+    No `;` in an open bracket ends a statement.
+    """
     rest = f'"lab_extra"({"a INT, " * 40}z INT RETURNS INT'
-    unclosed = f"CREATE FUNCTION {rest};\n"
-    assert derive(real.prev, real.prev + unclosed) == stopped(
-        f"unbalanced parentheses in: {rest[:200]!r}"
+    unclosed = f"CREATE FUNCTION {rest};"
+    assert derive(real.prev, f"{real.prev}{unclosed}\n") == stopped(
+        f"unterminated statement in generated schema: {unclosed[:200]!r}"
     )
 
 
@@ -702,7 +705,7 @@ def test_an_unterminated_statement_fails_rather_than_truncating(
 ) -> None:
     """A schema the splitter cannot finish reading is not a smaller schema.
 
-    The message quotes its first line, to 200 characters.
+    The message quotes it from its first word, to 200 characters.
     """
     first = LONG_ROW.removesuffix(";\n")
     assert derive(real.prev, f"{first}\n-- unended\n") == stopped(
@@ -728,8 +731,175 @@ def test_an_unterminated_block_comment_fails_by_name(
 ) -> None:
     """A comment that never closes hides no statement: quoted to 200."""
     comment = f"/* {'x' * 250};\n"
+    line = real.prev.count("\n") + 1
     assert derive(real.prev, real.prev + comment) == stopped(
-        f"unterminated block comment: {comment.strip()[:200]!r}"
+        f"/* opened at line {line} is never closed: {comment[:200]!r}"
+    )
+
+
+def test_a_refusal_counts_its_lines_from_the_files_first(
+    derive: Derive, real: Real
+) -> None:
+    """The floor block a previous schema opens with is counted (#3706)."""
+    head = floor_block()
+    assert derive(f"{head}SELECT 'a;\n", real.new) == stopped(
+        f"' opened at line {head.count('\n') + 1} is never closed: \"'a;\\n\""
+    )
+
+
+# What a quote holds is never read as SQL (#3706).
+def test_a_default_with_a_comma_or_a_bracket_drops_by_its_types(
+    derive: Derive,
+) -> None:
+    """A comma in a literal or in `[]` splits no argument.
+
+    An argument's type ends at `DEFAULT` or at `=`, in any case, and a
+    quoted name spelled like either is a name.
+    """
+    for args, dropped in (
+        ("a text DEFAULT 'x,y', b int", "a text, b int"),
+        ("a int[] DEFAULT ARRAY[1,2]", "a int[]"),
+        ("a text = ')', b int default 1", "a text, b int"),
+        ('"DEFAULT" int, "a = b" int', '"DEFAULT" int, "a = b" int'),
+    ):
+        schema = f'CREATE FUNCTION "f"({args}) RETURNS int LANGUAGE c;\n'
+        script = derive(schema, "").script
+        assert script.endswith(f'\n\nDROP FUNCTION "f"({dropped});\n'), script
+
+
+def test_a_change_inside_a_literal_is_a_change(derive: Derive, real: Real) -> None:
+    """White space in a literal, or a comment's mark, is the literal's own."""
+    table = "CREATE TABLE lab_t (a TEXT DEFAULT 'x  y');\n"
+    view = "CREATE VIEW lab_v AS SELECT 'p  q /* r */';\n"
+    comment = "COMMENT ON TABLE lab_t IS 'one  two';\n"
+    changed = "since 0.27.0; in-place changes to this kind are not derivable"
+    remedy = "provide the migration in sql/next-data.sql"
+    assert derive(
+        real.prev + table + view,
+        real.prev + table.replace("  ", " ") + view.replace("/* r */", "/* s */"),
+    ) == refused(
+        f"TABLE lab_t changed {changed} — {remedy}",
+        f"VIEW lab_v changed {changed} — {remedy}",
+    )
+    one = comment.replace("  ", " ")
+    assert derive(real.prev + comment, real.prev + one) == real.written(one.rstrip())
+
+
+def test_names_that_differ_in_quoted_case_are_two_functions(
+    derive: Derive, real: Real
+) -> None:
+    """PostgreSQL keeps a quoted name's case, and folds an unquoted one."""
+    both = real.prev + a_function("a") + a_function("A", returns="TEXT")
+    assert derive(both, both) == derive(real.prev, real.prev)
+    assert derive(both, real.prev + a_function("a")) == real.written(
+        'DROP FUNCTION "A"();'
+    )
+    unquoted = "CREATE FUNCTION {}(a {}) RETURNS int LANGUAGE c;"
+    assert derive(
+        unquoted.format("Lab_F", "INT"), unquoted.format("lab_f", "int")
+    ) == real.written("CREATE OR REPLACE FUNCTION lab_f(a int) RETURNS int LANGUAGE c;")
+
+
+def test_a_function_defined_twice_in_one_schema_is_refused(
+    derive: Derive, real: Real
+) -> None:
+    """Neither body is picked: both statements are named, each to 200."""
+    first = "CREATE FUNCTION \"a\"() RETURNS int LANGUAGE sql AS 'SELECT 1'"
+    second = f"CREATE FUNCTION \"a\"() RETURNS int LANGUAGE sql AS '{'x' * 200}'"
+    twice = f"{first};\n{second};\n"
+    words = (
+        f'FUNCTION "a"() is defined twice in one schema: {first!r} and {second[:200]!r}'
+    )
+    assert derive(real.prev, real.prev + twice) == stopped(words)
+    words = (
+        f'FUNCTION "a"() is defined twice in one schema: {second[:200]!r} and {first!r}'
+    )
+    assert derive(f"{second};\n{first};\n", real.new) == stopped(words)
+
+
+def test_a_schema_is_named_after_if_not_exists(derive: Derive, real: Real) -> None:
+    """Pgrx creates every schema IF NOT EXISTS, a comment after its `;`."""
+    one, two = (f"CREATE SCHEMA IF NOT EXISTS {n}; /* lab::{n} */\n" for n in "ab")
+    assert derive(real.prev + one, real.prev + one + two) == real.written(
+        "CREATE SCHEMA IF NOT EXISTS b;"
+    )
+    assert derive(real.prev + one + two, real.prev + one) == real.written(
+        "DROP SCHEMA b;"
+    )
+
+
+def test_a_name_ends_at_its_bracket_or_its_space(derive: Derive, real: Real) -> None:
+    """A quoted name holds either, and a schema's name goes with it."""
+    tables = (
+        'CREATE TABLE lab."a (b"(c INT);\nCREATE TABLE "a  b" (c INT);\n'
+        "CREATE TABLE lab_t(c INT);\n"
+    )
+    assert derive(real.prev + tables, real.prev) == real.written(
+        "DROP TABLE lab_t;", 'DROP TABLE "a  b";', 'DROP TABLE lab."a (b";'
+    )
+
+
+def test_an_unquoted_name_is_one_in_any_case(derive: Derive, real: Real) -> None:
+    """The one table, spelled again, is never dropped with its rows."""
+    assert derive(
+        f"{real.prev}CREATE TABLE Lab_T (a INT);\n",
+        f"{real.prev}CREATE TABLE lab_t (a INT);\n",
+    ) == refused(
+        "TABLE lab_t changed since 0.27.0; in-place changes to this kind are"
+        " not derivable — provide the migration in sql/next-data.sql"
+    )
+
+
+def test_a_standard_sql_body_is_one_statement(derive: Derive, real: Real) -> None:
+    """`BEGIN ATOMIC ... END` holds statements, and a CASE ends inside it.
+
+    BEGIN alone, END alone and a CASE outside one hold none.
+    """
+    body = (
+        "CREATE FUNCTION lab_f(a INT) RETURNS INT BEGIN /* one */ ATOMIC\n"
+        "SELECT 1;\nSELECT (CASE WHEN a = 1 THEN 1 END);\nSELECT 2;\nEND;"
+    )
+    created = body.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
+    grant = "GRANT SELECT ON lab_t TO lab;"
+    assert derive(real.prev, f"{real.prev}{body}\n{grant}\n") == real.written(
+        created, grant
+    )
+    for word in ("begin", "atomic", "case", "end"):
+        revoke = f"REVOKE ALL ON {word} FROM lab;"
+        assert derive(real.prev, f"{real.prev}{revoke} {grant}") == real.written(
+            revoke, grant
+        )
+
+
+def test_a_return_type_is_read_to_the_functions_language(
+    derive: Derive, real: Real
+) -> None:
+    """A column named `language` is the return type's own."""
+    args = {"name": "lab_extra", "args": "a INT"}
+    was, now = (f"TABLE (language TEXT, {column} INT)" for column in "bc")
+    assert derive(
+        real.prev + a_function(**args, returns=was),
+        real.prev + a_function(**args, returns=now),
+    ) == real.written(
+        'DROP FUNCTION "lab_extra"(a INT);', replaced(**args, returns=now)
+    )
+
+
+def test_a_comment_among_the_opening_words_is_white_space(
+    derive: Derive, real: Real
+) -> None:
+    """The function is still replaced, and a lone `;` is no statement."""
+    commented = "create -- one\n or replace /* two */ function/**/f() returns int;"
+    assert derive(real.prev, f"{real.prev};\n{commented}") == real.written(
+        "CREATE OR REPLACE FUNCTION f() returns int;"
+    )
+
+
+def test_an_opening_with_nothing_after_it_is_opaque(derive: Derive, real: Real) -> None:
+    """Words alone name no object."""
+    assert derive(real.prev, f"{real.prev}CREATE FUNCTION;\nGRANT;\n") == refused(
+        "statement new since 0.27.0 and not derivable: 'CREATE FUNCTION'",
+        "statement new since 0.27.0 and not derivable: 'GRANT'",
     )
 
 
@@ -803,6 +973,9 @@ def test_a_leading_block_derives_what_the_bare_pair_derives(
         pytest.param(
             lambda schema: schema + "SELECT $pgrx_floor$ x $pgrx_floor$;\n",
             id="a function body quoted with the tag",
+        ),
+        pytest.param(
+            lambda schema: "pgrx_floor;\n" + schema, id="the schema's first word"
         ),
     ],
 )

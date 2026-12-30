@@ -1,0 +1,142 @@
+"""Read SQL as PostgreSQL's tokens (#3706).
+
+The lexical structure is PostgreSQL 15's, the oldest major the org builds
+(docker/pgrx-base-images.toml): its documentation, 4.1 "Lexical
+Structure", and where that is silent its scanner,
+src/backend/parser/scan.l. Backslashes are plain in a string constant
+without an `E`, as under `standard_conforming_strings`, on by default.
+
+A reader of a schema asks its questions of these tokens and never of the
+text, so a comma, a bracket, a semicolon or a comment's mark inside a
+quote is never taken for one outside it.
+"""
+
+import enum
+import re
+import string
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from belt import findings
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+# A dollar quote's tag. It is an unquoted identifier that holds no `$`.
+TAG = r"\$(?:[A-Za-z_\x80-\U0010FFFF][A-Za-z0-9_\x80-\U0010FFFF]*)?\$"
+# The body of a quote is possessive: a doubled quote is never given back
+# to be read as a close.
+ESCAPED = r"'(?:[^'\\]|\\.|'')*+'"
+# White space that holds a newline: a quote after it goes on with the
+# constant before it.
+GAP = r"(?:[ \t\f]|--[^\n\r]*)*+[\n\r](?:[ \t\n\r\f]|--[^\n\r]*[\n\r])*+"
+# `block` and `unclosed` are the openers no pattern reads to a close: a
+# block comment nests, so `_comment_end` finds its own, and a quote is
+# `unclosed` where no pattern of a whole one took it. An `E` constant
+# that goes on after a newline is one token, because a backslash there
+# still escapes.
+TOKEN = re.compile(
+    rf"""
+      (?P<space>[ \t\n\r\f]+)
+    | (?P<comment>--[^\n\r]*)
+    | (?P<block>/\*)
+    | (?P<quoted>(?:[Uu]&)?"(?:[^"]|"")*+")
+    | (?P<string>
+          [Ee]{ESCAPED}(?:{GAP}{ESCAPED})*+(?!{GAP}')
+        | (?:[BbXx]|[Uu]&)?'(?:[^']|'')*+'
+        | (?P<tag>{TAG}).*?(?P=tag)
+      )
+    | (?P<unclosed>(?:[Uu]&)?"|(?:[BbEeXx]|[Uu]&)?'|{TAG})
+    | (?P<word>[A-Za-z_\x80-\U0010FFFF][A-Za-z0-9_$\x80-\U0010FFFF]*)
+    | (?P<other>.)
+    """,
+    re.VERBOSE | re.DOTALL,
+)
+COMMENT_MARK = re.compile(r"(?P<opens>/\*)|\*/")
+# PostgreSQL folds an unquoted identifier's ASCII letters alone in UTF-8.
+FOLD = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
+
+class Kind(enum.StrEnum):
+    """What a token is, by the name of the group that reads it."""
+
+    SPACE = "space"
+    COMMENT = "comment"
+    # A quoted identifier.
+    QUOTED = "quoted"
+    # A string constant, in any of its forms, dollar-quoted among them.
+    STRING = "string"
+    # A key word or an unquoted identifier.
+    WORD = "word"
+    # Any other character, alone.
+    OTHER = "other"
+
+
+@dataclass(frozen=True)
+class Token:
+    """One token, as it is written."""
+
+    kind: Kind
+    text: str
+
+    @property
+    def blank(self) -> bool:
+        """Say whether PostgreSQL reads it as white space, as it does a comment."""
+        return self.kind in {Kind.SPACE, Kind.COMMENT}
+
+    @property
+    def folded(self) -> str:
+        """Spell it as PostgreSQL compares it: a word in lower case."""
+        return self.text.translate(FOLD) if self.kind is Kind.WORD else self.text
+
+
+def _unclosed(text: str, at: int, opener: str) -> str:
+    """Say that a text ends inside what opens at `at`.
+
+    Returns:
+        The opener, its line, and what follows from it.
+
+    """
+    line = text.count("\n", 0, at) + 1
+    return f"{opener} opened at line {line} is never closed: {text[at : at + 200]!r}"
+
+
+def _comment_end(text: str, at: int) -> int:
+    """Find where the block comment that opens at `at` ends, those in it read.
+
+    Returns:
+        The index after its close.
+
+    Raises:
+        findings.RefusedError: it is never closed.
+
+    """
+    depth = 0
+    for mark in COMMENT_MARK.finditer(text, at):
+        depth += 1 if mark["opens"] else -1
+        if depth == 0:
+            return mark.end()
+    raise findings.RefusedError(_unclosed(text, at, "/*"))
+
+
+def tokens(text: str) -> Iterator[Token]:
+    """Read a text's tokens, which joined are the text.
+
+    Yields:
+        Each token, in order.
+
+    Raises:
+        findings.RefusedError: the text ends inside a quote or a comment.
+
+    """
+    at = 0
+    while found := TOKEN.match(text, at):
+        if found["unclosed"]:
+            raise findings.RefusedError(_unclosed(text, at, found["unclosed"]))
+        if found["block"]:
+            token = Token(Kind.COMMENT, text[at : _comment_end(text, at)])
+        else:
+            kind = next(kind for kind in Kind if found[kind] is not None)
+            token = Token(kind, found[0])
+        yield token
+        at += len(token.text)
