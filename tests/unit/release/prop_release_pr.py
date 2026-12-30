@@ -399,6 +399,7 @@ def test_a_queued_pull_request_is_taken_out(
         )
     )
 )
+@example(Pull(17, "PR\0", "").printed())
 def test_any_queued_pull_request_ends_by_name(answer: answering.Answer) -> None:
     """Dequeued, or the refusal that says what could not be read."""
     said, _ = opened(
@@ -435,20 +436,10 @@ DOCUMENT: st.SearchStrategy[object] = st.fixed_dictionaries(
 )
 
 
-def startable(plan: object) -> bool:
-    """Say whether a plan's branches can be named to a program.
-
-    Returns:
-        False where one holds a NUL.
-
-    """
-    branch = plan.get("branch") if decoded.is_object(plan) else None
-    return "\\u0000" not in json.dumps(branch)
-
-
 # R: any plan is executed, or refused before the forge is asked.
-@given((DOCUMENT | JSON).filter(startable))
+@given(DOCUMENT | JSON)
 @example({**PLAN, "version": "1\0", "commit": {"subject": "a\0b"}})
+@example({**PLAN, "branch": {"name": "a\0", "staging": "b"}})
 def test_any_plan_ends_by_name(plan: object) -> None:
     """The refusal names the field that is missing or of another kind."""
     forge = Forge(knows=ANYWHERE)
@@ -517,21 +508,12 @@ def test_every_open_release_pr_is_closed(
         assert ("nothing to close" in said.out) == (not numbers)
 
 
-def numbers(listing: answering.Answer) -> bool:
-    """Say whether what a listing names can be handed back to `gh`.
-
-    Returns:
-        False where it holds a NUL.
-
-    """
-    return b"\0" not in listing.out
-
-
 # R: a listing of any bytes.
-@given(prop_gh.answers(st.binary()).filter(numbers))
+@given(prop_gh.answers(st.binary()))
 @example(answering.Answer(0, b"\xff"))
+@example(answering.Answer(0, b"17\0"))
 def test_any_listing_of_pulls_ends_by_name(listing: answering.Answer) -> None:
-    """Closed or refused; bytes that are no text among them."""
+    """Closed or refused; bytes that are no text, or no argument, among them."""
 
     def answer(call: answering.Call) -> answering.Answer:
         if call.argv[1] == "api":
@@ -543,4 +525,7 @@ def test_any_listing_of_pulls_ends_by_name(listing: answering.Answer) -> None:
     said, _ = closed(answer)
     assert said.status in {0, 1}
     if said.status:
-        assert "could not list the open pull requests on release/next" in said.err
+        unlisted = "could not list the open pull requests on release/next"
+        assert unlisted in said.err or (
+            b"\0" in listing.out and "an argument holds no NUL" in said.err
+        )

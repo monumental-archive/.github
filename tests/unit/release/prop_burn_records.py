@@ -49,7 +49,7 @@ OTHER_TAG = st.sampled_from([
     "v1.a.0",
 ])
 # Text of a release's notes, its line breaks as a browser writes them.
-WORDS = st.text(st.characters(codec="utf-8", exclude_characters="\0"), max_size=12)
+WORDS = st.text(st.characters(codec="utf-8"), max_size=12)
 
 
 class Release(NamedTuple):

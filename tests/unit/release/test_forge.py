@@ -262,6 +262,17 @@ def test_a_refusal_in_words_that_are_no_text_keeps_them(stub: Forge) -> None:
     assert refused.value.says(r"^HTTP/[0-9.]+ 403")
 
 
+def test_a_word_no_program_can_be_given_is_refused_by_name(stub: Forge) -> None:
+    """A NUL in an argument is quoted, and `gh` is not started (#3649)."""
+    with pytest.raises(forge.RefusedError) as refused:
+        forge.gh("pr", "close", "17\0")
+    assert (str(refused.value), refused.value.answer) == (
+        "gh cannot be given '17\\x00': an argument holds no NUL",
+        "",
+    )
+    assert not stub.calls()
+
+
 def test_quietly_says_only_whether_the_call_succeeded(
     capfd: pytest.CaptureFixture[str], stub: Forge
 ) -> None:

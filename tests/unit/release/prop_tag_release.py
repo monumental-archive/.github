@@ -6,9 +6,10 @@ The properties of `test_tag_release.py`'s fixed rows (#3649):
   release tag holds it, its plan releases, and its subject opens with the
   plan's; the draft is made, or brought up to date, before the tag, and
   the push comes last. Nothing awaiting a tag is a success.
-- V: a published release of the tag, a missing upgrade path, a signer
-  that is not there and a call that fails each stop the mint before the
-  push; a push refused for its workflows drops the local tag.
+- V: a published release of the tag, a missing upgrade path, an
+  extension's version that is no `X.Y.Z`, a signer that is not there and
+  a call that fails each stop the mint before the push; a push refused
+  for its workflows drops the local tag.
 - R: any plan and any output of git and the forge end in a status and
   the belt's words, never with another exception.
 
@@ -244,44 +245,70 @@ def test_the_tag_comes_last(world: World, notes: str) -> None:
         assert (run.said.status, run.did) == (0, [verb, "sign", "push"])
 
 
-# V: a published predecessor with no path to this version stops the mint.
+class Version(NamedTuple):
+    """A plan's version, and what orders it."""
+
+    text: str
+    # Its numbers; None where it is no `X.Y.Z`.
+    core: tuple[int, ...] | None
+
+
+NUMBERS = st.tuples(st.integers(0, 2), st.integers(0, 2), st.integers(0, 2))
+SHAPED = st.builds(
+    lambda core, suffix: Version(".".join(map(str, core)) + suffix, core),
+    st.just((1, 1, 0)) | NUMBERS,
+    st.just("") | st.builds("{}{}".format, st.sampled_from("-+"), LINE),
+)
+# No digit, so no part of it is a number; or a part that is none.
+UNSHAPED = st.text(
+    st.characters(codec="utf-8").filter(lambda c: not c.isdecimal()), min_size=1
+) | st.sampled_from(["v1.1.0", "1..0", "1.1.x", "1.1.0.", "1.1.0\0"])
+
+
+# V: a published predecessor with no path to this version stops the mint,
+# and so does a version nothing can be said to precede.
 @given(
+    version=st.just(Version("1.1.0", (1, 1, 0)))
+    | SHAPED
+    | UNSHAPED.map(lambda text: Version(text, None)),
     controls=st.sampled_from([(), ("ext/demo.control",)]),
     listed=st.sampled_from([0, 0, 1]),
     carried=st.booleans(),
     path=st.booleans(),
 )
 def test_an_extension_has_its_upgrade_path(
-    *, controls: tuple[str, ...], listed: int, carried: bool, path: bool
+    *,
+    version: Version,
+    controls: tuple[str, ...],
+    listed: int,
+    carried: bool,
+    path: bool,
 ) -> None:
     """Refused before anything is made; no extension asks nothing."""
     asset = b"v1.0.0\tdemo-1.0.0-pg18-linux-amd64.tar.gz\n" if carried else b""
     run = ran(
         World(
-            plan=planned(),
+            plan=planned(version=version.text),
             controls=controls,
             assets=answering.Answer(listed, asset),
             path=path,
         )
     )
+    later = version.core is not None and version.core > (1, 0, 0)
+    reached = path and version.text == "1.1.0"
     if controls and listed:
         assert (run.said.status, run.did) == (1, [])
         assert "the release listing could not be read" in run.said.err
-    elif controls and carried and not path:
+    elif controls and version.core is None:
         assert (run.said.status, run.did) == (1, [])
-        assert "no upgrade path ext/sql/demo--1.0.0--1.1.0.sql" in run.said.err
+        assert "is not a version, X.Y.Z" in run.said.err
+        assert repr(version.text).replace("%", "%25") in run.said.err
+    elif controls and carried and later and not reached:
+        assert (run.said.status, run.did) == (1, [])
+        owed = f"no upgrade path ext/sql/demo--1.0.0--{version.text}.sql"
+        assert owed in run.said.err
     else:
         assert (run.said.status, run.did) == (0, ["create", "sign", "push"])
-
-
-def startable(value: object) -> bool:
-    """Say whether a plan's words can be handed to a program.
-
-    Returns:
-        False where one holds a NUL.
-
-    """
-    return "\\u0000" not in json.dumps(value)
 
 
 PLAN: st.SearchStrategy[object] = st.fixed_dictionaries(
@@ -302,8 +329,9 @@ NO_TAG: dict[str, object] = {"release": True, "commit": {"subject": SUBJECT}}
 
 
 # R: any plan is minted from, passed over or refused.
-@given((PLAN | JSON).filter(startable))
+@given(PLAN | JSON)
 @example(NO_TAG)
+@example({**NO_TAG, "version": "1.1.0", "tag": "v1.1.0\0"})
 def test_any_plan_ends_by_name(plan: object) -> None:
     """Only a plan that names its commit, its tag and its version is minted."""
     run = ran(World(plan=json.dumps(plan).encode()))

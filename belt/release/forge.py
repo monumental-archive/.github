@@ -102,7 +102,15 @@ def gh(*args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess[by
     Returns:
         The completed process, never raising on a non-zero status.
 
+    Raises:
+        RefusedError: an argument holds a NUL, which no program can be
+            given; it is quoted, and `gh` is not started.
+
     """
+    unsayable = next((word for word in args if "\0" in word), None)
+    if unsayable is not None:
+        message = f"gh cannot be given {unsayable!r}: an argument holds no NUL"
+        raise RefusedError(message, "")
     sys.stdout.flush()
     return subprocess.run(
         [pinned.tool("gh"), *args],
