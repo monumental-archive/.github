@@ -122,18 +122,21 @@ a fresh session **started in the target repo's checkout**.
 - [ ] Write the canon's files with `mise run fix`, from a
       `.github/canon.toml` that names the default branch and each
       workflow the repo runs (`docs/runbook.md`, "Wiring in a
-      repository", step 1), and copy the `scaffold/` stubs that are the
-      repo's own per `scaffold/README.md`
-      (CITATION/REUSE/badge-block where the
+      repository", step 1); in a `mise.toml`, a `mise.<env>.toml` or an
+      `.editorconfig` the repo already has, put the marker line `fix`
+      prints below the canon's lines and above the repo's own (#3860). A
+      rule of the repo's `renovate.json` goes in the org's preset, or
+      goes. Copy the `scaffold/` stubs that are the repo's own per
+      `scaffold/README.md` (CITATION/REUSE/badge-block where the
       runbook's wiring section says so — CITATION.cff is rendered by
       `fix:citation` from REUSE.toml, never copied filled); fill the
-      repo-specific holes (real tools in each `mise.<env>.toml`, tasks in
-      `mise-tasks/`, plus `ORG_COMMIT_SCOPES` in `mise.toml` if the repo
-      restricts commit scopes; once
-      that is on the default branch, run `repo-baseline apply` again, as
-      each scope becomes an `area:` label). The belt allows `deps` and
-      `canon`, the scopes the canon writes, itself, so a
-      list need not name them.
+      repo-specific holes (real tools below the marker of each
+      `mise.<env>.toml`, tasks in `mise-tasks/`, plus
+      `ORG_COMMIT_SCOPES` in `mise.toml` if the repo restricts commit
+      scopes; once that is on the default branch, run `repo-baseline
+      apply` again, as each scope becomes an `area:` label). The belt
+      allows `deps` and `canon`, the scopes the canon writes, itself, so
+      a list need not name them.
 
 - [ ] **Scorecard preflight** (the policy #83 executes against,
       formerly #88's ledger): run

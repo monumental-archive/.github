@@ -5,6 +5,8 @@ include = [
   "git::https://github.com/monumental-archive/.github.git//mise/include/go.toml?ref=<sha>", # vX.Y.Z
 ]
 
+# The canon writes what is above this line; what is below is this repository's.
+
 [tools]
 # The hermetic build env is stele's precedent, in mise.toml's `[env]`:
 # vendored deps only, no proxy, no cgo, no toolchain auto-download.

@@ -5,9 +5,9 @@ generated held files, values files and trees. The masters are the
 delivered ones, read through the package.
 
 - T: what a held file keeps of its own (the version lefthook.yml names,
-  what is below `.editorconfig`'s marker, all of CLAUDE.md but its one
-  section) is in the rendering as it was, the rest is the master's, and a
-  second rendering changes nothing.
+  what is below the marker of `.editorconfig` and of a mise config, all of
+  CLAUDE.md but its one section) is in the rendering as it was, the rest
+  is the master's, and a second rendering changes nothing.
 - T: a values file's branch and inputs read back from it, and from the
   workflow written from them, whose canon pins are the tree's.
 - R: a values file of any other shape is refused by its name.
@@ -35,7 +35,15 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import canon_files, decoded, findings, identity, workflow_yaml
+from belt import (
+    canon_files,
+    decoded,
+    findings,
+    identity,
+    selections,
+    workflow_yaml,
+)
+from belt.canon_files import Held
 from belt.project_licence import UnderivedError
 from belt.publish_stub import inner
 from tests.support import prop_toml, trees
@@ -111,8 +119,8 @@ def test_the_version_a_held_lefthook_config_names_is_kept(
     named = [line for line in lines if line.startswith("    ref: v")]
     (own,) = [line for line in decoded.lines(master) if "ref: v" in line]
     want = master.replace(own, named[0]) if named else master
-    assert canon_files.versioned(master, held) == want
-    assert canon_files.versioned(master, want) == want
+    for text in (held, want):
+        assert canon_files.versioned(master, Held("lefthook.yml", text)) == want
 
 
 @given(above=LINES, marked=st.booleans(), below=LINES, last=LAST)
@@ -125,13 +133,51 @@ def test_what_is_below_the_marker_is_kept(
     master = scaffold(".editorconfig")
     if held and not marked:
         with pytest.raises(UnderivedError) as refused:
-            canon_files.marked(master, held)
+            canon_files.marked(master, Held(".editorconfig", held))
         assert refused.value.subject == ".editorconfig"
         return
     own = "\n".join(below) + last if marked and below else ""
-    text = canon_files.marked(master, held)
+    text = canon_files.marked(master, Held(".editorconfig", held))
     assert text == f"{master}\n{marker}\n{own}"
-    assert canon_files.marked(master, text) == text
+    assert canon_files.marked(master, Held(".editorconfig", text)) == text
+
+
+CONFIGS = ("mise.toml", "mise.rust.toml", "mise.pypi.toml", "mise.pgrx.toml")
+# Where the canon's part of a mise config is not a table's: root keys alone.
+CANONS_KEYS = ("include", "task_config")
+
+
+@given(
+    st.sampled_from(CONFIGS),
+    PIN,
+    st.none() | PIN,
+    prop_toml.document("env"),
+    st.dictionaries(st.sampled_from(["tools", "tasks", "min_version"]), VALUE),
+)
+def test_a_mise_config_keeps_what_is_below_the_marker(
+    name: str,
+    pinned: str,
+    before: str | None,
+    env: dict[str, object],
+    own: dict[str, object],
+) -> None:
+    """Its part byte for byte and key for key, whatever pin the file held."""
+    below = prop_toml.written({**own, **env})
+    master = scaffold(name)
+    parts = master.partition(f"{canon_files.MARKER}\n")
+    old = canon_files.at("".join(parts[:2]), before)
+    now = canon_files.at(master, pinned)
+    text = canon_files.marked(now, Held(name, old + below))
+    above, _, kept = text.partition(f"{canon_files.MARKER}\n")
+    assert kept == below
+    sha, _, version = pinned.partition(" # ")
+    pins = [line for line in above.splitlines() if "?ref=" in line]
+    assert len(pins) == parts[0].count("?ref=")
+    assert all(line.endswith(f'?ref={sha}", # {version}') for line in pins)
+    mine = decoded.load_toml(below.encode())
+    canons = decoded.load_toml(above.encode())
+    assert canons.keys() <= {*CANONS_KEYS}
+    assert repr(decoded.load_toml(text.encode())) == repr(canons | mine)
 
 
 def of_section(line: str) -> bool:
@@ -161,7 +207,7 @@ def test_all_of_claude_md_but_the_section_is_kept(
     old = [] if section is None else [SECTION, *section]
     held = "\n".join([*before, *old, *rest]) + last
     master = scaffold("CLAUDE.md")
-    text = canon_files.sectioned(master, held)
+    text = canon_files.sectioned(master, Held("CLAUDE.md", held))
     ours = master[master.index(SECTION) :]
     if not held:
         assert text == master
@@ -171,7 +217,7 @@ def test_all_of_claude_md_but_the_section_is_kept(
         kept = "".join(f"{line}\n" for line in before)
         tail = "\n" + "\n".join(rest) + last if rest else ""
         assert text == kept + ours + tail
-    assert canon_files.sectioned(master, text) == text
+    assert canon_files.sectioned(master, Held("CLAUDE.md", text)) == text
 
 
 # T: a workflow written from its table.
@@ -395,9 +441,18 @@ def changes(written: list[str]) -> st.SearchStrategy[dict[str, str]]:
 @given(
     st.lists(st.sampled_from(["ci.yml", "release.yml", "scorecard.yml"]), max_size=1),
     st.none() | st.composite(draw_reuse)(),
-    st.dictionaries(
-        st.sampled_from([".editorconfig", "CLAUDE.md", "lefthook.yml", ".miserc.toml"]),
-        st.text(max_size=20),
+    st.fixed_dictionaries(
+        {},
+        optional={
+            **dict.fromkeys(
+                (".editorconfig", "CLAUDE.md", "lefthook.yml", ".miserc.toml"),
+                st.text(max_size=20),
+            ),
+            **dict.fromkeys(
+                ("mise.toml", "mise.rust.toml", "mise.own.toml"),
+                st.sampled_from(["", "# Ours.\n"]),
+            ),
+        },
     ),
     st.data(),
 )
@@ -411,12 +466,15 @@ def test_lint_names_each_file_changed_since_fix_and_no_other(
     tables: dict[str, object] = {name: {} for name in names}
     values = prop_toml.written({"default-branch": "main", "workflows": tables})
     stated = {"REUSE.toml": reuse[0]} if reuse else {}
-    left = [".editorconfig"] if held.get(".editorconfig") else []
+    environments = [name for name in ("mise.rust.toml",) if name in held]
+    marked = (".editorconfig", "mise.toml", "mise.rust.toml")
+    left = [name for name in marked if held.get(name)]
     owed = reuse[1] if reuse else False
     if owed is None:
         left.append(canon_files.STATEMENT)
     written = [
         *canon_files.RENDERED,
+        *environments,
         *([canon_files.STATEMENT] if owed else []),
         *(f"{canon_files.WORKFLOWS}{name}" for name in names),
     ]
@@ -437,8 +495,10 @@ def test_lint_names_each_file_changed_since_fix_and_no_other(
     assert (fixed.status, fixed.err) == (0, "")
     assert re.findall(r"^fix:canon-files: (\S+): ", fixed.out, re.MULTILINE) == left
     assert f"fix:canon-files: {len(written)} file(s) are" in fixed.out
-    # Its own text above a master's section is kept.
-    red = {name for name in change if name != "CLAUDE.md" or change[name] != "changed"}
+    # Its own text above a master's section is kept, and an environment's
+    # config that is not tracked is none of the canon's.
+    kept = {("CLAUDE.md", "changed"), *((name, "untracked") for name in environments)}
+    red = {name for name, how in change.items() if (name, how) not in kept}
     named = re.findall(r"^lint:canon-files: (\S+): ", said.err, re.MULTILINE)
     assert sorted(named) == sorted({*red, *left})
     assert said.status == (1 if named else 0)
@@ -564,7 +624,8 @@ def test_a_workflow_with_no_table_is_named(tree: Tree, tabled: set[str]) -> None
     """A copy of a master's, by its name or its call; and the pin it holds."""
     tree = dict(sorted(tree.items()))
     with trees.standing({name: held.source for name, held in tree.items()}):
-        pin = canon_files.pin(CANON)
+        texts = map(canon_files.held, selections.files("workflows"))
+        pin = canon_files.pin(texts, CANON)
         files = dict.fromkeys((f"{FLOWS}/{name}" for name in tabled), "")
         said = ended("lint:canon-files", lambda: canon_files.untabled({**files}))
     assert pin == next(filter(None, map(pinned, tree.values())), None)

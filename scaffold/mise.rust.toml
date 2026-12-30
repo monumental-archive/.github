@@ -5,6 +5,8 @@ include = [
   "git::https://github.com/monumental-archive/.github.git//mise/include/rust.toml?ref=<sha>", # vX.Y.Z
 ]
 
+# The canon writes what is above this line; what is below is this repository's.
+
 [tools]
 # The toolchain and the release build inputs. rust and cargo-auditable are
 # required by the rust build classes (the builds assert them and fail with

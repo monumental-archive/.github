@@ -8,8 +8,10 @@ governance stack, and they are of two kinds (#3344).
 **The canon's, written by `mise run fix`** and held by
 `lint:canon-files`: `.config/mise/conf.d/canon.toml`, `.editorconfig`,
 `.github/CODEOWNERS`, `.miserc.toml`, `mise.linux.toml`, `lefthook.yml`,
-`CLAUDE.md`'s code-standard section, `SECURITY-INSIGHTS.yml` wherever
-`REUSE.toml` declares a licence, and every workflow the repository runs.
+`renovate.json`, `mise.toml` and each `mise.<env>.toml` the repository
+tracks, down to their marker line, `CLAUDE.md`'s code-standard section,
+`SECURITY-INSIGHTS.yml` wherever `REUSE.toml` declares a licence, and
+every workflow the repository runs.
 What a repository tells them is `.github/canon.toml`, copied from here
 once and then its own: the default branch's name, and a table for each
 workflow, named for its file in `workflow-templates/` and holding the
@@ -125,8 +127,9 @@ it and never will; see the entry below.
 
 - `.github/canon.toml` — the repository's values, above
 
-- `renovate.json` — extends the org preset; the repository's own rules
-  go beside `extends`
+- `renovate.json` — written, whole: it extends the org preset at the
+  gate stub's version. A rule a kind of repository needs goes in the
+  preset, `default.json` (#3860)
 
 - `lefthook.yml` — written, at the version the repository's own file
   names. It pulls the org git hooks by remote. Once per clone:
@@ -161,14 +164,22 @@ it and never will; see the entry below.
   red on a setting made here and in any other mise config the repository
   tracks. One that is not here is the repository's own, in `mise.toml`
 
-- `mise.toml` — the belt's two includes, and the repository's own tools
-  (#3459). Write the gate stub's commit in place of each `<sha>`, then
-  run `mise lock`: the belt's tools are locked in the repository's own
-  `mise.lock`, and a locked run refuses a tool that is not
+- `mise.toml` — written down to its marker line: the belt's two includes
+  (#3459), at the gate stub's commit and version (#3860). Below the line
+  is the repository's own, for which the stub holds guidance. A new
+  repository copies it once by hand, with the gate stub's commit in place
+  of each `<sha>`, since `mise run fix` is the belt's. A file that has no
+  marker line is refused, and the refusal prints the line to add. After a
+  change of commit run `mise lock`: the belt's tools are locked in the
+  repository's own `mise.lock`, and a locked run refuses a tool that is
+  not
 
 - `mise.<env>.toml` — one for each kind of work, `rust`, `go`, `python`,
   `typescript`, `sql`, `release`, `fuzz` and `pgrx` (#3460), and `pypi`,
-  the tools that come from the Python package index (#3580). Copy
+  the tools that come from the Python package index (#3580). Each is
+  written as `mise.toml` is, where the repository tracks it: to add one,
+  `git add` an empty file of its name and run `mise run fix:canon-files`,
+  which writes this directory's in it. Add
   `mise.pypi.toml`, which `lint:reuse` and `lint:yaml` are red without,
   `mise.typescript.toml` where the repository tracks a `tsconfig.json`,
   and those the repository needs. Each includes the belt's tools for that

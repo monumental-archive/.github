@@ -11,6 +11,11 @@ entry before it fetches. The repository is a whole one, with the
 files of mise's the canon writes; and, as this canon's tree is not among
 the ones mise fetched, the local config lint:scaffold-assembly writes,
 which opens it to a cached lint's sandbox (#3462).
+
+One row takes the belt as a repository of the org does (#3860): its
+`mise.toml` is what fix:canon-files writes, and mise fetches the belt at
+the gate stub's commit, from a scratch repository git reads the canon's
+address as.
 """
 
 from __future__ import annotations
@@ -57,7 +62,9 @@ class Repository:
         self.task("asks", "mise run belt -- no-such-command")
         self.git("init", "-q")
         self.git("add", "-A")
-        (tree / scaffold_assembly.LOCAL).write_text(scaffold_assembly.opened(CANON))
+        (tree / scaffold_assembly.LOCAL).write_text(
+            scaffold_assembly.opened(CANON, CANON)
+        )
 
     def config(self, tasks: str) -> None:
         """Write the repository's `mise.toml`, which sets nothing of mise's."""
@@ -132,6 +139,38 @@ def test_a_repository_sees_the_belts_tasks_beside_its_own(
 ) -> None:
     """Every belt task by its name, and the two the repository defines."""
     assert repository.tasks() == {*mise_config.belt_tasks(), "lint:own", "asks"}
+
+
+def test_mise_reads_the_config_the_canon_writes(
+    repository: Repository,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The belt's tasks at the gate stub's commit, and the repository's (#3860)."""
+    monkeypatch.chdir(CANON)
+    belt = tmp_path / "canon"
+    sha = scaffold_assembly.served(belt)
+    tree = repository.tree
+    (tree / ".github/workflows").mkdir(parents=True)
+    canon = "monumental-archive/.github"
+    (tree / ".github/workflows/ci.yml").write_text(
+        f"jobs:\n  ci:\n    uses: {canon}/.github/workflows/ci.yml@{sha} # v0.0.0\n"
+    )
+    (tree / canon_files.VALUES).write_text(
+        'default-branch = "main"\n[workflows."ci.yml"]\n'
+    )
+    own = '[env]\nOWN = "kept"\n'
+    (tree / "mise.toml").write_text(f"{canon_files.MARKER}\n{own}")
+    repository.git("add", "-A")
+    monkeypatch.chdir(tree)
+    assert canon_files.main(["fix"]) == 0
+    config = mise_config.read(tree / "mise.toml")
+    address = f"git::https://github.com/{canon}.git//mise"
+    assert config.include == [f"{address}/include/base.toml?ref={sha}"]
+    assert config.task_includes == [f"{address}/tasks?ref={sha}", "mise-tasks"]
+    repository.env |= scaffold_assembly.GIT | scaffold_assembly.fetching(belt)
+    assert repository.tasks() == {*mise_config.belt_tasks(), "lint:own", "asks"}
+    assert repository.mise("env", "--json").stdout.count('"OWN": "kept"') == 1
 
 
 def test_mise_reads_the_settings_from_the_canons_file(repository: Repository) -> None:

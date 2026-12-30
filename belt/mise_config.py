@@ -450,8 +450,9 @@ def untracked(environment: str) -> list[str]:
     if tracked.has(config):
         return []
     said = (
-        f"the tree tracks no {config}, which holds the {environment} tools: copy"
-        f" the canon's scaffold/{config} and run `MISE_ENV={environment} mise lock`"
+        f"the tree tracks no {config}, which holds the {environment} tools:"
+        " `git add` an empty one, run `mise run fix:canon-files`, then"
+        f" `MISE_ENV={environment} mise lock`"
     )
     return [said]
 
