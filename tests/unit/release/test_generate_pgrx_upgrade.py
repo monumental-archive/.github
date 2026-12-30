@@ -1643,8 +1643,9 @@ PSQL_ERROR = "ERROR:  permission denied for table pg_depend\n"
 
 # Answers the proof's psql calls the way the real one does: a read of
 # the members lists the row's file for the database, one a line,
-# detaching them answers how many there are, and `error` prints psql's own message and exits 3 only under
-# ON_ERROR_STOP (0 without it, as the real psql does).
+# detaching them answers how many there are, and `error` prints psql's
+# own message and exits 3 only under ON_ERROR_STOP (0 without it, as the
+# real psql does).
 PSQL_STUB = """#!/usr/bin/env bash
 printf '%s\\n' "${*//$'\\n'/ }" >> "${STUB_LOG}"
 db='' cmd='' stop=0
