@@ -177,9 +177,9 @@ class Machine:
             return f"/bin/{name}"
         raise findings.RefusedError("no tool", WORDS)
 
-    def install(self, name: str, *, force: bool) -> None:
+    def rebuild(self, name: str) -> None:
         """Build it again."""
-        assert (name, force) == ("gomu", True)
+        assert name == "gomu"
         self.rebuilt += 1
 
 
@@ -227,7 +227,7 @@ def test_the_tool_is_one_the_running_go_can_feed(
             (Path(goroot) / "bin" / "go").touch(0o755)
         machine = Machine(goroot, running, builds, had, *silent)
         patched.setattr(lazy_tools, "tool", machine.tool)
-        patched.setattr(lazy_tools, "install", machine.install)
+        patched.setattr(lazy_tools, "rebuild", machine.rebuild)
         with answering(machine.answer, PATH="/none"):
             got = outcome(lambda: go_toolchain.toolchain("gomu"))
         why = [build.unfit(running) for build in builds]

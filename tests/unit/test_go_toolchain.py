@@ -113,7 +113,7 @@ def plant(
     monkeypatch.setenv("STUB_LOG", str(tmp_path / "installs.log"))
     (tmp_path / "installs.log").touch()
     for name in ("probe", "absent-2332"):
-        held = lazy_tools.LazyTool(PIN, ("go",))
+        held = lazy_tools.LazyTool(PIN, ("go",), ("version",))
         monkeypatch.setitem(lazy_tools.TOOLS, name, held)
     (tmp_path / "mise.go.toml").touch()
     track(tmp_path)
@@ -495,7 +495,7 @@ def test_a_shim_mise_names_no_binary_for_is_no_tool(
     named: str,
     status: int,
 ) -> None:
-    """No binary behind the shim: asked for by its name, then refused."""
+    """No binary behind the shim, nor after its start: refused, none installed."""
     plant('{"GoVersion": "go1.27.4"}')
     mise(named, status)
     with pytest.raises(GoRefusedError) as caught:
@@ -504,7 +504,7 @@ def test_a_shim_mise_names_no_binary_for_is_no_tool(
         "probe missing — the belt pins it lazy; install it by name:"
     )
     assert caught.value.detail == (INSTALL,)
-    assert asked(tmp_path) == [f"install {PIN}"]
+    assert asked(tmp_path) == []
 
 
 def test_a_tool_linked_to_any_other_file_runs_as_found(

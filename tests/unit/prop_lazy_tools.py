@@ -3,9 +3,10 @@
 - Found (F): a command on PATH that is no shim of mise's is the tool, and a
   shim is the tool only where mise names its binary, which then comes first
   on PATH.
-- Install (I): a tool that is not there is installed once, by its name, and
-  only where the tree tracks its environment's file and there is a mise.
-  What is not there after it is refused, never anything else.
+- Start (S): a shim with no binary behind it is started once, by the tool's
+  version command, whose status decides nothing, and mise is asked again.
+  Nothing else is started, and no install is asked for. What is not there
+  after it is refused, never anything else.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -31,109 +32,117 @@ PRINTED = st.binary(max_size=8) | st.sampled_from([
 ])
 
 
+# What mise says of the tool.
+SAID = st.builds(Answer, st.sampled_from([0, 1, 127]), PRINTED, st.binary(max_size=8))
+
+
 class State(NamedTuple):
     """What is at the tool's name on PATH, and what mise says of it."""
 
     # "" for nothing, "file", or what a link there names.
     held: str
-    answer: Answer
+    # Before the shim is started, and after.
+    said: tuple[Answer, Answer]
 
 
 STATE = st.builds(
-    State,
-    st.sampled_from(["", "file", "real", "mise"]),
-    st.builds(Answer, st.sampled_from([0, 1, 127]), PRINTED, st.binary(max_size=8)),
+    State, st.sampled_from(["", "file", "real", "mise"]), st.tuples(SAID, SAID)
 )
 
 
 def plant(command: Path, held: str) -> None:
     """Put what a state says at a command's path."""
-    command.unlink(missing_ok=True)
     if held == "file":
         command.touch(mode=0o755)
     elif held:
         command.symlink_to(held)
 
 
-def there(state: State, command: Path, *, mise: bool) -> str | None:
-    """Say what the tool is in a state.
+def named(said: Answer) -> str:
+    """Read the binary mise's answer names.
 
     Returns:
-        Its path, or None where there is none.
+        Its path, or "" where it names none.
+
+    """
+    path = "" if said.status else decoded.load_text(said.out).strip()
+    return path and str(decoded.as_path(path, "the path"))
+
+
+def expected(state: State, command: Path, *, mise: bool) -> tuple[str, bool]:
+    """Say what the search ends in.
+
+    A link to a mise that is not there is no command.
+
+    Returns:
+        The tool's path, "refused" where there is none or no text names it;
+        and whether the shim is started.
 
     """
     if state.held in {"file", "real"}:
-        return str(command)
-    if state.held == "" or not mise or state.answer.status:
-        return None
-    path = decoded.load_text(state.answer.out).strip()
-    return str(decoded.as_path(path, "the path")) if path else None
-
-
-def expected(
-    states: tuple[State, State], command: Path, *, installs: bool, mise: bool
-) -> str:
-    """Say what the search ends in, by the two states.
-
-    Returns:
-        The tool's path; "refused" where there is none, or no text names it.
-
-    """
+        return str(command), False
+    if not state.held or not mise:
+        return "refused", False
+    started = False
     try:
-        found = there(states[0], command, mise=mise)
-        if found is None:
-            found = there(states[installs], command, mise=mise)
+        if found := named(state.said[0]):
+            return found, started
+        started = True
+        return named(state.said[1]) or "refused", started
     except decoded.UndecodableError:
-        return "refused"
-    return found or "refused"
+        return "refused", started
 
 
 @given(
     name=st.sampled_from([*lazy_tools.TOOLS]),
-    states=st.tuples(STATE, STATE),
+    state=STATE,
     status=st.integers(0, 255),
     tracks=st.booleans(),
     mise=st.booleans(),
 )
 @example(
     name="gobco",
-    states=(State("", UNKNOWN), State("file", UNKNOWN)),
+    state=State("mise", (UNKNOWN, Answer(0, b"/installs/tool/bin/tool\n"))),
     status=1,
     tracks=True,
     mise=True,
 )
-def test_the_tool_is_found_or_installed_once_or_refused(
-    name: str, states: tuple[State, State], status: int, *, tracks: bool, mise: bool
+def test_the_tool_is_found_or_started_once_or_refused(
+    name: str, state: State, status: int, *, tracks: bool, mise: bool
 ) -> None:
-    """F and I."""
+    """F and S."""
     with tempfile.TemporaryDirectory() as made:
         command = Path(made) / name
         (Path(made) / "real").touch(mode=0o755)
         if mise:
             (Path(made) / "mise").touch(mode=0o755)
-        plant(command, states[0].held)
-        now = [states[0]]
+        plant(command, state.held)
+        starts: list[list[str]] = []
 
         def answer(call: Call) -> Answer:
             if call.program == "git":
                 return git_lists.holds(call, tracked=tracks)
-            if call.argv[1] == "which":
-                return now[-1].answer
-            now.append(states[1])
-            plant(command, states[1].held)
+            if call.argv[1:] == ["which", name]:
+                return state.said[len(starts)]
+            starts.append(call.argv)
             return Answer(status)
 
-        with answering(answer, PATH=made) as tools:
+        # What the refusal says beside its message: the install, and the
+        # environment's file where the tree tracks none.
+        remedy = 1 + (not tracks)
+        lines = remedy
+        with answering(answer, PATH=made):
             try:
                 got = lazy_tools.tool(name)
-            except findings.RefusedError:
+            except decoded.UndecodableError:
                 got = "refused"
+            except findings.RefusedError as refused:
+                got, lines = "refused", len(refused.detail)
             first = os.environ["PATH"].split(os.pathsep)[0]
-    installs = [call.argv for call in tools.calls if "install" in call.argv]
-    want = expected(states, command, installs=tracks and mise, mise=mise)
-    assert got == want
+    want, started = expected(state, command, mise=mise)
+    assert (got, lines) == (want, remedy)
     assert first == (
         made if got in {str(command), "refused"} else str(Path(got).parent)
     )
-    assert installs in ([], [["mise", "install", lazy_tools.TOOLS[name].pin]])
-    assert (not installs) or (tracks and mise)
+    version = lazy_tools.TOOLS[name].version
+    assert starts == ([[str(command), *version]] if started else [])

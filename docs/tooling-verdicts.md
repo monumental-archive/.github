@@ -4945,35 +4945,31 @@ mise 2026.11.6 with a probe config — the locked lazy tool is in the
 lock, a bare `mise install` skips it, `mise run` of another task does
 not install it, and `mise install <tool>` installs it. It sits in the
 belt's `rust` environment (#3460), and stays lazy there so that no other
-Rust task compiles it; the leg asks mise for it by name (#3611, below).
+Rust task compiles it; the leg's first start of it does (#3611, below).
 It is built only where `.cargo/mutants.toml` is tracked: by ci.yml's
 `rust-mutants-build`, on the push to the default
 branch, which saves the tool cache that repo-mutants.yml's `mutants-rust`
 jobs and ci.yml's `rust-mutants-listing` and `rust-mutants` restore, and by
 those on a miss.
-**A lazy tool on a clean store** (#3611). mise's documents say a task
-installs a lazy tool the first time it runs one of its commands, through
-mise's shim. Measured on 2026.12.20, `ubuntu-26.04`, from an empty store
-(run 52398496094), in a task beside a second task whose environment
-installs a tool of its own: the shim is not there, and the command is not
-found; after `mise install <tool>`, or `mise reshim`, it is. On macOS arm64,
-2026-12-28: a task that runs alone does find the shim, with nothing
+**A lazy tool on a clean store** (#3611, #3623). mise installs a lazy tool
+the first time a task runs one of its commands, through mise's shim, from
+2026.12.22 beside a task that installs a tool of its own too (run
+52771243685). On macOS arm64, 2026-12-28: a shim is there with nothing
 installed behind it, and `mise which` names no binary; a tool started
 through a shim runs under the environment the config states, over the one
 its caller gave; and `mise install` keeps a `go:` tool an older Go built,
 where `mise install --force` builds it again. So a belt command that starts
 one of the five, cargo-fuzz, cargo-mutants, gomu, gobco or govulncheck, asks
-`belt/lazy_tools.py` for it: the binary where it is installed, else mise's
-install by name, and a refusal where that brings none. The pins stay `lazy`,
+`belt/lazy_tools.py` for it: the binary where it is installed, else the one
+the shim installs when the tool's version command is started, and a refusal
+where that brings none. The pins stay `lazy`,
 so a task that skips builds nothing, and a tree with no Rust and no Go, the
 canon among them, needs no toolchain. Rejected: an environment for each
 tool, with no `lazy` (a tree that tracks one without its toolchain fails
 before its task can skip); `#MISE tools=` in the tasks that start one (runs
 52392514894 and 52392728838: every repository's lock gains all five, and a
-version stands in each header); and the command started on mise's shim alone.
-The missing shim is reported upstream, jdx/mise issue 17771, reproduced on
-2026.12.21 (run 52399116584): if mise comes to write it, the install is asked
-for only where a shim has nothing behind it.
+version stands in each header); and the command's own work started on mise's
+shim, under the config's environment.
 **In place on a runner** (#3158), measured on `ubuntu-26.04`, iiif-server
 at `cdb0dd9`, 2026-12-25: the build before the first mutant is 263 to
 335 s from nothing, 248 to 279 s from the gate's own cargo entries, and
