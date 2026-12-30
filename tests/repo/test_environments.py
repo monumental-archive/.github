@@ -20,6 +20,7 @@ import collections
 import json
 import os
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -417,7 +418,11 @@ def test_a_tree_without_the_pypi_file_is_red_naming_it(
     track: support.Track,
     ran: Callable[[str], tuple[int, str]],
 ) -> None:
-    """Mise says nothing of the file a tree lacks, so the lint does (#3589)."""
+    """Mise says nothing of the file a tree lacks, so the lint does (#3589).
+
+    With the file come its lock and the trees that names, as in a repository:
+    mise finds a tool installed from a tree by its lock alone (#3618).
+    """
     tree = tmp_path / "repo"
     for name, text in JUDGED.items():
         (tree / name).parent.mkdir(parents=True, exist_ok=True)
@@ -429,6 +434,9 @@ def test_a_tree_without_the_pypi_file_is_red_naming_it(
     lacks = f"{tool} is of the pypi environment, which this tree lacks"
     assert f"{task}: {lacks}\n  {support.lacks('pypi')}\n" in said
     (tree / "mise.pypi.toml").write_text(f'include = ["{INCLUDE / "pypi.toml"}"]\n')
+    shutil.copyfile(repo_support.CANON / "mise.pypi.lock", tree / "mise.pypi.lock")
+    trees = ".mise/locks/mise.pypi"
+    shutil.copytree(repo_support.CANON / trees, tree / trees)
     track(tree)
     status, said = ran(task)
     assert status == 0, said
