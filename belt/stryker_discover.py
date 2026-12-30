@@ -79,10 +79,13 @@ def literal(path: str) -> str:
     """Spell a file so that StrykerJS reads its name literally.
 
     A backslash escapes nothing there: StrykerJS makes each one a `/`
-    before minimatch reads the pattern (`normalizeFileName`, 10.1.1).
+    before minimatch reads the pattern (`normalizeFileName`, 10.1.1). The
+    `./` keeps a name's own `!` from beginning an entry of `mutate`, where
+    StrykerJS reads an exclusion.
 
     Returns:
-        The name, each character of minimatch's syntax in a class of its own.
+        The name after `./`, each character of minimatch's syntax in a class
+        of its own.
 
     Raises:
         findings.RefusedError: no pattern names the file.
@@ -93,7 +96,7 @@ def literal(path: str) -> str:
             f"{path}: no pattern of StrykerJS's names this file (braces that hold a"
             " comma, or a backslash)"
         )
-    return SYNTAX.sub(r"[\g<0>]", path)
+    return f"./{SYNTAX.sub(r'[\g<0>]', path)}"
 
 
 def read_mutant(path: str, mutant: dict[str, object], where: str) -> Mutant:

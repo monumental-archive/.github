@@ -639,7 +639,7 @@ def test_a_shard_mutates_its_share_and_reports_its_shard(
     assert done.stdout.splitlines() == want
     assert log == CALLS
     assert planted_state.given_config()["mutate"] == [
-        f"src/add.ts:{shard}:53-{shard}:58"
+        f"./src/add.ts:{shard}:53-{shard}:58"
     ]
     assert planted_state.counts() == f"{shard}/2\t1\t1\t0\t0\tshard\n"
 
@@ -689,7 +689,7 @@ def test_the_run_keeps_every_key_of_the_config_but_mutate(
     plugin = Path(mutants_typescript.__file__).with_name("stryker_dealt.mjs")
     assert plugin.is_file()
     assert planted_state.given_config() == own | {
-        "mutate": ["src/add.ts:1:53-1:58", "src/add.ts:2:53-2:58"],
+        "mutate": ["./src/add.ts:1:53-1:58", "./src/add.ts:2:53-2:58"],
         "appendPlugins": ["./own.js", str(plugin)],
         "ignorers": ["dealt"],
         "dealt": {
@@ -853,7 +853,7 @@ def test_each_shard_of_the_table_is_given_its_ranges_and_its_own_places(
     planted_state.answers(recorded("table-listing"))
     planted_state.run_leg(MUTANTS_SHARD=shard)
     assert planted_state.given_config()["mutate"] == [
-        f"{TABLE}:{run}" for run in ranges
+        f"./{TABLE}:{run}" for run in ranges
     ]
     assert planted_state.given_config()["dealt"] == {
         str(Path.cwd() / TABLE): list(starmap(loc, live)),
@@ -952,18 +952,21 @@ def changing(gated: Planted, files: dict[str, str]) -> None:
 
 
 def mutating(selection: str, tests: str) -> list[str]:
-    """Spell the log of one gate shard's run.
+    """Spell the log of one gate shard's run, given its files' lines and tests.
 
     Returns:
         The calls: vitest's listing, StrykerJS's two, and the run.
 
     """
+    named = [
+        ",".join(f"./{one}" for one in names.split(",")) for names in (selection, tests)
+    ]
     return [
         LISTED,
         *GATE_SERVED,
         (
-            f"stryker run stryker.config.json --inPlace --mutate {selection}"
-            f" --testFiles {tests} {BOTH} --reporters json,progress-append-only"
+            f"stryker run stryker.config.json --inPlace --mutate {named[0]}"
+            f" --testFiles {named[1]} {BOTH} --reporters json,progress-append-only"
         ),
     ]
 
@@ -2383,15 +2386,18 @@ def test_a_ranged_entry_is_red_before_the_run(planted_state: Planted) -> None:
     assert log == []
 
 
-# A file for each character that minimatch reads as syntax, and how StrykerJS
-# is given its name (#3724).
+# A file for each character StrykerJS or minimatch reads as syntax, one of
+# none, and how StrykerJS is given each name (#3724).
 SPELLED = {
-    "src/a*b.ts": "src/a[*]b.ts",
-    "src/a?b.ts": "src/a[?]b.ts",
-    "src/[id].ts": "src/[[]id].ts",
-    "src/(group).ts": "src/[(]group).ts",
-    "src/{1..3}.ts": "src/[{]1..3}.ts",
-    "src/a!b.ts": "src/a!b.ts",
+    "src/a*b.ts": "./src/a[*]b.ts",
+    "src/a?b.ts": "./src/a[?]b.ts",
+    "src/[id].ts": "./src/[[]id].ts",
+    "src/(group).ts": "./src/[(]group).ts",
+    "src/{1..3}.ts": "./src/[{]1..3}.ts",
+    "src/a!b.ts": "./src/a!b.ts",
+    "src/one.ts": "./src/one.ts",
+    "!a.ts": "./!a.ts",
+    "#a.ts": "./#a.ts",
 }
 
 
@@ -2434,7 +2440,7 @@ def replaying(
         finally:
             sent = Path("sent").read_bytes().rpartition(b"\r\n\r\n")[2]
             params = decoded.as_object(decoded.load_json(sent), "sent")["params"]
-            files = {"files": [{"path": SPELLED.get(p, p)} for p in asked or []]}
+            files = {"files": [{"path": SPELLED.get(p, f"./{p}")} for p in asked or []]}
             assert params == ({} if asked is None else files)
 
     return replay
@@ -2576,9 +2582,9 @@ def test_a_mutate_list_strykerjs_reads_no_file_for_is_refused(
 @pytest.mark.parametrize(
     ("name", "entry"),
     [
-        ("src/[id]/page.ts", "src/[[]id]/page.ts:2:3-4:5"),
-        ("src/x,y.ts", "src/x,y.ts:2:3-4:5"),
-        ("src/x:1-2", "src/x:1-2:2:3-4:5"),
+        ("src/[id]/page.ts", "./src/[[]id]/page.ts:2:3-4:5"),
+        ("src/x,y.ts", "./src/x,y.ts:2:3-4:5"),
+        ("src/x:1-2", "./src/x:1-2:2:3-4:5"),
     ],
 )
 def test_a_config_names_any_file(name: str, entry: str) -> None:
