@@ -360,6 +360,21 @@ def test_an_input_not_set_is_refused(
     assert not archiving.git_log.exists()
 
 
+def test_a_repository_of_another_shape_is_refused(
+    capfd: pytest.CaptureFixture[str], archive: Archive
+) -> None:
+    """A finding before git runs, never a traceback (#3723)."""
+    data = tarball(1)
+    archiving = archive((data, data), tracked=1, repo="edtf")
+    status = launcher.ended(lambda: source_archive.main([]))
+    run = archiving.ran(status, capfd.readouterr())
+    assert (run.returncode, run.stderr) == (
+        1,
+        "source-archive: 'edtf' is not a repository's owner/name\n",
+    )
+    assert not archiving.git_log.exists()
+
+
 def test_two_builds_that_differ_raise_their_refusal(archive: Archive) -> None:
     """The build raises the refusal, annotated, status 1, naming no file."""
     a, b = tarball(5), tarball(5, salt="x")

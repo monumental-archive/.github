@@ -217,6 +217,17 @@ def test_an_input_not_set_is_refused_before_docker(
     assert not (docker.bin_dir / "calls").exists()
 
 
+def test_a_repository_of_another_shape_is_refused_before_docker(
+    docker: Docker, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A finding, annotated as the step's others are, never a traceback (#3723)."""
+    monkeypatch.setenv("GITHUB_REPOSITORY", "tool")
+    assert launcher.ended(lambda: image_notices.main([IMAGE])) == 1
+    want = "::error::image-notices: 'tool' is not a repository's owner/name\n"
+    assert capfd.readouterr() == ("", want)
+    assert not (docker.bin_dir / "calls").exists()
+
+
 def test_an_empty_directory_is_no_text(
     docker: Docker, capfd: pytest.CaptureFixture[str]
 ) -> None:

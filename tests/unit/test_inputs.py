@@ -2,7 +2,8 @@
 
 `required` and `stated` are called in process on the environment and on
 a mapping handed to them: what each returns, and the refusal each
-raises, whose words are `sentence`'s.
+raises, whose words are `sentence`'s. `repository` takes a name apart
+(#3723); `prop_inputs.py` holds it on any text.
 """
 
 from typing import TYPE_CHECKING, Protocol
@@ -96,3 +97,28 @@ def test_a_mapping_given_is_the_one_read(
     assert read(NAME, env={NAME: "the mapping's"}) == "the mapping's"
     with pytest.raises(findings.RefusedError, match=f"^{NAME} must be set$"):
         read(NAME, env={})
+
+
+def test_a_repository_is_its_two_halves() -> None:
+    """The owner, then the name."""
+    assert inputs.repository("o/n") == inputs.Repository(owner="o", name="n")
+
+
+@pytest.mark.parametrize("text", ["", "/", "o", "o/", "/n", "o/n/x", "o//n", "o/n/"])
+def test_a_text_that_is_not_two_halves_is_refused_by_name(text: str) -> None:
+    """The text is in the refusal, which ends 1 and is not annotated."""
+    with pytest.raises(findings.RefusedError) as refused:
+        inputs.repository(text)
+    error = refused.value
+    assert (str(error), error.annotate, error.status) == (
+        f"'{text}' is not a repository's owner/name",
+        False,
+        1,
+    )
+
+
+def test_a_repository_refused_is_annotated_where_the_step_asks() -> None:
+    """As the step's other refusals are."""
+    with pytest.raises(findings.RefusedError) as refused:
+        inputs.repository("o", annotate=True)
+    assert refused.value.annotate

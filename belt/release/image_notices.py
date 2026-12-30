@@ -46,14 +46,15 @@ if TYPE_CHECKING:
 def owed(repository: str, binary_crate: str) -> list[str]:
     """Name the directories an image owes.
 
-    `repository` is `<owner>/<name>`; `binary_crate` is blank where the
-    caller declares none, and then nothing is compiled into the image.
+    `repository` is `<owner>/<name>`, and any other shape is the reader's
+    refusal; `binary_crate` is blank where the caller declares none, and
+    then nothing is compiled into the image.
 
     Returns:
         Each directory's path in the image.
 
     """
-    _, name = repository.split("/")
+    name = inputs.repository(repository, annotate=True).name
     texts = [notices.OWN, notices.THIRD_PARTY] if binary_crate else [notices.OWN]
     return [f"/usr/share/licenses/{name}/{directory}" for directory in texts]
 

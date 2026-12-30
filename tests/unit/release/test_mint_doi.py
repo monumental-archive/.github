@@ -3108,15 +3108,14 @@ def test_a_link_http_cannot_send_is_no_answer(
 def test_a_repository_name_with_no_owner_is_red(
     capfd: pytest.CaptureFixture[str], mint: Mint
 ) -> None:
-    """GITHUB_REPOSITORY is owner/name; anything else ends the step by name."""
+    """Anything but owner/name is refused before a draft is made (#3723)."""
     minting = mint("0BSD", repo="edtf")
     status = launcher.ended(
         lambda: mint_doi.main(["--pipeline", PIPELINE], minting.environ)
     )
     run = minting.ran(status, capfd.readouterr())
     assert run.returncode == 1, run.stdout
-    assert run.stderr.endswith(
-        "::error::mint-doi: ValueError: not enough values to unpack"
-        " (expected 2, got 1)\n"
+    assert run.stderr == (
+        "::error::mint-doi: 'edtf' is not a repository's owner/name\n"
     )
-    assert run.made("PUT", "/api/files/") == []
+    assert not run.requests

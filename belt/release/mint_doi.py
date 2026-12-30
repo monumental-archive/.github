@@ -947,11 +947,12 @@ class Mint:
             )
         return recid
 
-    def upload(self, dep: Deposition, tarball: bytes, metadata: str) -> None:
-        """Put the tarball and the metadata on the draft, then its rights."""
-        _, name = self.repo.split("/")
+    def upload(
+        self, dep: Deposition, asset: str, tarball: bytes, metadata: str
+    ) -> None:
+        """Put the tarball, as `asset`, and the metadata on the draft, then rights."""
         self.zenodo.put(
-            f"{dep.bucket}/{name}-{self.version}.tar.gz",
+            f"{dep.bucket}/{asset}",
             tarball,
             content_type="application/octet-stream",
         )
@@ -1010,6 +1011,8 @@ class Mint:
             findings.RefusedError: any refusal.
 
         """
+        name = inputs.repository(self.repo, annotate=True).name
+        asset = f"{name}-{self.version}.tar.gz"
         tarball, cff = self.fetch()
         if not cff.creators:
             raise findings.RefusedError(
@@ -1038,7 +1041,7 @@ class Mint:
         else:
             concept_recid = None
             dep = self.first_deposit()
-        self.upload(dep, tarball, metadata)
+        self.upload(dep, asset, tarball, metadata)
         # Present on a re-read means this run's publish landed — green;
         # absent means it failed — red. First mints have no concept to
         # re-read; there a lost response stays red, and the rerun fails
@@ -1068,7 +1071,8 @@ class Args(argparse.Namespace):
 def main(argv: list[str], env: Mapping[str, str] | None = None) -> int:
     """Run the step from its environment.
 
-    An input not set ends it before any request (the reader's refusal).
+    An input not set, or a repository that is not `owner/name`, ends it
+    before any request (the reader's refusal).
 
     Returns:
         The exit status: 0 published (or converged).

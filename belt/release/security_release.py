@@ -617,6 +617,8 @@ def candidate(plan_path: str, repo: str) -> tuple[int, str]:
 def decide(plan_path: str, repo: str) -> tuple[int, str]:
     """Ask the five questions, in order.
 
+    A `repo` that is not `owner/name` is the reader's refusal.
+
     Returns:
         The Release PR's number and the reason to merge it.
 
@@ -624,7 +626,7 @@ def decide(plan_path: str, repo: str) -> tuple[int, str]:
         DeclinedError: the first "no".
 
     """
-    _, name = repo.split("/")
+    name = inputs.repository(repo).name
     try:
         number, subject = candidate(plan_path, repo)
     except DeclinedError:

@@ -328,6 +328,15 @@ def test_a_head_that_is_no_text_is_refused_by_name(stub: Forge) -> None:
     ]
 
 
+def test_the_head_of_no_repository_is_refused_by_name(stub: Forge) -> None:
+    """The reader's refusal, before the forge is asked anything (#3723)."""
+    with pytest.raises(
+        findings.RefusedError, match=r"^'repo' is not a repository's owner/name$"
+    ):
+        forge.planned_head("repo", OID)
+    assert not stub.calls()
+
+
 @pytest.mark.parametrize("said", [f"{OID}\0", "null", OID[:39]])
 @pytest.mark.parametrize(
     ("read", "what"),

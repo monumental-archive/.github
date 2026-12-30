@@ -333,13 +333,14 @@ def open_pull(repo: str, default: str, branch: str) -> str:
     """Find the pull request open from the repository's own branch to `default`.
 
     Asked by `<owner>:<branch>`: a fork's branch of the same name is
-    another's pull request, never this proposal's.
+    another's pull request, never this proposal's. A `repo` that is not
+    `owner/name` is the reader's refusal.
 
     Returns:
         Its number, or the empty string when none is open.
 
     """
-    owner, _, _ = repo.partition("/")
+    owner = inputs.repository(repo).owner
     return forge.api(
         f"list the pull requests open from {branch}",
         f"repos/{repo}/pulls?state=open&base={quote(default)}"
