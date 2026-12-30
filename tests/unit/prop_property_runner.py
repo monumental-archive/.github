@@ -26,6 +26,7 @@ import sys
 import tempfile
 import time
 import types
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -246,6 +247,8 @@ class Did:
     # The command lines pytest was given in this process, and each file's own.
     here: list[list[str]]
     alone: dict[str, list[str]]
+    # How many of those ran at once, for each pool made.
+    pools: list[int]
     fuzzer: Fuzzer
     # The time kept for each file, where a report was.
     times: dict[str, float] | None
@@ -259,6 +262,7 @@ def run_of(profile: str, environ: dict[str, str], said: Said) -> Did:
 
     """
     here: list[list[str]] = []
+    pools: list[int] = []
     statuses = iter([said.collected, said.replayed])
     fuzzer = Fuzzer(said.fuzzed, said.ends, saves=said.saved)
     ends_ = {f"prop_{i}.py": each for i, each in enumerate(said.ran)}
@@ -275,6 +279,10 @@ def run_of(profile: str, environ: dict[str, str], said: Said) -> Did:
             case = f'<a><testcase file="{file}" time="2.5"/></a>'
             Path(call.after("--junitxml")).write_text(case)
         return Answer(status, printed)
+
+    def pool(count: int) -> ThreadPoolExecutor:
+        pools.append(count)
+        return ThreadPoolExecutor(count)
 
     def held() -> int:
         before = findings.written()
@@ -302,6 +310,7 @@ def run_of(profile: str, environ: dict[str, str], said: Said) -> Did:
             patched.setitem(sys.modules, property_runner.PLUGIN, Plugin(said.refused))
             patched.setattr(sys, "dont_write_bytecode", sys.dont_write_bytecode)
             patched.setattr(tempfile, "tempdir", scratch)
+            patched.setattr(property_runner, "ThreadPoolExecutor", pool)
             patched.setattr(session, "started", fuzzer.started)
             patched.setattr(time, "monotonic", fuzzer.clock)
             patched.setattr(time, "sleep", fuzzer.wait)
@@ -310,7 +319,7 @@ def run_of(profile: str, environ: dict[str, str], said: Said) -> Did:
         times = shard_times.pytest_report(*kept) if kept else None
     alone = {call.argv[-1]: call.argv for call in tools.calls}
     assert len(alone) == len(tools.calls)
-    return Did(done, here, alone, fuzzer, times)
+    return Did(done, here, alone, pools, fuzzer, times)
 
 
 # A whole run: what the collection says, the run, and the guided pass.
@@ -338,7 +347,11 @@ def test_a_run_holds_only_where_every_part_of_it_did(profile: str, said: Said) -
         assert (done.status, done.err) == (1, "".join(f"{label}: {x}\n" for x in lines))
         return
     # Every file has run, alone, and is printed whole in the files' order.
-    assert [*sorted(did.alone)] == [f"prop_{i}.py" for i in range(len(said.ran))]
+    files = [f"prop_{i}.py" for i in range(len(said.ran))]
+    assert sorted(did.alone) == files
+    assert did.pools == [said.workers]
+    # One worker, as a named shard has, takes them in turn.
+    assert said.workers > 1 or [*did.alone] == files
     assert "".join(decoded.shown_text(out) for _, out in said.ran) in done.out
     assert did.times == (
         {f"prop_{i}.py": 2.5 for i, (status, _) in enumerate(said.ran) if not status}
