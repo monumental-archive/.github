@@ -35,6 +35,7 @@ from tests.support.answering import Answer, Call, answering
 from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
 from tests.support.prop_log import LINE, LINES, log, text
+from tests.support.workflow_command import printed
 
 STATUS = st.sampled_from([0, 0, 0, 1, 101])
 READS_NOTHING = (
@@ -43,20 +44,22 @@ READS_NOTHING = (
 
 
 @given(st.integers(0, 3), LINE, st.integers(0, 90), LINES)
+@example(1, b"::", 1, [])
+@example(1, b"##[", 1, [])
 def test_a_failed_step_prints_its_last_lines(
     status: int, line: bytes, count: int, lines: list[bytes]
 ) -> None:
     """Nothing when it passes; the log holds every byte either way."""
-    printed = [*[line] * count, *lines]
+    said = [*[line] * count, *lines]
     with (
         tempfile.TemporaryDirectory() as root,
-        answering(lambda _: Answer(status=status, out=log(printed))) as tools,
+        answering(lambda _: Answer(status=status, out=log(said))) as tools,
     ):
         kept = Path(root) / "log"
         assert fuzz_measure.logged(kept, ["tool"]) is (status == 0)
-        assert kept.read_bytes() == log(printed)
-    tail = printed[-40:] if status else []
-    assert (tools.out, tools.err) == ("", decoded.shown_text(log(tail)))
+        assert kept.read_bytes() == log(said)
+    tail = said[-40:] if status else []
+    assert (tools.out, tools.err) == ("", printed(decoded.shown_text(log(tail))))
 
 
 INTEGER = st.integers() | st.integers(0, 100)

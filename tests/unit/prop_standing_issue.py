@@ -735,6 +735,7 @@ def test_the_failing_step_s_output_is_shown(
 
 
 @given(printed=OUTPUT, times=MANY, stamp=STAMP, marked=st.booleans())
+@example(printed=["0" * 4400], times=1, stamp="", marked=False)
 def test_a_log_that_marks_no_step_shows_its_end(
     *, printed: list[str], times: int, stamp: str, marked: bool
 ) -> None:
@@ -746,6 +747,9 @@ def test_a_log_that_marks_no_step_shows_its_end(
     assert last.endswith(excerpt.text)
     if len(last) <= standing.TAIL_CHARS:
         assert excerpt.text == last
+    elif len(lines[-1]) > standing.TAIL_CHARS:
+        # No whole line fits: the end of the last one.
+        assert excerpt.text == last[-standing.TAIL_CHARS :]
     else:
         assert len(excerpt.text) <= standing.TAIL_CHARS
         assert last.removesuffix(excerpt.text).endswith("\n")

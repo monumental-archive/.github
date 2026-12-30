@@ -27,7 +27,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import bestpractices_drift as drift
-from belt import decoded, findings, launcher
+from belt import decoded, findings, launcher, workflow_command
 from tests.support import answering, git_lists
 from tests.support.prop_json import JSON
 
@@ -259,12 +259,21 @@ def audited(
 README = shield("https://www.bestpractices.dev", "7", "badge").encode()
 
 
-@given(st.lists(CRITERION, max_size=4, unique_by=name_of), st.data())
-def test_each_criterion_that_differs_is_named(
-    criteria: list[Criterion], data: st.DataObject
-) -> None:
+@given(
+    st.lists(CRITERION, max_size=4, unique_by=name_of).flatmap(
+        lambda criteria: st.tuples(*map(answered, criteria))
+    )
+)
+# A status the runner would read a command in.
+@example((
+    Answered(
+        {"b_status": "##["},
+        {"b_status": "Met"},
+        ['b: status "Met" on the site, "##[" in the file'],
+    ),
+))
+def test_each_criterion_that_differs_is_named(each: tuple[Answered, ...]) -> None:
     """Those that differ, in the file's order, and no other."""
-    each = [data.draw(answered(criterion)) for criterion in criteria]
     file: dict[str, object] = {"name": "example"}
     entry: dict[str, object] = {"id": 7}
     for one in each:
@@ -278,7 +287,7 @@ def test_each_criterion_that_differs_is_named(
     assert status == 1
     head = f"{REPO} (bestpractices.dev project 7): the published entry"
     said = [f"{TASK}: {head} differs from {drift.FILE}:"]
-    said += [f"  {line}" for line in [*red, *drift.STEP]]
+    said += [workflow_command.plain(f"  {line}") for line in [*red, *drift.STEP]]
     assert decoded.lines(err) == said
 
 

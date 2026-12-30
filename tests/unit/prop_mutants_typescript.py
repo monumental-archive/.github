@@ -52,7 +52,6 @@ from belt import mutants_typescript as mt
 from belt.skipped import Skip
 from belt.stryker_discover import Discovered, Listing, Mutant, Selection
 from tests.support import prop_stryker as stryker
-from tests.support import shared as support
 from tests.support import trees
 from tests.support.answering import Answer, Call, answering
 from tests.support.outcome import outcome, words
@@ -798,9 +797,17 @@ USES = {
 
 
 @given(
-    st.lists(WORD, max_size=3)
-    | st.tuples(st.just("verdict"), VALUE.filter(support.not_help)).map(list)
+    st.one_of(
+        st.lists(WORD, max_size=3),
+        # A word argparse reads as no option, and any word after its `--`.
+        VALUE.filter(lambda word: word == "-" or not word.startswith("-")).map(
+            lambda word: ["verdict", word]
+        ),
+        VALUE.map(lambda word: ["verdict", "--", word]),
+    )
 )
+@example(["verdict", "-"])
+@example(["verdict", "a", "a"])
 def test_the_command_runs_the_step_it_is_given(argv: list[str]) -> None:
     """The verdict alone takes a directory, and any other word is a usage error."""
     ran: list[tuple[object, ...]] = []
@@ -810,8 +817,11 @@ def test_the_command_runs_the_step_it_is_given(argv: list[str]) -> None:
         return 0
 
     steps = {**USES}
-    if argv[:1] == ["verdict"] and len(argv) == 2 and not argv[1].startswith("-"):
-        steps["verdict", argv[1]] = ("judge_gate", argv[1])
+    match argv:
+        case ["verdict", "--", where]:
+            steps["verdict", "--", where] = ("judge_gate", where)
+        case ["verdict", where] if where != "--all":
+            steps["verdict", where] = ("judge_gate", where)
     with (
         pytest.MonkeyPatch.context() as patched,
         contextlib.redirect_stderr(io.StringIO()),

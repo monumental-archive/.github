@@ -458,6 +458,7 @@ def test_a_path_that_is_not_a_file_is_passed_over(
         ("echo ${v,,} \\q \\\\", ["  a.sh: 3:echo ${v,,} \\q \\"]),
         ("echo ${v,,} 'a\\nb'", ["  a.sh: 3:echo ${v,,} 'a", "b'"]),
         ("echo ${v,,} \\n\\n x", ["  a.sh: 3:echo ${v,,} ", " x"]),
+        ("echo ${v,,} 'a\\r\\nb'", ["  a.sh: 3:echo ${v,,} 'a\\r", "b'"]),
         ("echo ${v,,} \\u00e9 \\x4g", ["  a.sh: 3:echo ${v,,} é \x04g"]),
         ("echo ${v,,} \\", ["  a.sh: 3:echo ${v,,} \\"]),
     ],
