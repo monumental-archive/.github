@@ -2,9 +2,10 @@
 
 Org canon — the mechanism half of #695. The org's biome rules are one
 file for every repo (`mise/biome-org.json`) and a repository never gets a
-copy of it: `lint:biome` materialises the config for the length of one
-run, in a folder git ignores (belt/scratch.py), so there is no repo-side
-surface on which an org rule can be switched off (#445).
+copy of it to edit: each run of a biome task composes the config afresh and
+keeps it in a file git ignores (belt/scratch.py), whatever that file held,
+so there is no repo-side surface on which an org rule can be switched off
+(#445).
 
 That property is worth keeping and it costs the one thing a shared file
 cannot carry: what the repository IS. biome sorts its framework and
@@ -48,9 +49,9 @@ a file only when every project that lists it is Node, in one
 lists keeps the rule, since nothing has said where it runs. No
 tsconfig text is parsed here, and the repository writes nothing.
 
-`write_config` is the one derivation site, for `lint:biome` and
-`fix:biome` both (belt/biome.py): the fixer and the check see one
-project and one identity, or the fixer writes edits the check then
+`text` is the one derivation site, for `lint:biome`, `lint:biome-types`
+and `fix:biome` alike (belt/biome.py): the fixer and the checks see one
+project and one identity, or the fixer writes edits a check then
 judges against a different config (#758). Its two inputs are read from
 the tracked tree: every package.json outside vendor/ and the
 `.mise/locks/` trees `mise lock` writes for a tool (#3280), from which a
@@ -62,7 +63,6 @@ belt/biome_domains.py's readers, which own them (#2448); a malformed
 row ends the run as a finding naming it.
 """
 
-import argparse
 import copy
 import json
 import posixpath
@@ -89,6 +89,9 @@ NAME = "biome-config"
 
 # The manifests a domain's trigger package is read from.
 MANIFESTS = (VENDOR, NOT_LOCK_TREES, "package.json", "*/package.json")
+
+# The file a repository states its domains in.
+DECLARATION = Path("biome.json")
 
 # The only value a repository may write. "none" is the belt's to write and
 # "recommended" would be a repo lowering a domain it did claim.
@@ -122,13 +125,6 @@ NODE_RULE = ("correctness", "noNodejsModules")
 # itself (measured on 2.5.7: an unescaped `app/[id]/page.ts` is refused
 # as a configuration error).
 LITERAL = str.maketrans({c: f"\\{c}" for c in "\\*?[]{}!"})
-
-
-class Args(argparse.Namespace):
-    """The parsed command line, typed."""
-
-    out: Path
-    declaration: Path = Path("biome.json")
 
 
 class UnreadableProjectError(findings.RefusedError):
@@ -506,25 +502,26 @@ def read_claims(path: Path, identity: dict[str, list[str]]) -> set[str]:
     return claimed
 
 
-def run(
-    args: Args, manifests: list[Path], shown: Mapping[str, bytes] | None = None
-) -> None:
-    """Validate the declaration and write the generated config.
+def compose(declared: Path, manifests: list[Path], shown: Mapping[str, bytes]) -> str:
+    """Validate the declaration at `declared` and compose the config.
 
     `shown` is `listings`' answer: each tracked tsconfig's own
     `tsc --showConfig` output, or nothing where no project is Node.
     A malformed table or declaration is its reader's refusal.
 
+    Returns:
+        The generated config's text.
+
     Raises:
         findings.RefusedError: a domain the repository has is not
             claimed, or the org's config is not the shape the belt
-            reads; `args.out` is not written.
+            reads.
         UnreadableProjectError: a project's document is not either.
 
     """
     domains = read_domains(MISE / "biome-domains.tsv")
     nursery = read_nursery(MISE / "biome-nursery-domains.tsv")
-    claimed = read_claims(args.declaration, domains.identity)
+    claimed = read_claims(declared, domains.identity)
     unclaimed = omissions(claimed, domains.identity, declared_packages(manifests))
     if unclaimed:
         raise findings.RefusedError(
@@ -533,14 +530,14 @@ def run(
             [
                 *unclaimed,
                 (
-                    f'add it to {args.declaration} as "<domain>": "{CLAIM}" — '
+                    f'add it to {declared} as "<domain>": "{CLAIM}" — '
                     "silence here lowers an org rule"
                 ),
             ],
         )
 
     try:
-        resolved = read_resolved(shown or {})
+        resolved = read_resolved(shown)
         node = node_files(resolved)
     except UndecodableError as bad:
         raise UnreadableProjectError(bad) from bad
@@ -557,23 +554,27 @@ def run(
             ["it is the belt's delivered config; restore it from the canon"],
             subject=str(delivered),
         ) from bad
-    args.out.write_text(json.dumps(config, indent=2) + "\n")
     named = ", ".join(sorted(claimed)) if claimed else "none"
     workflow_command.say(
         f"{NAME}: domains claimed: {named}; {silenced} nursery rule(s) off; "
         f"noNodejsModules off for {len(node.files)} file(s) "
         f"in {node.projects} Node project(s)"
     )
+    return json.dumps(config, indent=2) + "\n"
 
 
-def write_config(args: Args) -> None:
-    """Generate the config from what the tracked tree states, into `args.out`.
+def text(declared: Path = DECLARATION) -> str:
+    """Compose the config from what the tracked tree and `declared` state.
 
     What it cannot read is its reader's refusal, tsc missing or a
     tsconfig it refuses included.
+
+    Returns:
+        The generated config's text, the same for one tree every time.
+
     """
     manifests = [Path(path) for path in tracked.files(*MANIFESTS)]
     projects = tsconfig.projects()
     if projects:
         tsconfig.require()
-    run(args, manifests, listings(projects))
+    return compose(declared, manifests, listings(projects))

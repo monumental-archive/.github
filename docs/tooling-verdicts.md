@@ -1077,15 +1077,18 @@ byte-identical config in two locations, measured on monumental-archive:
 93 where the truth is 20, because it was hunting for `package.json` in
 the canon. All 17 of biome's type-aware rules were dead the whole time.
 
-So biome's config is now **generated inside the tree for the length of
-one run**, in a folder at its top that a line in the clone's
-`.git/info/exclude` ignores (`belt/scratch.py`): correct anchoring, no
-residue, and nothing for a repo to `.gitignore`. It was at the root
-itself until a cached lint, whose sources are the files git does not
-ignore, failed when the file vanished under it (#3584). Not a repo-root
+So biome's config is now **generated inside the tree and kept there**,
+at `.belt/biome-org.generated.json`, which a line in the clone's
+`.git/info/exclude` ignores (`belt/scratch.py`): correct anchoring, and
+nothing for a repo to `.gitignore`. It was at the root itself until a
+cached lint, whose sources are the files git does not ignore, failed when
+the file vanished under it (#3584), and then in a folder made for each
+run until one task's folder vanished under another task's biome, which
+scans the whole tree and judged nothing (#3858). So it has one place and
+stays, and a run writes it only where its bytes differ. Not a repo-root
 `biome.json` that `extends` the belt's copy — that anchors correctly
 too, but a repo's own config merges ON TOP and can switch an org rule
-off (proven), and a config that exists only during the run has no
+off (proven), and a kept file that every run composes afresh has no
 repo-side surface to lower. Since #695 the repo root may track a
 `biome.json` again, but it carries the repo's DOMAINS and nothing else
 and is merged in by the belt rather than read by biome — a nested or
@@ -1097,7 +1100,7 @@ measured identical from both locations; the rest carry no paths at all.
 
 The boundary, stated once: **who reads the file, whose content it is,
 and whether the tool reads it as data.** Ten configs are delivered —
-clippy, rustfmt, arbitre, typos, ruff, biome (generated per run, per
+clippy, rustfmt, arbitre, typos, ruff, biome (generated in the tree, per
 above), yamllint, rumdl, sqlfluff, committed. Two stay repo-side for
 content rather than readership: `deny.toml`'s skips describe one tree, and
 `.golangci.yml` names the module path in gci's import prefix (plus
