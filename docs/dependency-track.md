@@ -185,8 +185,9 @@ and never the gate's (#3279). It runs weekly from
 `mise/deny-std-replacements.toml`, which holds the one table at the
 tool's defaults, with the targets the gate's config has: a direct
 dependency of a workspace member that is on the list is a finding, unless
-the member declares a `rust-version` older than the replacement. No repository's `deny.toml` is read for it, so
-none can turn it on, off or down.
+the member declares a `rust-version` older than the replacement. No
+repository's `deny.toml` is read for it, so none can turn it on, off or
+down.
 
 **A list that could not be read is red.** cargo-deny logs that failure
 and still exits 0 with `bans ok`, so the exit status is not read. The
