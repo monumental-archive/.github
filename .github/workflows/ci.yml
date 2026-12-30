@@ -808,9 +808,10 @@ jobs:
       # gate, since mise copies an environment's file out of its clone when a
       # task first names it. Every platform has a row here that is first of its
       # leg, and where it has several their copies are the same, so the one that
-      # reserves the key saves it for all. The action's directories are held
-      # to mise's own word first, and a wrong one is red. The canon includes
-      # itself by path, and keeps none.
+      # reserves the key saves it for all. Each directory the action names is
+      # held first (#3820): one outside mise's cache directory is red, and so
+      # is one that is not there where the repository includes the canon by
+      # address. The canon includes itself by path, and keeps none.
       - name: Say whether mise keeps a copy of the canon
         id: includes-kept
         if: >-
