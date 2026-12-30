@@ -5264,10 +5264,9 @@ passes (#708, #694): for GENERATED files, a reason per entry,
 (`disable_noqa_except`), which uses the one-line escape as a list, the
 same few words excused at every site.
 **Three SQL files in the canon**, `tests/testdata/release/lab_pg--*.sql`,
-are handed to
-sqlfluff by `lint:sql` here under the delivered config; it lints one,
-and skips the two pgrx transcripts `.sqlfluffignore` names. The rule
-set's breadth is still exercised first in monumental-archive-db.
+are handed to sqlfluff by `lint:sql` here under the delivered config;
+it lints one, and skips the two pgrx transcripts `.sqlfluffignore`
+names. The rule set's breadth is still exercised first in monumental-archive-db.
 *Reopen:* Jinja-templated SQL appearing anywhere in the org (revisit
 the raw templater).
 
