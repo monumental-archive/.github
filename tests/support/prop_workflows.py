@@ -33,8 +33,10 @@ line for yq and not for git: a workflow that holds one is refused (#3566).
 A string with one has it as an escape.
 
 What it promises, held by this file's one property: yq reads the file as
-the document drawn. That every other record is what the parser gives is
-held by prop_workflow_yaml.py's, reader by reader.
+the document drawn, and a file prints as its bytes, so that a failing case
+shows the file and nothing worked out from it (#3795). That every other
+record is what the parser gives is held by prop_workflow_yaml.py's, reader
+by reader.
 
 Hypothesis is imported by `prop_*.py` files alone (`belt/python_properties.py`),
 so what two of them share lives in one.
@@ -130,18 +132,21 @@ class Workflow:
     `source` is its bytes, and `lines` its lines. `document`, `runs`,
     `remarks`, `nodes`, `uses` and `scalars` are what the reader of that
     name in `belt/workflow_yaml.py` gives for it. `sources` are each run's
-    lines as the file holds them, for the line ceiling.
+    lines as the file holds them, for the line ceiling, and `origins` the
+    line each run's script is written on: a value's own, and for an alias
+    that of the value it names.
     """
 
     source: bytes
-    lines: list[str]
-    document: dict[str, object]
-    runs: list[workflow_yaml.Run]
-    sources: list[str]
-    remarks: list[workflow_yaml.Remark]
-    nodes: list[workflow_yaml.Node]
-    uses: list[workflow_yaml.Uses]
-    scalars: list[workflow_yaml.Scalar]
+    lines: list[str] = field(repr=False)
+    document: dict[str, object] = field(repr=False)
+    runs: list[workflow_yaml.Run] = field(repr=False)
+    sources: list[str] = field(repr=False)
+    origins: list[int] = field(repr=False)
+    remarks: list[workflow_yaml.Remark] = field(repr=False)
+    nodes: list[workflow_yaml.Node] = field(repr=False)
+    uses: list[workflow_yaml.Uses] = field(repr=False)
+    scalars: list[workflow_yaml.Scalar] = field(repr=False)
 
     @contextmanager
     def planted(self) -> Generator[Path]:
@@ -767,14 +772,15 @@ class Reading:
             )
         return value
 
-    def runs(self) -> list[tuple[workflow_yaml.Run, str]]:
+    def runs(self) -> list[tuple[workflow_yaml.Run, str, int]]:
         """Read each script the steps run, once, where it is written.
 
         A `run` that is an alias is a record of its own where a step before
         it has given its script.
 
         Returns:
-            Each Run and its lines as the file holds them, in file order.
+            Each Run, its lines as the file holds them and the line its
+            script is written on, in file order.
 
         """
         page = self.page
@@ -782,7 +788,7 @@ class Reading:
         for at in self.holders():
             if STEP.fullmatch("/".join(at)) and "run" in as_dict(self.held(at)):
                 steps.setdefault((*self.origin(at), "run"), at)
-        out: dict[Place, tuple[workflow_yaml.Run, str]] = {}
+        out: dict[Place, tuple[workflow_yaml.Run, str, int]] = {}
         for one, at in steps.items():
             written = self.origin(one)
             if one == written and page.values[one] in out:
@@ -801,7 +807,7 @@ class Reading:
                 alias=alias,
             )
             script = held.text.rstrip("\n") + "\n"
-            out[place] = (run, script if alias else held.source)
+            out[place] = (run, script if alias else held.source, held.line)
         return [out[place] for place in sorted(out)]
 
     def holders(self) -> list[At]:
@@ -1135,8 +1141,9 @@ def drawn(
         source=(mark + page.text.replace("\n", ending)).encode(),
         lines=lines,
         document=document,
-        runs=[run for run, _ in runs],
-        sources=[source for _, source in runs],
+        runs=[run for run, _, _ in runs],
+        sources=[source for _, source, _ in runs],
+        origins=[origin for _, _, origin in runs],
         remarks=said.remarks(),
         nodes=said.nodes(),
         uses=said.uses(),
@@ -1150,6 +1157,7 @@ workflows = st.composite(drawn)
 @given(workflows())
 def test_a_drawn_file_reads_back_as_its_document(workflow: Workflow) -> None:
     """The promise: yq reads the mapping drawn, keys in the order drawn."""
+    assert repr(workflow) == f"Workflow(source={workflow.source!r})"
     with workflow.planted() as path:
         assert key_of(workflow_yaml.document(path)) == key_of(workflow.document)
 
@@ -1160,5 +1168,5 @@ def test_a_byte_order_mark_costs_no_comment(tmp_path: Path) -> None:
     path.write_bytes(codecs.BOM_UTF8 + b"---\n# one\n\na:\n  - b\n# two\n")
     remarks = workflow_yaml.remarks(path)
     assert [remark.text for remark in remarks] == ["one", "two"]
-    held = Workflow(path.read_bytes(), [], {}, [], [], remarks, [], [], [])
+    held = Workflow(path.read_bytes(), [], {}, [], [], [], remarks, [], [], [])
     assert held.lost() == []
