@@ -29,7 +29,7 @@ from hypothesis import strategies as st
 
 from belt import decoded
 from belt.release import tag_release
-from tests.support import answering
+from tests.support import answering, git_lists
 from tests.support.ended import Ended, ended
 from tests.support.prop_json import JSON
 
@@ -72,12 +72,10 @@ class World(NamedTuple):
             The answers.
 
         """
-        listed = "".join(f"{control}\0" for control in self.controls)
         return {
             "git log ": answering.Answer(0, self.written),
             "git tag --contains ": answering.Answer(0, self.tags),
             "git checkout ": answering.Answer(self.checkout),
-            "git ls-files ": answering.Answer(0, listed.encode()),
             "stele derive release-plan ": answering.Answer(int(self.plan is None)),
             "gh api --paginate ": self.named,
             "gh api ": self.assets,
@@ -116,6 +114,8 @@ def ran(world: World) -> Run:
     did: list[str] = []
 
     def answer(call: answering.Call) -> answering.Answer | None:
+        if "ls-files" in call.argv:
+            return git_lists.listed(call, world.controls)
         words = " ".join(call.argv)
         did.extend(step for how, step in STEPS.items() if words.startswith(how))
         if call.program == "stele" and world.plan is not None:

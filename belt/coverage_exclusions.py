@@ -170,10 +170,7 @@ def scan(path: str) -> list[Finding]:
 
     """
     suffix = Path(path).suffix
-    try:
-        text = Path(path).read_text(errors="replace")
-    except FileNotFoundError, IsADirectoryError:
-        return []
+    text = Path(path).read_text(errors="replace")
     if suffix in PYTHON:
         return python(path, text)
     if suffix in RUST:
@@ -196,7 +193,7 @@ def main(argv: list[str]) -> int:
         prog="belt coverage-exclusions",
         description="Scan the tracked source and report",
     ).parse_args(argv)
-    paths = tracked.tracked(*PATHSPECS)
+    paths = tracked.files(*PATHSPECS)
     if not paths:
         return skipped("no Python, Rust, Go, TypeScript or JavaScript tracked")
     found = [f for p in paths for f in scan(p)]

@@ -19,6 +19,7 @@ import pytest
 
 from belt import citations, decoded, findings, launcher, pinned
 from tests.support import shared as support
+from tests.support import trees
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -161,6 +162,56 @@ def test_docs_without_markdown_is_red(
         "  there is nothing to resolve, so there is nothing to report"
         " clean (#738).\n"
     ) == err
+
+
+def test_each_document_that_is_no_file_is_refused_by_name(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deleted and not staged, or a submodule: nothing is asked (#3704)."""
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
+    org = Org()
+    with trees.standing(
+        {**CANON, **DOC, "docs/gone.md": None}, submodules=["docs/sub.md"]
+    ):
+        status = launcher.ended(lambda: citations.main([], net=org))
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    assert err == (
+        f"{TASK}: docs/gone.md: cannot be read: No such file or directory\n"
+        f"{TASK}: docs/sub.md: cannot be read: Is a directory\n"
+    )
+    assert org.asked == []
+
+
+def test_a_deleted_document_and_no_gh_are_both_named(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One missing input hides no other (#3704)."""
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
+    with trees.standing({**CANON, "docs/gone.md": None}):
+        monkeypatch.setattr("shutil.which", support.answers_none)
+        status = launcher.ended(lambda: citations.main([]))
+    out, err = capfd.readouterr()
+    assert (status, out) == (1, "")
+    heads = [line for line in err.splitlines() if not line.startswith("  ")]
+    assert heads == [
+        f"{TASK}: docs/gone.md: cannot be read: No such file or directory",
+        f"{TASK}: gh is not on PATH",
+    ]
+
+
+def test_only_a_deleted_document_is_not_an_absent_docs(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Git holds one, so what is said is that it cannot be read (#3704)."""
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
+    with trees.standing({**CANON, "docs/gone.md": None}):
+        status = launcher.ended(lambda: citations.main([], net=Org()))
+    assert (status, *capfd.readouterr()) == (
+        1,
+        "",
+        f"{TASK}: docs/gone.md: cannot be read: No such file or directory\n",
+    )
 
 
 def test_no_gh_is_red(
@@ -472,8 +523,8 @@ def test_gh_on_path_is_the_network(
     bin_dir = tree.parent / "bin"
     store.plant(bin_dir / "gh", "#!/bin/sh\n")
     monkeypatch.setenv("PATH", f"{bin_dir}:{support.environment()['PATH']}")
-    docs, net, owner = citations.started(tree, None)
-    assert (docs, type(net), owner) == (["docs/a.md"], citations.Network, OWNER)
+    texts, net, owner = citations.started(tree, None)
+    assert (texts, type(net), owner) == ([*DOC.values()], citations.Network, OWNER)
 
 
 def test_a_stand_in_is_the_network_with_no_gh(
@@ -483,7 +534,7 @@ def test_a_stand_in_is_the_network_with_no_gh(
     monkeypatch.setattr("shutil.which", support.answers_none)
     org = Org()
     tree = repo(DOC)
-    assert citations.started(tree, org) == (["docs/a.md"], org, OWNER)
+    assert citations.started(tree, org) == ([*DOC.values()], org, OWNER)
 
 
 def test_the_org_is_asked_under_its_owner(

@@ -24,6 +24,7 @@ from hypothesis import strategies as st
 
 from belt import decoded, findings, gate_config, mise_config
 from belt.tree import MISE
+from tests.support import git_lists
 from tests.support.answering import Answer, Call, answering
 from tests.support.prop_toml import VALUE, document, written
 
@@ -49,7 +50,7 @@ def holding(config: bytes, *, tracks: bool = True) -> Generator[None]:
     with (
         tempfile.TemporaryDirectory() as made,
         contextlib.chdir(made),
-        answering(lambda _: Answer(0 if tracks else 1)),
+        answering(lambda call: git_lists.holds(call, tracked=tracks)),
     ):
         Path("mise.toml").write_bytes(config)
         yield
@@ -118,7 +119,7 @@ def test_an_environment_both_have_is_written(held: set[str]) -> None:
 
     def answer(call: Call) -> Answer:
         names = held if call.argv[-1] == mise_config.ENVIRONMENT_CONFIGS else ()
-        return Answer(out="".join(f"mise.{name}.toml\0" for name in names).encode())
+        return git_lists.listed(call, [f"mise.{name}.toml" for name in names])
 
     with answering(answer):
         configs = gate_config.configs({"a": "b"})

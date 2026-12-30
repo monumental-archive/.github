@@ -49,6 +49,10 @@ No selection lists a file under vendor/ or one of the trees `mise lock`
 writes (NOT_LOCK_TREES, #3605): neither is the repository's own to lint.
 A module that builds a list of its own passes those pathspecs itself.
 
+`selected` is the names git holds, for a check that judges a named set and
+refuses a file that is gone. `files` is the same selection as the files to
+read (`tracked.files`, #3704), for a fixer or a lint of what files hold.
+
 A task that names particular workflows (`build-*.yml`, `publish.yml`) is
 not selecting "the workflows" and names its own.
 
@@ -63,7 +67,7 @@ import argparse
 import sys
 from typing import TYPE_CHECKING
 
-from belt.tracked import tracked
+from belt import tracked
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -124,7 +128,18 @@ def selected(name: str, root: Path | None = None) -> list[str]:
         The paths, relative to the tree's top, in git's order.
 
     """
-    return tracked(VENDOR, NOT_LOCK_TREES, *SELECTIONS[name], root=root)
+    return tracked.tracked(VENDOR, NOT_LOCK_TREES, *SELECTIONS[name], root=root)
+
+
+def files(name: str, root: Path | None = None) -> list[str]:
+    """List the files to read among those one selection names (#3704).
+
+    Returns:
+        The paths, relative to the tree's top, in git's order, each one a
+        file in the working tree.
+
+    """
+    return tracked.files(VENDOR, NOT_LOCK_TREES, *SELECTIONS[name], root=root)
 
 
 class Args(argparse.Namespace):

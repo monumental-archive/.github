@@ -29,6 +29,7 @@ from hypothesis import strategies as st
 
 from belt import biome, biome_config, types_lint
 from belt.decoded import UndecodableError, as_object, load_json
+from tests.support import git_lists
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import Ended, ended
 from tests.support.prop_json import JSON
@@ -145,14 +146,14 @@ class Tree(NamedTuple):
         """
         if "rev-parse" in call.argv:
             return Answer(out=b"exclude\n")
-        if "--error-unmatch" in call.argv:
-            return Answer(1)
+        if "--literal-pathspecs" in call.argv:
+            return git_lists.holds(call, tracked=False)
         listed = {
             biome.NESTED: self.nested,
             biome.FILES: self.paths,
             types_lint.MANIFESTS: self.manifests,
         }[tuple(call.argv[call.argv.index("--") + 1 :])]
-        return Answer(out="".join(f"{name}\0" for name in listed).encode())
+        return git_lists.listed(call, listed)
 
     def plant(self) -> None:
         """Write the files where the command stands; `wide.ts` holds an ignore."""

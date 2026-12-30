@@ -434,10 +434,11 @@ def test_hits_in_one_file_and_across_files(
     )
 
 
-def test_a_path_that_is_not_a_file_is_counted_unread(
+def test_a_path_that_is_not_a_file_is_passed_over(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A tracked workflow that is a link to a directory: counted, never read."""
+    """A tracked workflow that is a link to a directory: never read, nor counted."""
+    planted.plant("a.sh", SCRIPT)
     (planted.tree / "dir").mkdir()
     (planted.tree / ".github" / "workflows").mkdir(parents=True)
     (planted.tree / ".github" / "workflows" / "d.yml").symlink_to("../../dir")
@@ -445,7 +446,8 @@ def test_a_path_that_is_not_a_file_is_counted_unread(
     status = planted.run()
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
-    assert out.splitlines() == [NO_SCRIPT, clean(1)]
+    guarded = "exit-trap: 1 script(s), every EXIT trap guarded"
+    assert out.splitlines() == [guarded, clean(1)]
 
 
 @pytest.mark.parametrize(

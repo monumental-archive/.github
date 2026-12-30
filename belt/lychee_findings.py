@@ -120,7 +120,7 @@ def markdown() -> list[str] | Skip:
         The paths, or the skip where none is tracked.
 
     """
-    return selections.selected("markdown") or Skip("no markdown tracked")
+    return selections.files("markdown") or Skip("no markdown tracked")
 
 
 def main(argv: list[str]) -> int:

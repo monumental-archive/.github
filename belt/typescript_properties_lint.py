@@ -319,7 +319,7 @@ def sources() -> list[str] | Skip:
     """
     if "fast-check" not in properties.lock_pins():
         return Skip("no fast-check in a tracked lockfile")
-    return tracked.tracked(properties.NOT_VENDORED, *SOURCES) or Skip(
+    return tracked.files(properties.NOT_VENDORED, *SOURCES) or Skip(
         "no TypeScript or JavaScript tracked"
     )
 

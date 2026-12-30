@@ -213,7 +213,7 @@ def replayed(
     """
     build = build_dir(tools)
     root = Path.cwd().resolve()
-    sources = [str(root / f) for f in tracked.tracked("*.rs", ":!fuzz/fuzz_targets/**")]
+    sources = [str(root / f) for f in tracked.files("*.rs", ":!fuzz/fuzz_targets/**")]
     coverage = Path("fuzz/coverage")
     made = not coverage.exists()
     shutil.rmtree(coverage / target / "raw", ignore_errors=True)

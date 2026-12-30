@@ -32,7 +32,7 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt markdown-lint", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    files = selections.selected("markdown")
+    files = selections.files("markdown")
     if not files:
         return skipped("no markdown tracked")
     rumdl = ["rumdl", "check", "--config", str(MISE / "rumdl.toml")]

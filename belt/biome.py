@@ -371,7 +371,7 @@ def main(argv: list[str]) -> int:
             return skipped("no package.json tracked")
         if types_lint.uninstalled():
             return 1
-    paths = tracked.tracked(*FILES)
+    paths = tracked.files(*FILES)
     if not paths:
         return skipped(NOTHING)
     held(task, paths)

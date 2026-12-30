@@ -743,7 +743,7 @@ def population(path: str, among: Container[str] | None = None) -> list[str]:
     mutate = settings(path).get("mutate")
     if not decoded.is_strings(mutate):
         raise findings.RefusedError(f"{path} names no `mutate` list")
-    every = expand(mutate, tracked.tracked(), Path.cwd().as_posix())
+    every = expand(mutate, tracked.files(), Path.cwd().as_posix())
     return every if among is None else [file for file in every if file in among]
 
 

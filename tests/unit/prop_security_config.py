@@ -32,7 +32,7 @@ from hypothesis import strategies as st
 
 from belt import decoded, findings, identity
 from belt import security_config as sc
-from tests.support import prop_gh
+from tests.support import git_lists, prop_gh
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.outcome import outcome, words
@@ -396,7 +396,9 @@ def audited(
     """
 
     def answered(call: Call) -> Answer:
-        return Answer(canon) if call.program == "git" else answer(call)
+        if call.program == "git":
+            return git_lists.holds(call, tracked={0: True, 1: False}.get(canon))
+        return answer(call)
 
     with (
         tempfile.TemporaryDirectory() as scratch,

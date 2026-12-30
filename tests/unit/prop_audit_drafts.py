@@ -25,7 +25,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import audit_drafts, decoded, findings
-from tests.support import answering, prop_gh
+from tests.support import answering, git_lists, prop_gh
 from tests.support.ended import Ended, ended
 from tests.support.prop_json import JSON
 
@@ -155,7 +155,7 @@ class Forge:
         """
         match call.argv:
             case ["git", *_]:
-                return answering.Answer(0 if self.canon else 1)
+                return git_lists.holds(call, tracked=self.canon)
             case ["gh", "api", "-X", "DELETE", _]:
                 self.probe = None if self.deletes else self.probe
                 return answering.Answer(0 if self.deletes else 1)
