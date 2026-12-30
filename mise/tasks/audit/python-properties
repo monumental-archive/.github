@@ -8,7 +8,9 @@
 # same files as `test:python-properties`, a fresh random seed and a far
 # larger `max_examples`. Not the gate, because a random seed is not
 # deterministic: what it finds in one run it might not find in
-# the next.
+# the next. Each file runs in a process of its own (#3780), so what a
+# test draws is a function of the seed, its file and the code that file
+# loads.
 #
 # Then the same files by coverage (#3671): HypoFuzz searches them for
 # FUZZ_SECONDS, 1800 by default as for Rust and Go, on every core, and
@@ -20,7 +22,7 @@
 # example is committed as an explicit `@example` row on the property,
 # with its fix, and the gate replays it from then on — the committed
 # corpus keeps it found, as `testdata/fuzz/` does for Go.
-# ORG_PROPERTY_SEED reruns the exact random search; the guided one has
-# no seed. The cron never pushes.
+# ORG_PROPERTY_SEED reruns the exact random search of the same tree,
+# however its files are dealt; the guided one has no seed. The cron never pushes.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." python-properties audit

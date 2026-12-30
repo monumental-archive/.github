@@ -74,6 +74,7 @@ def on_environment(path: str, files: list[str]) -> bool:
 
 @given(FILES)
 @example(["conftest.py", "a.py", "a/b.py", "a/b.pyi"])
+@example(["conftest.py", "..py"])
 @example(["testing/__init__.py", "testing/a/b.py", "a/testing/c.py"])
 def test_each_file_is_on_the_interpreter_its_path_names(files: list[str]) -> None:
     """Both lists, in order, and between them every file once."""
