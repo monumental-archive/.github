@@ -3,8 +3,9 @@
 arbitre runs for real, on a tree each row tracks, with nothing listening
 where GitHub should be, so a row asks no network: a fix that needs none
 is written, and what is left does not red the fixer (#2496); one that
-needs GitHub does. A stand-in
-holds the arguments and the files, and a status that is no report's.
+needs GitHub does, but where the run is offline, which asks it nothing
+(#3753). A stand-in holds the arguments and the files, and a status that
+is no report's.
 """
 
 from typing import TYPE_CHECKING
@@ -80,6 +81,40 @@ def test_a_lookup_nobody_answers_is_red(
     assert run() == 3
     assert "actions/checkout@v7" in workflow.read_text()
     assert "lookups were skipped" in capfd.readouterr().err
+
+
+def test_offline_the_same_tag_is_left_and_nothing_is_said_of_github(
+    workflow: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """No lookup is made, so none is skipped: the fix it has is written, at 0."""
+    workflow.write_text(f"{UNFIXED}      - uses: actions/checkout@v7\n{IGNORED}")
+    monkeypatch.setenv("GITHUB_API_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("XDG_CACHE_HOME", str(workflow.parent / "cache"))
+    monkeypatch.setenv("MISE_OFFLINE", "1")
+    assert run() == 0
+    assert "actions/checkout@v7" in workflow.read_text()
+    assert "arbitre ignore" not in workflow.read_text()
+    assert "online" not in capfd.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("switch", "online"), [("1", "--no-online"), ("0", "--online=strict")]
+)
+def test_arbitre_is_online_unless_the_run_is_offline(
+    switch: str, online: str, workflow: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The offline switch, set and not: the one flag that differs."""
+    calls = []
+
+    def over(command: list[str], files: list[str], _env: Mapping[str, str]) -> int:
+        calls.append((command, files))
+        return 0
+
+    monkeypatch.setattr(tool_run, "over", over)
+    monkeypatch.setenv("MISE_OFFLINE", switch)
+    assert workflow.exists()
+    assert run() == 0
+    assert calls == [([*arbitre.COMMAND, online, "--fix"], [WORKFLOW])]
 
 
 @pytest.mark.parametrize(("status", "ends"), [(0, 0), (1, 0), (2, 2), (3, 3)])

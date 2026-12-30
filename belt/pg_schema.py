@@ -20,7 +20,8 @@ ONE MAJOR, THE HIGHEST DECLARED, `lint:pg-clippy`'s choice and reason:
 the surface is one set of `#[pg_extern]`s, not one per major, and
 `test:pgrx` compiles every major anyway. Each extension's `cargo pgrx
 schema` runs with its own major's ICU headers and Postgres
-(belt/rust_task.py's `at_major`, #1774, #1940), its raw output under
+(belt/rust_task.py's `at_major`, #1774, #1940), and makes no request
+where the run is offline (belt/offline.py), its raw output under
 `<target>/pg-schema/`, which cargo already ignores, so a reader can
 open it after a red.
 
@@ -59,7 +60,16 @@ import shutil
 import sys
 from pathlib import Path
 
-from belt import decoded, findings, pg_snapshots, pinned, rust_task, selections, tracked
+from belt import (
+    decoded,
+    findings,
+    offline,
+    pg_snapshots,
+    pinned,
+    rust_task,
+    selections,
+    tracked,
+)
 from belt.skipped import skipped
 
 LINT = "lint:pg-schema"
@@ -324,4 +334,5 @@ def main(argv: list[str]) -> int:
         if stray is not None:
             raise stray
         return skipped("no Cargo.toml tracked")
+    os.environ.update(offline.given(offline.CARGO))
     return body(args.mode)

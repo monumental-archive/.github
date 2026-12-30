@@ -5,8 +5,10 @@
 #
 # Online, arbitre writes a tag as the commit it points to, with its version
 # beside it, and the version comment a pin lacks: pinning by hand meant
-# looking up a commit and pasting it. Network-bound, which is fine: fix:*
-# never runs in the gate. It moves no pin to a newer version: that is
-# Renovate's job, and a fixer that also upgraded would fight it.
+# looking up a commit and pasting it. Network-bound in a clone, and offline
+# where the run is, as in lint:scaffold-assembly, which runs every fixer in
+# the gate (#3753): then it writes the fixes that need no lookup. It moves
+# no pin to a newer version: that is Renovate's job, and a fixer that also
+# upgraded would fight it.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." actions-fix

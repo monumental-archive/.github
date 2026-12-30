@@ -303,6 +303,29 @@ def test_fix_fixes_then_formats_each_module(
     ]
 
 
+@pytest.mark.parametrize(
+    ("switch", "told"), [("1", "off,none,off"), ("0", "unset,unset,unset")]
+)
+def test_go_makes_no_request_where_the_run_is_offline(
+    tree: Tree,
+    monkeypatch: pytest.MonkeyPatch,
+    store: standins.Store,
+    switch: str,
+    told: str,
+) -> None:
+    """No proxy, no module past it, no checksum database (#3753).
+
+    The lint's one run and the fix's two; online, each is as it was.
+    """
+    tree.track("go.mod")
+    asked = "${GOPROXY-unset},${GONOPROXY-unset},${GOSUMDB-unset}"
+    linter = f'#!/bin/sh\necho "{asked}" >> "{tree.log}"\n'
+    store.plant(tree.bin / "golangci-lint", linter)
+    monkeypatch.setenv("MISE_OFFLINE", switch)
+    assert [go_lint.main([]), go_lint.main(["--fix"])] == [0, 0]
+    assert tree.runs() == [told] * 3
+
+
 def test_fix_stops_at_the_first_failure_with_its_status(
     tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

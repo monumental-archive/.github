@@ -97,7 +97,7 @@ import json, os, shutil, subprocess, sys
 from pathlib import Path
 here = Path(__file__).parent
 args = sys.argv[1:]
-met = ("MISE_COLOR", "MISE_CONFIG_DIR", "MISE_TRUSTED_CONFIG_PATHS", "GIT_")
+met = ("MISE_COLOR", "MISE_CONFIG_DIR", "MISE_OFFLINE", "MISE_TRUSTED", "GIT_")
 with (here / "calls").open("a") as calls:
     env = {k: v for k, v in os.environ.items() if k.startswith(met)}
     calls.write(json.dumps({"args": args, "cwd": os.getcwd(), "env": env}) + "\\n")
@@ -346,7 +346,7 @@ def test_every_call_to_mise_is_in_the_scratch_tree_under_this_belt(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """The listing and each task: the scratch tree, trusted, no machine config."""
+    """The listing and each task: the scratch tree, trusted, offline (#3753)."""
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(scratch))
@@ -359,6 +359,7 @@ def test_every_call_to_mise_is_in_the_scratch_tree_under_this_belt(
     env = {
         "MISE_COLOR": "0",
         "MISE_CONFIG_DIR": str(Path(cwd).parent / "conf"),
+        "MISE_OFFLINE": "1",
         "MISE_TRUSTED_CONFIG_PATHS": cwd,
         **GIT,
     }

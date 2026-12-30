@@ -6,7 +6,8 @@ belt/go_modules.py's, each linted in its own directory, because
 golangci-lint resolves one module context per invocation. Each run's
 cache is pinned inside the invoking checkout's own git dir (`git
 rev-parse --absolute-git-dir`), so no run reads analysis state another
-checkout produced (#572).
+checkout produced (#572). golangci-lint loads a module through go, which
+makes no request where the run is offline (belt/offline.py).
 
 In order, for the lint:
 
@@ -39,7 +40,7 @@ import os
 import shutil
 import subprocess
 
-from belt import findings, go_modules, mise_config, tracked
+from belt import findings, go_modules, mise_config, offline, tracked
 from belt.skipped import Skip, skipped
 
 CONFIG = ".golangci.yml"
@@ -149,7 +150,11 @@ def main(argv: list[str]) -> int:
     directories = go_modules.found()
     if isinstance(directories, Skip):
         return skipped(directories.why)
-    env = {**os.environ, "GOLANGCI_LINT_CACHE": cache()}
+    env = {
+        **os.environ,
+        **offline.given(offline.GO),
+        "GOLANGCI_LINT_CACHE": cache(),
+    }
     if args.fix:
         return fix(directories, env)
     lint(directories, env)

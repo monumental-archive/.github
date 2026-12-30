@@ -29,6 +29,7 @@ gate stayed green.
   canon's tree to a cached lint's sandbox: a repository's lint finds the
   belt among mise's own fetched trees;
   mise starts once for the fixers and once for the gate's tasks (#3545),
+  offline, so neither it nor a fixer makes a request (#3753), and
   in the scratch tree, with every inherited GIT_* scrubbed and the
   machine's git configuration unread, so the inner mise resolves its own
   lockfile, an inherited GIT_DIR cannot point a git at the calling
@@ -63,6 +64,7 @@ from belt import (
     canon_files,
     decoded,
     findings,
+    gate_cache_key,
     gate_shard,
     mise_config,
     mise_tasks,
@@ -323,12 +325,15 @@ class Inner:
     def __init__(self, tree: Path, conf: Path) -> None:
         """Trust `tree` alone, and give mise `conf` for the machine's config.
 
+        It is offline, and so is each task it starts (belt/offline.py): the
+        gate reads no network, a fixer that runs in it included (#3753).
         mise colours the names it labels lines with on a runner, whatever
         it writes to, so its colour is off: a label is read by its text.
         """
         self.tree = tree
         self.ended = tree.with_name("ended.json")
         self.env = clean() | {
+            **gate_cache_key.OFFLINE,
             "MISE_COLOR": "0",
             "MISE_CONFIG_DIR": str(conf),
             "MISE_TRUSTED_CONFIG_PATHS": str(tree),
