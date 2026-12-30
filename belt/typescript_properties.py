@@ -630,7 +630,7 @@ def population() -> Population | Skip:
     pins = lock_pins()
     if "fast-check" not in pins:
         return Skip("no fast-check in a tracked lockfile")
-    files = tracked.tracked(NOT_VENDORED, *PROPERTY_FILES)
+    files = tracked.files(NOT_VENDORED, *PROPERTY_FILES)
     if not files:
         return Skip("no *.prop.test.{ts,tsx,mts,cts} tracked")
     return Population(pins, files)

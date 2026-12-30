@@ -148,22 +148,6 @@ def test_what_stands_where_the_artifact_goes_is_read_or_refused(
                 proposal.check(candidates, no_dash)
 
 
-@given(st.text(), st.dictionaries(st.sampled_from(["writes", "staged"]), st.booleans()))
-def test_step_outputs_are_added_to_what_is_there(
-    before: str, said: dict[str, bool]
-) -> None:
-    """Each value given, after every byte the step already wrote."""
-    with tempfile.TemporaryDirectory() as scratch:
-        outputs = Path(scratch) / "output"
-        outputs.write_bytes(before.encode())
-        proposal.write_outputs(outputs, **said)
-        after = outputs.read_bytes().decode()
-    assert after.startswith(before)
-    assert prop_held_forge.outputs(after.removeprefix(before)) == {
-        name: json.dumps(yes) for name, yes in said.items()
-    }
-
-
 @given(tree=TREE, truncated=st.booleans())
 def test_a_tree_s_regular_files_are_listed(
     *, tree: dict[str, tuple[str, str]], truncated: bool

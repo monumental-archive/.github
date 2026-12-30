@@ -10,7 +10,7 @@ import io
 import os
 import subprocess
 import sys
-from typing import TYPE_CHECKING, NamedTuple, Unpack
+from typing import IO, TYPE_CHECKING, NamedTuple, Unpack
 
 import pytest
 
@@ -145,6 +145,12 @@ def test_text_that_does_not_decode_raises_where_it_is_read(*, check: bool) -> No
             Running(capture_output=True, stdout=subprocess.PIPE),
             "ValueError: stdout and stderr arguments may not be used",
         ),
+        (
+            ["true"],
+            Running(input=b"", stdin=subprocess.DEVNULL),
+            "ValueError: stdin and input arguments may not both be used.",
+        ),
+        (["true"], Running(capture_output=True, stdout=None), ""),
         (["true", "\udc80"], Running(), ""),
         (["true"], Running(env={"N": "\udc80"}), ""),
         (["true"], Running(input="\udc80", errors="surrogateescape"), ""),
@@ -158,6 +164,115 @@ def test_what_starts_nothing_is_refused_in_the_real_ones_words(
     seen = twice(lambda: ran(argv, **options))
     assert seen.raised.startswith(refusal)
     assert bool(seen.raised) == bool(refusal)
+
+
+@pytest.mark.parametrize("name", ["none", "file", ""])
+@pytest.mark.parametrize("start", ["run", "Popen"])
+def test_a_directory_that_is_not_one_starts_nothing(
+    tmp_path: Path, start: str, name: str
+) -> None:
+    """The system's own error, naming what was given, and no call kept."""
+    (tmp_path / "file").touch()
+    where = str(tmp_path / name) if name else ""
+
+    def refused() -> tuple[str, str]:
+        begin = subprocess.run if start == "run" else subprocess.Popen
+        with pytest.raises(OSError, match="Errno") as raised:
+            begin(["true"], cwd=where)
+        return type(raised.value).__name__, str(raised.value)
+
+    assert repr(where) in twice(refused)[1]
+    with answering(answer) as tools:
+        refused()
+    assert tools.calls == []
+
+
+@pytest.mark.parametrize("mode", ["r", "rb"])
+@pytest.mark.parametrize("start", ["run", "Popen"])
+def test_a_file_given_is_read_from_where_it_stands(
+    tmp_path: Path, start: str, mode: str
+) -> None:
+    """By its name or its number, and the file stands at its end after."""
+    path = tmp_path / "given"
+    path.write_bytes(b"passed\nleft \xff")
+
+    def read(handle: IO[bytes] | IO[str] | int) -> bytes:
+        if start == "run":
+            done = subprocess.run(["cat"], stdin=handle, stdout=subprocess.PIPE)
+            return done.stdout
+        with subprocess.Popen(["cat"], stdin=handle, stdout=subprocess.PIPE) as run:
+            return b"".join(run.stdout or ())
+
+    def seen() -> list[tuple[bytes, int]]:
+        out: list[tuple[bytes, int]] = []
+        for by_number in (False, True):
+            with path.open(mode) as given:
+                os.lseek(given.fileno(), len(b"passed\n"), os.SEEK_SET)
+                printed = read(given.fileno() if by_number else given)
+                out.append((printed, os.lseek(given.fileno(), 0, os.SEEK_CUR)))
+        return out
+
+    real = seen()
+    with answering(lambda call: Answer(out=given_to(call))):
+        assert seen() == real
+    assert real == [(b"left \xff", path.stat().st_size)] * 2
+
+
+def given_to(call: Call) -> bytes:
+    """Take a call's input as the bytes a program reads.
+
+    Returns:
+        The bytes; a call with none is the row's mistake.
+
+    """
+    assert isinstance(call.stdin, bytes)
+    return call.stdin
+
+
+def test_no_input_is_an_empty_one() -> None:
+    """DEVNULL ends at once for a program that reads."""
+
+    def read() -> bytes:
+        return subprocess.run(
+            ["cat"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE
+        ).stdout
+
+    real = read()
+    with answering(lambda call: Answer(out=given_to(call))):
+        assert read() == real == b""
+
+
+def test_a_pipe_given_is_never_read() -> None:
+    """Its writer can be the test itself, which would wait for ever."""
+    out, into = os.pipe()
+    with os.fdopen(out, "rb") as reader, os.fdopen(into, "wb") as writer:
+        with answering(answer) as tools:
+            subprocess.Popen(["cat"], stdin=reader).wait()
+            subprocess.run(["cat"], stdin=out)
+        writer.write(b"kept")
+        writer.close()
+        assert reader.read() == b"kept"
+    assert [call.stdin for call in tools.calls] == [None, None]
+
+
+def test_a_pipe_asked_for_is_refused() -> None:
+    """A call it would answer wrongly is red, as an unknown keyword is."""
+    with answering(answer), pytest.raises(TypeError, match="knows no stdin=PIPE"):
+        subprocess.Popen(["cat"], stdin=subprocess.PIPE)
+
+
+def test_a_command_that_has_ended_is_not_killed() -> None:
+    """Its own status stays, as the real one leaves it."""
+
+    def ended() -> tuple[int, int | None]:
+        run = subprocess.Popen(
+            SAYS, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        )
+        status = run.wait()
+        run.kill()
+        return status, run.returncode
+
+    assert twice(ended) == (SAID.status, SAID.status)
 
 
 @pytest.mark.parametrize("mode", ["w", "wb"])

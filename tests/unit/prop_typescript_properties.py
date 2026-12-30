@@ -329,7 +329,7 @@ def test_a_run_is_green_only_where_every_property_held(
             pytest.MonkeyPatch.context() as patched,
         ):
             patched.setattr(pnpm_lock, "read", lambda: LOCK)
-            patched.setattr(tracked, "tracked", lambda *_: FILES)
+            patched.setattr(tracked, "files", lambda *_: FILES)
             patched.setattr(tracked, "has", tracks)
             done = ended(label, lambda: tp.main([name]))
     starts = [call.argv[1] for call in tools.calls]
@@ -385,7 +385,7 @@ def test_a_tree_with_no_property_is_a_skip_and_one_with_no_vitest_is_red(
             pytest.MonkeyPatch.context() as patched,
         ):
             patched.setattr(pnpm_lock, "read", lambda: lock)
-            patched.setattr(tracked, "tracked", lambda *_: files)
+            patched.setattr(tracked, "files", lambda *_: files)
             patched.setattr(tracked, "has", lambda _: False)
             done = ended("t", lambda: tp.run("gate"))
     carried = set[str]() if lock is None else tp.carried(lock)

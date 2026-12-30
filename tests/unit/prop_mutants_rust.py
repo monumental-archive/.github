@@ -8,7 +8,8 @@ generated `.cargo/mutants.toml` files, sources, documents and workspaces:
   at its own line under its own key, however many entries and keys the
   file holds; adding the reason clears it, removing it reds. An
   `exclude_re` entry that pins a line and column is refused beside it.
-- Refusal (R): `unexplained` reads any text and never raises.
+- Refusal (R): `unexplained` reads any text and never raises, and a config
+  that is not text, or is not there, is refused by its name.
 - Round trip (T): a record in a file reads back as its line, its site, its
   mutation and its reason, malformed or not, and each line that names the
   skip attribute as itself; in a vendored file neither is read.
@@ -150,6 +151,34 @@ def test_each_unsound_entry_is_one_refusal(drawn: Drawn) -> None:
 def test_any_text_is_read(text: str) -> None:
     """A list of findings, never a traceback."""
     assert isinstance(mr.unexplained(text), list)
+
+
+# The config's bytes, or none where it is tracked and gone from the disk.
+@given(st.one_of(st.none(), st.binary(max_size=12)))
+@example(None)
+@example(b"\xff")
+def test_a_config_that_does_not_read_is_refused(source: bytes | None) -> None:
+    """By its name, in the one refusal; any other holds no entry and is sound."""
+    said: list[tuple[str, str]] = []
+    with trees.standing({mr.ADOPTION: ""}) as root:
+        place = root / mr.ADOPTION
+        if source is None:
+            place.unlink()
+        else:
+            place.write_bytes(source)
+        try:
+            mr.reasons()
+        except decoded.UndecodableError as refused:
+            said = [(refused.subject, str(refused).partition(":")[0])]
+    why = "[Errno 2] No such file or directory"
+    if source is not None:
+        try:
+            source.decode()
+        except UnicodeDecodeError:
+            why = "not UTF-8"
+        else:
+            why = ""
+    assert said == ([(mr.ADOPTION, why)] if why else [])
 
 
 # --- the records, the skips and what a listing names ---

@@ -234,7 +234,21 @@ def test_each_fault_of_a_trees_tasks_is_named(faults: list[str]) -> None:
     assert f"lint:task-shell: {len(faults)} finding(s) — " in err
 
 
+@given(st.from_regex(r"[a-z]{0,5}", fullmatch=True))
+def test_nothing_tracked_is_a_skip(name: str) -> None:
+    """Whatever else the tree holds."""
+    with trees.standing({f"x{name}": ""}):
+        status, out, err = ended("lint:task-shell", lambda: task_shell.main([]))
+    skip = "lint:task-shell: no mise config or task file tracked, skipped\n"
+    assert (status, out, err) == (0, skip, "")
+
+
+BELT = "git::https://github.com/o/c.git//mise/include/base.toml?ref=x"
+
+
 @given(prop_toml.document("tasks", "include", "env"))
+@example({"include": [BELT]})
+@example({"include": ["gone.toml"]})
 def test_any_config_is_a_verdict_or_a_refusal_by_file(doc: dict[str, object]) -> None:
     """An `include` that is not there is one."""
     with trees.standing({"mise.toml": prop_toml.written(doc)}):

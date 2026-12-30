@@ -36,6 +36,7 @@ from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
+from tests.support.workflow_command import read_back
 
 VERSION = st.from_regex(r"20[0-9]{2}\.[0-9]{1,2}\.[0-9]{1,2}", fullmatch=True)
 PERIOD = gk.PERIOD_SECONDS
@@ -309,40 +310,6 @@ def test_the_configs_digest_moves_with_all_but_the_belts_commit(
         )
 
 
-def handed_on(written: str) -> dict[str, str]:
-    """Read GITHUB_OUTPUT as the runner does.
-
-    Returns:
-        Each output: `name=value`, or the lines up to its own delimiter.
-
-    """
-    out: dict[str, str] = {}
-    lines = iter(written.split("\n")[:-1])
-    for line in lines:
-        name, sign, rest = re.split(r"(=|<<)", line, maxsplit=1)
-        out[name] = "\n".join(iter(lines.__next__, rest)) if sign == "<<" else rest
-    return out
-
-
-# A value with the delimiter for a line is .github#3708's, which draws one.
-VALUE = (
-    st
-    .lists(st.text(max_size=4), min_size=1, max_size=4)
-    .map("\n".join)
-    .filter(lambda value: gk.NAME not in value.split("\n"))
-)
-
-
-@given(st.dictionaries(st.sampled_from(["key", "prefix", "paths"]), VALUE))
-def test_every_output_is_read_back_as_written(outputs: dict[str, str]) -> None:
-    """Any lines but the delimiter's own."""
-    with tempfile.TemporaryDirectory() as scratch, pytest.MonkeyPatch.context() as env:
-        path = Path(scratch, "out")
-        env.setenv("GITHUB_OUTPUT", str(path))
-        gk.write_outputs(outputs)
-        assert handed_on(path.read_text(newline="")) == outputs
-
-
 RUST = b"rustc 1.97.1\nrelease: 1.97.1\n"
 
 
@@ -357,6 +324,8 @@ class Runner(NamedTuple):
     now: float
     # What is wrong with it, if anything.
     wrong: str
+    # What its mise's data directory is called.
+    held: str
 
     def step(self, *argv: str) -> tuple[int, dict[str, str], Path]:
         """Run a step on it.
@@ -366,7 +335,7 @@ class Runner(NamedTuple):
 
         """
         with tempfile.TemporaryDirectory() as scratch:
-            data, out = Path(scratch, "data"), Path(scratch, "out")
+            data, out = Path(scratch, self.held), Path(scratch, "out")
             for name in self.kept:
                 (data / "installs" / name).mkdir(parents=True)
 
@@ -384,7 +353,7 @@ class Runner(NamedTuple):
                 patched.setattr(shutil, "which", which)
                 patched.chdir(scratch)
                 done = ended("cache", lambda: gk.main([*argv], now=self.now))
-            written = handed_on(out.read_text()) if out.exists() else {}
+            written = dict(read_back(out.read_text())) if out.exists() else {}
         return done.status, written, data
 
     def answer(self, data: Path, call: Call) -> Answer:
@@ -424,6 +393,9 @@ RUNNER = st.builds(
     st.sampled_from(["x86_64", "AMD64", "arm64", "riscv64"]),
     st.floats(0, 1e10),
     st.sampled_from(["", "", "", "mise", "cc", "config gone"]),
+    # An output of several lines, one of them the cache's own name, or one
+    # that reads as another output (#3708).
+    st.sampled_from(["data", f"a\n{gk.NAME}\nb", "a\nkey=planted", "a\nkey<<b"]),
 )
 
 
@@ -440,10 +412,7 @@ def test_the_tool_cache_is_named_for_the_runner_or_refused(runner: Runner) -> No
         return
     assert (status, set(written)) == (0, {"key", "prefix", "paths"})
     assert written["key"].startswith(written["prefix"])
-    assert written["paths"].split("\n") == [
-        f"{data}/installs/cargo-*",
-        f"{data}/installs/go-*",
-    ]
+    assert written["paths"] == f"{data}/installs/cargo-*\n{data}/installs/go-*"
 
 
 @given(RUNNER)
@@ -494,7 +463,7 @@ def test_what_a_config_includes_is_kept_where_mise_keeps_it(
         paths = "\n".join(str(root / held / name) for held, name in named)
         with answering(told, GITHUB_OUTPUT=str(out)):
             got = ended("cache", lambda: gk.main(["includes", paths]))
-        written = handed_on(out.read_text()) if out.exists() else {}
+        written = dict(read_back(out.read_text())) if out.exists() else {}
     if status != 0 or any(held != where for held, _ in named):
         assert (got.status, written) == (1, {})
         return

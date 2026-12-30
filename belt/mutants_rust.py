@@ -276,13 +276,13 @@ from belt import (
     rust_task,
     session,
     shard,
+    tracked,
     typed_std,
 )
 from belt.cargo_env import INCREMENTAL, NO_DEBUG
 from belt.mutation_diff import beside, label
 from belt.mutation_tools import CARGO_MUTANTS
 from belt.skipped import Skip, skipped
-from belt.tracked import tracked
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence
@@ -443,12 +443,14 @@ def positions(text: str) -> list[tuple[int, str]]:
 def reasons() -> None:
     """Hold every exclusion to its reason line, and to naming no position.
 
+    A config that is not there, or is not UTF-8, is `decoded`'s refusal.
+
     Raises:
         ExceptionGroup: a refusal for each entry with no reason, then
             each that pins a position.
 
     """
-    text = Path(ADOPTION).read_text(errors="replace")
+    text = decoded.text_file(Path(ADOPTION))
     refused = [
         findings.RefusedError(
             f"{ADOPTION}:{number}: {key} entry {entry} has no # reason line above it",
@@ -552,7 +554,7 @@ def read_records() -> list[Record]:
     """
     return [
         record
-        for path in tracked(*SOURCES)
+        for path in tracked.files(*SOURCES)
         for record in records_in(path, decoded.text_file(Path(path)))
     ]
 
@@ -566,7 +568,7 @@ def skips() -> list[str]:
     """
     return [
         f"{path}:{line}:{content}"
-        for path in tracked(*SOURCES)
+        for path in tracked.files(*SOURCES)
         for line, content in enumerate(
             decoded.lines(decoded.text_file(Path(path))), start=1
         )

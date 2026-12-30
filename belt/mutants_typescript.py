@@ -743,7 +743,7 @@ def population(path: str, among: Container[str] | None = None) -> list[str]:
     mutate = settings(path).get("mutate")
     if not decoded.is_strings(mutate):
         raise findings.RefusedError(f"{path} names no `mutate` list")
-    every = expand(mutate, tracked.tracked(), Path.cwd().as_posix())
+    every = expand(mutate, tracked.files(), Path.cwd().as_posix())
     return every if among is None else [file for file in every if file in among]
 
 
@@ -1872,8 +1872,9 @@ def count_mutants() -> int:
     print(f"{label(LANGUAGE)}: {len(found.listing)} mutants listed")
     if not found.listing:
         leave(found.left)
-    with Path(inputs.required("GITHUB_OUTPUT")).open("a") as out:
-        out.write(f"mutants={len(found.listing)}\n")
+    workflow_command.assign(
+        Path(inputs.required("GITHUB_OUTPUT")), {"mutants": f"{len(found.listing)}"}
+    )
     refused = stranded(base)
     if refused:
         raise ExceptionGroup(label(LANGUAGE), refused)

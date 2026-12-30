@@ -204,13 +204,13 @@ from belt import (
     limits,
     mutation_diff,
     shard,
+    tracked,
 )
 from belt.go_toolchain import GoRefusedError, Toolchain, run_tool
 from belt.mutation_diff import label
 from belt.mutation_tools import GOMU
 from belt.session import TICK, started
 from belt.skipped import Skip, skipped
-from belt.tracked import tracked
 from belt.typed_std import group, required
 
 if TYPE_CHECKING:
@@ -704,7 +704,7 @@ def read_records() -> list[Record]:
     """
     return [
         record
-        for path in tracked("*.go", ":!vendor/**")
+        for path in tracked.files("*.go", ":!vendor/**")
         for record in records_in(path, decoded.text_file(Path(path)))
     ]
 
@@ -718,7 +718,7 @@ def patterns() -> list[str]:
 
     """
     found = []
-    for path in tracked(ADOPTION, f"*/{ADOPTION}"):
+    for path in tracked.files(ADOPTION, f"*/{ADOPTION}"):
         text = decoded.text_file(Path(path))
         for number, line in enumerate(decoded.lines(text), 1):
             bare = line.strip()
@@ -736,7 +736,7 @@ def ignores() -> list[str]:
     """
     return [
         f"{path}:{number}"
-        for path in tracked("*.go", ":!vendor/**")
+        for path in tracked.files("*.go", ":!vendor/**")
         for number, line in enumerate(decoded.lines(decoded.text_file(Path(path))), 1)
         if IGNORE.search(line)
     ]

@@ -35,7 +35,7 @@ class Run(NamedTuple):
     source: str  # the lines the ceiling counts: the file's, for a folded block
     shell: str  # the step's `shell:`, lowercased, or 'bash'
     name: str | None  # the step's `name:`, or None when it has none
-    alias: bool  # the value is `*name`: its anchor's, read there
+    alias: bool  # a `*name` whose script another Run gives, where it is written
 
 
 def script(text: str) -> str:
@@ -139,17 +139,22 @@ def shell_family(run: Run) -> bool:
 
 
 def linted(path: Path) -> Iterator[Run]:
-    """Yield every value that is shell to judge: bash or sh, and not an alias.
+    """Yield every value that is shell to judge: bash or sh, each script once.
 
-    An alias's text is its anchor's, judged where the anchor is, so it
-    adds no second finding. A file that does not read is `runs`'s refusal.
+    An alias adds no second finding to a script judged already. That is one
+    given above it under the same shell: where only another shell runs it
+    there, Python say, it is judged at the alias (#3654). A file that does
+    not read is `runs`'s refusal.
 
     Yields:
         One Run per value to judge.
 
     """
-    for run in runs(path):
-        if shell_family(run) and not run.alias:
+    judged: set[tuple[str, str]] = set()
+    for run in filter(shell_family, runs(path)):
+        script_and_shell = run.text, run.shell
+        if not run.alias or script_and_shell not in judged:
+            judged.add(script_and_shell)
             yield run
 
 

@@ -11,13 +11,17 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import json
+import tempfile
+from pathlib import Path
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import mise_config, own_audits
 from tests.support import prop_toml, trees
 from tests.support.ended import ended
+from tests.support.workflow_command import read_back, runner_in
 
 # Names of the repository's own, one of a belt audit's, and others of no audit.
 NAMES = ["audit:own", "audit:zz", "audit:mutants", "audit", "lint:audit", "test"]
@@ -39,6 +43,24 @@ def body(*, hide: bool | None) -> str:
     return f"#!/usr/bin/env bash\n{said}true\n"
 
 
+def wrote() -> tuple[int, list[tuple[str, str]], str]:
+    """Run the command as the job's step does, its output file the runner's.
+
+    Returns:
+        Its status, each output as the runner reads it back, and its standard
+        error.
+
+    """
+    with (
+        tempfile.TemporaryDirectory() as beside,
+        pytest.MonkeyPatch.context() as patched,
+    ):
+        runner = runner_in(Path(beside), patched)
+        status, out, err = ended("own-audits", lambda: own_audits.main([]))
+        assert not out
+        return status, read_back(runner.outputs()), err
+
+
 @given(TASKS, FILES)
 def test_the_visible_audits_of_the_repository_are_the_matrix(
     tables: dict[str, bool | None], files: dict[str, bool | None]
@@ -53,7 +75,7 @@ def test_the_visible_audits_of_the_repository_are_the_matrix(
         planting[f"mise-tasks/{name.replace(':', '/')}"] = body(hide=hide)
     untracked = {"mise-tasks/audit/untracked": body(hide=None)}
     with trees.standing(planting, untracked=untracked):
-        status, out, err = ended("own-audits", lambda: own_audits.main([]))
+        status, found, err = wrote()
     belts = {name for name in mise_config.belt_tasks() if name.startswith("audit:")}
     assert "audit:mutants" in belts
     own = [
@@ -63,16 +85,16 @@ def test_the_visible_audits_of_the_repository_are_the_matrix(
     ]
     said = "true" if own else "false"
     listed = json.dumps(own, separators=(",", ":"))
-    assert (status, out, err) == (0, f"any={said}\ntasks={listed}\n", "")
+    assert (status, found, err) == (0, [("any", said), ("tasks", listed)], "")
 
 
 @given(prop_toml.document("tasks", "env", "include"))
 def test_any_root_config_is_a_matrix_or_a_refusal(doc: dict[str, object]) -> None:
     """Never an empty list for a config that does not read."""
     with trees.standing({"mise.toml": prop_toml.written(doc)}):
-        status, out, err = ended("own-audits", lambda: own_audits.main([]))
+        status, found, err = wrote()
     if status:
-        assert (status, out) == (1, "")
+        assert (status, found) == (1, [])
         assert "mise.toml: " in err
     else:
-        assert out.startswith(("any=true\ntasks=[", "any=false\ntasks=[]\n"))
+        assert [name for name, _ in found] == ["any", "tasks"]

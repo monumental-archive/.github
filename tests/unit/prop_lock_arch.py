@@ -183,6 +183,10 @@ BUILDS: st.SearchStrategy[list[Build]] = st.lists(
     st.booleans().map(lambda broken: {"a/mise.lock": "tools = 1\n"} if broken else {}),
 )
 @example(None, [("windows", "x64", "arm64", [("macos", "x64")])], {})
+@example(None, [("macos", "arm64", "x64", [("macos", "arm64")])], {})
+# The first release's listing is no text where it does not read; the second's fails.
+@example(None, [("macos", "arm64", "x64", None)] * 2, {"a/mise.lock": "tools = 1\n"})
+@example(None, [], {})
 def test_only_a_lock_that_passed_over_a_native_asset_is_red(
     data: st.DataObject | None,
     drawn: list[tuple[str, str, str, list[Build] | None]],
@@ -206,7 +210,10 @@ def test_only_a_lock_that_passed_over_a_native_asset_is_red(
         tools[f"t{n}"] = [entry]
         published = [] if listed is None else [named(build) for build in listed]
         endpoint = f"repos/o/r/releases/tags/v{n}"
-        listings[endpoint] = Answer(int(listed is None), "\n".join(published).encode())
+        # One that does not read failed, or is no text.
+        unread = Answer(n, b"\xff") if n == 0 else Answer(n)
+        read = Answer(out="\n".join(published).encode())
+        listings[endpoint] = unread if listed is None else read
         if built == arch:
             continue
         if listed is None:
@@ -218,9 +225,14 @@ def test_only_a_lock_that_passed_over_a_native_asset_is_red(
         assert call.argv[3:] == ["--jq", ".assets[].name"]
         return listings[call.argv[2]]
 
-    planting = {"mise.lock": prop_toml.written({"tools": tools}), **broken}
+    planting = {"mise.lock": prop_toml.written({"tools": tools})} if drawn else {}
+    planting |= broken
     with trees.standing(planting), answering(gh, real=["git"]):
         status, out, err = ended("audit:lock-arch", lambda: lock_arch.main([]))
+    if not planting:
+        skip = "audit:lock-arch: no mise.lock tracked, skipped\n"
+        assert (status, out, err) == (0, skip, "")
+        return
     assert out.count("so emulation is the only") == want["emulated"]
     assert err.count("the lock names an\n") == want["native"]
     assert err.count("the release listing did not read") == want["unread"]

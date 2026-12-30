@@ -21,6 +21,7 @@ import pytest
 from belt import decoded, findings, identity, launcher, pinned, stele_findings
 from belt import security_config as sc
 from tests.support import shared as support
+from tests.support.answering import answering
 from tests.support.security_config import (
     ATTACHED,
     DEFAULTS,
@@ -31,6 +32,7 @@ from tests.support.security_config import (
     Live,
     recorded,
 )
+from tests.support.shared import answers_none
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -981,3 +983,9 @@ def test_main_reads_live_through_gh(
         f"{TASK}: 0 configurations are the default for new public"
         " repositories; org-default.json describes exactly one"
     )
+
+
+def test_a_name_no_process_can_be_given_is_a_read_that_failed() -> None:
+    """A NUL in an endpoint is no HTTP status, never a traceback (#3667)."""
+    with answering(answers_none):
+        assert sc.gh_fetch("x/\0", paginate=False) == (0, None)

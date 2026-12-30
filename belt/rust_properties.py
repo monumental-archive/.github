@@ -60,8 +60,11 @@ NAME = "proptest"
 # src/test_runner/config.rs at v1.4.0, v1.5.0 and v1.6.0, present at
 # v1.7.0 (read at each release tag, 2026-11-21).
 MINIMUM = (1, 7, 0)
-VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$")
-SEED = re.compile(r"^[0-9]+$")
+# A number of either is a u64 to the tool that reads it, 20 digits at most.
+VERSION = re.compile(
+    r"([0-9]{1,20})\.([0-9]{1,20})\.([0-9]{1,20})(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?"
+)
+SEED = re.compile(r"0*([0-9]{1,20})")
 SEED_BITS = 64
 
 
@@ -141,7 +144,7 @@ def below_minimum(version: str) -> bool:
         True when it is below 1.7.0.
 
     """
-    match = VERSION.match(version)
+    match = VERSION.fullmatch(version)
     if match is None:
         return True
     core = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
@@ -158,9 +161,11 @@ def seed(given: str | None) -> int | None:
     """
     if not given:
         return random.getrandbits(SEED_BITS)
-    if not SEED.match(given) or int(given) >= 1 << SEED_BITS:
+    match = SEED.fullmatch(given)
+    if match is None:
         return None
-    return int(given)
+    chosen = int(match.group(1))
+    return chosen if chosen < 1 << SEED_BITS else None
 
 
 LABELS = {"lint": "lint:rust-properties", "audit": "audit:rust-properties"}

@@ -59,11 +59,13 @@ from typing import TYPE_CHECKING
 from belt import (
     decoded,
     findings,
-    gate_cache_key,
+    inputs,
+    python_runs,
     queue_head,
     shard,
     tracked,
     typed_std,
+    workflow_command,
 )
 
 if TYPE_CHECKING:
@@ -83,9 +85,6 @@ PINNED = (
     "--find-renames",
     "--submodule=short",
 )
-# What Python's parser raises of a file it cannot read: one nested deeper than
-# its stack is no SyntaxError.
-UNPARSED = (SyntaxError, RecursionError, MemoryError)
 # Where one file's part of a diff begins; no line of a file's text does.
 SECTION = re.compile(r"^diff --git ", re.MULTILINE)
 # A hunk's new side: its first line, and its count where that is not 1.
@@ -283,7 +282,8 @@ def texts(source: bytes, path: str) -> dict[str, list[list[bytes]]]:
     by its name, a method of a class there as `Class.method`. mutmut makes
     no mutant in any other. Its text is every line from its first
     decorator to its last line, comments included, since a pragma is one.
-    A file that does not parse is one of UNPARSED, `ast.parse`'s own.
+    A file that does not parse is one of `python_runs.UNPARSED`, what
+    `ast.parse` raises.
 
     Returns:
         Each name's texts, one for each time the file defines it, in the
@@ -322,7 +322,7 @@ def texts_before(path: str, base: str) -> dict[str, list[list[bytes]]]:
         return {}
     try:
         return texts(touched("cat-file", "blob", held), path)
-    except UNPARSED:
+    except python_runs.UNPARSED:
         return {}
 
 
@@ -340,7 +340,7 @@ def functions(path: str, base: str) -> list[str]:
     """
     try:
         now = texts(Path(path).read_bytes(), path)
-    except UNPARSED as bad:
+    except python_runs.UNPARSED as bad:
         raise findings.RefusedError(f"does not parse: {bad}", subject=path) from bad
     before = texts_before(path, base)
     return [name for name, text in now.items() if before.get(name) != text]
@@ -368,8 +368,11 @@ def start(count: int, largest: int, runners: int) -> None:
     how many the plan gives the language.
     """
     of = min(max(1, largest // SLICE), runners) if largest else 0
-    gate_cache_key.write_outputs({
-        "count": str(count),
-        "shards": shard.numbers(of),
-        "of": str(of),
-    })
+    workflow_command.assign(
+        Path(inputs.required("GITHUB_OUTPUT")),
+        {
+            "count": str(count),
+            "shards": shard.numbers(of),
+            "of": str(of),
+        },
+    )

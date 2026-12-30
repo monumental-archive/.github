@@ -14,6 +14,9 @@ generated mise configs:
   needed tool unpinned or pinned at nothing and every tool pinned twice,
   and with `--plain` every key but the tool's own name and every version
   but an exact X.Y.Z.
+- V: whatever text a key, a version or a config's own name holds, the runner
+  reads back that very text, or the pin is refused and nothing is written:
+  refused exactly where one holds a line end or another control character.
 - R: on any TOML document, whatever shape its `tools` value takes, the
   reader answers or refuses by name (exit 0 or 1, the refusal on
   stderr as `::error::`); it never dies with a traceback.
@@ -23,7 +26,11 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import operator
+import tempfile
+import unicodedata
+from pathlib import Path
 
+import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
@@ -31,6 +38,7 @@ from belt import decoded
 from belt.release import caller_pins
 from tests.support import prop_toml, trees
 from tests.support.ended import ended
+from tests.support.workflow_command import read_back, runner_in
 
 INPUT_OF = "a generated job"
 NAME = st.from_regex(r"[a-z][a-z0-9-]{0,12}", fullmatch=True)
@@ -128,6 +136,24 @@ def first(pin: Pin) -> str:
     return pin[0]
 
 
+def wrote(argv: list[str]) -> tuple[int, list[tuple[str, str]], str]:
+    """Run the command as a job's step does, its files the runner's.
+
+    Returns:
+        Its status, each output or variable as the runner reads it back, and
+        its standard error.
+
+    """
+    with (
+        tempfile.TemporaryDirectory() as beside,
+        pytest.MonkeyPatch.context() as patched,
+    ):
+        runner = runner_in(Path(beside), patched)
+        status, out, err = ended("caller-pins", lambda: caller_pins.main(argv))
+        assert not out
+        return status, read_back(runner.outputs() + runner.variables()), err
+
+
 # T: a pin written is read back as `key@version`.
 @given(st.lists(PINNED, min_size=1, max_size=4, unique_by=first))
 def test_install_and_env_read_the_pin(pins: list[Pin]) -> None:
@@ -139,12 +165,11 @@ def test_install_and_env_read_the_pin(pins: list[Pin]) -> None:
     pairs = [f"V{i}={key}" for i, (_, key, _, _) in enumerate(pins)]
     env = ["env", "--input-of", INPUT_OF, *pairs]
     with trees.standing({"mise.toml": config}):
-        installed = ended("caller-pins", lambda: caller_pins.main(install))
-        named = ended("caller-pins", lambda: caller_pins.main(env))
+        installed, named = wrote(install), wrote(env)
     want = " ".join(f"{key}@{version}" for _, key, version, _ in pins)
-    assert installed == (0, f"install={want}\n", ""), config
-    want = "".join(f"V{i}={version}\n" for i, (_, _, version, _) in enumerate(pins))
-    assert named == (0, want, ""), config
+    assert installed == (0, [("install", want)], ""), config
+    versions = [(f"V{i}", version) for i, (_, _, version, _) in enumerate(pins)]
+    assert named == (0, versions, ""), config
 
 
 # R: any TOML document is answered or refused by name.
@@ -156,18 +181,18 @@ def test_install_and_env_read_the_pin(pins: list[Pin]) -> None:
 def test_answers_or_refuses(
     doc: dict[str, object], needed: list[str], optional: list[str]
 ) -> None:
-    """Exit 0 with a pin line, or 1 with `::error::` lines; never a raise."""
+    """Exit 0 with the pins, or 1 with `::error::` lines; never a raise."""
     argv = ["install", "--input-of", INPUT_OF, *needed]
     argv += [f"--if-pinned={name}" for name in optional]
     if not needed and not optional:
         argv.append("rust")
     with trees.standing({"mise.toml": prop_toml.written(doc)}):
-        status, out, err = ended("caller-pins", lambda: caller_pins.main(argv))
+        status, found, err = wrote(argv)
     if status == 0:
-        assert out.startswith("install="), out
+        assert [name for name, _ in found] == ["install"]
         assert not err
     else:
-        assert (status, out) == (1, "")
+        assert (status, found) == (1, [])
         assert err
         for line in decoded.lines(err):
             assert line.startswith("::error::"), line
@@ -257,29 +282,28 @@ ENVIRONMENT = st.text("ab-_. =\n\r\t\x1b\x7f\x85\u2028", min_size=1, max_size=6)
 @given(TEXT, TEXT, ENVIRONMENT)
 @example("a\x85b", "1", "rust")
 @example("a", "1", "rust\ninstall=x")
-def test_any_pin_prints_its_own_lines_or_is_refused(
+def test_any_pin_is_written_as_it_is_or_refused(
     owner: str, version: str, environment: str
 ) -> None:
     """In both forms, whatever a key, a version or a config's name holds."""
     key = f"github:{owner}/node"
     config = prop_toml.written({"tools": {key: version}})
-    install = ["install", "--input-of", INPUT_OF, "node"]
-    env = ["env", "--input-of", INPUT_OF, f"V={key}"]
     with trees.standing({f"mise.{environment}.toml": config}):
-        ends = [
-            ended("caller-pins", lambda: caller_pins.main(install)),
-            ended("caller-pins", lambda: caller_pins.main(env)),
-        ]
-    if version and (key + version + environment).isprintable():
-        assert ends == [
-            (0, f"install={key}@{version}\nenvironments={environment}\n", ""),
-            (0, f"V={version}\n", ""),
-        ]
-    for (status, out, _), lines in zip(ends, (2, 1), strict=True):
-        assert (status, len(out.splitlines())) in {(0, lines), (1, 0)}
+        installed = wrote(["install", "--input-of", INPUT_OF, "node"])
+        named = wrote(["env", "--input-of", INPUT_OF, f"V={key}"])
+    # Cc is every control character; Zl and Zp are Unicode's two line ends.
+    kinds = {unicodedata.category(char) for char in key + version + environment}
+    if version and kinds.isdisjoint({"Cc", "Zl", "Zp"}):
+        pins = [("install", f"{key}@{version}"), ("environments", environment)]
+        assert (installed, named) == ((0, pins, ""), (0, [("V", version)], ""))
+        return
+    for status, found, err in (installed, named):
+        assert (status, found, bool(err)) == (1, [], True)
 
 
 @given(wanted=WANTED, plain=st.booleans())
+@example(wanted={"node": (True, [("", "cargo:{}", "1.2")])}, plain=True)
+@example(wanted={"node": (True, [("rust", "{}", "1.2.3")])}, plain=True)
 def test_an_install_takes_each_tool_from_the_file_that_pins_it(
     *, wanted: Wanted, plain: bool
 ) -> None:
@@ -289,7 +313,7 @@ def test_an_install_takes_each_tool_from_the_file_that_pins_it(
     argv = ["install", "--input-of", INPUT_OF, *(["--plain"] * plain), *needed]
     argv += [f"--if-pinned={name}" for name in optional]
     with trees.standing(configs(wanted)):
-        status, out, err = ended("caller-pins", lambda: caller_pins.main(argv))
+        status, found, err = wrote(argv)
     places = {name: wanted[name][1] for name in [*needed, *optional]}
     chosen = {name: at[0] for name, at in places.items() if at and at[0][2]}
     wrong = [
@@ -299,13 +323,13 @@ def test_an_install_takes_each_tool_from_the_file_that_pins_it(
     ] or [line for name, at in chosen.items() if plain for line in unplain(name, at)]
     if wrong:
         said = decoded.lines(err)
-        assert (status, out, len(said)) == (1, "", len(wrong))
+        assert (status, found, len(said)) == (1, [], len(wrong))
         for line, part in zip(said, wrong, strict=True):
             assert line.startswith("::error::")
             assert part in line
         return
     pins = [f"{form.format(name)}@{at}" for name, (_, form, at) in chosen.items()]
     named = sorted({environment for environment, _, _ in chosen.values()} - {""})
-    lines = [f"install={' '.join(pins)}\n"]
-    lines += [f"environments={','.join(named)}\n"] if named else []
-    assert (status, out, err) == (0, "".join(lines), "")
+    want = [("install", " ".join(pins))]
+    want += [("environments", ",".join(named))] if named else []
+    assert (status, found, err) == (0, want, "")

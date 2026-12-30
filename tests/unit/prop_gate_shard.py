@@ -24,6 +24,7 @@ import functools
 import json
 import operator
 import os
+import re
 import shutil
 import tempfile
 from contextlib import chdir
@@ -52,6 +53,7 @@ from tests.support.answering import Answer, Call, answering
 from tests.support.ended import Ended, ended
 from tests.support.outcome import outcome, words
 from tests.support.prop_json import JSON
+from tests.support.workflow_command import read_back, runner_in
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -296,15 +298,14 @@ def git(files: list[str], call: Call) -> Answer:
     """Answer `git ls-files` for a tree that tracks these files.
 
     Returns:
-        Its listing, or git's 1 for the one path it does not track.
+        Its listing, each file with its entry where the call asks for it.
 
     """
     assert "ls-files" in call.argv
     specs = call.argv[call.argv.index("--") + 1 :]
     found = listed(files, specs)
-    if "--error-unmatch" in call.argv:
-        return Answer(0 if found else 1)
-    return Answer(out=b"".join(name.encode() + b"\0" for name in found))
+    entry = f"100644 {'0' * 40} 0\t" if "-s" in call.argv else ""
+    return Answer(out="".join(f"{entry}{name}\0" for name in found).encode())
 
 
 PROPERTIES: dict[str, Task] = {
@@ -361,7 +362,24 @@ def not_asked(call: Call) -> Answer:
     pytest.fail(f"the plan started {call.argv}")
 
 
-SUITES = ["test:a", "test:b", "test:c"]
+def step(call: Callable[[], int]) -> tuple[Ended, dict[str, str]]:
+    """Run a command as a job's step does, its output file the runner's.
+
+    Returns:
+        How it ended, and each output as the runner reads it back.
+
+    """
+    with (
+        tempfile.TemporaryDirectory() as beside,
+        pytest.MonkeyPatch.context() as patched,
+    ):
+        runner = runner_in(Path(beside), patched)
+        done = ended("gate", call)
+        return done, dict(read_back(runner.outputs()))
+
+
+# The last is a file's name that reads as an output of its own (#3708).
+SUITES = ["test:a", "test:b", "test:c\nrows=[]"]
 # Each property task, and the files whose presence gives it something to run.
 PROPERTY = {
     "test:python-properties": {"prop_x.py": ""},
@@ -416,7 +434,9 @@ class Repository:
     def tasks(self) -> dict[str, Table]:
         """Write its tasks, as `[tasks]` holds them."""
         line: Table = {"run": "x"} if self.own else {}
-        return {"test": {"depends": [*self.suites], **line}, **self.suites}
+        # A dependency ends at its first space, so a pattern names a name with one.
+        wants = [re.sub(r"\s.*", "*", name) for name in self.suites]
+        return {"test": {"depends": wants, **line}, **self.suites}
 
     @property
     def files(self) -> dict[str, str]:
@@ -493,16 +513,16 @@ REPOSITORY = st.builds(
 )
 
 
-def planned(tree: Repository) -> Ended:
+def planned(tree: Repository) -> tuple[Ended, dict[str, str]]:
     """Plan a repository.
 
     Returns:
-        How `gate-shard plan` ended.
+        How `gate-shard plan` ended, and its outputs.
 
     """
     env = {gate_shard.COUNTS: prop_toml.written(tree.counts)}
     with standing({"tasks": tree.tasks}, tree.files, not_asked, **env):
-        return ended("plan", lambda: gate_shard.main(["plan"]))
+        return step(lambda: gate_shard.main(["plan"]))
 
 
 PACKED = Repository(
@@ -519,12 +539,11 @@ PACKED = Repository(
 @example(PACKED)
 def test_a_plan_runs_every_task_whole_on_every_platform(tree: Repository) -> None:
     """Each task's shards 1 to n where its leg runs, and no other row."""
-    done = planned(tree)
+    done, said = planned(tree)
     if tree.refused():
-        assert (done.status, done.out) == (1, "")
+        assert (done.status, said) == (1, {})
         return
-    assert (done.status, done.err) == (0, "")
-    said = dict(line.split("=", 1) for line in done.out.splitlines())
+    assert (done.status, done.out, done.err) == (0, "", "")
     shares = tree.shares("test")
     want: dict[tuple[object, ...], object] = {
         ("lint", "ci:lint", X64): tree.counts.get("lint", COSTS.lint_shards),
@@ -548,7 +567,7 @@ def test_a_plan_runs_every_task_whole_on_every_platform(tree: Repository) -> Non
 @example(PACKED)
 def test_a_plans_rows_are_in_one_matrix_each(tree: Repository) -> None:
     """A packed task's in its platform's call, with one build; the rest in `legs`."""
-    said = dict(line.split("=", 1) for line in planned(tree).out.splitlines())
+    _, said = planned(tree)
     calls = rows_of(said["platforms"])
     shards = [row for call in calls for row in rows_of(call["shards"])]
     builds = [row for call in calls for row in rows_of(call["builds"])]
@@ -614,23 +633,18 @@ def test_a_language_takes_the_runners_its_count_and_change_give(
         patched.setattr(
             gate_shard, "RUNNERS", dict.fromkeys(gate_shard.RUNNERS, runners)
         )
-        done = ended("plan", lambda: gate_shard.main(["plan", leg]))
+        done, said = step(lambda: gate_shard.main(["plan", leg]))
     if not all(starmap(is_table, counts.items())):
-        assert (done.status, done.out) == (1, "")
+        assert (done.status, said) == (1, {})
         return
     want = COSTS.languages[leg] | decoded.as_object(counts.get(leg, {}), leg)
     if leg == "mutants" and event == "pull_request":
         want = {name: min(int(str(n)), needs) for name, n in want.items()}
-    lines = [
-        line
-        for name, n in want.items()
-        for line in (
-            f"{name}-shards={json.dumps([*range(1, int(str(n)) + 1)])}",
-            f"{name}-of={n}",
-        )
-    ]
-    slot = ["test-slot=test"] if leg == "mutants" else []
-    assert (done.status, done.out.splitlines()) == (0, [*lines, *slot])
+    outputs = {"test-slot": "test"} if leg == "mutants" else {}
+    for name, n in want.items():
+        outputs[f"{name}-shards"] = json.dumps([*range(1, int(str(n)) + 1)])
+        outputs[f"{name}-of"] = f"{n}"
+    assert (done.status, said) == (0, outputs)
 
 
 # C, J: the lint shards' two starts.
@@ -738,15 +752,14 @@ def test_the_deal_prints_every_lint_and_each_shards_caches(
     with standing({"tasks": own}, {}, not_asked):
         dealt = ended("deal", lambda: gate_shard.main(["deal", f"{n}"]))
         slots = [
-            ended("deal", functools.partial(gate_shard.main, ["deal", f"{n}", f"{k}"]))
+            step(functools.partial(gate_shard.main, ["deal", f"{n}", f"{k}"]))
             for k in range(1, n + 1)
         ]
     hands = [line.partition(": ")[2].split() for line in dealt.out.splitlines()]
     assert len(hands) == n
     assert sorted(lint for hand in hands for lint in hand) == sorted(lints)
-    for said in slots:
-        names = [line.partition("=")[0] for line in said.out.splitlines()]
-        assert names == ["go", "rust", "tools"]
+    for done, said in slots:
+        assert (done.status, [*said]) == (0, ["go", "rust", "tools"])
 
 
 @given(
@@ -1104,10 +1117,10 @@ def test_a_command_line_is_run_or_a_usage_error(
         pytest.MonkeyPatch.context() as patched,
     ):
         patched.setattr(shutil, "which", lambda _: "mise" if installed else None)
-        done = ended("gate", lambda: exits([*line]))
+        done, said = step(lambda: exits([*line]))
     began = [call for call in tools.calls if call.program != "git"]
     if not is_line(line):
-        assert (done.status, began) == (support.USAGE, [])
+        assert (done.status, began, said) == (support.USAGE, [], {})
     elif line[0] != "plan" and not installed:
         assert (done.status, began) == (1, [])
         assert done.err == "gate: mise is not on PATH\n"

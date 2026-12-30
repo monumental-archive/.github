@@ -60,12 +60,13 @@ for `propose` also BODY and what belt/release/proposal.py's `job` reads.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, fuzz_search, inputs
+from belt import decoded, findings, fuzz_search, inputs, workflow_command
 from belt.release import forge, proposal
 
 if TYPE_CHECKING:
@@ -300,7 +301,9 @@ def handover_mode() -> int:
         with page.open("a") as out:
             out.write(decoded.text_file(summary))
     staged = any(path.is_file() for path in candidates.rglob("*"))
-    proposal.write_outputs(outputs, staged=staged, reported=reported)
+    workflow_command.assign(
+        outputs, {"staged": json.dumps(staged), "reported": json.dumps(reported)}
+    )
     print(
         "the search staged inputs; the propose job proposes them"
         if staged
@@ -344,7 +347,8 @@ def plan_mode() -> int:
     words.write_text(body(said, old))
     files = proposal.unheld(proposal.check(candidates, corpus_path_refusal), held)
     print(f"{len(files)} corpus file(s) to propose, every one at a corpus path")
-    proposal.write_outputs(outputs, writes=proposal.writes(repo, BRANCH, files))
+    writes = proposal.writes(repo, BRANCH, files)
+    workflow_command.assign(outputs, {"writes": json.dumps(writes)})
     return 0
 
 
