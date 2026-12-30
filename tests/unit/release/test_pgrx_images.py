@@ -155,13 +155,13 @@ def assert_staged(staged: Path) -> None:
 def test_staging_into_a_staged_tree_is_refused(
     workspace: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The workflow stages once into a fresh tree; one already there is refused."""
+    """The workflow stages once into a fresh tree; an existing lib is refused."""
     for arch in ("amd64", "arm64"):
         plant("17", arch)
     (workspace / "staged" / "amd64" / "image" / "lib").mkdir(parents=True)
     with pytest.raises(FileExistsError) as refused:
         stage("17")
-    assert str(refused.value) == "[Errno 17] File exists: 'staged/amd64'"
+    assert str(refused.value) == "[Errno 17] File exists: 'staged/amd64/image/lib'"
     assert capfd.readouterr() == ("", "")
 
 
