@@ -92,3 +92,18 @@ def test_a_file_not_utf8_is_named_with_the_refusal(tmp_path: Path) -> None:
 def test_no_file_names_nothing(tmp_path: Path) -> None:
     """No file given is no importer."""
     assert judged(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("deep", "why"),
+    [
+        pytest.param("-" * 20_000 + "1", "Parser stack overflowed", id="parser"),
+        pytest.param("x = a" + ".a" * 400_000, "Stack overflow", id="tree"),
+    ],
+)
+def test_a_file_nested_past_the_parser_is_named(
+    deep: str, why: str, tmp_path: Path
+) -> None:
+    """Neither stack's end is a `SyntaxError` (#3658)."""
+    (line,) = judged(tmp_path, deep=deep)
+    assert line.startswith(f"deep.py (could not be read: {why}")

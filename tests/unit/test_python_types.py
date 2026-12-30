@@ -551,3 +551,29 @@ def test_the_pin_is_the_belt_config_s_mypy(tmp_path: Path) -> None:
     """The version `pipx:mypy` is pinned at."""
     including(tmp_path, '[tools]\n"pipx:mypy" = "1.2.3"\n')
     assert python_types.pinned(tmp_path) == "1.2.3"
+
+
+def test_a_version_that_is_not_utf8_is_refused_by_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
+) -> None:
+    """The belt reads an answer from it, so nothing of it is guessed (#3658)."""
+    store.plant(tmp_path / "mypy", "#!/bin/sh\nprintf 'mypy 1.0 \\377\\n'\n")
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    with pytest.raises(
+        findings.RefusedError,
+        match=r"^`mypy --version` printed text that is not UTF-8: byte 9 ",
+    ):
+        python_types.running()
+
+
+def test_output_that_is_not_utf8_is_shown_escaped(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    store: standins.Store,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Mypy's findings are never lost to their encoding (#3658)."""
+    store.plant(tmp_path / "mypy", "#!/bin/sh\nprintf 'a.py:1: \\377\\n'\n")
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    python_types.check(tmp_path / "mypy.ini", "python3", ["a.py"], "")
+    assert capfd.readouterr() == ("a.py:1: \\xff\n", "")
