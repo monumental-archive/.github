@@ -59,8 +59,10 @@ CRASHES = ("crash-", "timeout-", "oom-")
 QUOTED = 40
 
 # Each target's whole budget in seconds, and each guided pass's over the
-# Python properties, the belt's and no repository's (#1899, #3671).
-BUDGET = 1800
+# Python properties, where the repository names none (#3807): five hours of
+# the six GitHub gives a job, the rest for what the job does outside its
+# search.
+BUDGET = 18000
 
 PROPOSAL = "refs/remotes/origin/fuzz-corpus"
 
@@ -96,6 +98,9 @@ RUST_NEW = re.compile(r"^\s*([0-9]{1,19})\s+#[0-9]+\s+NEW(?:\s|$)")
 
 def budget(passes: int = 1) -> int:
     """Share a search's whole budget out over its passes.
+
+    The deep tests hand the repository's Actions variable FUZZ_SECONDS
+    here, empty where it has none (#3807).
 
     A pass of no seconds has no end: libFuzzer and Go each read 0 as no
     limit.

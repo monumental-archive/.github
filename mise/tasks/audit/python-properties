@@ -12,10 +12,11 @@
 # test draws is a function of the seed, its file and the code that file
 # loads.
 #
-# Then the same files by coverage (#3671): HypoFuzz searches them for
-# FUZZ_SECONDS, 1800 by default as for Rust and Go, on every core, and
-# one more pytest run replays each failing input it saved. In a sharded
-# run each shard searches its own files for the whole budget.
+# Then the same files by coverage (#3671): HypoFuzz searches them on
+# every core for FUZZ_SECONDS, 18000 by default as for Rust and Go, five
+# hours, or what the repository's Actions variable of that name says
+# (#3807), and one more pytest run replays each failing input it saved. In
+# a sharded run each shard searches its own files for the whole budget.
 #
 # WHERE A FINDING LANDS: the output prints the seed first and, on a
 # failure of either run, Hypothesis's shrunk falsifying example. That

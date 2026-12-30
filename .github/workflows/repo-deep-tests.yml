@@ -214,17 +214,17 @@ jobs:
         if: ${{ always() }}
         uses: $/.github/actions/findings
 
-  # One runner per fuzz target (#1899), each searched for FUZZ_SECONDS
-  # (the belt's 1800 default; Go halves it between its plain and race
-  # passes), so the wall time no longer grows with the number of
-  # targets. fail-fast off: one target's crash never cancels another's
-  # search. Each target is a check of its own, so its name has no bracket
-  # and the report job gives each red one an issue (#3305). The fixed words
-  # come first: a skipped matrix job is listed by its unexpanded name, and
-  # the report reads what is before the expression as all it could hide.
-  # It runs where `fuzz-build` was skipped, for Go's targets, and where it
-  # failed: a target that does not build stops no other's search, and each
-  # runner then builds its own.
+  # One runner per fuzz target (#1899), each searched for FUZZ_SECONDS (the
+  # repository's Actions variable, else the belt's five hours, #3807; Go
+  # halves it between its plain and race passes), so the wall time no
+  # longer grows with the number of targets. fail-fast off: one target's
+  # crash never cancels another's search. Each target is a check of its
+  # own, so its name has no bracket and the report job gives each red one
+  # an issue (#3305). The fixed words come first: a skipped matrix job is
+  # listed by its unexpanded name, and the report reads what is before the
+  # expression as all it could hide. It runs where `fuzz-build` was
+  # skipped, for Go's targets, and where it failed: a target that does not
+  # build stops no other's search, and each runner then builds its own.
   fuzz:
     name: "fuzz search survives a bounded run: ${{ matrix.leg }}"
     needs:
@@ -243,6 +243,8 @@ jobs:
       MISE_LOCKED: "1"
       FUZZ_TARGET: ${{ matrix.target }}
       FUZZ_PACKAGE: ${{ matrix.package }}
+      # The repository's own search budget (#3807); empty is the belt's.
+      FUZZ_SECONDS: ${{ vars.FUZZ_SECONDS }}
     steps:
       # Every branch, so origin/fuzz-corpus is there when an unmerged
       # proposal is: the search starts from it too and judges it again
@@ -623,6 +625,8 @@ jobs:
       MISE_LOCKED: "1"
       ORG_SHARD: ${{ matrix.shard }}/${{ needs.applies.outputs.python-of }}
       ORG_PROPERTY_SEED: ${{ needs.python-properties-seed.outputs.seed }}
+      # The repository's own search budget (#3807); empty is the belt's.
+      FUZZ_SECONDS: ${{ vars.FUZZ_SECONDS }}
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -652,13 +656,13 @@ jobs:
           install: false
 
       # The cron half of #1332, the Python mirror of the Go fuzz step:
-      # every tracked prop_*.py at a fresh random seed and far wider
-      # bounds than the gate's fixed-seed run. Not the gate, because a
-      # random seed is not deterministic. Then the same files by coverage
-      # (#3671), each shard's for FUZZ_SECONDS. The seed prints first and a
-      # failure prints Hypothesis's shrunk example: commit it as an
-      # @example row with its fix and the gate replays it. Nothing to
-      # upload, since the log carries both. Skips clean with no
+      # every tracked prop_*.py at a fresh random seed and far wider bounds
+      # than the gate's fixed-seed run. Not the gate, because a random seed
+      # is not deterministic. Then the same files by coverage (#3671), each
+      # shard's for FUZZ_SECONDS, as the fuzz job's targets are. The seed
+      # prints first and a failure prints Hypothesis's shrunk example:
+      # commit it as an @example row with its fix and the gate replays it.
+      # Nothing to upload, since the log carries both. Skips clean with no
       # prop_*.py tracked.
       - name: Run every Python property at a random seed
         run: mise run audit:python-properties

@@ -2285,9 +2285,16 @@ def test_each_pass_bounds_shrinking_by_a_count(search_case: SearchCase) -> None:
         assert words[words.index("-fuzzminimizetime") + 1] == "100x"
 
 
-def test_the_budget_is_thirty_minutes_by_default(search_case: SearchCase) -> None:
-    """FUZZ_SECONDS unset: 1800s for a Rust target, 900s a pass for Go."""
+@pytest.mark.parametrize("named", [{}, {"FUZZ_SECONDS": ""}], ids=["unset", "empty"])
+def test_a_search_with_no_budget_named_runs_five_hours(
+    search_case: SearchCase, named: dict[str, str]
+) -> None:
+    """18000s for a Rust target, 9000s a pass for Go (#3807).
+
+    The deep tests hand an Actions variable nobody set as an empty string.
+    """
     del search_case.env["FUZZ_SECONDS"]
+    search_case.env |= named
     search_case.rust()
     search_case.go()
     rust = search_case.run_task("audit:fuzz")
@@ -2295,9 +2302,9 @@ def test_the_budget_is_thirty_minutes_by_default(search_case: SearchCase) -> Non
     search = next(
         line for line in search_case.log("cargo") if "-max_total_time" in line
     )
-    assert search.endswith("-- -max_total_time=1800"), search
+    assert search.endswith("-- -max_total_time=18000"), search
     assert (
-        f"audit:fuzz: parse_marker for 1800s under AddressSanitizer ({NIGHTLY})"
+        f"audit:fuzz: parse_marker for 18000s under AddressSanitizer ({NIGHTLY})"
         in rust.stdout
     )
     go = search_case.run_task("audit:go-fuzz")
@@ -2305,7 +2312,7 @@ def test_the_budget_is_thirty_minutes_by_default(search_case: SearchCase) -> Non
     passes = [c for c in search_case.log("go") if " -fuzz " in f" {c} "]
     assert passes
     for call in passes:
-        assert "-fuzztime 900s" in call
+        assert "-fuzztime 9000s" in call
 
 
 @pytest.mark.parametrize(
