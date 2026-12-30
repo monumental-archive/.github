@@ -810,20 +810,23 @@ jobs:
       # reserves the key saves it for all. Each directory the action names is
       # held first (#3820): one outside mise's cache directory is red, and so
       # is one that is not there where the repository includes the canon by
-      # address. The canon includes itself by path, and keeps none.
+      # address. The canon includes itself by path, and keeps none. Held on
+      # every run, though only the default branch's saves: a fault here is red
+      # on the pull request that brings it, not after the merge (#3859). Where
+      # the restore hit, the directories are the ones it brought.
       - name: Say whether mise keeps a copy of the canon
         id: includes-kept
-        if: >-
-          ${{ env.ORG_GATE_CACHE_SAVE == 'true' && matrix.first
-          && steps.includes-cache.outputs.cache-hit != 'true' }}
+        if: ${{ matrix.first }}
         env:
           DIRECTORIES: ${{ steps.includes.outputs.path }}
-        run: mise run belt -- gate-cache-key includes "${DIRECTORIES}"
+        run: mise run belt -- gate-cache-key includes
 
       # unattested-path: the write half of the restore after the checkout, on
       # its standing.
       - name: Save mise's copy of the canon (default branch only)
-        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.includes-kept.outputs.kept == 'true' }}
+        if: >-
+          ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.includes-cache.outputs.cache-hit != 'true'
+          && steps.includes-kept.outputs.kept == 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.includes.outputs.path }}

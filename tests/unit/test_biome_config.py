@@ -18,6 +18,7 @@ import json
 import subprocess
 import tempfile
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import pytest
@@ -33,7 +34,7 @@ from belt import (
 from belt.tree import MISE
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Mapping, Sequence
 
     from tests.support import shared as support
 
@@ -175,7 +176,7 @@ def test_comments_and_blank_lines_are_not_rows(domains: biome_config.Domains) ->
 
 # What a repository may and may not put in its own biome.json.
 def check(
-    document: object, identity: dict[str, list[str]], *, admissible: bool
+    document: object, domains: biome_config.Domains, *, admissible: bool
 ) -> list[str]:
     """Judge one declaration.
 
@@ -183,7 +184,7 @@ def check(
         The refusals.
 
     """
-    problems = biome_config.declaration(document, identity)[1]
+    problems = biome_config.declaration(document, domains)[1]
     assert (not problems) == admissible, f"{document} -> {problems}"
     return problems
 
@@ -200,14 +201,14 @@ def test_admissible_declarations(domains: biome_config.Domains) -> None:
         {"linter": {"domains": {"vue": "all"}}},
     )
     for document in documents:
-        check(document, domains.identity, admissible=True)
+        check(document, domains, admissible=True)
 
 
 def test_a_repository_may_not_write_none(domains: biome_config.Domains) -> None:
     """The word "none" is the belt's — writing it here switches a domain off."""
     problems = check(
         {"linter": {"domains": {"react": "none"}}},
-        domains.identity,
+        domains,
         admissible=False,
     )
     assert "none" in problems[0]
@@ -219,27 +220,28 @@ def test_a_repository_may_not_lower_a_domain_it_claims(
     """A "recommended" value is below the org's level, so it is refused."""
     check(
         {"linter": {"domains": {"react": "recommended"}}},
-        domains.identity,
+        domains,
         admissible=False,
     )
 
 
-@pytest.mark.parametrize("domain", ORG_DOMAINS)
-def test_org_domains_may_not_be_named_at_all(
-    domain: str, domains: biome_config.Domains
-) -> None:
-    """An org domain is strictness, not identity."""
+def test_org_domains_may_not_be_named_at_all(domains: biome_config.Domains) -> None:
+    """Each org row of the delivered table is refused as the org's (#3850)."""
+    claims = dict.fromkeys(domains.org, "all")
+    problems = check({"linter": {"domains": claims}}, domains, admissible=False)
+    assert problems == [
+        f'"{domain}" is the org\'s to set — a repository claims a domain only '
+        "for what it depends on"
+        for domain in domains.org
+    ]
+
+
+def test_a_name_in_no_row_is_refused_as_unknown(domains: biome_config.Domains) -> None:
+    """A typo is told the name is unknown, not about org strictness (#3850)."""
     problems = check(
-        {"linter": {"domains": {domain: "all"}}},
-        domains.identity,
-        admissible=False,
+        {"linter": {"domains": {"raect": "all"}}}, domains, admissible=False
     )
-    assert domain in problems[0]
-
-
-def test_an_unknown_domain_is_refused(domains: biome_config.Domains) -> None:
-    """A typo must red rather than silently claim nothing."""
-    check({"linter": {"domains": {"raect": "all"}}}, domains.identity, admissible=False)
+    assert problems == ['"raect" is no domain of the pinned biome\'s']
 
 
 def test_rules_may_not_travel_with_the_declaration(
@@ -248,7 +250,7 @@ def test_rules_may_not_travel_with_the_declaration(
     """The whole point: no repo-side surface on which to lower a rule."""
     problems = check(
         {"linter": {"rules": {"correctness": {"noNodejsModules": "off"}}}},
-        domains.identity,
+        domains,
         admissible=False,
     )
     assert "linter.rules" in problems[0]
@@ -261,7 +263,7 @@ def test_other_biome_sections_are_refused(
     key: str, domains: biome_config.Domains
 ) -> None:
     """An overrides block is a per-path weakening surface; so is formatter."""
-    check({key: {}}, domains.identity, admissible=False)
+    check({key: {}}, domains, admissible=False)
 
 
 def test_a_schema_url_is_refused(domains: biome_config.Domains) -> None:
@@ -272,7 +274,7 @@ def test_a_schema_url_is_refused(domains: biome_config.Domains) -> None:
     """
     problems = check(
         {"$schema": "https://biomejs.dev/schemas/2.6.9/schema.json"},
-        domains.identity,
+        domains,
         admissible=False,
     )
     assert problems == ['"$schema" — a repository states its domains and nothing else']
@@ -289,7 +291,7 @@ def test_wrong_shapes_are_refused_rather_than_crashing(
         {"linter": {"domains": []}},
     )
     for document in shapes:
-        check(document, domains.identity, admissible=False)
+        check(document, domains, admissible=False)
 
 
 # Silence is the other way to lower a rule, so silence is checked.
@@ -752,7 +754,7 @@ def test_a_repository_may_not_declare_an_override_of_its_own(
     """The widening a repo would reach for is refused by name (#695)."""
     problems = biome_config.declaration(
         {"overrides": [{"includes": ["src/**"], "linter": {"rules": {}}}]},
-        domains.identity,
+        domains,
     )[1]
     assert problems
     assert "overrides" in problems[0]
@@ -1022,7 +1024,7 @@ def test_the_delivered_tables_silence_the_measured_counts(
     assert none - react == react_rules
 
 
-# End to end, through the generator `write_config` hands its inputs to.
+# End to end, through the generator `text` hands its inputs to.
 
 
 def declared(body: object, manifests: dict[str, object]) -> tuple[Path, list[Path]]:
@@ -1060,14 +1062,9 @@ def test_an_org_config_it_cannot_read_is_refused_by_name(
     tree = Path(tempfile.mkdtemp())
     org = belt / "biome-org.json"
     org.write_text(text)
-    args = arguments(tree, tree / "generated.json")
-    status = launcher.ended(lambda: biome_config.run(args, []))
-    err = capfd.readouterr().err
-    lines = err.splitlines()
-    assert status == 1
+    lines = refusal(tree / "biome.json", capfd)
     assert lines[0].startswith(f"{TASK}: {org}: {said}"), lines[0]
     assert lines[1] == "  it is the belt's delivered config; restore it from the canon"
-    assert not args.out.exists()
 
 
 def test_a_conforming_react_repository_generates(
@@ -1078,31 +1075,20 @@ def test_a_conforming_react_repository_generates(
         {"linter": {"domains": {"react": "all"}}},
         {"apps/web/package.json": {"dependencies": {"react": "19.2.8"}}},
     )
-    status = launcher.ended(
-        lambda: biome_config.run(arguments(tree, tree / "generated.json"), manifests)
-    )
-    out, _err = capfd.readouterr()
-    path = tree / "generated.json"
-    assert status == 0
-    assert "react" in out
-    generated = decoded.load_json(path.read_bytes())
+    text = biome_config.compose(tree / "biome.json", manifests, {})
+    assert "react" in capfd.readouterr().out
+    generated = decoded.load_json(text.encode())
     written = table(generated, "linter", "domains")
     assert written["react"] == "all"
     assert written["qwik"] == "none"
 
 
-def test_a_repository_with_no_declaration_and_no_framework_generates(
-    capfd: pytest.CaptureFixture[str],
-) -> None:
+def test_a_repository_with_no_declaration_and_no_framework_generates() -> None:
     """The canon itself must keep working with no biome.json at all."""
     tree, manifests = declared(None, {})
-    status = launcher.ended(
-        lambda: biome_config.run(arguments(tree, tree / "generated.json"), manifests)
-    )
-    _out, _err = capfd.readouterr()
-    path = tree / "generated.json"
-    assert status == 0
-    assert path.is_file()
+    text = biome_config.compose(tree / "biome.json", manifests, {})
+    written = table(decoded.load_json(text.encode()), "linter", "domains")
+    assert written["react"] == "none"
 
 
 # A Node import, the one line noNodejsModules judges (#2116).
@@ -1112,19 +1098,6 @@ NODE_IMPORT = (
 
 # The override a Node project gets, as biome's config spells it.
 NODE_OFF = {"rules": {"correctness": {"noNodejsModules": "off"}}}
-
-
-def arguments(tree: Path, generated: Path) -> biome_config.Args:
-    """Name a tree's declaration and the output.
-
-    Returns:
-        The generator's arguments.
-
-    """
-    args = biome_config.Args()
-    args.out = generated
-    args.declaration = tree / "biome.json"
-    return args
 
 
 def node_tsconfig(types: list[str], include: str = "src") -> str:
@@ -1360,13 +1333,11 @@ def test_a_repository_stating_the_rule_is_still_refused() -> None:
         text = declaration(document)
         (tree / "biome.json").write_text(text)
         shown = {"apps/a/tsconfig.json": json.dumps(resolved(["node"])).encode()}
-        generated = tree / "generated.json"
         with pytest.raises(
             findings.RefusedError, match="says more than a repository may say"
         ) as refused:
-            biome_config.run(arguments(tree, generated), [], shown)
+            biome_config.compose(tree / "biome.json", [], shown)
         assert refused.value.status == 1
-        assert not generated.exists()
 
 
 # The same `node:fs` import in four files, under real tsc and biome
@@ -1374,8 +1345,8 @@ def test_a_repository_stating_the_rule_is_still_refused() -> None:
 # project's file, a browser project's, and one beside the Node project
 # that it does not list.
 #
-# Both tools are the belt's own: `write_config` selects and resolves each
-# tracked tsconfig with tsc, writes the config, and biome judges the
+# Both tools are the belt's own: `text` selects and resolves each
+# tracked tsconfig with tsc and composes the config, and biome judges the
 # files. Measured without `--only`, which turns a rule on whatever the
 # config says.
 def test_the_node_project_is_clean_and_the_other_is_a_finding(
@@ -1400,12 +1371,9 @@ def test_the_node_project_is_clean_and_the_other_is_a_finding(
         track(tree)
         monkeypatch.chdir(tree)
         generated = tree / "biome-org.generated.json"
-        status = launcher.ended(
-            lambda: biome_config.write_config(arguments(tree, generated))
-        )
-        out, err = capfd.readouterr()
-        assert status == 0, err
-        assert "noNodejsModules off for 2 file(s) in 2 Node project(s)" in out
+        generated.write_text(biome_config.text())
+        said = "noNodejsModules off for 2 file(s) in 2 Node project(s)"
+        assert said in capfd.readouterr().out
         report = tree / "report.json"
         subprocess.run(
             [
@@ -1431,6 +1399,23 @@ def test_the_node_project_is_clean_and_the_other_is_a_finding(
     ]
 
 
+def test_the_text_reads_the_roots_declaration_or_the_one_it_is_given(
+    planted: Callable[[dict[str, str]], None],
+) -> None:
+    """`biome.json` where the caller names none."""
+
+    def claimed(text: str) -> list[str]:
+        written = table(decoded.load_json(text.encode()), "linter", "domains")
+        return [domain for domain in ("react", "vue") if written[domain] == "all"]
+
+    planted({
+        "biome.json": declaration({"linter": {"domains": {"react": "all"}}}),
+        "other.json": declaration({"linter": {"domains": {"vue": "all"}}}),
+    })
+    assert claimed(biome_config.text()) == ["react"]
+    assert claimed(biome_config.text(Path("other.json"))) == ["vue"]
+
+
 # Which projects tsc is asked for the files of, under real tsc (#3674).
 @pytest.fixture
 def listed(monkeypatch: pytest.MonkeyPatch) -> list[str]:
@@ -1454,37 +1439,35 @@ def listed(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 @pytest.fixture
 def planted(
     tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
-) -> Callable[[dict[str, str]], biome_config.Args]:
+) -> Callable[[dict[str, str]], None]:
     """Stand each row in a tracked tree of its files.
 
     Returns:
-        A function that plants and tracks `files`, steps in, and returns
-        the generator's arguments.
+        A function that plants and tracks `files`, and steps in.
 
     """
 
-    def plant(files: dict[str, str]) -> biome_config.Args:
+    def plant(files: dict[str, str]) -> None:
         for name, text in files.items():
             (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / name).write_text(text)
         track(tmp_path)
         monkeypatch.chdir(tmp_path)
-        return arguments(tmp_path, tmp_path / "generated.json")
 
     return plant
 
 
 def test_no_node_project_asks_for_no_file_list(
-    planted: Callable[[dict[str, str]], biome_config.Args],
+    planted: Callable[[dict[str, str]], None],
     listed: list[str],
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """A project with no source is not refused, since its files are not asked."""
-    args = planted({
+    planted({
         "a/tsconfig.json": node_tsconfig([]),
         "b/tsconfig.json": node_tsconfig(["vite/client"]),
     })
-    biome_config.write_config(args)
+    biome_config.text()
     assert listed == []
     out, err = capfd.readouterr()
     assert err == ""
@@ -1492,10 +1475,10 @@ def test_no_node_project_asks_for_no_file_list(
 
 
 def test_a_file_two_kinds_of_project_list_keeps_the_rule(
-    planted: Callable[[dict[str, str]], biome_config.Args], listed: list[str]
+    planted: Callable[[dict[str, str]], None], listed: list[str]
 ) -> None:
     """Every project is asked, so the browser one's file is known (#2490)."""
-    args = planted({
+    planted({
         "tsconfig.json": json.dumps({
             "compilerOptions": {"types": ["node"]},
             "include": ["vite.config.ts", "web/src"],
@@ -1504,18 +1487,18 @@ def test_a_file_two_kinds_of_project_list_keeps_the_rule(
         "web/tsconfig.json": node_tsconfig([]),
         "web/src/x.ts": NODE_IMPORT,
     })
-    biome_config.write_config(args)
+    text = biome_config.text()
     assert sorted(listed) == ["tsconfig.json", "web/tsconfig.json"]
-    config = decoded.load_json(args.out.read_bytes())
+    config = decoded.load_json(text.encode())
     overrides = decoded.as_array(table(config)["overrides"], "overrides")
     assert overrides[-1] == {"includes": ["vite.config.ts"], "linter": NODE_OFF}
 
 
 def test_a_project_with_no_source_beside_a_node_one_is_refused(
-    planted: Callable[[dict[str, str]], biome_config.Args],
+    planted: Callable[[dict[str, str]], None],
 ) -> None:
-    """In tsc's words, and no config is written."""
-    args = planted({
+    """In tsc's words, and no config is composed."""
+    planted({
         "a/tsconfig.json": node_tsconfig(["node"]),
         "a/src/a.ts": NODE_IMPORT,
         "b/tsconfig.json": node_tsconfig([]),
@@ -1523,9 +1506,8 @@ def test_a_project_with_no_source_beside_a_node_one_is_refused(
     with pytest.raises(
         findings.RefusedError, match=r"^b/tsconfig\.json does not resolve$"
     ) as refused:
-        biome_config.write_config(args)
+        biome_config.text()
     assert refused.value.detail[0].startswith("error TS18003:"), refused.value.detail
-    assert not args.out.exists()
 
 
 @pytest.mark.parametrize(
@@ -1542,14 +1524,14 @@ def test_a_project_with_no_source_beside_a_node_one_is_refused(
 def test_a_resolved_document_the_belt_cannot_read_is_refused(
     document: bytes,
     said: str,
-    planted: Callable[[dict[str, str]], biome_config.Args],
+    planted: Callable[[dict[str, str]], None],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The first asking names the tsconfig as the second does."""
-    args = planted({"a/tsconfig.json": node_tsconfig([])})
+    planted({"a/tsconfig.json": node_tsconfig([])})
     monkeypatch.setattr(tsconfig, "resolve", lambda _cfg: document)
     with pytest.raises(findings.RefusedError) as refused:
-        biome_config.write_config(args)
+        biome_config.text()
     assert str(refused.value) == (
         "a resolved tsconfig.json is not the shape the belt reads"
     )
@@ -1572,14 +1554,10 @@ def test_a_malformed_nursery_row_is_refused_by_name(
     tmp_path: Path, belt: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A nursery row of one column: status 1, its file, line and text (#2448)."""
-    args = arguments(tmp_path, tmp_path / "generated.json")
     nursery = belt / "biome-nursery-domains.tsv"
     nursery.write_text("# rule, domain\nnoA\treact\nnoB\n")
-    status = launcher.ended(lambda: biome_config.run(args, []))
-    out, err = capfd.readouterr()
-    said = f"{TASK}: {nursery}:3: a nursery row has two columns: noB\n"
-    assert (status, out, err) == (1, "", said)
-    assert not args.out.exists()
+    said = f"{TASK}: {nursery}:3: a nursery row has two columns: noB"
+    assert refusal(tmp_path / "biome.json", capfd) == [said]
 
 
 @pytest.mark.parametrize(
@@ -1596,11 +1574,16 @@ def test_a_malformed_nursery_row_is_refused_by_name(
             {"linter": {"domains": {"types": "all"}}},
             [
                 (
-                    '"types" is not a domain a repository may claim — '
-                    "project, types and test are org strictness"
+                    '"types" is the org\'s to set — a repository claims a domain '
+                    "only for what it depends on"
                 )
             ],
             id="org domain",
+        ),
+        pytest.param(
+            {"linter": {"domains": {"angular": "all"}}},
+            ['"angular" is no domain of the pinned biome\'s'],
+            id="unknown domain",
         ),
     ],
 )
@@ -1608,7 +1591,7 @@ def test_each_refusal_is_worded_as_written(
     document: object, said: list[str], domains: biome_config.Domains
 ) -> None:
     """The line a repository reads is the line the guard wrote."""
-    assert biome_config.declaration(document, domains.identity)[1] == said
+    assert biome_config.declaration(document, domains)[1] == said
 
 
 def test_a_manifest_after_an_unreadable_one_is_still_read(
@@ -1695,17 +1678,25 @@ def test_org_overrides_that_are_not_a_list_are_refused_by_name(
     assert str(raised.value) == "overrides is not a list"
 
 
-def refusal(args: biome_config.Args, capfd: pytest.CaptureFixture[str]) -> list[str]:
-    """Run the generator expecting a refusal and no config written.
+def refusal(
+    declared: Path,
+    capfd: pytest.CaptureFixture[str],
+    manifests: Sequence[Path] = (),
+    shown: Mapping[str, bytes] = MappingProxyType({}),
+) -> list[str]:
+    """Run the generator as a command, expecting a refusal.
 
     Returns:
         The lines it printed to stderr.
 
     """
-    status = launcher.ended(lambda: biome_config.run(args, [], {}))
+
+    def command() -> None:
+        biome_config.compose(declared, list(manifests), shown)
+
+    status = launcher.ended(command)
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
-    assert not args.out.exists()
     return err.splitlines()
 
 
@@ -1713,11 +1704,11 @@ def test_a_declaration_that_is_not_json_names_the_fault_and_the_remedy(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The decoder's own words, then what the file is for."""
-    (tmp_path / "biome.json").write_text("{")
-    args = arguments(tmp_path, tmp_path / "generated.json")
-    assert refusal(args, capfd) == [
+    declared = tmp_path / "biome.json"
+    declared.write_text("{")
+    assert refusal(declared, capfd) == [
         (
-            f"{TASK}: {args.declaration}: Expecting property name enclosed in"
+            f"{TASK}: {declared}: Expecting property name enclosed in"
             " double quotes: line 1 column 2 (char 1)"
         ),
         "  it declares only this repository's biome domains",
@@ -1728,10 +1719,10 @@ def test_a_declaration_saying_too_much_names_the_remedy(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Every refusal, then the one thing the file may carry."""
-    (tmp_path / "biome.json").write_text('{"files": {}}')
-    args = arguments(tmp_path, tmp_path / "generated.json")
-    assert refusal(args, capfd) == [
-        f"{TASK}: {args.declaration} says more than a repository may say",
+    declared = tmp_path / "biome.json"
+    declared.write_text('{"files": {}}')
+    assert refusal(declared, capfd) == [
+        f"{TASK}: {declared} says more than a repository may say",
         '  "files" — a repository states its domains and nothing else',
         "  the org's rules are delivered; this file carries linter.domains only",
     ]
@@ -1743,19 +1734,15 @@ def test_an_unclaimed_domain_names_the_remedy(
     """The evidence, then how to claim it and why silence is refused."""
     manifest = tmp_path / "package.json"
     manifest.write_text('{"dependencies": {"react": "19"}}')
-    args = arguments(tmp_path, tmp_path / "generated.json")
-    status = launcher.ended(lambda: biome_config.run(args, [manifest], {}))
-    out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
-    assert not args.out.exists()
-    assert err.splitlines() == [
+    declared = tmp_path / "biome.json"
+    assert refusal(declared, capfd, [manifest]) == [
         (
             f"{TASK}: a domain this repository HAS is not declared, so the belt"
             " would turn its rules off"
         ),
         f'  "react" — {manifest} declares react',
         (
-            f'  add it to {args.declaration} as "<domain>": "all" — silence here'
+            f'  add it to {declared} as "<domain>": "all" — silence here'
             " lowers an org rule"
         ),
     ]
@@ -1765,14 +1752,8 @@ def test_an_unreadable_resolved_tsconfig_names_the_remedy(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The tsconfig and the fault, then where the document came from."""
-    args = arguments(tmp_path, tmp_path / "generated.json")
-    status = launcher.ended(
-        lambda: biome_config.run(args, [], {"apps/a/tsconfig.json": b"{"})
-    )
-    out, err = capfd.readouterr()
-    assert (status, out) == (1, "")
-    assert not args.out.exists()
-    assert err.splitlines() == [
+    shown = {"apps/a/tsconfig.json": b"{"}
+    assert refusal(tmp_path / "biome.json", capfd, shown=shown) == [
         f"{TASK}: a resolved tsconfig.json is not the shape the belt reads",
         (
             "  apps/a/tsconfig.json: tsc --showConfig printed no JSON: Expecting"
@@ -1782,18 +1763,17 @@ def test_an_unreadable_resolved_tsconfig_names_the_remedy(
     ]
 
 
-def test_the_config_is_written_indented_and_the_claims_listed(
+def test_the_config_is_composed_indented_and_the_claims_listed(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Two-space JSON ending in a newline; the claimed domains, sorted."""
     body = {"linter": {"domains": {"vue": "all", "react": "all"}}}
-    (tmp_path / "biome.json").write_text(declaration(body))
-    args = arguments(tmp_path, tmp_path / "generated.json")
-    status = launcher.ended(lambda: biome_config.run(args, [], {}))
+    declared = tmp_path / "biome.json"
+    declared.write_text(declaration(body))
+    text = biome_config.compose(declared, [], {})
     out, err = capfd.readouterr()
-    assert (status, err) == (0, "")
+    assert err == ""
     assert "domains claimed: react, vue;" in out
-    text = args.out.read_text()
     assert text.startswith('{\n  "')
     assert text.endswith("\n}\n")
 
@@ -1802,14 +1782,13 @@ def test_the_closing_line_counts_node_files_and_projects(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The files only Node projects list, and how many projects are Node."""
-    args = arguments(tmp_path, tmp_path / "generated.json")
     shown = {
         "tsconfig.json": json.dumps(resolved(["node"], "./a.ts", "./b.ts")).encode(),
         "web/tsconfig.json": json.dumps(resolved([], "./x.ts")).encode(),
     }
-    status = launcher.ended(lambda: biome_config.run(args, [], shown))
+    biome_config.compose(tmp_path / "biome.json", [], shown)
     out, err = capfd.readouterr()
-    assert (status, err) == (0, "")
+    assert err == ""
     assert out == (
         "biome-config: domains claimed: none; 178 nursery"
         " rule(s) off; noNodejsModules off for 2 file(s) in 1 Node project(s)\n"
@@ -1821,9 +1800,6 @@ def test_the_summary_is_flushed_as_it_is_printed(
 ) -> None:
     """The one line a generation prints is out before the task goes on."""
     out = flushed()
-    status = launcher.ended(
-        lambda: biome_config.run(arguments(tmp_path, tmp_path / "generated.json"), [])
-    )
-    assert status == 0
+    biome_config.compose(tmp_path / "biome.json", [], {})
     assert out.at[-1] == out.getvalue()
     assert out.getvalue().startswith("biome-config: domains claimed: none;")

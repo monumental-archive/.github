@@ -1,14 +1,15 @@
 """Planted rows for lint:coverage-exclusions (#1522).
 
 One row per marker the lint refuses, each asserting the finding's
-file, line and rule, not just the status. Then where a marker does NOT
-count: quoted in a string literal it is text (Python by tokenizing,
-the other languages by removing quoted text from the line first), a
-file git does not track and a tracked `vendor/` tree are never read,
-and a tree with none of the languages skips. The task's file is the
-one command (#2706), so each row calls its `main` in this process, in
-a repository the row makes and tracks. The canon's own row is
-tests/repo/test_coverage_exclusions.py's.
+file, line and rule, not just the status. A Rust attribute is found
+wherever it stands and however it is laid out (#3838). Then where a
+marker does NOT count: quoted in a string literal it is text (Python and
+Rust by the belt's reader of each, the other languages by removing the
+line's quoted text first), a file git does not track and a tracked
+`vendor/` tree are never read, and a tree with none of the languages
+skips. The task's file is the one command (#2706), so each row calls its
+`main` in this process, in a repository the row makes and tracks. The
+canon's own row is tests/repo/test_coverage_exclusions.py's.
 """
 
 import tempfile
@@ -68,6 +69,20 @@ QUOTED = [
     ("a.rs", 'const S: &str = "#[coverage(off)]";\n'),
     ("a.ts", 'const s = "/* istanbul ignore next */";\n'),
     ("a.go", 'package a\n\nvar s = "// coverage:ignore"\n'),
+    ("a.rs", 'const S: &str = "\n#[coverage(off)]\n";\n'),
+    ("a.rs", "/// #[coverage(off)]\nfn f() {}\n"),
+    ("a.rs", "/*\n#[cfg(coverage)]\n*/\n"),
+    ("a.rs", '#[doc = "coverage(off)"]\nfn f() {}\n'),
+    ("a.rs", '#[cfg(feature = "coverage")]\nfn f() {}\n'),
+    ("a.rs", "#[cfg(test /* not coverage */)]\nfn f() {}\n"),
+]
+
+# Rust that names coverage, and buys nothing by it.
+UNMARKED = [
+    "#[derive(coverage)]\nstruct S;\n",
+    "#[cfg(coverages)]\nfn f() {}\n",
+    "#[cfg(test)]\nfn coverage() {}\n",
+    "#[coverage(on)]\nfn f() {}\n",
 ]
 
 
@@ -159,6 +174,126 @@ def test_a_quoted_marker_is_text_not_an_exclusion(
     assert not err
 
 
+@pytest.mark.parametrize("body", UNMARKED)
+def test_rust_that_names_coverage_is_no_exclusion(tmp_path: Path, body: str) -> None:
+    """Only a condition on it, or its `off`, takes code out of the figure."""
+    path = tmp_path / "a.rs"
+    path.write_text(body)
+    assert ce.scan(str(path)) == []
+
+
+@pytest.mark.parametrize(
+    ("body", "line", "rule"),
+    [
+        pytest.param(
+            "fn a() {} #[coverage(off)] fn b() {}\n",
+            1,
+            "rust: coverage(off)",
+            id="after another item",
+        ),
+        pytest.param(
+            "fn a() {}\r#[coverage(off)]\nfn b() {}\n",
+            1,
+            "rust: coverage(off)",
+            id="after a lone carriage return",
+        ),
+        pytest.param(
+            "#[\n    coverage(off)\n]\nfn b() {}\n",
+            1,
+            "rust: coverage(off)",
+            id="over lines",
+        ),
+        pytest.param(
+            "#[rustfmt::skip]\n"
+            "pub mod m { pub fn a() {} #[coverage(off)] pub fn b() {} }\n",
+            2,
+            "rust: coverage(off)",
+            id="in a module rustfmt skips",
+        ),
+        pytest.param(
+            "fn a() {}\n"
+            "#[cfg_attr(\n"
+            '    all(coverage_nightly, target_os = "linux", target_pointer_width ='
+            ' "64"),\n'
+            "    coverage(off)\n"
+            ")]\nfn b() {}\n",
+            2,
+            "rust: coverage(off)",
+            id="a long cfg_attr as rustfmt lays it out",
+        ),
+        pytest.param(
+            "fn a() {}\n"
+            "#[cfg(all(\n"
+            "    not(coverage),\n"
+            '    any(target_os = "linux", target_os = "macos", target_os = "windows")\n'
+            "))]\nfn b() {}\n",
+            2,
+            "rust: cfg(coverage)",
+            id="a long cfg as rustfmt lays it out",
+        ),
+        pytest.param(
+            "#[cfg(not(coverage_nightly))]\nfn b() {}\n",
+            1,
+            "rust: cfg(coverage)",
+            id="the nightly name",
+        ),
+        pytest.param(
+            "# ! [ cfg_attr ( coverage, x ) ]\n",
+            1,
+            "rust: cfg(coverage)",
+            id="spaced out, inner",
+        ),
+    ],
+)
+def test_a_rust_attribute_is_named_wherever_it_stands(
+    tmp_path: Path, body: str, line: int, rule: str
+) -> None:
+    """The one finding, on the line the attribute opens (#3838)."""
+    path = tmp_path / "a.rs"
+    path.write_bytes(body.encode())
+    assert ce.scan(str(path)) == [ce.Finding(str(path), line, rule)]
+
+
+@pytest.mark.parametrize(
+    ("name", "above", "hint", "rule"),
+    [
+        (
+            "a.ts",
+            "",
+            "/* node:coverage ignore next */",
+            "script: node:coverage ignore",
+        ),
+        (
+            "a.tsx",
+            "const a = <p>a ` b</p>;\n",
+            "/* v8 ignore next */",
+            "script: v8 ignore",
+        ),
+        ("a.ts", "if (x) /`/.test(y);\n", "/* v8 ignore next */", "script: v8 ignore"),
+        (
+            "a.ts",
+            "function f(){}\n/`/.test(y);\n",
+            "/* v8 ignore next */",
+            "script: v8 ignore",
+        ),
+    ],
+    ids=[
+        "node's own name",
+        "below a backtick in JSX text",
+        "below a regex after a parenthesis",
+        "below a regex after a brace",
+    ],
+)
+def test_a_node_coverage_hint_is_named(
+    tmp_path: Path, name: str, above: str, hint: str, rule: str
+) -> None:
+    """And any hint, below a backtick that opens no template (#3838)."""
+    path = tmp_path / name
+    path.write_text(f"{above}{hint}\nexport const a = 1;\n")
+    line = above.count("\n") + 1
+    assert ce.scan(str(path)) == [ce.Finding(str(path), line, rule)]
+
+
 def test_other_languages_are_not_read(
     markers: Markers, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -235,7 +370,7 @@ def test_a_finding_names_the_standard_in_full(
         # Python that does not tokenize is read line by line.
         ("a.py", f'x = "open\n{PRAGMA} cover\n', "python: pragma no cover"),
         # Quoted text goes, and the marker right after it stays a word.
-        ("a.rs", '#[cfg(feature = "x"coverage)]\n', "rust: cfg(coverage)"),
+        ("a.go", '//go:build "x"coverage\n', "go: build constraint on coverage"),
     ],
 )
 def test_a_marker_read_line_by_line_is_located(

@@ -2,9 +2,10 @@
 
 Org canon — the mechanism half of #695. The org's biome rules are one
 file for every repo (`mise/biome-org.json`) and a repository never gets a
-copy of it: `lint:biome` materialises the config for the length of one
-run, in a folder git ignores (belt/scratch.py), so there is no repo-side
-surface on which an org rule can be switched off (#445).
+copy of it to edit: each run of a biome task composes the config afresh and
+keeps it in a file git ignores (belt/scratch.py), whatever that file held,
+so there is no repo-side surface on which an org rule can be switched off
+(#445).
 
 That property is worth keeping and it costs the one thing a shared file
 cannot carry: what the repository IS. biome sorts its framework and
@@ -18,15 +19,19 @@ one fact and keep the arithmetic here:
 
   the repo says   {"linter": {"domains": {"react": "all"}}}
   the belt writes react "all", every other identity domain "none", and
-                  project/types/test "all" because they are org strictness
+                  every org domain "all", because it is org strictness
+
+Which domain is which is its row's to say, `identity` or `org`, in
+`mise/biome-domains.tsv`.
 
 A repo can therefore only ever turn a domain ON for itself, and only for
 a domain that is a statement about its dependencies. It cannot write
-"none", cannot name `project`, `types` or `test`, and cannot put anything
-else in the file — each refused by name below. Declaring nothing is not
-an escape either: a repository whose own manifests carry a domain's
-trigger package MUST claim it, because a react repo that stays silent
-would otherwise get react's rules turned off by this very mechanism.
+"none", cannot name an org domain or one the table has no row for, and
+cannot put anything else in the file — each refused by name below.
+Declaring nothing is not an escape either: a repository whose own
+manifests carry a domain's trigger package MUST claim it, because a
+react repo that stays silent would otherwise get react's rules turned
+off by this very mechanism.
 
 Over-claiming is deliberately legal. Naming a domain the repo has no
 dependency for turns rules ON, and the hazard is one-directional.
@@ -48,9 +53,9 @@ a file only when every project that lists it is Node, in one
 lists keeps the rule, since nothing has said where it runs. No
 tsconfig text is parsed here, and the repository writes nothing.
 
-`write_config` is the one derivation site, for `lint:biome` and
-`fix:biome` both (belt/biome.py): the fixer and the check see one
-project and one identity, or the fixer writes edits the check then
+`text` is the one derivation site, for `lint:biome`, `lint:biome-types`
+and `fix:biome` alike (belt/biome.py): the fixer and the checks see one
+project and one identity, or the fixer writes edits a check then
 judges against a different config (#758). Its two inputs are read from
 the tracked tree: every package.json outside vendor/ and the
 `.mise/locks/` trees `mise lock` writes for a tool (#3280), from which a
@@ -62,7 +67,6 @@ belt/biome_domains.py's readers, which own them (#2448); a malformed
 row ends the run as a finding naming it.
 """
 
-import argparse
 import copy
 import json
 import posixpath
@@ -89,6 +93,9 @@ NAME = "biome-config"
 
 # The manifests a domain's trigger package is read from.
 MANIFESTS = (VENDOR, NOT_LOCK_TREES, "package.json", "*/package.json")
+
+# The file a repository states its domains in.
+DECLARATION = Path("biome.json")
 
 # The only value a repository may write. "none" is the belt's to write and
 # "recommended" would be a repo lowering a domain it did claim.
@@ -122,13 +129,6 @@ NODE_RULE = ("correctness", "noNodejsModules")
 # itself (measured on 2.5.7: an unescaped `app/[id]/page.ts` is refused
 # as a configuration error).
 LITERAL = str.maketrans({c: f"\\{c}" for c in "\\*?[]{}!"})
-
-
-class Args(argparse.Namespace):
-    """The parsed command line, typed."""
-
-    out: Path
-    declaration: Path = Path("biome.json")
 
 
 class UnreadableProjectError(findings.RefusedError):
@@ -187,9 +187,7 @@ def read_nursery(path: Path) -> dict[str, str]:
     return {row.rule: row.domain for row in biome_domains.nursery(path)}
 
 
-def declaration(
-    document: object, identity: dict[str, list[str]]
-) -> tuple[set[str], list[str]]:
+def declaration(document: object, domains: Domains) -> tuple[set[str], list[str]]:
     """Read a repository's `biome.json` against what a repo may say.
 
     Returns:
@@ -212,21 +210,23 @@ def declaration(
         for key in linter
         if key != "domains"
     ]
-    domains = linter.get("domains", {})
-    if not is_object(domains):
+    claims = linter.get("domains", {})
+    if not is_object(claims):
         return set(), [*problems, '"linter.domains" must be an object']
-    for domain, value in domains.items():
-        if domain not in identity:
+    for domain, value in claims.items():
+        if domain in domains.org:
             problems.append(
-                f'"{domain}" is not a domain a repository may claim — '
-                "project, types and test are org strictness",
+                f'"{domain}" is the org\'s to set — a repository claims a '
+                "domain only for what it depends on",
             )
+        elif domain not in domains.identity:
+            problems.append(f'"{domain}" is no domain of the pinned biome\'s')
         elif value != CLAIM:
             problems.append(
                 f'"{domain}": "{value}" — the only value a repository may '
                 f'write is "{CLAIM}"; the belt writes every "none"',
             )
-    return set(domains), problems
+    return set(claims), problems
 
 
 def declared_packages(manifests: list[Path]) -> dict[str, list[str]]:
@@ -474,7 +474,7 @@ def listings(projects: list[str]) -> dict[str, bytes]:
     return {cfg: tsconfig.listing(cfg) for cfg in projects} if node else {}
 
 
-def read_claims(path: Path, identity: dict[str, list[str]]) -> set[str]:
+def read_claims(path: Path, domains: Domains) -> set[str]:
     """Read the domains a repository's declaration at `path` claims.
 
     Returns:
@@ -494,7 +494,7 @@ def read_claims(path: Path, identity: dict[str, list[str]]) -> set[str]:
             ["it declares only this repository's biome domains"],
             subject=bad.subject,
         ) from bad
-    claimed, problems = declaration(document, identity)
+    claimed, problems = declaration(document, domains)
     if problems:
         raise findings.RefusedError(
             f"{path} says more than a repository may say",
@@ -506,25 +506,26 @@ def read_claims(path: Path, identity: dict[str, list[str]]) -> set[str]:
     return claimed
 
 
-def run(
-    args: Args, manifests: list[Path], shown: Mapping[str, bytes] | None = None
-) -> None:
-    """Validate the declaration and write the generated config.
+def compose(declared: Path, manifests: list[Path], shown: Mapping[str, bytes]) -> str:
+    """Validate the declaration at `declared` and compose the config.
 
     `shown` is `listings`' answer: each tracked tsconfig's own
     `tsc --showConfig` output, or nothing where no project is Node.
     A malformed table or declaration is its reader's refusal.
 
+    Returns:
+        The generated config's text.
+
     Raises:
         findings.RefusedError: a domain the repository has is not
             claimed, or the org's config is not the shape the belt
-            reads; `args.out` is not written.
+            reads.
         UnreadableProjectError: a project's document is not either.
 
     """
     domains = read_domains(MISE / "biome-domains.tsv")
     nursery = read_nursery(MISE / "biome-nursery-domains.tsv")
-    claimed = read_claims(args.declaration, domains.identity)
+    claimed = read_claims(declared, domains)
     unclaimed = omissions(claimed, domains.identity, declared_packages(manifests))
     if unclaimed:
         raise findings.RefusedError(
@@ -533,14 +534,14 @@ def run(
             [
                 *unclaimed,
                 (
-                    f'add it to {args.declaration} as "<domain>": "{CLAIM}" — '
+                    f'add it to {declared} as "<domain>": "{CLAIM}" — '
                     "silence here lowers an org rule"
                 ),
             ],
         )
 
     try:
-        resolved = read_resolved(shown or {})
+        resolved = read_resolved(shown)
         node = node_files(resolved)
     except UndecodableError as bad:
         raise UnreadableProjectError(bad) from bad
@@ -557,23 +558,27 @@ def run(
             ["it is the belt's delivered config; restore it from the canon"],
             subject=str(delivered),
         ) from bad
-    args.out.write_text(json.dumps(config, indent=2) + "\n")
     named = ", ".join(sorted(claimed)) if claimed else "none"
     workflow_command.say(
         f"{NAME}: domains claimed: {named}; {silenced} nursery rule(s) off; "
         f"noNodejsModules off for {len(node.files)} file(s) "
         f"in {node.projects} Node project(s)"
     )
+    return json.dumps(config, indent=2) + "\n"
 
 
-def write_config(args: Args) -> None:
-    """Generate the config from what the tracked tree states, into `args.out`.
+def text(declared: Path = DECLARATION) -> str:
+    """Compose the config from what the tracked tree and `declared` state.
 
     What it cannot read is its reader's refusal, tsc missing or a
     tsconfig it refuses included.
+
+    Returns:
+        The generated config's text, the same for one tree every time.
+
     """
     manifests = [Path(path) for path in tracked.files(*MANIFESTS)]
     projects = tsconfig.projects()
     if projects:
         tsconfig.require()
-    run(args, manifests, listings(projects))
+    return compose(declared, manifests, listings(projects))

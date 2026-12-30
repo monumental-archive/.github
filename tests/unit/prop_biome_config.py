@@ -6,7 +6,8 @@ generated repository declarations, manifests and nursery tables:
 - Refusal (R): any JSON document as a repository's `biome.json` is
   judged with a list of problems, never a traceback; it is admissible
   exactly when it claims identity domains at "all" and says nothing
-  else, in any key order.
+  else, in any key order. A name is refused by what the table says of it:
+  an org row's as the org's, one in no row as unknown (.github#3850).
 - Invariance (V): a domain is reported missing exactly when it is not
   claimed and one of its trigger packages is declared, in whichever
   manifest and section.
@@ -46,7 +47,7 @@ DOMAINS = bc.Domains(
     identity={"react": ["react", "react-dom"], "vue": ["vue"], "qwik": []},
     org=["project", "types", "test"],
 )
-DOMAIN = st.sampled_from([*DOMAINS.identity, *DOMAINS.org, "nope"])
+UNKNOWN = st.text().filter(lambda name: name not in {*DOMAINS.identity, *DOMAINS.org})
 VALUE = st.one_of(st.just("all"), prop_json.JSON)
 CLAIMED = st.sets(st.sampled_from(sorted(DOMAINS.identity)))
 RULE = st.from_regex(r"use[A-Z][a-z]{1,6}", fullmatch=True)
@@ -84,19 +85,46 @@ admissible = st.composite(draw_admissible)
 @given(admissible())
 def test_admissible_has_no_problem(document: dict[str, object]) -> None:
     """Identity domains at "all", any order: nothing to say."""
-    problems = bc.declaration(document, DOMAINS.identity)[1]
+    problems = bc.declaration(document, DOMAINS)[1]
     assert problems == []
 
 
-@given(admissible(), DOMAIN, VALUE)
-def test_anything_more_is_a_problem(
+@given(admissible(), st.sampled_from(sorted(DOMAINS.identity)), VALUE)
+def test_an_identity_domain_is_refused_for_its_value_alone(
     document: dict[str, object], domain: str, value: object
 ) -> None:
-    """A non-identity domain, or a value other than "all", is named."""
+    """At "all" there is nothing to say; at anything else, one line."""
     table(document, "linter", "domains")[domain] = value
-    problems = bc.declaration(document, DOMAINS.identity)[1]
-    allowed = domain in DOMAINS.identity and value == "all"
-    assert (problems == []) == allowed, problems
+    said = (
+        f'"{domain}": "{value}" — the only value a repository may write is '
+        '"all"; the belt writes every "none"'
+    )
+    problems = bc.declaration(document, DOMAINS)[1]
+    assert problems == ([] if value == "all" else [said])
+
+
+@given(admissible(), st.sampled_from(DOMAINS.org), VALUE)
+def test_an_org_domain_is_refused_as_the_orgs(
+    document: dict[str, object], domain: str, value: object
+) -> None:
+    """One line, whatever its value, naming no other domain."""
+    table(document, "linter", "domains")[domain] = value
+    said = (
+        f'"{domain}" is the org\'s to set — a repository claims a domain only '
+        "for what it depends on"
+    )
+    assert bc.declaration(document, DOMAINS)[1] == [said]
+
+
+@given(admissible(), UNKNOWN, VALUE)
+def test_a_name_in_no_row_is_refused_as_unknown(
+    document: dict[str, object], domain: str, value: object
+) -> None:
+    """One line, whatever its value, naming no other domain."""
+    table(document, "linter", "domains")[domain] = value
+    assert bc.declaration(document, DOMAINS)[1] == [
+        f'"{domain}" is no domain of the pinned biome\'s'
+    ]
 
 
 # A linter that is a list, and domains that are a string.
@@ -105,7 +133,7 @@ def test_anything_more_is_a_problem(
 @example({"linter": {"domains": "x"}})
 def test_any_json_is_judged(document: object) -> None:
     """A list of problems, never a traceback."""
-    assert isinstance(bc.declaration(document, DOMAINS.identity)[1], list)
+    assert isinstance(bc.declaration(document, DOMAINS)[1], list)
 
 
 # A domain the repository has must be claimed.
