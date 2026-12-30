@@ -511,6 +511,7 @@ class Repo:
 
 
 GONE = Answer(1, b"", b"gh: Not Found (HTTP 404)\n")
+TAKEN = Answer(1, b"", b"gh: Validation Failed (HTTP 422)\n")
 DONE = Answer(0, b"{}")
 
 
@@ -526,7 +527,11 @@ def body(document: object) -> Answer:
 
 @dataclass
 class Forge:
-    """The organisation in memory, and the `gh` that serves it."""
+    """The organisation in memory, and the `gh` that serves it.
+
+    A caller told something else of it may ask for what it does not hold,
+    and is refused as GitHub refuses it (#3797).
+    """
 
     repos: dict[str, Repo]
     plan: str = "enterprise"
@@ -648,14 +653,19 @@ class Forge:
         """
         if method == "GET" and not name:
             return body([list(repo.labels.values())])
+        if method == "POST":
+            name = str(sent["name"])
+            if name in repo.labels:
+                return TAKEN
+        elif name not in repo.labels:
+            return GONE
+        if method == "GET":
+            return body(repo.labels[name])
         if method == "DELETE":
             del repo.labels[name]
-            return DONE
-        if method in {"POST", "PATCH"}:
-            assert (method == "POST") == (str(sent["name"]) not in repo.labels)
-            repo.labels[str(sent["name"])] = {"id": 1, **sent}
-            return DONE
-        return body(repo.labels[name]) if name in repo.labels else GONE
+        else:
+            repo.labels[name] = {"id": 1, **sent}
+        return DONE
 
     @staticmethod
     def content(repo: Repo, path: str) -> Answer:
@@ -696,12 +706,16 @@ class Forge:
         if not policies:
             repo.environments[name] = repo.environments.get(name) or {}
             return DONE
-        held = repo.environments[name]
-        assert held is not None
+        held = repo.environments.get(name)
+        if held is None:
+            return GONE
         if method == "POST":
             held[max(held, default=0) + 1] = sent
         elif method == "DELETE":
-            del held[int(policies.rpartition("/")[2])]
+            number = policies.rpartition("/")[2]
+            if number not in map(str, held):
+                return GONE
+            del held[int(number)]
         rows = [{"id": number, **policy} for number, policy in held.items()]
         return body({"branch_policies": rows})
 
@@ -720,10 +734,13 @@ class Forge:
             ])
         if method == "POST":
             repo.rulesets[max(repo.rulesets, default=0) + 1] = sent
-        elif method == "PUT":
-            repo.rulesets[int(rest)] = sent
-        else:
-            return body({"id": int(rest), **repo.rulesets[int(rest)]})
+            return DONE
+        if rest not in map(str, repo.rulesets):
+            return GONE
+        number = int(rest)
+        if method == "GET":
+            return body({"id": number, **repo.rulesets[number]})
+        repo.rulesets[number] = sent
         return DONE
 
 
@@ -1137,9 +1154,11 @@ AT = st.integers(0, 39)
 
 
 def instead(
-    drawn: Drawn, mode: str, at: int, answer: Answer
+    drawn: Drawn, mode: str, at: int | str, answer: Answer
 ) -> tuple[str, int, list[str]]:
     """Run the command with one read of its own given another answer.
+
+    `at` is the endpoint read, or draws which of them it is.
 
     Returns:
         The endpoint read, the status, and the head line of each finding.
@@ -1148,7 +1167,8 @@ def instead(
     fresh = copy.deepcopy(drawn.forge)
     drawn.run(mode)
     read = sorted({path for path in drawn.forge.read if "/beta" not in path})
-    endpoint = read[at % len(read)]
+    endpoint = at if isinstance(at, str) else read[at % len(read)]
+    assert endpoint in read
     fresh.instead = {endpoint: answer}
     status, _, said = Drawn(drawn.baseline, fresh, drawn.drifts).run(mode)
     drawn.forge = fresh
@@ -1167,9 +1187,78 @@ def test_a_read_that_fails_is_red(at: int, mode: str, drawn: Drawn) -> None:
     }
 
 
+def one_drift(happens: Callable[[Forge, Repo, Baseline], None]) -> Drawn:
+    """Make an organisation whose one drift this is.
+
+    Returns:
+        The organisation.
+
+    """
+    main: list[dict[str, object]] = [{"type": "branch", "name": "main"}]
+    baseline = Baseline(
+        settings={"allow_a": True},
+        labels={"aa": "", "hold": ""},
+        retired=["Retired"],
+        environments={rb.PUBLISHING: main, "audit": main},
+        queue={"name": "merge-queue", "target": "branch", "rules": []},
+    )
+    forge = Forge({name: baseline.repo([], "public") for name in ("alpha", "beta")})
+    happens(forge, forge.repos["alpha"], baseline)
+    return Drawn(baseline, forge, [])
+
+
+def listed_environment(name: str) -> Answer:
+    """List one environment, which states the refs it admits.
+
+    Returns:
+        The answer.
+
+    """
+    custom = {"custom_branch_policies": True}
+    return body({"environments": [{"name": name, "deployment_branch_policy": custom}]})
+
+
+ALPHA = f"repos/{ORG}/alpha"
+LISTED_ENVIRONMENTS = f"{ALPHA}/environments?per_page=100"
+
+
+# The examples have a run ask for each thing GitHub does not hold that an
+# answer can lead it to, and make a label GitHub has.
 @given(AT, MODE, organisations(), prop_gh.answers(prop_gh.single(JSON)))
+@example(f"{ALPHA}/labels/aa", "apply", one_drift(label_gone), body(None))
+@example(f"{ALPHA}/labels/aa", "apply", one_drift(nothing), GONE)
+@example(
+    f"{ALPHA}/labels?per_page=100",
+    "apply",
+    one_drift(nothing),
+    body([[{"name": "Retired"}]]),
+)
+@example(
+    LISTED_ENVIRONMENTS,
+    "check",
+    one_drift(nothing),
+    listed_environment(rb.PUBLISHING),
+)
+@example(
+    LISTED_ENVIRONMENTS,
+    "check",
+    one_drift(environment_open),
+    listed_environment("audit"),
+)
+@example(
+    f"{ALPHA}/environments/audit/deployment-branch-policies?per_page=100",
+    "apply",
+    one_drift(nothing),
+    body({"branch_policies": [{"id": 5, "type": "tag", "name": "v*"}]}),
+)
+@example(
+    f"{ALPHA}/rulesets?includes_parents=false",
+    "check",
+    one_drift(nothing),
+    body([{"id": 5, "name": "merge-queue"}]),
+)
 def test_any_answer_ends_in_a_verdict(
-    at: int, mode: str, drawn: Drawn, answer: Answer
+    at: int | str, mode: str, drawn: Drawn, answer: Answer
 ) -> None:
     """Red with a finding, or green with none; and `check` writes nothing."""
     _, status, said = instead(drawn, mode, at, answer)
