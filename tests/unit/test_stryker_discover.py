@@ -109,7 +109,7 @@ def test_a_file_is_named_literally_and_once_per_run_of_lines(server: str) -> Non
     assert stryker_discover.discover(server, CONFIG, selection) == ({}, "")
     asked = Path("sent").read_bytes().split(b"\r\n\r\n")[-1]
     params = decoded.as_object(decoded.load_json(asked), "sent")["params"]
-    path = "src/\\[id\\].ts"
+    path = "src/[[]id].ts"
     assert params == {
         "files": [
             {

@@ -4849,7 +4849,17 @@ What the leg does, each measured on 10.1.1 and held by a stub row
   list StrykerJS reads no file for. Rejected: the answer's `files`,
   which leave out a file whose only disable comment is stale, and a
   second reading of the list beside StrykerJS's, in Python (until #3724,
-  where it differed) or through node.
+  where it differed) or through node. The gate's plan has no
+  `node_modules`, so no StrykerJS to ask: it counts a change to any file
+  of a kind StrykerJS can parse (`getFormat`, 10.1.1), in the list or not,
+  and a kind the leg's table does not name is red wherever StrykerJS reads
+  one. A file is named with each of `*`, `?`, `[`, `(` and `{` in a class
+  of its own (`[[]id].ts`): StrykerJS makes every backslash of a pattern a
+  `/` (`normalizeFileName`), so an escape names nothing, and it does not
+  count a class of one character as a glob, which it refuses beside a
+  range. Over 457 generated names each one so written was found, whole and
+  by a range. Red by name: braces that hold a comma, and a backslash,
+  which no pattern names.
 - **A shard's run is told what is its own** (#3121). A `mutate` range
   takes every mutant wholly inside it, never the outer one alone, so the
   leg writes the run a config: the repository's, with `mutate` its

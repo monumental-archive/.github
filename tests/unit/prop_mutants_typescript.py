@@ -12,8 +12,7 @@ excluded at their site (#3121):
 
 What the leg reads and decides by (#3661):
 
-- Reading (R): a glob built from known parts expands to them, a file is
-  named literally, and a report, a runner's result and a plugin's notes
+- Reading (R): a report, a runner's result and a plugin's notes
   read back as they were spelled.
 - Decision (D): each setting, each fact of the tree and each argument
   leads where the leg says, for every combination drawn.
@@ -214,152 +213,11 @@ def test_a_config_is_an_object_or_refused_by_its_path(source: bytes) -> None:
         assert found == decoded.load_json(source)
 
 
-# A glob, and what its lists spell.
-type Glob = tuple[str, list[str]]
-
-
-def joined(parts: list[Glob]) -> Glob:
-    """Put globs one after another.
-
-    Returns:
-        The glob, and every way through its parts, the first slowest.
-
-    """
-    spelled = "".join(text for text, _ in parts)
-    ways = itertools.product(*(ways for _, ways in parts))
-    return spelled, ["".join(way) for way in ways]
-
-
-def a_list(items: list[Glob]) -> Glob:
-    """Spell a list of globs.
-
-    Returns:
-        The glob, and what each item spells, in order.
-
-    """
-    ways = [way for _, ways in items for way in ways]
-    return f"{{{','.join(text for text, _ in items)}}}", ways
-
-
-TEXT: st.SearchStrategy[Glob] = st.sampled_from([
-    "a",
-    "b/",
-    "*",
-    "\\{",
-    "\\}",
-    "\\,",
-    "\\\\",
-]).map(lambda text: (text, [text]))
-ROW = st.lists(TEXT, max_size=3).map(joined)
-# Few lists in one entry: their ways multiply.
-GLOB = st.lists(
-    TEXT | st.lists(ROW, min_size=2, max_size=3).map(a_list), max_size=4
-).map(joined)
-
-
-@given(GLOB)
-def test_lists_spell_every_way_through_them(glob: Glob) -> None:
-    """One after another, in order, an escaped character never one of theirs."""
-    pattern, ways = glob
-    assert mt.braces(pattern) == ways
-
-
-# A list as the leg reads one, and a pattern that holds no other brace and no
-# bracket. A backslash keeps what follows it, whatever that is.
-KEPT_WHOLE = r"\\.?+"
-ITEM = rf"(?:{KEPT_WHOLE}|[^\\{{}}\[\],])*"
-PLAIN = re.compile(
-    rf"(?:{KEPT_WHOLE}|[^\\{{}}\[\]]|(?<!\$)\{{{ITEM}(?:,{ITEM})+\}})*", re.DOTALL
-)
-# Any glob: every form minimatch has, whole or broken.
-ANY_GLOB = st.lists(
-    st.sampled_from([*"{}[],.\\^!*?/$ab19-", "{a,b}", "{1..3}", "{a..c}", "[^a]"])
-    | st.just("1" * 4301),
-    max_size=12,
-).map("".join)
-
-
-@given(path=stryker.PATH, pattern=ANY_GLOB)
-@example(path="a", pattern="{01..03}")
-@example(path="a", pattern="{1..9..3}")
-@example(path="a", pattern="${a,b}")
-@example(path="a", pattern="\\${a,b}")
-@example(path="a", pattern="{a},b}")
-@example(path="a", pattern="[a\\*")
-@example(path="a", pattern=f"{{{'1' * 4301}..2}}")
-def test_any_glob_is_matched_or_refused(path: str, pattern: str) -> None:
-    """Refused where a brace or a bracket is no plain list's, else an answer."""
-    ways = mt.braces(pattern)
-    assert (ways is None) == (PLAIN.fullmatch(pattern) is None)
-    for glob in ways or []:
-        assert mt.matches(path, mt.relative(glob, "/tree")) in {True, False}
-    found = outcome(lambda: mt.expand([pattern], [path], "/tree"))
-    if ways is None:
-        assert isinstance(found, findings.RefusedError)
-        assert " is an extglob" in str(found) or "no plain comma list" in str(found)
-    elif not isinstance(found, findings.RefusedError):
-        assert found == [path]
-
-
-@given(stryker.PATH, stryker.PATH)
-def test_a_name_spelled_literally_matches_itself_alone(path: str, other: str) -> None:
-    """Whatever characters it holds, a leading dot among them."""
-    pattern = stryker_discover.literal(path)
-    assert mt.matches(path, pattern)
-    assert mt.matches(other, pattern) == (other == path)
-
-
-@given(stryker.PATH)
-def test_a_wildcard_passes_over_a_dotted_name(path: str) -> None:
-    """At any depth."""
-    dotted = any(part.startswith(".") for part in path.split("/"))
-    assert mt.matches(path, "**/*") == (not dotted)
-
-
-# Names a list of braces can carry: no comma, and no `:`, which a range has.
-FILES = st.lists(
-    stryker.PATH.filter(lambda path: not set(path) & set(",:")),
-    min_size=1,
-    max_size=5,
-    unique=True,
-)
-BEFORE = st.sampled_from(["", "./", "/tree/", "/tree/x/../"])
-UNREADABLE = {
-    "src/a.ts:1-5": "mutation range",
-    "src/+(a|b).ts": "extglob",
-    "src/{1..3}.ts": "no plain comma list",
-}
-
-
-@given(files=FILES, data=st.data())
-def test_a_list_adds_and_subtracts_in_its_own_order(
-    files: list[str], data: st.DataObject
-) -> None:
-    """Each entry names some of the files, one way or another, or none reads."""
-    mutate: list[str] = []
-    chosen: set[str] = set()
-    refused = ""
-    for _ in range(data.draw(st.integers(1, 4))):
-        some = data.draw(st.lists(st.sampled_from(files), max_size=3))
-        negate = data.draw(st.booleans())
-        where = data.draw(BEFORE)
-        names = [f"{where}{stryker_discover.literal(name)}" for name in some]
-        glob = f"{{{','.join(names)}}}" if len(names) > 1 else "".join(names)
-        if not names:
-            glob = data.draw(st.sampled_from(["none/of/them", *UNREADABLE]))
-            refused = refused or UNREADABLE.get(glob, "")
-        mutate.append(f"{'!' * negate}{glob}")
-        chosen = chosen - {*some} if negate else chosen | {*some}
-    if refused or not chosen:
-        with pytest.raises(findings.RefusedError) as raised:
-            mt.expand(mutate, files, "/tree")
-        assert (refused or "matches no tracked file") in str(raised.value)
-    else:
-        assert mt.expand(mutate, files, "/tree") == sorted(chosen)
-
-
 RUN = st.builds(lambda a, n: range(a, a + n), st.integers(1, 99), st.integers(1, 9))
-CARRIED = stryker.PATH | st.sampled_from(["a,b.ts", "a.ts:1-2", "a.ts:1:2-3:4"])
+CARRIED = stryker.PATH | st.sampled_from([
+    *("a,b.ts", "a.ts:1-2", "a.ts:1:2-3:4"),
+    *("[a].ts", "{a,b}.ts", "a\\b.ts"),
+])
 
 
 @given(st.dictionaries(CARRIED, st.lists(RUN, max_size=3), max_size=4))
@@ -367,9 +225,8 @@ def test_an_argument_names_each_file_and_each_run_of_its_lines(
     selection: dict[str, list[range]],
 ) -> None:
     """Read back as StrykerJS splits it; a name it would split is refused."""
-    bad = [p for p in selection if "," in p or re.search(r":\d+(:\d+)?-\d", p)]
-    if bad and any(mt.RANGE.match(p) or "," in p for p in bad):
-        with pytest.raises(findings.RefusedError, match="cannot name this file"):
+    if any("," in p or "\\" in p or mt.RANGE.match(p) for p in selection):
+        with pytest.raises(findings.RefusedError, match=r"this file \("):
             mt.argument(selection)
         return
     said = mt.argument(selection)
@@ -379,31 +236,6 @@ def test_an_argument_names_each_file_and_each_run_of_its_lines(
         for lines in ([f":{run[0]}-{run[-1]}" for run in runs] or [""])
     ]
     assert (said.split(",") if selection else []) == want
-
-
-@given(
-    config=st.fixed_dictionaries({"mutate": st.just(["src/*.ts", "!src/b.ts"])})
-    | st.fixed_dictionaries({}, optional={"mutate": JSON}),
-    files=st.sets(st.sampled_from(["src/a.ts", "src/b.ts", "src/c.ts", "x.js"])),
-    among=st.none() | st.sets(st.sampled_from(["src/a.ts", "src/b.ts"])),
-)
-def test_the_population_is_the_configs_list_of_the_tracked_files(
-    config: dict[str, object], files: set[str], among: set[str] | None
-) -> None:
-    """Or those of some, and a config with no such list is refused."""
-    found: list[str] = []
-    planted = dict.fromkeys(files, "") | {"it.json": json.dumps(config)}
-    with trees.standing(planted):
-        refused = words(lambda: found.extend(mt.tracked_population("it.json", among)))
-    matched = files & {"src/a.ts", "src/c.ts"}
-    if config.get("mutate") != ["src/*.ts", "!src/b.ts"]:
-        # Any other list may name some of them.
-        assert len(refused) == 1 or {*found} <= planted.keys()
-    elif matched:
-        assert refused == []
-        assert found == sorted(matched if among is None else matched & among)
-    else:
-        assert refused == ["`mutate` matches no tracked file"]
 
 
 # The report.
@@ -697,27 +529,6 @@ def test_a_config_adopts_is_a_stray_or_is_none_of_the_legs(files: list[str]) -> 
         assert (found, refused) == ([], want)
     else:
         assert found == [Skip("no stryker.config.json tracked")]
-
-
-SOURCE = st.lists(
-    st.binary(max_size=4)
-    | st.sampled_from([b"// Stryker disable next-line all: why", b"Stryker  disable"]),
-    max_size=3,
-).map(b"".join)
-
-
-@given(st.lists(SOURCE, max_size=4))
-def test_the_files_that_may_hold_a_comment_are_those_with_its_words(
-    sources: list[bytes],
-) -> None:
-    """By their bytes, which need be no text, and in the order given."""
-    with folder():
-        for index, source in enumerate(sources):
-            Path(f"{index}.ts").write_bytes(source)
-        found = mt.holding([f"{index}.ts" for index in range(len(sources))])
-    assert found == [
-        f"{i}.ts" for i, s in enumerate(sources) if b"Stryker disable" in s
-    ]
 
 
 LINES = st.lists(st.integers(1, 99), max_size=3)

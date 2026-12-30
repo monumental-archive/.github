@@ -48,8 +48,11 @@ type Selection = Mapping[str, Sequence[range]]
 # What comes before each message: how long it is, under a gigabyte, since a
 # read makes room for all of it first, and an empty line.
 HEADER = re.compile(rb"Content-Length: (\d{1,9})\r\n\r\n")
-# What minimatch reads as syntax; each is escaped to name a file literally.
-SYNTAX = re.compile(r"[\\*?\[\]{}()!]")
+# What minimatch reads as syntax; each is written as a class of it alone.
+SYNTAX = re.compile(r"[*?\[({]")
+# What no pattern names literally: StrykerJS reads a backslash as a `/`, and
+# braces that hold a comma are a list to minimatch, a class in them or not.
+UNNAMEABLE = re.compile(r"\\|\{.*,.*\}", re.DOTALL)
 
 
 class Mutant(NamedTuple):
@@ -73,13 +76,24 @@ type Listing = dict[Mutant, str | None]
 
 
 def literal(path: str) -> str:
-    """Spell a file so that minimatch reads its name literally.
+    """Spell a file so that StrykerJS reads its name literally.
+
+    A backslash escapes nothing there: StrykerJS makes each one a `/`
+    before minimatch reads the pattern (`normalizeFileName`, 10.1.1).
 
     Returns:
-        The name, each character of minimatch's syntax escaped.
+        The name, each character of minimatch's syntax in a class of its own.
+
+    Raises:
+        findings.RefusedError: no pattern names the file.
 
     """
-    return SYNTAX.sub(r"\\\g<0>", path)
+    if UNNAMEABLE.search(path):
+        raise findings.RefusedError(
+            f"{path}: no pattern of StrykerJS's names this file (braces that hold a"
+            " comma, or a backslash)"
+        )
+    return SYNTAX.sub(r"[\g<0>]", path)
 
 
 def read_mutant(path: str, mutant: dict[str, object], where: str) -> Mutant:

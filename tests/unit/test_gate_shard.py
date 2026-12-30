@@ -1876,7 +1876,7 @@ ADOPTING = {
     ".cargo/mutants.toml": "",
     ".gomuignore": "",
     "setup.cfg": "[mutmut]\nsource_paths = src/\n",
-    "stryker.config.json": '{"mutate": ["src/*.ts"]}',
+    "stryker.config.json": "{}",
     "README.md": "words\n",
     "src/lib.rs": "one\n",
     "src/a.go": "one\n",

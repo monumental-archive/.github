@@ -912,7 +912,6 @@ def test_a_shard_of_several_may_hold_no_mutant(planted_state: Planted) -> None:
 GATE = "test:typescript-mutants"
 GATED = f"{GATE}: typescript"
 FIVE = "".join(f"export const n{n} = {n} + 1;\n" for n in range(1, 6))
-TOLD = f"// Stryker disable next-line all: why\n{FIVE}"
 VITEST_STUB = """#!/usr/bin/env bash
 printf 'vitest %s\\n' "$*" >> "${PLANT_LOG}"
 cat "${PLANT_FILES}"
@@ -935,7 +934,6 @@ def gated(planted_state: Planted, as_task: Callable[[str], None]) -> Planted:
     as_task(GATE)
     planted_state.monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
     planted_state.track("src/five.ts", FIVE)
-    planted_state.track("src/told.ts", TOLD)
     planted_state.plant(*KILLED)
     planted_state.git("update-ref", "refs/remotes/origin/main", "HEAD")
     planted_state.command("vitest", VITEST_STUB)
@@ -1025,7 +1023,7 @@ def test_every_gate_shard_mutates_the_same_under_its_own_tests(
     changing(gated, {"src/add.ts": f"{SOURCE}\n", "src/[id].ts": SOURCE})
     done, log = gated.run_leg("gate", MUTANTS_SHARD=shard)
     assert done.returncode == 0, done.stderr
-    assert log == mutating("src/\\[id\\].ts:1-1,src/add.ts:2-2", tests)
+    assert log == mutating("src/[[]id].ts:1-1,src/add.ts:2-2", tests)
     assert kept(gated, shard.replace("/", "-of-"))["report"] == report(*KILLED)
 
 
@@ -1039,13 +1037,13 @@ def test_a_shard_keeps_whether_the_memory_cap_ended_any_of_it(gated: Planted) ->
 
 
 def test_a_test_file_is_named_literally(gated: Planted) -> None:
-    """`--testFiles` reads globs too, so `[id]` is escaped as in `--mutate`."""
+    """`--testFiles` reads globs too, so `[id]` is spelled as in `--mutate`."""
     listed = [{"file": f"{gated.tree.as_posix()}/unit/[id].test.ts"}]
     (gated.tmp / "files.json").write_text(json.dumps(listed))
     changing(gated, {"src/add.ts": f"{SOURCE}\n"})
     done, log = gated.run_leg("gate")
     assert done.returncode == 0, done.stderr
-    assert log == mutating("src/add.ts:2-2", "unit/\\[id\\].test.ts")
+    assert log == mutating("src/add.ts:2-2", "unit/[[]id].test.ts")
 
 
 def test_a_gate_shard_with_no_test_file_runs_nothing(gated: Planted) -> None:
@@ -2098,35 +2096,38 @@ def test_a_change_that_holds_no_mutant_is_green(
 
 
 @pytest.mark.parametrize(
-    ("files", "want"),
+    ("path", "want"),
     [
-        ({"src/five.ts": f"{FIVE}\n"}, 8),
-        ({"src/a.ts": "a;\n" * 100, "src/b.ts": "b;\n" * 50}, 8),
-        ({"src/a.ts": "a;\n" * 100, "src/b.ts": "b;\n" * 51}, 8),
-        ({"test/five.ts": "x\n"}, 0),
-        ({"src/five.ts": FIVE.replace("export const n2 = 2 + 1;\n", "")}, 0),
-        ({"src/told.ts": TOLD.replace("export const n2 = 2 + 1;\n", "")}, 8),
-        ({"stryker.config.json": json.dumps(CONFIG, indent=1)}, 0),
-    ],
-    ids=[
-        "a-line-to-mutate",
-        "150-lines",
-        "151-lines",
-        "outside-mutate",
-        "a-line-lost",
-        "a-line-lost-beside-a-comment",
-        "adoption",
+        *(
+            (f"lib/a{kind}", 8)
+            for kind in (
+                *(".js", ".jsx", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".tsx"),
+                *(".vue", ".html", ".htm", ".svelte", ".TS"),
+            )
+        ),
+        ("README.md", 0),
+        ("stryker.config.json", 0),
     ],
 )
-def test_the_runners_a_change_needs(
-    gated: Planted, files: dict[str, str], want: int
+def test_the_plan_counts_a_change_to_a_file_strykerjs_can_parse(
+    gated: Planted, path: str, want: int
 ) -> None:
-    """The count for any line added to a `mutate` file, however many, else none.
+    """The count for a file of its kinds, in the list or not, else none (#3724).
 
-    A line lost counts where a disable comment may have led it (#3154).
+    The config that adopts the leg is not read: this one does not decode.
     """
-    changing(gated, files)
+    gated.track("stryker.config.json", "{")
+    gated.git("commit", "-q", "-m", "adopt")
+    gated.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    changing(gated, {path: "one\n"})
     assert mutants_typescript.runners("refs/remotes/origin/main", 8) == want
+
+
+def test_the_plan_counts_a_deleted_file(gated: Planted) -> None:
+    """As the Rust and Go legs do."""
+    gated.git("rm", "-q", "src/five.ts")
+    gated.git("commit", "-q", "-m", "change")
+    assert mutants_typescript.runners("refs/remotes/origin/main", 8) == 8
 
 
 def test_a_tree_without_typescript_mutation_needs_no_runner(gated: Planted) -> None:
@@ -2134,33 +2135,6 @@ def test_a_tree_without_typescript_mutation_needs_no_runner(gated: Planted) -> N
     changing(gated, {"src/five.ts": f"{FIVE}\n"})
     gated.git("rm", "-q", "stryker.config.json")
     assert mutants_typescript.runners("refs/remotes/origin/main", 8) == 0
-
-
-@pytest.mark.parametrize(
-    ("config", "subject", "said"),
-    [
-        (
-            "{",
-            "stryker.config.json",
-            "Expecting property name enclosed in double quotes",
-        ),
-        (
-            '{"mutate": ["none/*.ts"]}',
-            "typescript",
-            "`mutate` matches no tracked file",
-        ),
-    ],
-    ids=["undecodable", "matches-nothing"],
-)
-def test_a_list_the_plan_cannot_read_is_refused_as_the_legs(
-    gated: Planted, config: str, subject: str, said: str
-) -> None:
-    """No count is guessed: the refusal names the file it read, else the leg."""
-    changing(gated, {"stryker.config.json": config})
-    with pytest.raises(findings.RefusedError) as raised:
-        mutants_typescript.runners("refs/remotes/origin/main", 8)
-    assert said in str(raised.value)
-    assert raised.value.subject == subject
 
 
 @pytest.fixture
@@ -2409,6 +2383,18 @@ def test_a_ranged_entry_is_red_before_the_run(planted_state: Planted) -> None:
     assert log == []
 
 
+# A file for each character that minimatch reads as syntax, and how StrykerJS
+# is given its name (#3724).
+SPELLED = {
+    "src/a*b.ts": "src/a[*]b.ts",
+    "src/a?b.ts": "src/a[?]b.ts",
+    "src/[id].ts": "src/[[]id].ts",
+    "src/(group).ts": "src/[(]group).ts",
+    "src/{1..3}.ts": "src/[{]1..3}.ts",
+    "src/a!b.ts": "src/a!b.ts",
+}
+
+
 # The population, from the bytes StrykerJS 10.1.1 wrote (#3724).
 RECORDED_SERVER = """#!/usr/bin/env bash
 cat > sent
@@ -2426,7 +2412,7 @@ def replaying(
 
     Returns:
         What lists the population as one recorded exchange did, given its
-        name, holding that the files asked about are the recorded ones.
+        name, holding that it is asked as that one was.
 
     """
     store.plant(tmp_path / "node_modules" / ".bin" / "stryker", RECORDED_SERVER)
@@ -2448,7 +2434,7 @@ def replaying(
         finally:
             sent = Path("sent").read_bytes().rpartition(b"\r\n\r\n")[2]
             params = decoded.as_object(decoded.load_json(sent), "sent")["params"]
-            files = {"files": [{"path": path} for path in asked or []]}
+            files = {"files": [{"path": SPELLED.get(p, p)} for p in asked or []]}
             assert params == ({} if asked is None else files)
 
     return replay
@@ -2500,6 +2486,84 @@ def test_a_brace_range_in_mutate_is_strykerjs_to_expand(
     assert (done.returncode, done.stderr, log) == (0, "", CALLS)
 
 
+@pytest.mark.parametrize("name", SPELLED)
+def test_a_file_is_named_so_that_strykerjs_reads_it_literally(
+    replaying: Callable[[str], mutants_typescript.Population], name: str
+) -> None:
+    """It found that file alone, beside others the bare name matches as a glob."""
+    assert [*replaying(name).comments] == [name]
+    assert mutants_typescript.argument({name: ()}) == SPELLED[name]
+
+
+def test_a_weekly_entry_names_each_such_file(
+    replaying: Callable[[str], mutants_typescript.Population],
+) -> None:
+    """A place in one: StrykerJS takes the range, and reads the name literally."""
+    recorded = decoded.as_object(decoded.load_json(POPULATION.read_bytes()), "it")
+    entries = decoded.as_object(recorded["entries"], "entries")["mutate"]
+    places = [mutants_typescript.Place(name, 1, 18, 1, 23) for name in SPELLED]
+    assert [mutants_typescript.spelled(place) for place in places] == entries
+    assert [*replaying("entries").comments] == sorted(SPELLED)
+
+
+def naming(name: str) -> list[Callable[[], object]]:
+    """Name a file in each way the leg does.
+
+    Returns:
+        The listing, the gate's argument and the weekly run's entry.
+
+    """
+    place = mutants_typescript.Place(name, 1, 1, 1, 2)
+    return [
+        lambda: mutants_typescript.population(CONFIG, [name]),
+        lambda: mutants_typescript.argument({name: ()}),
+        lambda: mutants_typescript.spelled(place),
+    ]
+
+
+UNNAMED = (
+    "no pattern of StrykerJS's names this file (braces that hold a comma, or a"
+    " backslash)"
+)
+
+
+@pytest.mark.parametrize("use", [0, 1, 2], ids=["listing", "gate", "weekly"])
+def test_a_name_with_a_comma_in_braces_is_refused(use: int) -> None:
+    """Minimatch reads a list there, whatever the brace is written as."""
+    assert words(naming("src/{a,b}.ts")[use]) == [f"src/{{a,b}}.ts: {UNNAMED}"]
+
+
+@pytest.mark.parametrize("use", [0, 1, 2], ids=["listing", "gate", "weekly"])
+def test_a_name_with_a_backslash_is_refused(use: int) -> None:
+    """StrykerJS reads a folder there."""
+    assert words(naming("src/a\\b.ts")[use]) == [f"src/a\\b.ts: {UNNAMED}"]
+
+
+def test_a_test_file_no_pattern_names_is_red_as_the_legs(gated: Planted) -> None:
+    """`--testFiles` is spelled the same way, and the finding names the leg."""
+    listed = [{"file": f"{gated.tree.as_posix()}/unit/{{a,b}}.test.ts"}]
+    (gated.tmp / "files.json").write_text(json.dumps(listed))
+    changing(gated, {"src/add.ts": f"{SOURCE}\n"})
+    done, log = gated.run_leg("gate")
+    assert (done.returncode, log) == (1, [LISTED, *GATE_SERVED])
+    assert done.stderr == f"{GATED}: unit/{{a,b}}.test.ts: {UNNAMED}\n"
+
+
+def test_a_population_file_of_a_kind_the_plan_does_not_know_is_refused(
+    planted_state: Planted,
+) -> None:
+    """A later StrykerJS's, which the plan would start no runner for (#3724)."""
+    log = '02:57:09 (1) WARN comments {"lines":[],"path":"%s"}\n'
+    found = stryker_discover.Discovered({}, log % (Path.cwd() / "src/a.astro"))
+    planted_state.monkeypatch.setattr(stryker_discover, "discover", lambda *_: found)
+    assert words(lambda: mutants_typescript.population(CONFIG)) == [
+        (
+            "StrykerJS reads src/a.astro, a kind of file the leg does not know;"
+            " add it to KINDS (belt/mutants_typescript.py)"
+        )
+    ]
+
+
 def test_a_mutate_list_strykerjs_reads_no_file_for_is_refused(
     replaying: Callable[[str], mutants_typescript.Population],
 ) -> None:
@@ -2509,123 +2573,10 @@ def test_a_mutate_list_strykerjs_reads_no_file_for_is_refused(
     assert str(raised.value) == "`mutate` names no file StrykerJS reads"
 
 
-FILES = (
-    "src/a.ts",
-    "src/b.ts",
-    "src/c.tsx",
-    "src/deep/d.ts",
-    "src/deep/d.test.ts",
-    "src/.hidden/h.ts",
-    "src/[id]/page.ts",
-    "lib/l.ts",
-    "README.md",
-)
-
-
-class Expansion:
-    """`population`: the config's `mutate` list, expanded against a tree."""
-
-    def __init__(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, env: support.Env
-    ) -> None:
-        """Plant a git tree of tracked files, and work in it."""
-        self.make_env = env
-        tmp = tmp_path
-        self.tree = tmp / "tree"
-        self.tree.mkdir()
-        self.files: list[str] = []
-        git = ["git", "-C", str(self.tree)]
-        subprocess.run([*git, "init", "-q"], env=self.make_env(), check=True)
-        for path in FILES:
-            (self.tree / path).parent.mkdir(parents=True, exist_ok=True)
-            (self.tree / path).write_text(SOURCE)
-        (self.tree / "untracked.ts").write_text(SOURCE)
-        subprocess.run([*git, "add", "--", *FILES], env=self.make_env(), check=True)
-        monkeypatch.chdir(self.tree)
-
-    def expanding(self, mutate: list[str]) -> int:
-        """Write a config naming `mutate`, and expand it into `files`.
-
-        Returns:
-            0 when expanded, 1 on a red.
-
-        """
-        config = self.tree / "stryker.config.json"
-        config.write_text(json.dumps(CONFIG | {"mutate": mutate}))
-
-        def expand() -> int:
-            with mutants_typescript.refusing():
-                self.files = mutants_typescript.tracked_population(str(config))
-            return 0
-
-        return launcher.ended(expand)
-
-
-@pytest.fixture
-def expansion(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
-) -> Expansion:
-    """Give each row its own Expansion.
-
-    Returns:
-        The row's Expansion.
-
-    """
-    return Expansion(tmp_path, monkeypatch, env=env)
-
-
-def test_a_list_adds_and_subtracts(
-    expansion: Expansion, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A `!` entry subtracts; what is left is sorted, and nothing is printed."""
-    status = expansion.expanding([
-        *("src/**/*.{ts,tsx}", "lib/*.ts", "!src/**/*.test.ts")
-    ])
-    assert (status, *capfd.readouterr()) == (0, "", "")
-    assert expansion.files == [
-        "lib/l.ts",
-        "src/[id]/page.ts",
-        "src/a.ts",
-        "src/b.ts",
-        "src/c.tsx",
-        "src/deep/d.ts",
-    ]
-
-
-def test_entries_apply_in_order(
-    expansion: Expansion, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """An entry after a `!` adds back what the `!` took, as StrykerJS reads it."""
-    mutate = ["src/*.ts", "!src/*.ts", "src/a.ts"]
-    want = ["src/a.ts"]
-    status = expansion.expanding(mutate)
-    assert status == 0, capfd.readouterr().err
-    assert expansion.files == want
-
-
-def test_a_dotted_name_is_matched_only_by_a_dotted_part(
-    expansion: Expansion, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Minimatch's `dot: false`: `**` never reaches `.hidden`; `.hidden` does."""
-    status = expansion.expanding(["src/**/*.ts"])
-    assert status == 0, capfd.readouterr().err
-    assert "src/.hidden/h.ts" not in expansion.files
-    want = ["src/.hidden/h.ts"]
-    status = expansion.expanding(["src/.hidden/*.ts"])
-    assert status == 0, capfd.readouterr().err
-    assert expansion.files == want
-
-
-def test_a_file_name_with_glob_syntax_is_escaped() -> None:
-    """`[id]` is named literally, so minimatch matches that file alone."""
-    name = "src/[id]/page.ts"
-    assert mutants_typescript.argument({name: ()}) == r"src/\[id\]/page.ts"
-
-
 @pytest.mark.parametrize(
     ("name", "entry"),
     [
-        ("src/[id]/page.ts", r"src/\[id\]/page.ts:2:3-4:5"),
+        ("src/[id]/page.ts", "src/[[]id]/page.ts:2:3-4:5"),
         ("src/x,y.ts", "src/x,y.ts:2:3-4:5"),
         ("src/x:1-2", "src/x:1-2:2:3-4:5"),
     ],
@@ -2637,42 +2588,6 @@ def test_a_config_names_any_file(name: str, entry: str) -> None:
     read = mutants_typescript.RANGE.fullmatch(entry)
     assert read
     assert read[1] == stryker_discover.literal(name)
-
-
-def test_a_ranged_entry_is_red_by_name(
-    expansion: Expansion, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A range, even under `!`, is refused."""
-    status = expansion.expanding(["src/*.ts", "!src/a.ts:1:2-3:4"])
-    out, err = capfd.readouterr()
-    want = (
-        f"{LABEL}: `mutate` entry '!src/a.ts:1:2-3:4' carries a mutation"
-        " range; the leg takes whole files\n"
-    )
-    assert (status, out, err) == (1, "", want)
-
-
-def test_an_extglob_is_red_by_name(
-    expansion: Expansion, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """`full_match` cannot spell an extglob, so it is refused, not misread."""
-    status = expansion.expanding(["src/+(a|b).ts"])
-    out, err = capfd.readouterr()
-    want = (
-        f"{LABEL}: `mutate` entry 'src/+(a|b).ts' is an extglob, which the"
-        " leg cannot expand\n"
-    )
-    assert (status, out, err) == (1, "", want)
-
-
-def test_a_list_matching_nothing_is_red(
-    expansion: Expansion, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """No tracked file matched: red, never an empty run."""
-    status = expansion.expanding(["untracked.ts"])
-    out, err = capfd.readouterr()
-    want = f"{LABEL}: `mutate` matches no tracked file\n"
-    assert (status, out, err) == (1, "", want)
 
 
 @pytest.mark.parametrize("name", ["src/x,y.ts", "src/x:1-2"])
@@ -2687,72 +2602,6 @@ def test_a_name_the_command_line_cannot_carry_is_red(name: str) -> None:
         ),
         "typescript",
     )
-
-
-@pytest.mark.parametrize(
-    "glob",
-    [
-        "{01..03}",
-        "{1..9..3}",
-        "${a,b}",
-        "{a},b}",
-        "[a\\*",
-        f"{{{'1' * 4301}..2}}",
-        "{1..3}",
-        "{a,b{1,2}}",
-        "{x}",
-        "{a,b",
-        "a,b}",
-        "{a,b}}",
-        "${a",
-        "[^a]",
-        "a]",
-    ],
-    ids=[
-        "padded",
-        "stepped",
-        "after-a-dollar",
-        "no-pair",
-        "an-open-class",
-        "past-the-digits",
-        "a-range",
-        "a-list-in-a-list",
-        "no-comma",
-        "not-closed",
-        "not-opened",
-        "closed-twice",
-        "not-closed-after-a-dollar",
-        "a-class",
-        "a-class-not-opened",
-    ],
-)
-def test_any_other_brace_or_bracket_is_red_by_name(
-    glob: str, expansion: Expansion, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Minimatch reads each in a way of its own, so none is guessed at (#3661)."""
-    status = expansion.expanding([f"src/{glob}.ts"])
-    want = (
-        f"{LABEL}: `mutate` entry 'src/{glob}.ts' holds a brace or a bracket that"
-        " is no plain comma list ({a,b}), which the leg cannot expand; a literal"
-        " one takes a backslash\n"
-    )
-    assert (status, *capfd.readouterr()) == (1, "", want)
-
-
-def test_entries_resolve_against_the_tree(
-    expansion: Expansion, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """`./`, a path back into the tree and an absolute one; outside is none."""
-    mutate = [
-        "./src/a.ts",
-        "../tree/src/b.ts",
-        f"{expansion.tree.resolve().as_posix()}/lib/*.ts",
-        "../elsewhere/*.ts",
-    ]
-    want = ["lib/l.ts", "src/a.ts", "src/b.ts"]
-    status = expansion.expanding(mutate)
-    assert status == 0, capfd.readouterr().err
-    assert expansion.files == want
 
 
 @pytest.mark.parametrize("shard", ["x", "1/2/3", "0/2", "3/2", "-1/2"])
@@ -2773,113 +2622,25 @@ def test_a_blank_shard_takes_every_mutant(planted_state: Planted) -> None:
     assert log == CALLS
 
 
-def test_a_config_that_is_no_object_is_red_by_its_path(
-    expansion: Expansion, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """The config is read here: a list is named by its path."""
-    config = expansion.tree / "stryker.config.json"
-    config.write_text("[]")
-    with (
-        pytest.raises(findings.RefusedError) as raised,
-        mutants_typescript.refusing(),
-    ):
-        mutants_typescript.tracked_population(str(config))
-    refusal = raised.value
-    assert (str(refusal), refusal.subject, refusal.status) == (
-        f"{config} is not an object",
-        "typescript",
-        1,
-    )
-    assert capfd.readouterr() == ("", "")
+def test_a_config_that_is_no_object_is_refused_by_its_path(tmp_path: Path) -> None:
+    """Whoever reads it."""
+    path = tmp_path / "stryker.config.json"
+    path.write_text("[]")
+    with pytest.raises(decoded.UndecodableError) as caught:
+        mutants_typescript.settings(str(path))
+    assert str(caught.value) == f"{path} is not an object"
 
 
-def test_a_config_with_no_mutate_list_is_red(
-    expansion: Expansion, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """The list is read here; a missing one is named."""
-    config = expansion.tree / "stryker.config.json"
-    bare: dict[str, object] = {"testRunner": "vitest"}
-    config.write_text(json.dumps(bare))
-    with (
-        pytest.raises(findings.RefusedError) as raised,
-        mutants_typescript.refusing(),
-    ):
-        mutants_typescript.tracked_population(str(config))
-    refusal = raised.value
-    assert (str(refusal), refusal.subject, refusal.status) == (
-        f"{config} names no `mutate` list",
-        "typescript",
-        1,
-    )
-    assert capfd.readouterr() == ("", "")
-
-
-def test_an_unreadable_config_is_red(
-    expansion: Expansion, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """No file: red, never an empty list."""
-    config = expansion.tree / "none.json"
-    with (
-        pytest.raises(findings.RefusedError) as raised,
-        mutants_typescript.refusing(),
-    ):
-        mutants_typescript.tracked_population(str(config))
-    refusal = raised.value
-    assert (str(refusal), refusal.subject, refusal.status) == (
-        f"[Errno 2] No such file or directory: '{config}'",
-        "typescript",
-        1,
-    )
-    assert capfd.readouterr() == ("", "")
-
-
-def test_a_list_that_does_not_decode_carries_its_file(tmp_path: Path) -> None:
-    """The file holding the `mutate` list is the subject (#3116)."""
+def test_a_config_that_does_not_decode_carries_its_file(tmp_path: Path) -> None:
+    """The file is the subject (#3116)."""
     path = tmp_path / "stryker.config.json"
     path.write_text('{"a": ')
     with pytest.raises(decoded.UndecodableError) as caught:
-        mutants_typescript.tracked_population(str(path))
+        mutants_typescript.settings(str(path))
     assert (caught.value.subject, str(caught.value)) == (
         str(path),
         "Expecting value: line 1 column 7 (char 6)",
     )
-
-
-# A plain comma list, expanded before `full_match` reads a pattern.
-ROWS: tuple[tuple[str, list[str]], ...] = (
-    ("a.{ts,tsx}", ["a.ts", "a.tsx"]),
-    ("a{,.min}.js", ["a.js", "a.min.js"]),
-    ("{a,b}{1,2}", ["a1", "a2", "b1", "b2"]),
-    ("\\{a,b\\}.ts", ["\\{a,b\\}.ts"]),
-    ("\\{{a,b}.ts", ["\\{a.ts", "\\{b.ts"]),
-    ("{a\\,,c}.ts", ["a\\,.ts", "c.ts"]),
-    ("a,b.ts", ["a,b.ts"]),
-    ("$a.ts", ["$a.ts"]),
-)
-
-
-@pytest.mark.parametrize(("pattern", "want"), ROWS)
-def test_each_list(pattern: str, want: list[str]) -> None:
-    """One, two, an empty item, and a comma or a brace that is escaped."""
-    assert mutants_typescript.braces(pattern) == want
-
-
-# The pattern, spelled for `PurePosixPath.full_match`.
-SPELLING_ROWS: tuple[tuple[str, str], ...] = (
-    ("src/\\[id\\]/*.ts", "src/[[]id]/*.ts"),
-    ("a\\*b\\?c", "a[*]b[?]c"),
-    ("a\\!b", "a!b"),
-    ("a\\", "a\\"),
-    ("a\\*", "a[*]"),
-    ("a\\Xb", "aXb"),
-    ("a\\\nb", "a\nb"),
-)
-
-
-@pytest.mark.parametrize(("pattern", "want"), SPELLING_ROWS)
-def test_spelling_each_form(pattern: str, want: str) -> None:
-    """An escape names its character."""
-    assert mutants_typescript.full_match_spelling(pattern) == want
 
 
 REFUSALS_ROWS: tuple[tuple[dict[str, object], str], ...] = (
@@ -2907,6 +2668,10 @@ REFUSALS_ROWS: tuple[tuple[dict[str, object], str], ...] = (
             "sets `thresholds.break` — the measure is no unexplained survivor,"
             " never a score"
         ),
+    ),
+    (
+        {"mutate": None},
+        ("names no `mutate` list — the paths to mutate are the repository's to state"),
     ),
     (
         {"mutate": []},

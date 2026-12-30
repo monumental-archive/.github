@@ -213,11 +213,19 @@
   one function of an `if` in each of `src/one.ts`, `src/sub/two.tsx`,
   `src/01.ts`, `src/1.ts`, `src/{01..03}.ts`, `src/one.test.ts` and
   `src/.hid/three.ts`; and `src/types.ts`, an interface under a
-  `// Stryker disable next-line all`. Each of the four has the `mutate`
+  `// Stryker disable next-line all`. Each exchange has the `mutate`
   list it ran under, the files named (`among`, null for none), the bytes
   the server wrote (`received`) and what it logged (`log`), a line for
   each file from the belt's plugin, `comments`. `whole` names no file;
   `named` names two; `range` and `nothing` run under another list.
+  The rest are of a second project, the same but for its
+  list, `src/**/*.ts`, and its files, each `export const n = 1 + 2;`:
+  `src/a*b.ts`, `src/a?b.ts`, `src/[id].ts`, `src/(group).ts`,
+  `src/{1..3}.ts` and `src/a!b.ts`, and what the same names match as
+  globs, `src/axb.ts`, `axxb`, `i`, `group`, `1` and `ab`: a listing
+  asked for each of the first six, under its own name, spelled by
+  `stryker_discover.literal`, and `entries`, whose `mutate` list is a
+  range of each.
 - `stryker-10.2.0-probe/`, 2026-12-24 (#3121): what StrykerJS 10.2.0
   made of two scratch projects, on node 24.12.0 and macOS arm64,
   unedited beyond the whitespace biome formats JSON to and three paths:
