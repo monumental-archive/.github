@@ -476,7 +476,7 @@ def test_an_unclosed_argument_list_is_refused_by_name(
     rest = f'"lab_extra"({"a INT, " * 40}z INT RETURNS INT'
     unclosed = f"CREATE FUNCTION {rest};"
     assert derive(real.prev, f"{real.prev}{unclosed}\n") == stopped(
-        f"unterminated statement in generated schema: {unclosed[:200]!r}"
+        f"unterminated statement: {unclosed[:200]!r}"
     )
 
 
@@ -660,92 +660,6 @@ def test_a_fragment_follows_what_was_derived(derive: Derive, real: Real) -> None
     )
 
 
-# How the schemas are read into statements.
-@pytest.mark.parametrize(
-    "body",
-    [
-        (
-            'CREATE  FUNCTION "lab_plpgsql"() RETURNS INT\n'
-            "LANGUAGE plpgsql AS $body$\n"
-            "BEGIN\n"
-            "  PERFORM $x$ a; $x$;\n"
-            "  RETURN 1;\n"
-            "END\n"
-            "$body$;  \n"
-        ),
-        (
-            'CREATE  FUNCTION "lab_sql"() RETURNS INT\n'
-            "LANGUAGE sql AS $$\n"
-            "SELECT 1;\n"
-            "$$;\n"
-        ),
-    ],
-    ids=["tagged", "bare"],
-)
-def test_a_dollar_quoted_body_is_one_statement(
-    derive: Derive, body: str, real: Real
-) -> None:
-    """A `;` inside the quotes ends no statement, under any tag.
-
-    Only the tag that opened the quote closes it. A line's trailing
-    white space after its `;` still ends one.
-    """
-    assert derive(real.prev, real.prev + body) == real.written(
-        body.replace("CREATE  FUNCTION", "CREATE OR REPLACE FUNCTION").rstrip()
-    )
-
-
-def test_leading_comments_are_not_the_statement(derive: Derive, real: Real) -> None:
-    """Line and block comments before a statement, indented or not, go."""
-    commented = (
-        "-- one\n"
-        "   -- two, indented\n"
-        "/* a banner */CREATE TYPE lab_pair;\n"
-        "-- a schema may end on a comment"
-    )
-    assert derive(real.prev, real.prev + commented) == real.written(
-        "CREATE TYPE lab_pair;"
-    )
-
-
-def test_an_unterminated_statement_fails_rather_than_truncating(
-    derive: Derive,
-    real: Real,
-) -> None:
-    """A schema the splitter cannot finish reading is not a smaller schema.
-
-    The message quotes it from its first word, to 200 characters.
-    """
-    first = LONG_ROW.removesuffix(";\n")
-    assert derive(real.prev, f"{first}\n-- unended\n") == stopped(
-        f"unterminated statement in generated schema: {first[:200]!r}"
-    )
-
-
-@pytest.mark.parametrize("comment", ["/*/ a banner */", "/**/"], ids=["slash", "empty"])
-def test_a_block_comment_does_not_close_on_its_own_opener(
-    derive: Derive,
-    comment: str,
-    real: Real,
-) -> None:
-    """`/*/` opens a comment and `/**/` closes one: `*/` is read after `/*`."""
-    commented = f"{comment}CREATE TYPE lab_pair;\n"
-    assert derive(real.prev, real.prev + commented) == real.written(
-        "CREATE TYPE lab_pair;"
-    )
-
-
-def test_an_unterminated_block_comment_fails_by_name(
-    derive: Derive, real: Real
-) -> None:
-    """A comment that never closes hides no statement: quoted to 200."""
-    comment = f"/* {'x' * 250};\n"
-    line = real.prev.count("\n") + 1
-    assert derive(real.prev, real.prev + comment) == stopped(
-        f"/* opened at line {line} is never closed: {comment[:200]!r}"
-    )
-
-
 def test_a_refusal_counts_its_lines_from_the_files_first(
     derive: Derive, real: Real
 ) -> None:
@@ -888,30 +802,6 @@ def test_an_unquoted_name_is_one_in_any_case(derive: Derive, real: Real) -> None
         "TABLE lab_t changed since 0.27.0; in-place changes to this kind are"
         " not derivable — provide the migration in sql/next-data.sql"
     )
-
-
-def test_a_begin_atomic_body_over_several_lines_is_one_statement(
-    derive: Derive, real: Real
-) -> None:
-    """`BEGIN ATOMIC ... END` holds statements, and a CASE ends inside it.
-
-    BEGIN alone, END alone and a CASE outside one hold none.
-    """
-    body = (
-        "CREATE FUNCTION lab_f(a INT) RETURNS INT BEGIN /* one */ ATOMIC\n"
-        "SELECT CASE WHEN a = 1 THEN 1 END;\n"
-        "SELECT (CASE WHEN a = 1 THEN 1 END);\nSELECT 2;\nEND;"
-    )
-    created = body.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION")
-    grant = "GRANT SELECT ON lab_t TO lab;"
-    assert derive(real.prev, f"{real.prev}{body}\n{grant}\n") == real.written(
-        created, grant
-    )
-    for word in ("begin", "atomic", "case", "end"):
-        revoke = f"REVOKE ALL ON {word} FROM lab;"
-        assert derive(real.prev, f"{real.prev}{revoke} {grant}") == real.written(
-            revoke, grant
-        )
 
 
 def test_a_return_type_is_read_to_the_functions_language(

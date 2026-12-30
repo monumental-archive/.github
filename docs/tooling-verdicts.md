@@ -3251,9 +3251,9 @@ them: stele, the org's only Go repo, had no fuzz targets, so
 probe) while the fuzzing pair was proven end to end on a throwaway
 module — clean seeds, a crash found and written, the gate then red on
 the committed input. stele has had fuzz targets since 2026-08-18, and
-both halves run on them. Each target's budget is the belt's and no
-repository's: 1800 s, half to the plain pass and half to the race pass
-(#1899).
+both halves run on them. Each target's budget is five hours, or what the
+repository's Actions variable `FUZZ_SECONDS` names (#3807), half to the
+plain pass and half to the race pass (#1899).
 
 **mypy at its strictest, chosen against ty and pyright** (#1604,
 2026-11-19). Nothing type-checked the belt's Python, and the property
@@ -6395,7 +6395,7 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   (`audit:go-fuzz`). What it would add is a schedule and a corpus
   store, and the org now has both: #1897 keeps what a search finds as
   a reviewed pull request into the tracked corpus, and #1899 runs the
-  search nightly, one runner per target, thirty minutes each. Its
+  search nightly, one runner per target, five hours each (#3807). Its
   costs are unchanged: a Dockerfile on a Google-hosted base image
   (`gcr.io/oss-fuzz-base/base-builder:v1`, a floating tag), `gcr.io`
   egress and a Docker dependency

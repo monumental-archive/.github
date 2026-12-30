@@ -27,17 +27,18 @@ every file has run.
 THE AUDIT THEN SEARCHES BY COVERAGE (#3671), whatever the random run found.
 HypoFuzz, which is part of Hypothesis, runs the same files on every core
 and steers by the branches each input reached (`hypothesis fuzz`). It has
-no end of its own, so its session is ended at FUZZ_SECONDS
-(belt/fuzz_search.py's `budget`, the one the Rust and Go searches read),
-and it reports nothing: it saves each failing input in Hypothesis's example
-database, in this run's scratch directory. One more pytest run, under the
-`replay` profile, tries what was saved and nothing else, so its verdict is
-the search's. A fuzzer that ended before its budget searched less than it
-was asked to, and is red where the replay does not say why; so is one that
-spent its budget before it reached a test, which saved nothing at all. What
-the fuzzer and the tests under it print is kept in a file of the scratch
-directory, and printed above those two findings alone (#3725): a property
-may write to stderr for every input tried.
+no end of its own, so its session is ended at FUZZ_SECONDS, five hours
+where the repository names no other (belt/fuzz_search.py's `budget`, the
+one the Rust and Go searches read), and it reports nothing: it saves each
+failing input in Hypothesis's example database, in this run's scratch
+directory. One more pytest run, under the `replay` profile, tries what was
+saved and nothing else, so its verdict is the search's. A fuzzer that ended
+before its budget searched less than it was asked to, and is red where the
+replay does not say why; so is one that spent its budget before it reached
+a test, which saved nothing at all. What the fuzzer and the tests under it
+print is kept in a file of the scratch directory, and printed above those
+two findings alone (#3725): a property may write to stderr for every input
+tried.
 
 No profile has a deadline or the `too_slow` health check: both
 measure wall time, and wall time on a shared runner is not a property of
