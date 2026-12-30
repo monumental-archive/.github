@@ -7,8 +7,8 @@ belt/fuzz_measure.py.
 Run from the repository root. A tree with no fuzz/Cargo.toml tracked is
 skipped, `audit:fuzz: no fuzz/, skipped`, unless FUZZ_TARGET names a
 target, which is red, naming it (#2706). FUZZ_SECONDS is each target's whole
-budget, the belt's and no repository's (#1899): 1800 by default, and
-one run gets all of it; less than one is refused, since libFuzzer reads
+budget, the repository's own where it names one (#3807): 18000 by default,
+and one run gets all of it; less than one is refused, since libFuzzer reads
 0 as no limit. FUZZ_TARGET, where set, names the one target to
 search, as repo-deep-tests.yml's matrix runs it, one runner per target.
 Unset, every target is searched, as a local run does; a name the search

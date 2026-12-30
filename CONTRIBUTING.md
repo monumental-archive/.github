@@ -799,6 +799,16 @@ triaged against the advisory feed, because that merge is the release's
 commitment point. Every other commit, and every pull-request run, stays
 deterministic.
 
+Each search of the deep tests that steers by coverage (`audit:fuzz` and
+`audit:go-fuzz` for one target, the guided pass of
+`audit:python-properties` for one shard's files) runs for five hours, the
+largest round figure that leaves room in GitHub's six for what the job does
+outside its search (#3807). A repository whose runner minutes are billed
+names another in the GitHub Actions variable `FUZZ_SECONDS`, a whole number
+of seconds, set on a repository or on the organisation, a repository's own
+value winning. It holds from the next run that starts. It is not a switch:
+a value that leaves a search no second is red.
+
 Every job has a time limit (`missing-timeout`, held by `lint:actions`),
 except those whose time is the repository's own code at a size the canon
 does not know: the jobs of the mutation run and the deep tests that
