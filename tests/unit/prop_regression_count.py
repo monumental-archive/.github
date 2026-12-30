@@ -41,9 +41,10 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import regression_count as rc
-from belt import tracked, workflow_command
+from belt import tracked
 from tests.support import histories
 from tests.support.ended import ended
+from tests.support.workflow_command import printed
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -639,5 +640,4 @@ def test_the_command_reports_the_window(
         return
     assert (said.status, said.err) == (0, "")
     report, page = asked.reports(shas)
-    lines = map(workflow_command.plain, report.removesuffix("\n").split("\n"))
-    assert (said.out, written) == ("".join(f"{line}\n" for line in lines), page)
+    assert (said.out, written) == (printed(report), page)
