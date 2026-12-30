@@ -40,6 +40,24 @@ def test_a_file_nested_past_the_parser_cannot_be_read(
     assert python_types_seams.findings(path) == [(0, f"cannot be read: {error}")]
 
 
+@pytest.mark.parametrize(
+    "above",
+    [
+        pytest.param(b"import typing\nA = 1\rB = 2\n", id="alone"),
+        pytest.param(b"import typing\nA = 1\r\r\n", id="before a CRLF"),
+    ],
+)
+def test_a_name_below_a_lone_carriage_return_is_on_gits_line(
+    above: bytes, tmp_path: Path
+) -> None:
+    """Python ends a line at one, and git does not (#3698)."""
+    path = tmp_path / "a.py"
+    path.write_bytes(above + b"X = typing.no_type_check\n")
+    assert python_types_seams.findings(path) == [
+        (3, "`no_type_check` skips type checking")
+    ]
+
+
 def test_a_file_that_cannot_be_read_is_named_with_the_error_s_kind(
     tmp_path: Path,
 ) -> None:
