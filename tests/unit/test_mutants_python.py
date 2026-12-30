@@ -1494,9 +1494,17 @@ def generator(store: standins.Store, folder: Path, said: str, listed: str) -> st
 
 
 def test_a_generation_is_of_the_files_alone(
-    tmp_path: Path, caps: sessions.Caps, store: standins.Store
+    tmp_path: Path,
+    caps: sessions.Caps,
+    store: standins.Store,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Each file at its path with the text given, and no test beside them."""
+    """Each file at its path with the text given, and no test beside them.
+
+    The list is the copy's: where the leg stands holds no `tests/`, and the
+    stand-in lists nothing there.
+    """
+    monkeypatch.chdir(tmp_path)
     names = ["pkg.m.x_total__mutmut_1", "pkg.m.xǁBoxǁsize__mutmut_1"]
     listed = "".join(f"    {name}: not checked\n" for name in names)
     venv = generator(store, tmp_path, mutants_python.GENERATED, listed)

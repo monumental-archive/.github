@@ -45,8 +45,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings
-from belt.release.pgrx import sql_tokens
+from belt import findings, sql_tokens
 from belt.release.pgrx import upgrade_script as upgrade
 
 RELEASE = upgrade.Release("demo", "1.0.0", "1.1.0")
@@ -379,7 +378,7 @@ def test_the_statements_joined_are_the_schema(
     """One statement an object, and every token of the schema in one."""
     objects = [one for slot in drawn if (one := slot.prev or slot.new)]
     text = laid(data, objects)
-    stmts = upgrade.split_statements(text)
+    stmts = sql_tokens.split_statements(text)
     assert len(stmts) == len(objects)
     end = sql_tokens.Token(sql_tokens.Kind.OTHER, ";")
     joined = [token for stmt in stmts for token in (*stmt, end) if not token.blank]

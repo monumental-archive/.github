@@ -32,14 +32,10 @@ it is driven by a dependency graph. A check that fires on unrelated
 refactors is a check people learn to regenerate without reading. So
 comments are stripped, whitespace is collapsed, and statements are
 sorted one per line, which leaves exactly what is guarded: the set of
-SQL objects and their signatures.
-
-Ported from edtf's `.github/scripts/schema-snapshot.sh` unchanged in
-effect, so edtf's tracked snapshot passes as it stands. The split on
-`;` and the comment strip are lexical and know nothing of string
-literals or dollar quoting; pgrx's generated surface carries neither in
-a form that splits differently, and a snapshot that ever did would show
-it as a diff, not hide it.
+SQL objects and their signatures. The statements are those of the belt's
+one reader of SQL (belt/sql_tokens.py, #3828), so a literal, a quoted
+identifier and a dollar quote stay as they are written, and a text that
+ends inside a statement, a quote or a comment is refused by its file.
 
 AN EXTENSION WITH NO SNAPSHOT IS RED, never a skip (ruled on #896). A
 skip would let any extension leave its surface unguarded by tracking
@@ -55,7 +51,6 @@ Usage:
 import argparse
 import difflib
 import os
-import re
 import shutil
 from pathlib import Path
 
@@ -71,6 +66,7 @@ from belt import (
     workflow_command,
 )
 from belt.skipped import skipped
+from belt.sql_tokens import norm, spell, split_statements
 
 LINT = "lint:pg-schema"
 FIX = "fix:pg-schema"
@@ -82,19 +78,13 @@ def normalise(text: str) -> str:
 
     Returns:
         One statement per line, sorted, each ending in `;`, with a
-        trailing newline; the empty string when nothing survives.
+        trailing newline; the empty string when nothing survives. A text
+        that ends inside a statement, a quote or a comment is the
+        reader's refusal.
 
     """
-    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.DOTALL)
-    text = re.sub(r"--[^\n]*", " ", text)
-    statements = []
-    for raw in text.split(";"):
-        collapsed = " ".join(raw.split())
-        if collapsed:
-            statements.append(collapsed + ";")
-    if not statements:
-        return ""
-    return "\n".join(sorted(statements)) + "\n"
+    statements = sorted(f"{spell(norm(stmt))};\n" for stmt in split_statements(text))
+    return "".join(statements)
 
 
 def surface(raw: str) -> str:
@@ -109,12 +99,11 @@ def surface(raw: str) -> str:
 
     """
     try:
-        text = decoded.text_file(Path(raw))
-    except decoded.UndecodableError as err:
+        generated = normalise(decoded.text_file(Path(raw)))
+    except findings.RefusedError as err:
         raise findings.RefusedError(
             f"cannot read the generated schema: {err}", subject=raw
         ) from err
-    generated = normalise(text)
     if not generated:
         raise findings.RefusedError(
             "the generated schema normalised to nothing",
@@ -127,10 +116,11 @@ def recorded(snapshot: str) -> str:
     """Read the tracked snapshot: tracked, as the module says, asked of git.
 
     Returns:
-        Its text.
+        Its text, as it is recorded.
 
     Raises:
-        findings.RefusedError: it is not tracked, or cannot be read.
+        findings.RefusedError: it is not tracked, or cannot be read, as
+            text or as statements.
 
     """
     if not tracked.has(snapshot):
@@ -139,9 +129,12 @@ def recorded(snapshot: str) -> str:
             [f"run `mise run {FIX}` to write it, read it, and commit it"],
         )
     try:
-        return decoded.text_file(Path(snapshot))
-    except decoded.UndecodableError as err:
+        text = decoded.text_file(Path(snapshot))
+        # For its refusal: the record is compared as it is written.
+        split_statements(text)
+    except findings.RefusedError as err:
         raise findings.RefusedError(f"cannot be read: {err}", subject=snapshot) from err
+    return text
 
 
 def check(raw: str, snapshot: str) -> list[findings.RefusedError]:
