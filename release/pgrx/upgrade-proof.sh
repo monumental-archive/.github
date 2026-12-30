@@ -6,7 +6,8 @@
 # cluster creates the extension at the old version; the candidate
 # package lands over it with the derived script under proof, and the
 # upgraded database must equal one with a fresh install of the
-# candidate, by pg_dump's whole account of each (#3809). The cluster
+# candidate, by PostgreSQL's whole account of each (#3809): the
+# extension's own record, its members, and pg_dump's schema. The cluster
 # work runs as postgres, in this same file's phases.
 #
 #   upgrade-proof.sh            as root: the whole sequence
@@ -72,35 +73,52 @@ case ${1:-root} in
     if [[ ${usage} == *--restrict-key* ]]; then
       dump+=(--restrict-key=proof)
     fi
+    # The record is the extension's whole row but its own OID, each OID
+    # in it as the name it stands for, a configuration table beside its
+    # condition.
+    row="FROM pg_extension AS e WHERE e.extname = '${NAME}'"
+    record="SELECT jsonb_pretty(
+        to_jsonb(e) - 'oid' - 'extcondition' || jsonb_build_object(
+          'extowner', e.extowner::regrole,
+          'extnamespace', e.extnamespace::regnamespace,
+          'extconfig', (
+            SELECT jsonb_object_agg(c.config::regclass::text, c.condition)
+            FROM unnest(e.extconfig, e.extcondition) AS c (config, condition)
+          )
+        )
+      ) ${row};"
+    tied="FROM pg_depend WHERE deptype = 'e'
+      AND refclassid = 'pg_extension'::regclass
+      AND refobjid = (SELECT e.oid ${row})"
+    members="SELECT pg_identify_object(classid, objid, objsubid) ${tied} ORDER BY 1;"
     # pg_dump passes over an extension's members, and over the privileges
     # an extension's script set. Both databases are thrown away, so in
     # each the rows that say so are deleted, and it writes them all.
     detach="WITH privileges AS (
         DELETE FROM pg_init_privs WHERE privtype = 'e'
-      ), members AS (
-        DELETE FROM pg_depend
-        WHERE deptype = 'e' AND refclassid = 'pg_extension'::regclass
-          AND refobjid = (SELECT oid FROM pg_extension WHERE extname = '${NAME}')
-        RETURNING 1
-      ) SELECT count(*) FROM members;"
+      ), detached AS (
+        DELETE ${tied} RETURNING 1
+      ) SELECT count(*) FROM detached;"
     for db in upgraded fresh; do
-      members=$(psql -v ON_ERROR_STOP=1 -d "${db}" -tA -c "${detach}")
+      psql -v ON_ERROR_STOP=1 -d "${db}" -tA -c "${record}" -c "${members}" \
+        > "/tmp/${db}.account"
+      count=$(psql -v ON_ERROR_STOP=1 -d "${db}" -tA -c "${detach}")
       # An extension has at least one member, so none is a proof that
       # read nothing (#1324).
-      if [[ ${members} == 0 ]]; then
+      if [[ ${count} == 0 ]]; then
         msg="the ${db} database has no member of ${NAME} — the proof read nothing"
         org_finding_annotated "" "${msg}"
         exit 1
       fi
-      "${dump[@]}" "${db}" > "/tmp/${db}.sql"
+      "${dump[@]}" "${db}" >> "/tmp/${db}.account"
     done
-    if ! diff -u /tmp/upgraded.sql /tmp/fresh.sql; then
+    if ! diff -u /tmp/upgraded.account /tmp/fresh.account; then
       msg="upgraded ${NAME} catalog differs from a fresh ${NEW} install — the"
       msg+=" derived script is unsound; see the diff above"
       org_finding_annotated "" "${msg}"
       exit 1
     fi
-    echo "proof: ${NAME} ${PREV} -> ${NEW} upgraded catalog identical to fresh install (${members} members)"
+    echo "proof: ${NAME} ${PREV} -> ${NEW} upgraded catalog identical to fresh install (${count} members)"
     ;;
   *)
     org_finding_annotated "" "unknown phase '$1' (create or compare)"

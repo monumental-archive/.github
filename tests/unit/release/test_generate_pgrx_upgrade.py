@@ -1641,9 +1641,9 @@ def test_above_the_floor_is_silent(live_server: PgServer) -> None:
 
 PSQL_ERROR = "ERROR:  permission denied for table pg_depend\n"
 
-# Answers the proof's psql calls the way the real one does: detaching
-# answers how many members the row's file for the database lists, one a
-# line, and `error` prints psql's own message and exits 3 only under
+# Answers the proof's psql calls the way the real one does: a read of
+# the members lists the row's file for the database, one a line,
+# detaching them answers how many there are, and `error` prints psql's own message and exits 3 only under
 # ON_ERROR_STOP (0 without it, as the real psql does).
 PSQL_STUB = """#!/usr/bin/env bash
 printf '%s\\n' "${*//$'\\n'/ }" >> "${STUB_LOG}"
@@ -1662,7 +1662,11 @@ if [[ ${cmd} == *pg_depend* ]]; then
     ((stop)) && exit 3
     exit 0
   fi
-  grep -c '' "${STUB_ROWS}/${db}"
+  if [[ ${cmd} == *DELETE* ]]; then
+    grep -c '' "${STUB_ROWS}/${db}"
+  else
+    cat "${STUB_ROWS}/${db}"
+  fi
 elif [[ ${cmd} == *extversion* ]]; then
   echo "${NEW}"
 fi
@@ -1859,7 +1863,7 @@ def test_different_dumps_fail_with_the_diff(rig: Rig) -> None:
 def test_every_psql_call_stops_on_error(rig: Rig) -> None:
     """No psql in the proof can fail and exit 0."""
     _, calls = run_proof(ROW_A + ROW_B, ROW_A + ROW_B, rig=rig)
-    assert len(calls) == 6, calls
+    assert len(calls) == 8, calls
     for call in calls:
         assert call.startswith("-v ON_ERROR_STOP=1 "), call
 
@@ -1889,6 +1893,15 @@ def proof_server(live_server: PgServer) -> Iterator[PgServer]:
     for name in ("upgraded", "fresh"):
         dropped = live_server.psql(f"DROP DATABASE IF EXISTS {name}")
         assert dropped.returncode == 0, dropped.stderr
+
+
+# An extension of two members, and what a script sets on each.
+OPEN = """CREATE TABLE t (a text);
+CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1';
+"""
+GRANTS = """GRANT SELECT ON t TO PUBLIC;
+REVOKE EXECUTE ON FUNCTION f() FROM PUBLIC;
+"""
 
 
 def compare(
@@ -1971,22 +1984,53 @@ COMMENT ON TABLE t IS 'one  two';
 
 
 @LINUX
-def test_the_proof_is_red_on_a_privilege_the_upgrade_does_not_set(
+def test_the_proof_is_red_on_a_privilege_the_script_set(
     proof_server: PgServer, rig: Rig
 ) -> None:
     """What an extension's script grants is compared, a table and a function."""
-    old = """CREATE TABLE t (a text);
-CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1';
-"""
-    grants = """GRANT SELECT ON t TO PUBLIC;
-REVOKE EXECUTE ON FUNCTION f() FROM PUBLIC;
-"""
-    result = compare(proof_server, rig, old, old + grants, "")
+    result = compare(proof_server, rig, OPEN, OPEN + GRANTS, "")
     assert (result.returncode, result.stderr) == (1, unsound("probe", "2"))
     statements = [line for line in differing(result.stdout) if line[1:3] != "--"]
     assert statements == [
         "+REVOKE ALL ON FUNCTION public.f() FROM PUBLIC;",
         "+GRANT SELECT ON TABLE public.t TO PUBLIC;",
+    ]
+
+
+@LINUX
+def test_the_proof_holds_an_upgrade_that_makes_the_same_grants(
+    proof_server: PgServer, rig: Rig
+) -> None:
+    """A privilege both installs hold is no difference."""
+    result = compare(proof_server, rig, OPEN, OPEN + GRANTS, GRANTS)
+    assert (result.returncode, result.stderr) == (0, ""), result.stdout
+
+
+@LINUX
+def test_the_proof_is_red_on_a_member_the_upgrade_dropped_from_the_extension(
+    proof_server: PgServer, rig: Rig
+) -> None:
+    """The function is still in the database, and no longer the extension's."""
+    result = compare(
+        proof_server, rig, OPEN, OPEN, "ALTER EXTENSION probe DROP FUNCTION f();"
+    )
+    assert (result.returncode, result.stderr) == (1, unsound("probe", "2"))
+    assert differing(result.stdout) == ['+(function,public,,"public.f()")']
+
+
+@LINUX
+def test_the_proof_is_red_on_a_configuration_table_one_install_marks(
+    proof_server: PgServer, rig: Rig
+) -> None:
+    """The table and the condition its rows are dumped by are both compared."""
+    mark = "SELECT pg_catalog.pg_extension_config_dump('t', 'WHERE a IS NULL');"
+    result = compare(proof_server, rig, OPEN, OPEN + mark, "")
+    assert (result.returncode, result.stderr) == (1, unsound("probe", "2"))
+    assert differing(result.stdout) == [
+        '-    "extconfig": null,',
+        '+    "extconfig": {',
+        '+        "t": "WHERE a IS NULL"',
+        "+    },",
     ]
 
 

@@ -21,12 +21,13 @@ committed. A live Postgres installs the PREVIOUS release's real
 tarball, CREATE EXTENSION at the old version, overlays the candidate
 package plus the derived script, ALTER EXTENSION UPDATE, and the
 upgraded catalog must match a fresh install of the candidate EXACTLY,
-compared by pg_dump's whole account of each database (#3809), once the
-extension's members are detached from it: pg_dump writes CREATE
-EXTENSION for an extension and passes over its members. Anything the
-generator cannot soundly derive therefore fails THIS step, a red Release
-PR before any tag exists, never the publish. The publish-time guard
-stays as the backstop for a tag minted around this path.
+compared by PostgreSQL's whole account of each database (#3809): the
+extension's own record, its members, and pg_dump's schema with the
+members detached, since pg_dump writes CREATE EXTENSION for an extension
+and passes over its members. Anything the generator cannot soundly
+derive therefore fails THIS step, a red Release PR before any tag
+exists, never the publish. The publish-time guard stays as the backstop
+for a tag minted around this path.
 
 Data migrations are the one thing no schema mechanism can derive. They
 go in an optional, version-free sql/next-data.sql beside the crate's
