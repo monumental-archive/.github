@@ -23,6 +23,7 @@ import contextlib
 import dataclasses
 import html
 import io
+import json
 import os
 import re
 import sys
@@ -221,8 +222,8 @@ class Said:
     # The statuses of the collection and of the reading of the search's record.
     collected: int
     read: int
-    # What that record holds: the test, what is said of it, and its detail.
-    recorded: list[tuple[str, str, list[str]]]
+    # What that record holds: the test, the kind of thing, and its words.
+    recorded: list[tuple[str, str, str]]
     # How each file's own process ends, and what it prints.
     ran: list[tuple[int, bytes]]
     # Whether the row keeps the files' times, and how many run at once.
@@ -246,7 +247,11 @@ SAID = st.builds(
     collected=STATUS,
     read=STATUS,
     recorded=st.lists(
-        st.tuples(TEST, st.just("failed:"), st.lists(st.just("n=1"), max_size=2)),
+        st.tuples(
+            TEST,
+            st.sampled_from([*property_runner.SAID]),
+            st.sampled_from(["", "a\n", "a\nb"]),
+        ),
         max_size=2,
     ),
     ran=st.lists(PROCESS, min_size=1, max_size=3),
@@ -270,7 +275,7 @@ HELD = Said(
     saved=True,
     kept=False,
 )
-FOUND = ("prop_x.py::test_x", "failed:", ["n=1"])
+FOUND = ("prop_x.py::test_x", "input", "n=1")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -310,8 +315,7 @@ def run_of(profile: str, environ: dict[str, str], said: Said) -> Did:
     def process(call: Call) -> Answer:
         if call.argv[:4] == [sys.executable, "-P", "-c", property_runner.READS]:
             reads.append(call.argv)
-            lines = [findings.record("t", *each) for each in said.recorded]
-            Path(call.argv[4]).write_text("".join(f"{line}\n" for line in lines))
+            Path(call.argv[4]).write_text(json.dumps(said.recorded))
             return Answer(said.read, b"said\n")
         assert call.argv[:3] == [sys.executable, "-I", "-B"]
         file = call.argv[-1]
@@ -417,8 +421,11 @@ def searched(did: Did, said: Said) -> list[str]:
     if said.saved and said.recorded:
         return [
             line
-            for test, words, detail in said.recorded
-            for line in (f"{label}: {test}: {words}", *(f"  {x}" for x in detail))
+            for test, kind, told in said.recorded
+            for line in (
+                f"{label}: {test}: {property_runner.SAID[kind]}",
+                *(f"  {x}" for x in told.splitlines()),
+            )
         ]
     # Its budget is spent, or it ended first with a status of its own. At the
     # budget's own second it has ended too, and says its status.

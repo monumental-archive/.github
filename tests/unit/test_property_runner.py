@@ -387,7 +387,7 @@ def test_a_search_is_the_collection_the_fuzzer_and_its_record(
     named = ["--hypothesis-profile=fuzz", "-q", "prop_x.py", "prop_y.py"]
     assert stub.calls == [[*handed, *named, "--collect-only", "-q"]]
     assert search.calls == [(property_runner.fuzzer(files), 9)]
-    record = Path(os.environ[property_runner.STORAGE]) / "recorded.jsonl"
+    record = Path(os.environ[property_runner.STORAGE]) / "recorded.json"
     assert search.reading.calls == [(files, record)]
     assert alone.calls == []
 
@@ -716,6 +716,19 @@ FAILED = (
 )
 
 
+def in_this_process(
+    monkeypatch: pytest.MonkeyPatch, record: Callable[[list[str]], None]
+) -> None:
+    """Stand in for the process that reads a search's record."""
+
+    def here(argv: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
+        record(argv[4:])
+        return subprocess.CompletedProcess(argv, 0, b"")
+
+    own = types.SimpleNamespace(run=here, PIPE=None, STDOUT=None)
+    monkeypatch.setattr(property_runner, "subprocess", own)
+
+
 class Fuzzed:
     """The real fuzzer over the working directory's planted file."""
 
@@ -864,15 +877,9 @@ def test_a_test_the_fuzzer_could_not_run_is_red(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Its fixture raised: named, with the traceback, every character printable."""
-
-    def here(argv: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
-        plugin.record(*argv[4:])
-        return subprocess.CompletedProcess(argv, 0, b"")
-
     PLANTED.write_text(BROKEN)
     fuzzed.spent(lambda: bool(fuzzed.holding("OSError: no ", '"nodeid"')))
-    own = types.SimpleNamespace(run=here, PIPE=None, STDOUT=None)
-    monkeypatch.setattr(property_runner, "subprocess", own)
+    in_this_process(monkeypatch, lambda args: plugin.record(*args))
     assert property_runner.guided(FUZZ_LABEL, [PLANTED]) == 1
     first, *lines = capfd.readouterr().err.splitlines()
     assert first == (
@@ -883,7 +890,10 @@ def test_a_test_the_fuzzer_could_not_run_is_red(
 
 
 def test_a_failure_no_second_try_gives_is_red(
-    fuzzed: Fuzzed, plugin: types.ModuleType
+    fuzzed: Fuzzed,
+    plugin: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """By its input, or by its choices where the search ended before the rest.
 
@@ -892,18 +902,47 @@ def test_a_failure_no_second_try_gives_is_red(
     PLANTED.write_text(ONCE)
     args = fuzzed.search(lambda: bool(fuzzed.holding('"phase": "failed"')))
     [once] = plugin.recorded(args)
-    assert (once.test, once.said) == ("prop_planted.py::test_once", FAILED)
-    *shown, why = once.detail[:4]
-    assert shown == ["test_once(", "    n=7,", ")"]
-    assert why == f"AssertionError at {Path.cwd() / PLANTED}:9"
-    assert once.detail[-1] == "prop_planted.py:9: AssertionError"
+    assert (once.test, once.kind) == ("prop_planted.py::test_once", "input")
+    lines = once.told.splitlines()
+    assert lines[:4] == [
+        *("test_once(", "    n=7,", ")"),
+        f"AssertionError at {Path.cwd() / PLANTED}:9",
+    ]
+    assert lines[-1] == "prop_planted.py:9: AssertionError"
     for path in fuzzed.holding('"failed"', '"representation"'):
         path.unlink()
-    assert plugin.recorded(args) == [
-        ("prop_planted.py::test_once", FAILED, ["the choices ()"])
-    ]
+    in_this_process(monkeypatch, lambda args: plugin.record(*args))
+    assert property_runner.found([PLANTED], fuzzed.storage / "recorded.json") == 1
+    assert capfd.readouterr().err == (
+        f"{FUZZ_LABEL}: prop_planted.py::test_once: the search found an input that"
+        " fails it, and ended before it saved more than its choices — commit it as"
+        " an @example row with its fix:\n"
+        "  ()\n"
+    )
     # The fuzzer tries no such input again, so none is left to a later search.
     assert plugin.recorded(args) == []
+
+
+@pytest.mark.parametrize(
+    ("written", "why"),
+    [
+        ({}, "the record is not a list"),
+        ([0], "a fact is not a list"),
+        ([["prop_x.py::test_x", "input", 0]], "a fact's part is not a string"),
+    ],
+)
+def test_a_record_of_another_shape_is_refused(
+    written: object, why: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Each part is read as what it is, by name."""
+
+    def record(args: list[str]) -> None:
+        Path(args[0]).write_text(json.dumps(written))
+
+    in_this_process(monkeypatch, record)
+    with pytest.raises(findings.RefusedError) as refused:
+        property_runner.found([PLANTED], tmp_path / "recorded.json")
+    assert str(refused.value) == why
 
 
 @pytest.mark.parametrize(("broken", "status"), [(PLANTED.name, 2), ("conftest.py", 4)])
@@ -918,7 +957,7 @@ def test_a_record_that_cannot_be_read_is_refused_in_pytests_words(
     PLANTED.write_text(CALLS)
     Path(broken).write_text("import nowhere\n")
     with pytest.raises(findings.RefusedError) as refused:
-        property_runner.found([PLANTED], fuzzed.storage / "recorded.jsonl")
+        property_runner.found([PLANTED], fuzzed.storage / "recorded.json")
     assert str(refused.value) == (
         f"the search's record could not be read (exit {status}):"
     )

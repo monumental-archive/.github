@@ -37,7 +37,13 @@ the tests as the search did, with HypoFuzz's own collection, and asks its
 database, through the two modules its dashboard reads, for what the search
 recorded against each. The keys are the fuzzer's, so none has to agree
 with them. `record` writes the answer for the runner, which starts it in a
-process of its own.
+process of its own and says it as findings.
+
+This module imports nothing of the belt. Hypothesis draws some inputs from
+the literals of every local module its process has loaded (#3780), and
+every process that runs a property loads this one, so a belt module
+imported here would change what every repository's tests draw. HypoFuzz's
+two are installed packages, which Hypothesis does not read.
 
 Only pytest imports this module into a run: one imported before pytest
 starts would be a module pytest's assertion rewriting has already missed,
@@ -47,6 +53,7 @@ HypoFuzz's collection passes over that one warning by itself.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -55,8 +62,6 @@ from hypothesis import HealthCheck, is_hypothesis_test, settings
 from hypothesis.extra.hypofuzz.collection import collect_tests
 from hypothesis.extra.hypofuzz.database import FailureState
 from hypothesis.internal.reflection import get_signature
-
-from belt import decoded, findings, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -200,21 +205,13 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
 
 
 class Recorded(NamedTuple):
-    """One thing a search recorded against a test: a finding, in its parts."""
+    """One thing a search recorded against a test."""
 
     test: str
-    said: str
-    detail: list[str]
-
-
-def shown(text: str) -> list[str]:
-    """Split what a test said into a finding's lines.
-
-    Returns:
-        The lines, each character UTF-8 cannot carry as its escape.
-
-    """
-    return decoded.lines(workflow_command.encodable(text))
+    # `input` for a failing input, `choices` for one saved with nothing said
+    # of it yet, `unrun` for a test the fuzzer could not run.
+    kind: str
+    told: str
 
 
 def recorded(args: list[str]) -> list[Recorded]:
@@ -228,11 +225,12 @@ def recorded(args: list[str]) -> list[Recorded]:
     would be red in every later search, whatever the code had become (#3808).
 
     Returns:
-        Each failing input, shrunk or not yet, then what kept the fuzzer
-        from running a test, in the order the tests were collected.
+        Each failing input, shrunk or not yet, with its reason and its
+        traceback, then what kept the fuzzer from running a test, in the
+        order the tests were collected.
 
     """
-    red: list[Recorded] = []
+    facts: list[Recorded] = []
     for target in collect_tests(args).fuzz_targets:
         nodeid: object = target.nodeid
         test, key, held = str(nodeid), target.database_key, target.database
@@ -240,25 +238,26 @@ def recorded(args: list[str]) -> list[Recorded]:
             for choices in list(held.failures(state=state).fetch(key)):
                 seen = held.failure_observations(state=state).fetch(key, choices)
                 if seen is None:
-                    words = f"the choices {choices!r}"
+                    facts.append(Recorded(test, "choices", repr(choices)))
                     held.failures(state=state).delete(key, choices)
                 else:
                     why = (seen.status_reason, seen.metadata.traceback)
-                    words = "\n".join(filter(None, (seen.representation, *why)))
-                said = (
-                    "the search found an input that fails it — commit it as an"
-                    " @example row with its fix:"
-                )
-                red.append(Recorded(test, said, shown(words)))
+                    told = "\n".join(filter(None, (seen.representation, *why)))
+                    facts.append(Recorded(test, "input", told))
         fatal = held.fatal_failures.fetch(key)
         if fatal is not None:
-            said = "the search could not run it:"
-            red.append(Recorded(test, said, shown(fatal.traceback)))
-    return red
+            facts.append(Recorded(test, "unrun", fatal.traceback))
+    return facts
 
 
 def record(out: str, *args: str) -> None:
-    """Write what `recorded` reads to a file, one findings record a line."""
-    task = findings.task_name()
-    lines = [f"{findings.record(task, *each)}\n" for each in recorded([*args])]
-    Path(out).write_text("".join(lines))
+    """Write what `recorded` reads to a file, as JSON: a list for each.
+
+    A lone surrogate is written as its escape: the belt's JSON reader takes
+    no text that holds one.
+    """
+    facts = [
+        (test, kind, told.encode(errors="backslashreplace").decode())
+        for test, kind, told in recorded([*args])
+    ]
+    Path(out).write_text(json.dumps(facts))
