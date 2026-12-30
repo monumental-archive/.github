@@ -4728,8 +4728,11 @@ a freshly written tree:
 | a test file is deleted and its function replaced | exit 1: the deleted test still runs | exit 0, `killed` |
 
 So the push to the default branch fills the directory
-(`belt mutants-python build`, ci.yml's `python-mutants-build`), and the
-gate's runners and the weekly run's start from it. The entry is keyed by
+(`mise run test:python-mutants build`, in ci.yml's `python-mutants-build`),
+and the gate's runners and the weekly run's start from it. It is the task
+the gate's runners start, so the suite has the same tools in both: started
+through `belt` with the `python` environment alone, the first build ended on
+a row that starts `tsc` (#3894). The entry is keyed by
 the digest of `mise/pytest/uv.lock` and the commit, since two commits of
 mutmut call themselves one version and mutmut trusts a directory by its
 version. Each is made from nothing.

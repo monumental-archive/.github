@@ -19,9 +19,10 @@ include = ["mise/include/base.toml"]
 includes = ["mise/tasks", "mise-tasks"]
 
 # The unit suite starts tools of these environments, and the two tasks that
-# mutate the package run it. The belt's header says what mutating Python
-# starts; a stanza that names `mise_env` alone gives a task of the belt's
-# this repository's own.
+# mutate the package run it, the first also to build what mutation starts
+# from (#3894). The belt's header says what mutating Python starts; a stanza
+# that names `mise_env` alone gives a task of the belt's this repository's
+# own.
 [tasks."test:python-mutants"]
 mise_env = "python,rust,sql,typescript,pypi"
 

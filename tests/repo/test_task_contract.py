@@ -326,6 +326,29 @@ def test_a_missing_leg_is_named() -> None:
     assert leg_findings(defined) == ["no leg runs lint:*"]
 
 
+def test_the_task_that_mutates_python_hands_on_the_mode_it_is_given(
+    task_run: repo_support.TaskRunner,
+    store: standins.Store,
+    env: support.Env,
+    tmp_path: Path,
+) -> None:
+    """The gate's runners start it bare, and the push's build by its name (#3894)."""
+    python = store.plant(tmp_path / "python", '#!/bin/sh\nshift 2\necho "$*"\n')
+    task = task_run("test:python-mutants")
+    path = f"{python.parent}{os.pathsep}{os.environ['PATH']}"
+    said = [
+        subprocess.run(
+            [*task.argv, *given],
+            env=env(**task.env, PATH=path),
+            capture_output=True,
+            check=True,
+            text=True,
+        ).stdout
+        for given in ([], ["build"])
+    ]
+    assert said == ["mutants-python gate\n", "mutants-python build\n"]
+
+
 def leg_files() -> list[str]:
     """Name the delivered legs: belt mutants-<language>.
 
