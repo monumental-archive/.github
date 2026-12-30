@@ -14,8 +14,8 @@
 # name removed. Nothing else changed.
 #
 # So the generator consults this file and writes "off" for a nursery rule
-# whose domain the repository did not claim. At biome 2.6.11, 223 of the
-# 402 rules carry a domain; the other 179 are marked `-` and run
+# whose domain the repository did not claim. At biome 2.6.12, 231 of the
+# 417 rules carry a domain; the other 186 are marked `-` and run
 # everywhere. A rule carrying two domains is mapped to the first biome
 # lists. The measurement above was on 2.5.7, when `noReactNativeRawText`
 # was nursery; it is stable since 2.6, where "none" stops it.
@@ -37,9 +37,9 @@ noAccidentalBitwiseOperators	-
 noAmd	-
 noArgumentsCallerOrCallee	-
 noArrayDelete	types
-noArrayForEach	-
 noArrayMethodsOnArguments	-
 noArrayReduce	-
+noArrayReverse	types
 noArraySortForMinMax	-
 noAstroComponentDefaultExport	astro
 noAstroConflictingSetDirectives	astro
@@ -66,11 +66,13 @@ noConvexTimeOrRandomInQueries	convex
 noConvexTopOfHourCrons	convex
 noConvexWrongRuntimeImports	convex
 noDanglingUnderscore	-
+noDeclarationsBeforeEarlyExit	-
 noDisabledAttribute	-
 noDoubleComparison	-
 noDrizzleDbObjectInsideTransaction	drizzle
 noDuplicateExports	project
 noDuplicateIfBranches	-
+noDuplicateLogicalOperands	-
 noDuplicateMapKeys	-
 noDuplicateTypeConstituents	-
 noDynamicDelete	-
@@ -78,6 +80,7 @@ noDynamicRequire	-
 noEagerArrayMethodsInLoops	-
 noErasingOperation	-
 noExcessiveNestedBlocks	-
+noExcessiveNestedCalls	-
 noExcessiveSelectorComplexity	-
 noExcessiveStatementsPerFunction	-
 noExpectToHaveBeenCalledOnce	test
@@ -98,7 +101,10 @@ noLateEventControl	-
 noMagicArrayFlatDepth	-
 noMapSpread	-
 noMeaninglessVoidOperator	types
+noMisleadingLineBreaks	-
 noMisleadingReturnType	types
+noMismatchedAccessorTypes	-
+noMismatchedArraySpreadFallback	-
 noMismatchedMapKey	-
 noMisplacedListElements	-
 noMissingScssInterpolation	-
@@ -143,6 +149,7 @@ noSelfNestedLayer	-
 noSharedBranchCode	-
 noShortTimeValues	-
 noSinglePromiseInPromiseMethods	-
+noSolidEarlyReturn	solid
 noSubtractionComparison	-
 noSvelteAddEventListener	svelte
 noSvelteAsyncStore	svelte
@@ -280,6 +287,7 @@ noZeroFractions	-
 noZeroLengthUnit	-
 useAccessorPairs	-
 useAstroClientOnlyDirectiveValue	astro
+useAsyncPromiseFunction	types
 useAtomicUpdates	-
 useAwaitInsteadOfThen	-
 useAwaitThenable	types
@@ -326,6 +334,10 @@ useExplicitReturnType	-
 useExplicitType	-
 useFencedCodeLanguage	-
 useFlatMathMinMax	-
+useFormMethod	-
+useGithubActionsWorkflowJobName	github
+useGithubActionsWorkflowName	github
+useGithubActionsWorkflowStepName	github
 useGlobalRegexInMatchAll	-
 useGlobalRegexInReplaceAll	-
 useIncludes	types
@@ -349,6 +361,7 @@ usePackageJsonValidCpu	-
 usePackageJsonValidEngines	-
 usePackageJsonValidLicense	-
 usePackageJsonValidOs	-
+usePlaywrightWebFirstAssertions	playwright
 usePromiseParamNames	-
 usePromiseRejectErrors	-
 useReactCompiler	react
@@ -372,6 +385,7 @@ useSvelteReactiveClasses	svelte
 useSvelteRequireEachKey	svelte
 useSvelteShorthandDirective	svelte
 useSvelteStoreInitialValue	svelte
+useSvgViewBox	-
 useTailwindShorthandClasses	tailwind
 useTailwindSortedClasses	tailwind
 useTailwindStaticClassStrings	tailwind
@@ -406,6 +420,7 @@ useVueDefineOptions	vue
 useVueDefinePropsDestructuring	vue
 useVueEmitValidator	vue
 useVueEmitsValidatorReturn	vue
+useVueExpose	vue
 useVueMacroVariableName	vue
 useVueMatchingComponentFileName	vue
 useVueOneComponentPerFile	vue

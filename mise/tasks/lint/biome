@@ -131,8 +131,8 @@
 # writing a negative.
 #
 # So the repository writes `biome.json` containing `linter.domains` and
-# NOTHING else, values "all" and nothing else, over the thirteen identity
-# domains and none of the four that are org strictness; the belt writes
+# NOTHING else, values "all" and nothing else, over the fourteen identity
+# domains and none of the five that are org strictness; the belt writes
 # every "none" itself. Not even `$schema`: its URL names a biome
 # version, the belt's pin is the one statement of that, and biome 2.6.9
 # reports a mismatched `$schema` as a diagnostic, so every copy went red
@@ -470,7 +470,7 @@
 # org names it, and a NAMED rule beats its own domain being "none" — measured,
 # `noReactNativeRawText` fired on the React fixture with
 # `reactNative: "none"` set, and stopped only when the name was removed.
-# 223 of the 402 carry a domain at 2.6.11, so the mechanism above was
+# 231 of the 417 carry a domain at 2.6.12, so the mechanism above was
 # true of the seven stable groups and false of the eighth. The generator
 # writes "off" for a nursery rule whose domain the repo did not claim,
 # reading `biome-nursery-domains.tsv`; the rules with no domain, and
