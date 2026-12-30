@@ -440,6 +440,15 @@ def test_a_changed_default_is_replaced_in_place(derive: Derive, real: Real) -> N
     ) == real.written(replaced("lab_extra", args="a INT DEFAULT 2"))
 
 
+def test_a_changed_body_is_replaced_in_place(derive: Derive, real: Real) -> None:
+    """What follows LANGUAGE is not the return type: no drop."""
+    was = a_function("lab_extra")
+    now = was.replace("lab_extra_wrapper", "lab_other_wrapper")
+    assert derive(real.prev + was, real.prev + now) == real.written(
+        replaced("lab_extra").replace("lab_extra_wrapper", "lab_other_wrapper")
+    )
+
+
 def test_the_return_type_is_read_whole_after_the_arguments(
     derive: Derive, real: Real
 ) -> None:
@@ -849,14 +858,25 @@ def test_a_schema_created_if_not_exists_is_dropped_by_its_name(
 
 
 def test_a_name_ends_at_its_bracket_or_its_space(derive: Derive, real: Real) -> None:
-    """A quoted name holds either, and a schema's name goes with it."""
+    """A quoted name holds either, and a schema's name goes with it.
+
+    A no-break space is a letter to PostgreSQL, so it is the name's.
+    """
     tables = (
         'CREATE TABLE lab."a (b"(c INT);\nCREATE TABLE "a  b" (c INT);\n'
-        "CREATE TABLE lab_t(c INT);\n"
+        "CREATE TABLE lab_t(c INT);\nCREATE TABLE lab_u\u00a0(c INT);\n"
     )
     assert derive(real.prev + tables, real.prev) == real.written(
-        "DROP TABLE lab_t;", 'DROP TABLE "a  b";', 'DROP TABLE lab."a (b";'
+        "DROP TABLE lab_u\u00a0;",
+        "DROP TABLE lab_t;",
+        'DROP TABLE "a  b";',
+        'DROP TABLE lab."a (b";',
     )
+
+
+def test_a_name_is_folded_outside_its_quotes() -> None:
+    """As PostgreSQL folds it: the quoted part and all else stand."""
+    assert upgrade_script.fold('TABLE Lab."A b"') == 'table lab."A b"'
 
 
 def test_an_unquoted_name_is_one_in_any_case(derive: Derive, real: Real) -> None:

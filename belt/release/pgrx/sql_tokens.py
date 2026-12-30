@@ -97,12 +97,12 @@ def _unclosed(text: str, at: int, opener: str) -> str:
         The opener, its line, and what follows from it.
 
     """
-    line = text.count("\n", 0, at) + 1
+    line = text[:at].count("\n") + 1
     return f"{opener} opened at line {line} is never closed: {text[at : at + 200]!r}"
 
 
-def _comment_end(text: str, at: int) -> int:
-    """Find where the block comment that opens at `at` ends, those in it read.
+def _comment_end(text: str, opener: re.Match[str]) -> int:
+    """Find where the block comment of an `opener` ends, those in it read.
 
     Returns:
         The index after its close.
@@ -111,12 +111,12 @@ def _comment_end(text: str, at: int) -> int:
         findings.RefusedError: it is never closed.
 
     """
-    depth = 0
-    for mark in COMMENT_MARK.finditer(text, at):
+    depth = 1
+    for mark in COMMENT_MARK.finditer(text, opener.end()):
         depth += 1 if mark["opens"] else -1
         if depth == 0:
             return mark.end()
-    raise findings.RefusedError(_unclosed(text, at, "/*"))
+    raise findings.RefusedError(_unclosed(text, opener.start(), opener[0]))
 
 
 def tokens(text: str) -> Iterator[Token]:
@@ -134,7 +134,7 @@ def tokens(text: str) -> Iterator[Token]:
         if found["unclosed"]:
             raise findings.RefusedError(_unclosed(text, at, found["unclosed"]))
         if found["block"]:
-            token = Token(Kind.COMMENT, text[at : _comment_end(text, at)])
+            token = Token(Kind.COMMENT, text[at : _comment_end(text, found)])
         else:
             kind = next(kind for kind in Kind if found[kind] is not None)
             token = Token(kind, found[0])
