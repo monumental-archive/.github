@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [8.0.1](https://github.com/monumental-archive/.github/compare/v8.0.0...v8.0.1) - 2026-12-30
+
+### Fixed
+
+- `mise run fix` keeps a repository's own rules in `renovate.json`, and writes the file only where there is none. `lint:canon-files` is red on it only where its `extends` does not name the org's preset at a version, or where it cannot be read. Before, any key of the repository's own was red, and `fix` deleted it. ([#3887](https://github.com/monumental-archive/.github/pull/3887))
+
 ## [8.0.0](https://github.com/monumental-archive/.github/compare/v7.0.0...v8.0.0) - 2026-12-30
 
 ### Breaking
