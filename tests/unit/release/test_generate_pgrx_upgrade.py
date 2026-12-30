@@ -1264,9 +1264,8 @@ def test_a_release_with_no_mapped_major_is_refused_by_name(rig: Rig) -> None:
 # The build's root half and its floor template, out of the workflow
 # since #1380: the tracked scripts the container runs.
 BUILD_ROOT = RELEASE / "pgrx" / "build-root.sh"
-# The derivation's proof and its catalog snapshot (#2191).
+# The derivation's proof (#2191).
 PROOF = RELEASE / "pgrx" / "upgrade-proof.sh"
-SNAPSHOT = RELEASE / "pgrx" / "upgrade-snapshot.sql"
 FLOOR_SQL = RELEASE / "pgrx" / "floor.sql.in"
 HEADER_PIN = '"postgresql-server-dev-${PG}=${server}"'
 SERVER_UNCHANGED = '[[ ${after} == "${server}" ]] || {'
@@ -1529,18 +1528,14 @@ class PgServer:
     num: int
     version: str
 
-    def psql(self, sql: str, *args: str) -> subprocess.CompletedProcess[str]:
+    def psql(self, sql: str) -> subprocess.CompletedProcess[str]:
         """Run one command string against the throwaway server.
-
-        `args` replace the default `-c sql`: the snapshot row passes
-        `-v ext=… -f <file>` as the proof does, since psql interpolates
-        `:'ext'` only in a script it reads, never in `-c`.
 
         Returns:
             The completed process; stderr carries any WARNING.
 
         """
-        return psql(self.bindir, self.sock, *(args or ("-c", sql)))
+        return psql(self.bindir, self.sock, "-c", sql)
 
 
 def psql(bindir: Path, sock: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -1644,60 +1639,55 @@ def test_above_the_floor_is_silent(live_server: PgServer) -> None:
     assert (result.returncode, result.stderr) == (0, "")
 
 
-# The shipped snapshot query, against a live server (#1324).
-#
-# `plpgsql` is an extension every server carries, so its member rows
-# are there to read without building anything. Until #1324 the query
-# died at parse time on `"char" || unknown`, and the proof compared
-# two empty files.
+PSQL_ERROR = "ERROR:  permission denied for table pg_depend\n"
 
-
-@LINUX
-def test_plpgsql_members_are_read(live_server: PgServer) -> None:
-    """The query exits 0 and returns the extension's member rows."""
-    result = live_server.psql("", "-v", "ext=plpgsql", "-f", str(SNAPSHOT))
-    assert (result.returncode, result.stderr) == (0, "")
-    rows = [r for r in result.stdout.splitlines() if r.startswith("(")]
-    assert len(rows) >= 1, result.stdout
-    assert "(language,,plpgsql,plpgsql) | " in rows
-
-
-PSQL_ERROR = (
-    "psql:/pgrx/upgrade-snapshot.sql:19: ERROR:  operator is not unique:"
-    ' "char" || unknown\n'
-)
-
-# Answers the proof's psql calls the way the real one does: a snapshot
-# reads the row file for its database, `error` prints psql's own
-# message and exits 3 only under ON_ERROR_STOP (0 without it, as the
-# real psql does), and the count query on stdin answers STUB_COUNT.
+# Answers the proof's psql calls the way the real one does: detaching
+# answers how many members the row's file for the database lists, one a
+# line, and `error` prints psql's own message and exits 3 only under
+# ON_ERROR_STOP (0 without it, as the real psql does).
 PSQL_STUB = """#!/usr/bin/env bash
-printf '%s\\n' "$*" >> "${STUB_LOG}"
-db='' file='' cmd='' stop=0
+printf '%s\\n' "${*//$'\\n'/ }" >> "${STUB_LOG}"
+db='' cmd='' stop=0
 while (($#)); do
   case $1 in
     -d) db=$2; shift ;;
-    -f) file=$2; shift ;;
     -c) cmd=$2; shift ;;
     -v) [[ $2 == ON_ERROR_STOP=1 ]] && stop=1; shift ;;
   esac
   shift
 done
-if [[ -n ${file} ]]; then
-  rows="${STUB_ROWS}/${db}"
-  if [[ $(< "${rows}") == error ]]; then
+if [[ ${cmd} == *pg_depend* ]]; then
+  if [[ $(< "${STUB_ROWS}/${db}") == error ]]; then
     printf '%s' "${STUB_ERROR}" >&2
     ((stop)) && exit 3
     exit 0
   fi
-  cat "${rows}"
+  grep -c '' "${STUB_ROWS}/${db}"
 elif [[ ${cmd} == *extversion* ]]; then
   echo "${NEW}"
-elif [[ -z ${cmd} ]]; then
-  cat > /dev/null
-  echo "${STUB_COUNT}"
 fi
+exit 0
 """
+
+# Writes the row's members as a dump. With the option in its help, a
+# dump opens with the key it is handed, or a random one; without it, the
+# option is refused, as an older minor's pg_dump refuses it.
+PG_DUMP_STUB = """#!/usr/bin/env bash
+if [[ $1 == --help ]]; then
+  printf '%s' "${STUB_HELP}"
+  exit 0
+fi
+key=${RANDOM}${RANDOM}
+for arg in "$@"; do
+  if [[ ${arg} == --restrict-key=* ]]; then
+    [[ -n ${STUB_HELP} ]] || exit 1
+    key=${arg#*=}
+  fi
+done
+[[ -z ${STUB_HELP} ]] || echo "\\\\restrict ${key}"
+cat "${STUB_ROWS}/${*: -1}"
+"""
+RESTRICT_HELP = "  --restrict-key=RESTRICT_KEY  use provided string as key\n"
 
 # Runs the phase the proof hands it, as the postgres user would: what
 # follows `-s SHELL` is the script and its phase.
@@ -1709,26 +1699,47 @@ exec bash "$@"
 
 TRUE_STUB = "#!/usr/bin/env bash\nexit 0\n"
 
-ROW_A = (
-    '(function,public,,"public.a()") | CREATE OR REPLACE FUNCTION public.a()\n'
-    " RETURNS void\n"
-)
-ROW_B = "(type,public,b,public.b) | b:-1:U:b_in:b_out\n"
+ROW_A = "CREATE FUNCTION public.a() RETURNS void;\n"
+ROW_B = "CREATE TYPE public.b;\n"
+
+
+def rooted_proof(root: Path) -> Path:
+    """Write the shipped proof with its container paths moved under `root`.
+
+    One pass, never a replace() per prefix: on Linux the scratch root is
+    itself under /tmp/, so a later replace() rewrote the paths an
+    earlier one produced (/tmp/x/tmp/x/usr/...) and no stand-in was
+    found. The Mac's /var/folders root hid it. The prefixes are
+    Postgres's own, the proof's scratch and the work directory.
+
+    Returns:
+        The script to run.
+
+    """
+    (root / "tmp").mkdir()
+    container = re.compile(r"/(?:usr/lib/postgresql|usr/share/postgresql|tmp|work)/")
+
+    def rooted(m: re.Match[str]) -> str:
+        return f"{root}{m.group(0)}"
+
+    proof = root / "upgrade-proof.sh"
+    proof.write_text(container.sub(rooted, PROOF.read_text()))
+    return proof
 
 
 # upgrade-proof.sh with a stand-in psql, one row per outcome (#1324).
 #
-# The shipped script runs as written but for one rewrite: its
-# container paths (/usr/lib/postgresql, /usr/share/postgresql, /tmp,
-# /work, /pgrx) are moved under a scratch root, since the rows run on
-# the host. `su`, `cp`, `createdb` and the server binaries stand in as
-# no-ops; psql answers from the row's files.
+# The shipped script runs as written but for its container paths, since
+# the rows run on the host. `su` runs the phase it is handed; `cp`,
+# `createdb` and the server binaries stand in as no-ops; psql and
+# pg_dump answer from the row's files.
 def run_proof(
-    upgraded: str, fresh: str, *phase: str, rig: Rig
+    upgraded: str, fresh: str, *phase: str, rig: Rig, usage: str = RESTRICT_HELP
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-    """Run the shipped upgrade-proof.sh against the given snapshot answers.
+    """Run the shipped upgrade-proof.sh against the given members.
 
-    `phase` is the script's argument, none for the root sequence.
+    `phase` is the script's argument, none for the root sequence, and
+    `usage` what pg_dump's help says.
 
     Returns:
         The completed run, and the argument line of every psql call.
@@ -1738,10 +1749,10 @@ def run_proof(
     bin_dir = root / "stubs"
     server = root / "usr" / "lib" / "postgresql" / "18" / "bin"
     rows = root / "rows"
-    for d in (rows, root / "tmp", root / "work", root / "pgrx"):
-        d.mkdir(parents=True)
+    rows.mkdir()
     for path, body in (
         (bin_dir / "psql", PSQL_STUB),
+        (bin_dir / "pg_dump", PG_DUMP_STUB),
         (bin_dir / "su", SU_STUB),
         (bin_dir / "cp", TRUE_STUB),
         (bin_dir / "createdb", TRUE_STUB),
@@ -1751,24 +1762,7 @@ def run_proof(
         rig.store.plant(path, body)
     (rows / "upgraded").write_text(upgraded)
     (rows / "fresh").write_text(fresh)
-    (root / "pgrx" / SNAPSHOT.name).write_bytes(SNAPSHOT.read_bytes())
-    script = PROOF.read_text()
-    # One pass, never a replace() per prefix: on Linux the scratch
-    # root is itself under /tmp/, so a later replace() rewrote the
-    # paths an earlier one produced (/tmp/x/tmp/x/usr/...) and no
-    # stand-in was found. The Mac's /var/folders root hid it.
-    # The container's prefixes: Postgres's own, the proof's scratch
-    # (moved OFF the host's tmp: the opposite of the rule's concern),
-    # the work directory and the mounted halves.
-    container = re.compile(
-        r"/(?:usr/lib/postgresql|usr/share/postgresql|tmp|work|pgrx)/"
-    )
-
-    def rooted(m: re.Match[str]) -> str:
-        return f"{root}{m.group(0)}"
-
-    proof = root / "upgrade-proof.sh"
-    proof.write_text(container.sub(rooted, script))
+    proof = rooted_proof(root)
     log = root / "psql.log"
     environ = hermetic_env(
         root,
@@ -1780,7 +1774,7 @@ def run_proof(
         STUB_LOG=str(log),
         STUB_ROWS=str(rows),
         STUB_ERROR=PSQL_ERROR,
-        STUB_COUNT="2",
+        STUB_HELP=usage,
         # The writer the real run mounts and names (#1660, #1934),
         # and the name the derivation gives its findings.
         ORG_FINDINGS_WRITER=str(MISE / "findings.sh"),
@@ -1795,6 +1789,20 @@ def run_proof(
     )
     calls = log.read_text().splitlines() if log.exists() else []
     return result, calls
+
+
+def unsound(name: str, version: str) -> str:
+    """Name the proof's finding on a catalog that differs.
+
+    Returns:
+        The one line it writes to stderr.
+
+    """
+    return (
+        f"::error::generate-pgrx-upgrade: upgraded {name} catalog differs from a"
+        f" fresh {version} install — the derived script is unsound; see the diff"
+        " above\n"
+    )
 
 
 def test_an_sql_error_stops_the_step_with_psqls_message(rig: Rig) -> None:
@@ -1813,44 +1821,45 @@ def test_an_sql_error_stops_the_step_with_psqls_message(rig: Rig) -> None:
         ("fresh", ROW_A + ROW_B, ""),
     ],
 )
-def test_an_empty_snapshot_is_refused_by_name(
+def test_a_database_with_no_member_is_refused_by_name(
     empty: str, upgraded: str, fresh: str, rig: Rig
 ) -> None:
     """Either database's empty read fails with the exact message."""
     result, _ = run_proof(upgraded, fresh, rig=rig)
     assert result.returncode == 1
-    assert (
-        f"::error::generate-pgrx-upgrade: {empty} catalog snapshot"
-        " of demo_ext is empty — the proof read nothing\n"
-    ) == result.stderr
+    assert result.stderr == (
+        f"::error::generate-pgrx-upgrade: the {empty} database has no member"
+        " of demo_ext — the proof read nothing\n"
+    )
 
 
-def test_equal_snapshots_pass_with_the_object_count(rig: Rig) -> None:
-    """The success line says how many objects it compared."""
-    result, _ = run_proof(ROW_A + ROW_B, ROW_A + ROW_B, rig=rig)
+@pytest.mark.parametrize("usage", [RESTRICT_HELP, ""], ids=["key", "no-key"])
+def test_equal_dumps_pass_with_the_member_count(usage: str, rig: Rig) -> None:
+    """The success line says how many members it compared.
+
+    A pg_dump that writes a random key is handed a fixed one, and one
+    that has no such option is not handed it.
+    """
+    result, _ = run_proof(ROW_A + ROW_B, ROW_A + ROW_B, rig=rig, usage=usage)
     assert (result.returncode, result.stderr) == (0, "")
     assert result.stdout == (
         "proof: demo_ext 1.0.0 -> 1.1.0 upgraded catalog identical"
-        " to fresh install (2 objects)\n"
+        " to fresh install (2 members)\n"
     )
 
 
-def test_different_snapshots_fail_with_the_diff(rig: Rig) -> None:
-    """A differing catalog keeps the existing message."""
+def test_different_dumps_fail_with_the_diff(rig: Rig) -> None:
+    """A differing catalog is refused, its diff above the finding."""
     result, _ = run_proof(ROW_A, ROW_A + ROW_B, rig=rig)
     assert result.returncode == 1
     assert "+" + ROW_B in result.stdout
-    assert result.stderr == (
-        "::error::generate-pgrx-upgrade: upgraded demo_ext catalog differs"
-        " from a fresh 1.1.0 install — the derived script is unsound; see the"
-        " diff above\n"
-    )
+    assert result.stderr == unsound("demo_ext", "1.1.0")
 
 
 def test_every_psql_call_stops_on_error(rig: Rig) -> None:
     """No psql in the proof can fail and exit 0."""
     _, calls = run_proof(ROW_A + ROW_B, ROW_A + ROW_B, rig=rig)
-    assert len(calls) == 7, calls
+    assert len(calls) == 6, calls
     for call in calls:
         assert call.startswith("-v ON_ERROR_STOP=1 "), call
 
@@ -1863,6 +1872,165 @@ def test_an_unknown_phase_is_refused_by_name(rig: Rig) -> None:
         "::error::generate-pgrx-upgrade: unknown phase 'migrate' (create or compare)\n"
     )
     assert calls == []
+
+
+# The proof's compare phase on the gate's own Postgres (#3809): a
+# hand-written extension is installed at version 1 and upgraded, and
+# compared with a fresh install of version 2.
+@pytest.fixture
+def proof_server(live_server: PgServer) -> Iterator[PgServer]:
+    """Give a row the two databases' names, and drop the databases after.
+
+    Yields:
+        The module's server.
+
+    """
+    yield live_server
+    for name in ("upgraded", "fresh"):
+        dropped = live_server.psql(f"DROP DATABASE IF EXISTS {name}")
+        assert dropped.returncode == 0, dropped.stderr
+
+
+def compare(
+    server: PgServer, rig: Rig, old: str, new: str, upgrade: str
+) -> subprocess.CompletedProcess[str]:
+    """Run the shipped compare phase on `probe`, a hand-written extension.
+
+    `old` and `new` are the install scripts of versions 1 and 2, and
+    `upgrade` the script between them.
+
+    Returns:
+        The completed phase.
+
+    """
+    extension = rig.root / "extension"
+    extension.mkdir()
+    for name, text in (
+        ("probe.control", "relocatable = true\n"),
+        ("probe--1.sql", old),
+        ("probe--2.sql", new),
+        ("probe--1--2.sql", upgrade),
+    ):
+        (extension / name).write_text(text)
+    environ = rig.env(
+        PATH=f"{server.bindir}{os.pathsep}{os.environ['PATH']}",
+        PGHOST=str(server.sock),
+        PGUSER="postgres",
+        PGOPTIONS=f"-c extension_control_path=$system:{rig.root}",
+        PG=server.version.split(".")[0],
+        NAME="probe",
+        PREV="1",
+        NEW="2",
+        ORG_FINDINGS_WRITER=str(MISE / "findings.sh"),
+        MISE_TASK_NAME="generate-pgrx-upgrade",
+    )
+    create = ["psql", "-d", "upgraded", "-c", "CREATE EXTENSION probe VERSION '1'"]
+    for command in (["createdb", "upgraded"], create):
+        subprocess.run(command, env=environ, check=True, capture_output=True)
+    return subprocess.run(
+        ["bash", str(rooted_proof(rig.root)), "compare"],
+        env=environ,
+        capture_output=True,
+        text=True,
+    )
+
+
+def differing(printed: str) -> list[str]:
+    """List the lines a unified diff takes out and puts in.
+
+    Returns:
+        Those lines, the two file headers and the blank ones left out.
+
+    """
+    return [
+        line
+        for line in printed.splitlines()
+        if line[:1] in {"-", "+"} and line[:3] not in {"---", "+++"} and line[1:]
+    ]
+
+
+@LINUX
+def test_the_proof_is_red_on_a_table_default_a_view_and_a_comment_that_differ(
+    proof_server: PgServer, rig: Rig
+) -> None:
+    """An empty upgrade between versions that differ in all three is refused."""
+    old = """CREATE TABLE t (a text DEFAULT 'x  y');
+CREATE VIEW v AS SELECT 'p  q'::text AS c;
+COMMENT ON TABLE t IS 'one  two';
+"""
+    result = compare(proof_server, rig, old, old.replace("  ", " "), "")
+    assert (result.returncode, result.stderr) == (1, unsound("probe", "2"))
+    assert differing(result.stdout) == [
+        "-    a text DEFAULT 'x  y'::text",
+        "+    a text DEFAULT 'x y'::text",
+        "-COMMENT ON TABLE public.t IS 'one  two';",
+        "+COMMENT ON TABLE public.t IS 'one two';",
+        "- SELECT 'p  q'::text AS c;",
+        "+ SELECT 'p q'::text AS c;",
+    ]
+
+
+@LINUX
+def test_the_proof_is_red_on_a_privilege_the_upgrade_does_not_set(
+    proof_server: PgServer, rig: Rig
+) -> None:
+    """What an extension's script grants is compared, a table and a function."""
+    old = """CREATE TABLE t (a text);
+CREATE FUNCTION f() RETURNS int LANGUAGE sql AS 'SELECT 1';
+"""
+    grants = """GRANT SELECT ON t TO PUBLIC;
+REVOKE EXECUTE ON FUNCTION f() FROM PUBLIC;
+"""
+    result = compare(proof_server, rig, old, old + grants, "")
+    assert (result.returncode, result.stderr) == (1, unsound("probe", "2"))
+    statements = [line for line in differing(result.stdout) if line[1:3] != "--"]
+    assert statements == [
+        "+REVOKE ALL ON FUNCTION public.f() FROM PUBLIC;",
+        "+GRANT SELECT ON TABLE public.t TO PUBLIC;",
+    ]
+
+
+@LINUX
+def test_the_proof_holds_an_upgrade_that_creates_in_another_order(
+    proof_server: PgServer, rig: Rig
+) -> None:
+    """The order members were created in is no difference."""
+    table = "CREATE TABLE t (a int);\n"
+    pair = "CREATE TYPE pair AS (x int, y int);\n"
+    less = """CREATE FUNCTION less(pair, pair) RETURNS bool
+    LANGUAGE sql IMMUTABLE AS 'SELECT $1.x < $2.x';
+"""
+    total = """CREATE FUNCTION total(int, int) RETURNS int
+    LANGUAGE sql IMMUTABLE AS 'SELECT $1 + $2';
+"""
+    view = "CREATE VIEW v AS SELECT a FROM t;\n"
+    operator = (
+        "CREATE OPERATOR <<< (LEFTARG = pair, RIGHTARG = pair, FUNCTION = less);\n"
+    )
+    aggregate = "CREATE AGGREGATE totals(int) (SFUNC = total, STYPE = int);\n"
+    index = "CREATE INDEX t_a ON t (a);\n"
+    comment = "COMMENT ON VIEW v IS 'every a';\n"
+    grant = "GRANT SELECT ON v TO PUBLIC;\n"
+    made = [pair, less, total, view, operator, aggregate, index, comment, grant]
+    another = [index, total, aggregate, view, grant, comment, pair, less, operator]
+    result = compare(proof_server, rig, table, table + "".join(made), "".join(another))
+    assert (result.returncode, result.stderr) == (0, ""), result.stdout
+    assert result.stdout == (
+        "proof: probe 1 -> 2 upgraded catalog identical to fresh install (12 members)\n"
+    )
+
+
+@LINUX
+def test_the_proof_refuses_an_extension_with_no_member(
+    proof_server: PgServer, rig: Rig
+) -> None:
+    """Two installs that made nothing are not a proof."""
+    result = compare(proof_server, rig, "", "", "")
+    assert result.returncode == 1
+    assert result.stderr == (
+        "::error::generate-pgrx-upgrade: the upgraded database has no member of"
+        " probe — the proof read nothing\n"
+    )
 
 
 # What the derivation reads and makes of its own, in process.

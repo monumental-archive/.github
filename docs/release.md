@@ -1565,12 +1565,14 @@ correctness-by-patching; this is the same knowledge by design):
   tarball, `CREATE EXTENSION` at the old version, overlays the
   candidate package plus the derived script, `ALTER EXTENSION UPDATE`,
   and the upgraded catalog must match a fresh install of the candidate
-  exactly — read through `pg_depend`, because `pg_dump` cannot see
-  extension members. The read is itself checked: an SQL error stops
-  the proof with psql's own message, an empty read is refused by name
-  (an extension has at least one member), and the success line says
-  how many objects it compared. Until #1324 the read died at parse
-  time and two empty files compared equal. An underivable or unsound
+  exactly, by `pg_dump --schema-only`'s whole account of each database
+  (#3809). `pg_dump` passes over an extension's members and the
+  privileges its scripts set, so in both databases, which are thrown
+  away, the rows that mark them are deleted first and it writes them
+  all, comments included. The read is itself checked: an SQL error stops
+  the proof with psql's own message, a database with no member is
+  refused by name (an extension has at least one), and the success line
+  says how many members it compared. An underivable or unsound
   change therefore fails the Release PR, pre-tag and free, never the
   publish. Data
   migrations — the one thing no schema mechanism can derive — go in an

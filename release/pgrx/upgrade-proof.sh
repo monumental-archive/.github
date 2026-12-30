@@ -5,9 +5,9 @@
 # build image, the previous release's real package is installed and a
 # cluster creates the extension at the old version; the candidate
 # package lands over it with the derived script under proof, and the
-# upgraded catalog must equal a fresh install of the candidate,
-# compared through release/pgrx/upgrade-snapshot.sql. The cluster work
-# runs as postgres, in this same file's phases.
+# upgraded database must equal one with a fresh install of the
+# candidate, by pg_dump's whole account of each (#3809). The cluster
+# work runs as postgres, in this same file's phases.
 #
 #   upgrade-proof.sh            as root: the whole sequence
 #   upgrade-proof.sh create     as postgres: a cluster with NAME at PREV
@@ -30,7 +30,6 @@ unset org__here
 : "${NAME:?}"
 : "${PREV:?}"
 : "${NEW:?}"
-snapshot=/pgrx/upgrade-snapshot.sql
 keep=PG,NAME,PREV,NEW,MISE_TASK_NAME,ORG_FINDINGS_WRITER
 case ${1:-root} in
   root)
@@ -66,30 +65,42 @@ case ${1:-root} in
     createdb fresh
     psql -v ON_ERROR_STOP=1 -d fresh \
       -c "CREATE EXTENSION ${NAME} VERSION '${NEW}';" > /dev/null
-    # ON_ERROR_STOP: without it psql exits 0 on an SQL error, the
-    # snapshot is empty, and two empty files compare equal (#1324). An
-    # extension has at least one member object, so an empty snapshot
-    # read nothing.
+    # pg_dump writes a random \restrict key into a dump, on the minors
+    # that let the caller fix it.
+    dump=(pg_dump --schema-only)
+    usage=$(pg_dump --help)
+    if [[ ${usage} == *--restrict-key* ]]; then
+      dump+=(--restrict-key=proof)
+    fi
+    # pg_dump passes over an extension's members, and over the privileges
+    # an extension's script set. Both databases are thrown away, so in
+    # each the rows that say so are deleted, and it writes them all.
+    detach="WITH privileges AS (
+        DELETE FROM pg_init_privs WHERE privtype = 'e'
+      ), members AS (
+        DELETE FROM pg_depend
+        WHERE deptype = 'e' AND refclassid = 'pg_extension'::regclass
+          AND refobjid = (SELECT oid FROM pg_extension WHERE extname = '${NAME}')
+        RETURNING 1
+      ) SELECT count(*) FROM members;"
     for db in upgraded fresh; do
-      psql -v ON_ERROR_STOP=1 -d "${db}" -tA -v ext="${NAME}" -f "${snapshot}" \
-        > "/tmp/${db}.snap"
-      if [[ ! -s /tmp/${db}.snap ]]; then
-        msg="${db} catalog snapshot of ${NAME} is empty — the proof read nothing"
+      members=$(psql -v ON_ERROR_STOP=1 -d "${db}" -tA -c "${detach}")
+      # An extension has at least one member, so none is a proof that
+      # read nothing (#1324).
+      if [[ ${members} == 0 ]]; then
+        msg="the ${db} database has no member of ${NAME} — the proof read nothing"
         org_finding_annotated "" "${msg}"
         exit 1
       fi
+      "${dump[@]}" "${db}" > "/tmp/${db}.sql"
     done
-    if ! diff -u /tmp/upgraded.snap /tmp/fresh.snap; then
+    if ! diff -u /tmp/upgraded.sql /tmp/fresh.sql; then
       msg="upgraded ${NAME} catalog differs from a fresh ${NEW} install — the"
       msg+=" derived script is unsound; see the diff above"
       org_finding_annotated "" "${msg}"
       exit 1
     fi
-    # Rows, not lines: a function definition spans several lines.
-    query=$(< "${snapshot}")
-    objects=$(psql -v ON_ERROR_STOP=1 -d fresh -tA -v ext="${NAME}" \
-      <<< "SELECT count(*) FROM (${query}) AS snapshot;")
-    echo "proof: ${NAME} ${PREV} -> ${NEW} upgraded catalog identical to fresh install (${objects} objects)"
+    echo "proof: ${NAME} ${PREV} -> ${NEW} upgraded catalog identical to fresh install (${members} members)"
     ;;
   *)
     org_finding_annotated "" "unknown phase '$1' (create or compare)"
