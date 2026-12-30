@@ -21,11 +21,13 @@ committed. A live Postgres installs the PREVIOUS release's real
 tarball, CREATE EXTENSION at the old version, overlays the candidate
 package plus the derived script, ALTER EXTENSION UPDATE, and the
 upgraded catalog must match a fresh install of the candidate EXACTLY,
-compared through pg_depend (pg_dump cannot see extension members; it
-dumps CREATE EXTENSION and nothing else). Anything the generator cannot
-soundly derive therefore fails THIS step, a red Release PR before any
-tag exists, never the publish. The publish-time guard stays as the
-backstop for a tag minted around this path.
+compared by PostgreSQL's whole account of each database (#3809): the
+extension's own record, its members, and pg_dump's schema with the
+members detached, since pg_dump writes CREATE EXTENSION for an extension
+and passes over its members. Anything the generator cannot soundly
+derive therefore fails THIS step, a red Release PR before any tag
+exists, never the publish. The publish-time guard stays as the backstop
+for a tag minted around this path.
 
 Data migrations are the one thing no schema mechanism can derive. They
 go in an optional, version-free sql/next-data.sql beside the crate's
@@ -44,8 +46,7 @@ The build and the proof run inside the digest-pinned consumer Postgres
 (docker/pgrx-base-images.toml), where the belt's Python is not; what
 runs there is shell, release/pgrx/'s, mounted read-only at /pgrx: the
 build leg's own root half (build-root.sh) handed upgrade-derive.sh,
-then upgrade-proof.sh with upgrade-snapshot.sql. Their findings carry
-this command's name.
+then upgrade-proof.sh. Their findings carry this command's name.
 """
 
 import argparse
@@ -64,8 +65,7 @@ from belt.tree import MISE, RELEASE, ROOT
 BASE_IMAGES = ROOT / "docker" / "pgrx-base-images.toml"
 # The container halves (#1380), mounted read-only at /pgrx: the build's
 # root half is the build leg's own release/pgrx/build-root.sh, handed
-# this derivation's postgres half; the proof and its catalog snapshot
-# sit beside them.
+# this derivation's postgres half; the proof sits beside them.
 PGRX = RELEASE / "pgrx"
 # The writers of findings and workflow commands, and the tracked-file
 # producer the findings writer sources (#1934, #1986), mounted where the
