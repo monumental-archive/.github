@@ -8,12 +8,13 @@ files it is given and answers with every mutant, running no test and
 leaving the tree unchanged (measured, 10.1.1).
 
 THE EXCHANGE is two JSON-RPC 2.0 requests, `configure` (the config's
-path) and `discover` (the files, each whole or by its lines), and an
-answer to each, every message framed `Content-Length: <n>\r\n\r\n`. The
-requests are known before the server starts, so they are its standard
-input as a file, and no pipe to it can fill or break. The server does
-not end when its input does, so this ends it, whatever it answered: it
-has nothing to write back.
+path) and `discover` (the files, each whole or by its lines, or no
+`files` for every file of the config's `mutate` list), and an answer to
+each, every message framed `Content-Length: <n>\r\n\r\n`. The requests
+are known before the server starts, so they are its standard input as a
+file, and no pipe to it can fill or break. The server does not end when
+its input does, so this ends it, whatever it answered: it has nothing to
+write back.
 
 WHAT IT ANSWERS IS INPUT, read through belt/decoded.py. An error, an
 answer to another request, a header or a mutant of another shape and a
@@ -41,7 +42,8 @@ from typing import IO, NamedTuple
 from belt import decoded, findings, workflow_command
 
 # What a run or a listing is asked to mutate: each file and the lines of
-# it, or no lines for the whole of it.
+# it, or no lines for the whole of it. StrykerJS mutates those of them that
+# the config's `mutate` list holds.
 type Selection = Mapping[str, Sequence[range]]
 # What comes before each message: how long it is, under a gigabyte, since a
 # read makes room for all of it first, and an empty line.
@@ -245,8 +247,8 @@ class Discovered(NamedTuple):
     log: str
 
 
-def discover(stryker: str, config: str, selection: Selection) -> Discovered:
-    """Ask StrykerJS for every mutant of a selection.
+def discover(stryker: str, config: str, selection: Selection | None) -> Discovered:
+    """Ask StrykerJS for every mutant of a selection, or of its `mutate` list.
 
     `stryker` is the repository's own command, and `config` the config
     it reads.
@@ -259,10 +261,14 @@ def discover(stryker: str, config: str, selection: Selection) -> Discovered:
             answer that reads.
 
     """
-    asked = [entry for path, runs in selection.items() for entry in named(path, runs)]
+    asked: dict[str, object] = {}
+    if selection is not None:
+        asked["files"] = [
+            entry for path, runs in selection.items() for entry in named(path, runs)
+        ]
     with tempfile.TemporaryFile() as requests, tempfile.TemporaryFile() as log:
         requests.write(request(1, "configure", {"configFilePath": config}))
-        requests.write(request(2, "discover", {"files": asked}))
+        requests.write(request(2, "discover", asked))
         requests.seek(0)
         try:
             files = exchange(stryker, requests, log)

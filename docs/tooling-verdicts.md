@@ -4827,21 +4827,29 @@ What the leg does, each measured on 10.1.1 and held by a stub row
 - **Sharded by mutant** (#3121; by file until then, #2153). StrykerJS
   has no sharding of its own, and a file is not a share: under a static
   mutant it runs every test, so one file's table can be more than a
-  runner's whole work. Every shard lists the whole `mutate` list,
-  expanded against the tracked files in order (a `!` entry subtracts, as
-  StrykerJS reads the list), and the listing is cut into pieces: a node
+  runner's whole work. Every shard lists the whole `mutate` list, and
+  the listing is cut into pieces: a node
   mutants change that lies in no other such node is one, and each node
   directly inside it, with all inside that, is one more. Shard `k` of
   `n` (1 <= k <= n, #2199) takes every piece whose index `i` has
-  `i % n == k - 1`, the round-robin cut of the other legs. The matching
-  is StrykerJS's minimatch, measured on 10.1.1's `FileMatcher` and
-  spelled for `PurePosixPath.full_match`: a plain comma list
-  (`{ts,tsx}`) expanded, a wildcard never reaching a name that starts
-  with `.` (`dot: false`). Red by name: a `mutate` entry with a mutation
-  range (`file:1-5`), since the leg takes whole files, an extglob, and
-  any other brace or bracket (#3661). A shard with nothing to judge
-  runs nothing. Eight shards by default. The excluded count is of what
-  each shard was dealt, so its row says `shard` and the totals sum it.
+  `i % n == k - 1`, the round-robin cut of the other legs. A shard with
+  nothing to judge runs nothing. Eight shards by default. The excluded
+  count is of what each shard was dealt, so its row says `shard` and the
+  totals sum it.
+- **StrykerJS reads its own `mutate` list** (#3724). The leg asks which
+  files it names, and matches no pattern: `discover` with no `files`
+  reads the whole list, and with some, those of them in the list. The
+  belt's plugin notes each file StrykerJS reads, at its first node, and
+  those notes are the population. Measured 2026-12-30 on 10.1.1
+  (`tests/testdata/stryker-10.1.1-population/`): a file of types alone
+  is in the notes and not in the answer's `files`, a test file under a
+  `!` entry and a file under a dotted folder are in neither, and
+  `src/{01..03}.ts` names `src/01.ts`. Red by name: an entry with a
+  mutation range (`file:1-5`), since the leg takes whole files, and a
+  list StrykerJS reads no file for. Rejected: the answer's `files`,
+  which leave out a file whose only disable comment is stale, and a
+  second reading of the list beside StrykerJS's, in Python (until #3724,
+  where it differed) or through node.
 - **A shard's run is told what is its own** (#3121). A `mutate` range
   takes every mutant wholly inside it, never the outer one alone, so the
   leg writes the run a config: the repository's, with `mutate` its

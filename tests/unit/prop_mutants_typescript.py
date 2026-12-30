@@ -160,7 +160,9 @@ def folder() -> Generator[pytest.MonkeyPatch]:
 
 
 # The config.
-MUTATE = st.lists(st.text(max_size=4), max_size=3)
+MUTATE = st.lists(
+    st.text(max_size=4) | st.sampled_from(["a.ts:1-2", "!a.ts:1:2-3:4"]), max_size=3
+)
 CONFIG = st.fixed_dictionaries(
     {},
     optional={
@@ -194,6 +196,9 @@ def test_each_setting_that_buys_the_denominator_is_read(config: object) -> None:
         sets_ignorers=config.get("ignorers") not in (None, False, 0, "", [], {}),
         sets_break=isinstance(thresholds, dict) and thresholds.get("break") is not None,
         incremental=config.get("incremental") is True,
+        ranged=tuple(entry for entry in mutate if re.search(r":\d+(:\d+)?-\d", entry))
+        if isinstance(mutate, list) and all(isinstance(one, str) for one in mutate)
+        else (),
     )
 
 
@@ -389,7 +394,7 @@ def test_the_population_is_the_configs_list_of_the_tracked_files(
     found: list[str] = []
     planted = dict.fromkeys(files, "") | {"it.json": json.dumps(config)}
     with trees.standing(planted):
-        refused = words(lambda: found.extend(mt.population("it.json", among)))
+        refused = words(lambda: found.extend(mt.tracked_population("it.json", among)))
     matched = files & {"src/a.ts", "src/c.ts"}
     if config.get("mutate") != ["src/*.ts", "!src/b.ts"]:
         # Any other list may name some of them.
@@ -722,21 +727,28 @@ LINES = st.lists(st.integers(1, 99), max_size=3)
     listing=stryker.LISTING,
     comments=st.dictionaries(st.sampled_from(["a.ts", "é b.ts"]), LINES),
     index=st.none() | st.integers(0, 2),
+    named=st.booleans(),
     noise=st.lists(VALUE.filter(lambda line: "comments" not in line), max_size=3),
 )
-def test_the_comments_are_what_the_plugin_noted_of_each_file(
+def test_the_population_is_what_the_plugin_noted_of_each_file(
     listing: Listing,
     comments: dict[str, list[int]],
     index: int | None,
     noise: list[str],
+    *,
+    named: bool,
 ) -> None:
-    """Whatever else StrykerJS logs; and the plugin is told what to blank."""
+    """Whatever else StrykerJS logs; and the plugin is told what to blank.
+
+    A mutant of a file it noted nothing of is refused, and so is a whole
+    list of no file.
+    """
     blanked = {} if index is None else dict.fromkeys(comments, index)
     told: list[object] = []
 
-    def discover(_stryker: str, config: str, selection: Selection) -> Discovered:
+    def discover(_stryker: str, config: str, selection: Selection | None) -> Discovered:
         running = decoded.as_object(decoded.json_file(Path(config)), "it")
-        told.append((running["comments"], running["kept"], {**selection}))
+        told.append((running["comments"], running["kept"], selection))
         notes = [{"path": name, "lines": lines} for name, lines in absolute.items()]
         log = [f"02:57:09 (1) WARN comments {json.dumps(note)}" for note in notes]
         return Discovered(stryker.listed(listing), "\n".join([*noise, *log]))
@@ -744,18 +756,30 @@ def test_the_comments_are_what_the_plugin_noted_of_each_file(
     with folder() as patched:
         absolute = {str(Path.cwd() / path): lines for path, lines in comments.items()}
         patched.setattr(stryker_discover, "discover", discover)
-        found = mt.commented({"kept": True}, [*comments], blanked)
-    assert found == (listing, comments)
+        among = [*comments] if named else None
+        found = outcome(lambda: mt.population({"kept": True}, among, blanked))
+    unread = {mutant.path for mutant in listing} - comments.keys()
+    if unread:
+        assert str(found) == (
+            f"StrykerJS lists mutants of {min(unread)}, and the belt's plugin"
+            " noted nothing of it"
+        )
+    elif not comments and not named:
+        assert str(found) == "`mutate` names no file StrykerJS reads"
+    else:
+        assert found == (listing, comments)
+        assert not isinstance(found, findings.RefusedError)
+        assert [*found.comments] == sorted(comments)
     assert told == [
         (
             {} if index is None else dict.fromkeys(absolute, index),
             True,
-            dict.fromkeys(comments, ()),
+            dict.fromkeys(comments, ()) if named else None,
         )
     ]
 
 
-NOTE = st.fixed_dictionaries({"path": st.just("/a.ts"), "lines": LINES})
+NOTE = st.fixed_dictionaries({"path": st.just("/tree/a.ts"), "lines": LINES})
 
 
 @given(NOTE.flatmap(broken))
@@ -766,13 +790,13 @@ def test_a_note_of_another_shape_is_refused(note: object) -> None:
     log = f"02:57:09 (1) WARN comments {json.dumps(note)}\n"
     with pytest.MonkeyPatch.context() as patched:
         patched.setattr(stryker_discover, "discover", lambda *_: Discovered({}, log))
-        patched.setattr(Path, "cwd", lambda: Path("/"))
-        found: list[mt.Commented] = []
-        refused = words(lambda: found.append(mt.commented({}, ["a.ts"], {})))
+        patched.setattr(Path, "cwd", lambda: Path("/tree"))
+        found: list[mt.Population] = []
+        refused = words(lambda: found.append(mt.population({}, ["a.ts"])))
     assert len(refused) + len(found) == 1
     for one in found:
         assert isinstance(note, dict)
-        assert one.comments == {"a.ts": note["lines"]}
+        assert one.comments == {note["path"].removeprefix("/tree/"): note["lines"]}
 
 
 # What the gate's runners keep.
@@ -888,8 +912,10 @@ def test_the_count_is_written_and_a_stale_comment_red_after_it(
             patched.setenv("GITHUB_OUTPUT", output)
         patched.setattr(mt, "ready", lambda: skip)
         patched.setattr(mutation_diff, "measured", lambda _language: "base")
-        patched.setattr(mt, "listed", lambda _base: mt.Listed({}, left, {}, listing))
-        patched.setattr(mt, "stranded", lambda _base: mt.refusals(stale))
+        touched = mt.Population({}, {})
+        found = mt.Listed(touched, {}, left, {}, listing)
+        patched.setattr(mt, "listed", lambda _base: found)
+        patched.setattr(mt, "stale", lambda _touched: mt.refusals(stale))
         refused = words(mt.count_mutants)
         wrote = Path("out").read_text() if Path("out").exists() else ""
     said = out.getvalue()
