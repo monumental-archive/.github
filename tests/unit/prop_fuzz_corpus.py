@@ -312,7 +312,7 @@ class Built:
                     " corpus — libFuzzer says:"
                 ),
                 *(f"  {remedy}" for remedy in fc.FIX),
-                *decoded.shown_text(log(said)).rstrip("\n").split("\n"),
+                *printed(decoded.shown_text(log(said))).split("\n")[:-1],
             )
         ]
 

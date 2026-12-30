@@ -41,9 +41,10 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import regression_count as rc
-from belt import tracked, workflow_command
+from belt import tracked
 from tests.support import histories
 from tests.support.ended import ended
+from tests.support.workflow_command import printed
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -436,7 +437,7 @@ class Window:
             return rc.UNCLASSIFIABLE, "empty diff"
         path = f"d{day}/{edit.path}"
         if edit.kind == "test":
-            return rc.TEST_ADDED, path
+            return rc.TEST_ADDED, shown(path)
         return judged([Edit(path, edit.kind, None, "x\n")])
 
 
@@ -612,10 +613,14 @@ def left(history: histories.History, asked: Asked, root: str) -> Generator[None]
 TESTED = Edit("test_f.py", "test", None, "x\n")
 SUBJECT = Subject("fix: g", fix=True, scope=None, body="")
 FIXED = Window(((SUBJECT, TESTED, None),), None, None)
+# The same, its test's path holding a byte that is no text.
+ODDLY = dataclasses.replace(TESTED, path="d\udcff/test_f.py")
+FIXED_ODDLY = dataclasses.replace(FIXED, commits=((SUBJECT, ODDLY, None),))
 
 
 @given(FORMAT, ASKED)
 @example("sha1", Asked(FIXED, None, "born", "option"))
+@example("sha1", Asked(FIXED_ODDLY, None, "born", "option"))
 def test_the_command_reports_the_window(
     repos: dict[str, histories.History], name: str, asked: Asked
 ) -> None:
@@ -639,5 +644,4 @@ def test_the_command_reports_the_window(
         return
     assert (said.status, said.err) == (0, "")
     report, page = asked.reports(shas)
-    lines = map(workflow_command.plain, report.removesuffix("\n").split("\n"))
-    assert (said.out, written) == ("".join(f"{line}\n" for line in lines), page)
+    assert (said.out, written) == (printed(report), page)
