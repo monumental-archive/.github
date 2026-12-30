@@ -344,6 +344,7 @@ def test_an_undeclared_task_file_is_a_task_of_its_own(
             "#!/usr/bin/env bash\necho 1\nset -euo pipefail\n", 2, id="set not leading"
         ),
         pytest.param(OPENING + "set -euo pipefail\n", 1, id="a second set"),
+        pytest.param(OPENING + "echo 'a\u2028b\fc'\n", 1, id="a newline alone ends"),
     ],
 )
 def test_the_leading_set_line_is_not_counted(source: str, weight: int) -> None:
@@ -403,6 +404,14 @@ def test_a_task_file_with_no_shebang_is_red_by_name(
             " unanswered or sets a variable it loses there\n"
         ),
     )
+
+
+def test_an_empty_task_file_is_red(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A file of no line has no shebang: named, never a crash (#3566)."""
+    assert opened(planted, "") == 1
+    assert f"lint:task-shell: mise-tasks/lint/x{UNOPENED}" in capfd.readouterr().err
 
 
 @pytest.mark.parametrize(

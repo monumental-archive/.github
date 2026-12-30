@@ -3,6 +3,8 @@
 The example rows over the runner and its stand-in pytest are
 `test_property_runner.py`'s; these are the properties.
 
+- Judgment (J): a run holds only where the collection and the run both
+  did, and the audit's seed is the one given or a fresh one, said (#3663).
 - Refusal (R): any argument list that names no profile and a file is
   a usage error, exit 2, never a traceback.
 - Invariance (V): for any n, the shards 1/n to n/n partition the files:
@@ -13,8 +15,13 @@ The example rows over the runner and its stand-in pytest are
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import io
 import os
+import sys
+import tempfile
+import time
+import types
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -22,12 +29,13 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings, launcher, tree
+from belt import findings, launcher, session, tree
 from belt.testing import property_runner
 from tests.support import shared as support
+from tests.support.ended import Ended, ended
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
 
 
 def recorder(
@@ -69,12 +77,27 @@ def sharded(spec: str) -> bool:
     return spec not in {"", "1/1"}
 
 
-# The command line every run takes.
-@given(st.integers(1, 16), st.integers(1, 6))
-def test_every_run_takes_the_belt_config_and_its_plugin(count: int, files: int) -> None:
-    """Every belt run's arguments, the plugin, the profile; workers capped."""
+# The command line every run takes, each part drawn there or left out.
+@given(
+    profile=st.sampled_from(sorted(property_runner.LABELS)),
+    count=st.none() | st.integers(0, 16),
+    files=st.integers(1, 6),
+    seed=st.none() | st.integers(0, 2**64),
+    report=st.none() | st.just(Path("reports/x.pytest.xml")),
+)
+def test_every_run_takes_the_belt_config_and_its_plugin(
+    *,
+    profile: str,
+    count: int | None,
+    files: int,
+    seed: int | None,
+    report: Path | None,
+) -> None:
+    """The belt's own arguments, then a seed, workers and a report where named."""
     names = [Path(f"prop_{i}.py") for i in range(files)]
-    argv = property_runner.arguments("gate", names, seed=None, count=count, report=None)
+    argv = property_runner.arguments(
+        profile, names, seed=seed, count=count, report=report
+    )
     assert argv[:6] == [
         "-c",
         str(tree.MISE / "pytest.toml"),
@@ -84,18 +107,230 @@ def test_every_run_takes_the_belt_config_and_its_plugin(count: int, files: int) 
         f"pythonpath={tree.ROOT}",
     ]
     assert argv[6:8] == ["-p", property_runner.PLUGIN]
-    assert "--hypothesis-profile=gate" in argv
-    assert argv[-files:] == [str(n) for n in names]
-    assert argv[argv.index("-n") + 1] == str(min(count, files))
+    want = [f"--hypothesis-profile={profile}", "-q"]
+    if seed is not None:
+        want += [f"--hypothesis-seed={seed}", "--durations=10"]
+    if count is not None:
+        # At least one worker, at most a file each.
+        want += ["-n", str(min(max(count, 1), files))]
+    if report is not None:
+        want += ["--junitxml", str(report), "-o", "junit_family=xunit1"]
+    assert argv[8:] == [*want, *(str(name) for name in names)]
+
+
+class Plugin(types.ModuleType):
+    """The plugin as the runner reads it after a collection: its refusals."""
+
+    def __init__(self, refused: list[str]) -> None:
+        """Hold what the collection refused."""
+        super().__init__(property_runner.PLUGIN)
+        self.REFUSED = refused
+
+
+# More digits than Python reads as a number.
+LONG = "1" * 4301
+LINE = st.from_regex(r"[a-z]{1,4}\.py: [a-z]{1,8}", fullmatch=True)
+
+
+class Fuzzer:
+    """HypoFuzz as the runner starts it: it ends by itself, or never."""
+
+    def __init__(self, at: int | None, status: int) -> None:
+        """Hold the second it ends at, if any, and its status then."""
+        self.at = at
+        self.status = status
+        self.now = 0
+        self.argv: list[str] = []
+        self.env: dict[str, str] = {}
+
+    @property
+    def process(self) -> Fuzzer:
+        """Stand in for the process a session holds."""
+        return self
+
+    @property
+    def returncode(self) -> int | None:
+        """Read its status, None while it runs."""
+        return None if self.running() else self.status
+
+    def running(self) -> bool:
+        """Say whether it still runs.
+
+        Returns:
+            True until its second comes.
+
+        """
+        return self.at is None or self.now < self.at
+
+    def clock(self) -> float:
+        """Read the row's own clock.
+
+        Returns:
+            The seconds waited.
+
+        """
+        return float(self.now)
+
+    def wait(self, seconds: float) -> None:
+        """Let a second pass, however short the wait asked for."""
+        del seconds
+        self.now += 1
+
+    @contextlib.contextmanager
+    def started(
+        self, argv: list[str], env: dict[str, str], *streams: None
+    ) -> Generator[Fuzzer]:
+        """Stand in for the session a tool is started in.
+
+        Yields:
+            The fuzzer, running.
+
+        """
+        del streams
+        self.argv, self.env = argv, env
+        yield self
+
+
+@dataclasses.dataclass(frozen=True)
+class Said:
+    """What each part of a run answers."""
+
+    refused: list[str]
+    # The statuses of the collection, the run and the audit's replay.
+    collected: int
+    ran: int
+    replayed: int
+    # When the fuzzer ends by itself, if it does, how, and what it saved.
+    fuzzed: int | None
+    ends: int
+    saved: bool
+
+
+STATUS = st.sampled_from([0, 0, 0, 1, 5])
+SECONDS = 3
+SAID = st.builds(
+    Said,
+    refused=st.just(list[str]()) | st.lists(LINE, max_size=2),
+    collected=STATUS,
+    ran=STATUS,
+    replayed=STATUS,
+    fuzzed=st.none() | st.integers(0, 2 * SECONDS),
+    ends=st.sampled_from([0, 7]),
+    saved=st.sampled_from([True, True, False]),
+)
+HELD = Said([], 0, 0, 0, None, 0, saved=True)
+
+
+def run_of(
+    profile: str, environ: dict[str, str], said: Said
+) -> tuple[Ended, list[list[str]], Fuzzer]:
+    """Run a profile over one file, pytest and the fuzzer stood in.
+
+    Returns:
+        How the run ended, each pytest command line, and the fuzzer.
+
+    """
+    calls: list[list[str]] = []
+    statuses = iter([said.collected, said.ran, said.replayed])
+    fuzzer = Fuzzer(said.fuzzed, said.ends)
+
+    def stand_in(argv: list[str]) -> int:
+        calls.append(argv)
+        return next(statuses)
+
+    def held() -> int:
+        before = findings.written()
+        status = property_runner.run(
+            profile, [Path("prop_x.py")], environ, pytest_main=stand_in
+        )
+        # The launcher reds a finding by itself: the status says so too.
+        assert (status != 0) is (findings.written() > before)
+        return status
+
+    with (
+        tempfile.TemporaryDirectory() as scratch,
+        pytest.MonkeyPatch.context() as patched,
+    ):
+        if said.saved:
+            Path(scratch, "examples").mkdir()
+        patched.setitem(sys.modules, property_runner.PLUGIN, Plugin(said.refused))
+        patched.setattr(sys, "dont_write_bytecode", sys.dont_write_bytecode)
+        patched.setattr(tempfile, "mkdtemp", lambda **_: scratch)
+        patched.setattr(session, "started", fuzzer.started)
+        patched.setattr(time, "monotonic", fuzzer.clock)
+        patched.setattr(time, "sleep", fuzzer.wait)
+        patched.setenv("FUZZ_SECONDS", str(SECONDS))
+        # What a run sets for the workers it starts is put back.
+        for name in (property_runner.STORAGE, "PYTHONDONTWRITEBYTECODE"):
+            patched.setenv(name, "")
+        done = ended(property_runner.LABELS[profile], held)
+    return done, calls, fuzzer
+
+
+# A whole run: what the collection says, the run, and the guided pass.
+@given(st.sampled_from(sorted(property_runner.LABELS)), SAID)
+@example("audit", HELD)
+@example("audit", dataclasses.replace(HELD, saved=False))
+@example("audit", dataclasses.replace(HELD, fuzzed=SECONDS))
+@example("audit", dataclasses.replace(HELD, fuzzed=0))
+@example("audit", dataclasses.replace(HELD, ran=1))
+def test_a_run_holds_only_where_every_part_of_it_did(profile: str, said: Said) -> None:
+    """0 where each part ended well; each other end is said, once."""
+    label = property_runner.LABELS[profile]
+    done, calls, fuzzer = run_of(profile, {}, said)
+    assert "--collect-only" in calls[0]
+    if said.refused or said.collected:
+        whole = f"pytest could not collect the files (exit {said.collected})"
+        lines = said.refused or [whole]
+        assert len(calls) == 1
+        assert (done.status, done.err) == (1, "".join(f"{label}: {x}\n" for x in lines))
+        return
+    red = [f"{label}: "] if said.ran else []
+    if profile == "audit":
+        assert "--hypothesis-profile=replay" in calls[2]
+        assert fuzzer.argv[1] == "fuzz"
+        # Its budget is spent, or it ended first with a status of its own.
+        # At the budget's own second it has ended too, and says its status.
+        early = said.fuzzed is not None and said.fuzzed <= SECONDS
+        if said.replayed:
+            red.append(f"{label}: the guided pass's replay exited {said.replayed} ")
+        elif early:
+            ended_first = f"ended before its {SECONDS}s (exit {said.ends})"
+            red.append(f"{label}: the guided pass {ended_first}")
+        elif not said.saved:
+            red.append(f"{label}: the guided pass reached no test in its {SECONDS}s")
+    assert len(calls) == (3 if profile == "audit" else 2)
+    assert done.status == (1 if red else 0)
+    got = done.err.splitlines()
+    assert len(got) == len(red)
+    assert all(line.startswith(start) for line, start in zip(got, red, strict=True))
+
+
+@given(st.none() | st.text(max_size=4) | st.integers(0, 2**64).map(str))
+@example("²")
+@example(LONG)
+def test_the_audits_seed_is_the_one_given_or_a_fresh_one(named: str | None) -> None:
+    """Printed before anything runs, and handed to the run; never the gate's."""
+    environ = {} if named is None else {property_runner.SEED: named}
+    done, calls, _ = run_of("audit", environ, HELD)
+    [seed] = [word for word in calls[1] if word.startswith("--hypothesis-seed=")]
+    number = seed.partition("=")[2]
+    if named is not None and named.isdecimal() and named != LONG:
+        assert int(number) == int(named)
+    first = f"seed {number} (reproduce: {property_runner.SEED}={number})\n"
+    assert done.out.partition(": ")[2].startswith(first)
+    _, gates, _ = run_of("gate", environ, HELD)
+    assert not any("seed" in word for call in gates for word in call)
 
 
 @given(st.text(max_size=4))
 @example("²")
+@example(LONG)
 @example("¹")
 def test_workers_are_a_positive_number_or_the_cores(named: str) -> None:
     """ORG_TEST_WORKERS when positive digits, else the cores, at most eight."""
     got = property_runner.workers({property_runner.WORKERS: named})
-    if named.isdecimal() and int(named) > 0:
+    if named.isdecimal() and named != LONG and int(named) > 0:
         assert got == int(named)
     else:
         assert got == min(os.cpu_count() or 1, property_runner.MAX_WORKERS)
@@ -168,6 +403,7 @@ def test_the_shards_partition_the_files(files: list[str], n: int) -> None:
         max_size=6,
     ).filter(sharded)
 )
+@example(f"1/{LONG}")
 def test_a_malformed_shard_is_refused_by_name(spec: str) -> None:
     """R: a value that is not k/n is exit 2, the value named; k/n is read."""
     err = io.StringIO()

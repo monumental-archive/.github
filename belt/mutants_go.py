@@ -197,6 +197,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from belt import (
+    arguments,
     decoded,
     findings,
     go_toolchain,
@@ -281,10 +282,10 @@ FORM = (
 )
 # A line that holds a record: the code before it, its mark and its
 # fields. The three fields that name a mutant of its type are read
-# together or not at all.
+# together or not at all, and no line has a column of ten digits.
 RECORD = re.compile(
     rf"(?P<before>.*?)(?P<mark>{'|'.join(Mark)})\s*(?P<kind>\S*)"
-    r"(?:\s+(?P<column>[0-9]+)\s+(?P<original>\S+)\s+(?P<written>\S+))?"
+    r"(?:\s+(?P<column>[0-9]{1,9})\s+(?P<original>\S+)\s+(?P<written>\S+))?"
     r"\s*(?P<reason>.*?)\s*"
 )
 # gomu's own comment that leaves mutants out, as its parser reads one.
@@ -302,7 +303,7 @@ NOTHING = re.compile(
     r"^No (?:mutants selected from changed lines|files to mutate)", re.MULTILINE
 )
 # The line of gomu's dry run that says how many mutants it found.
-FOUND = re.compile(r"^Total: (?P<count>\d+) mutant\(s\) across ", re.MULTILINE)
+FOUND = re.compile(r"^Total: (?P<count>[0-9]{1,9}) mutant\(s\) across ", re.MULTILINE)
 # How gomu's error begins where the tests do not build under a mutant.
 UNBUILT = "failed to build the tests:"
 # A compiler error names its place: `file.go:LINE:COL: message`.
@@ -552,8 +553,8 @@ class Result:
     @property
     def reason(self) -> str:
         """Why it was not judged: gomu's error, then the compiler's, a line each."""
-        said = (self.error or "no error given").splitlines()[0]
-        lines = self.output.splitlines()
+        said = decoded.lines(self.error or "no error given")[0]
+        lines = decoded.lines(self.output)
         compiler = next((line for line in lines if COMPILER.search(line)), None)
         return f"{said}: {compiler}" if compiler else said
 
@@ -672,7 +673,7 @@ def records_in(path: str, text: str) -> list[Record]:
 
     """
     found = []
-    lines = text.splitlines()
+    lines = decoded.lines(text)
     site = len(lines) + 1
     # From the last line up, so the line below a record is already read.
     for number, content in reversed(list(enumerate(lines, 1))):
@@ -719,7 +720,7 @@ def patterns() -> list[str]:
     found = []
     for path in tracked.files(ADOPTION, f"*/{ADOPTION}"):
         text = decoded.text_file(Path(path))
-        for number, line in enumerate(text.splitlines(), 1):
+        for number, line in enumerate(decoded.lines(text), 1):
             bare = line.strip()
             if bare and not bare.startswith("#"):
                 found.append(f"{path}:{number}: {line}")
@@ -736,7 +737,7 @@ def ignores() -> list[str]:
     return [
         f"{path}:{number}"
         for path in tracked.files("*.go", ":!vendor/**")
-        for number, line in enumerate(decoded.text_file(Path(path)).splitlines(), 1)
+        for number, line in enumerate(decoded.lines(decoded.text_file(Path(path))), 1)
         if IGNORE.search(line)
     ]
 
@@ -759,16 +760,19 @@ def listing(tools: Toolchain) -> list[Package]:
         Each package with its directory and Go files.
 
     Raises:
-        GoRefusedError: `go list` failed.
+        GoRefusedError: `go list` failed, or printed a line that is no
+            package's.
 
     """
     done = run_tool([tools.go, "list", "-f", LISTING, "./..."], tools.env)
     if done.returncode != 0:
         raise GoRefusedError(f"go list exited {done.returncode}")
     packages = []
-    for line in sorted(done.stdout.splitlines()):
-        fields = line.split("\t")
-        packages.append(Package(fields[0], fields[1], tuple(fields[2:])))
+    for line in sorted(decoded.lines(done.stdout)):
+        path, *rest = line.split("\t")
+        if not rest:
+            raise GoRefusedError(f"go list named no directory: {line}")
+        packages.append(Package(path, rest[0], tuple(rest[1:])))
     return packages
 
 
@@ -779,7 +783,7 @@ def generated(path: Path) -> bool:
         True for a generated file.
 
     """
-    for line in decoded.text_file(path).splitlines():
+    for line in decoded.lines(decoded.text_file(path)):
         if line.startswith("package "):
             return False
         if GENERATED.match(line):
@@ -875,7 +879,7 @@ def gomu(tools: Toolchain, arguments: Sequence[str]) -> str:
     if status != 0:
         raise GoRefusedError(
             f"gomu exited {status}; the end of its output:",
-            text.splitlines()[-SHOWN:],
+            decoded.lines(text)[-SHOWN:],
         )
     return text
 
@@ -1081,7 +1085,9 @@ def sources(tools: Toolchain) -> set[str]:
         relative(f"{package.directory}/{file}", root)
         for package in listing(tools)
         for file in package.files
-        if not generated(Path(package.directory, file))
+        if not generated(
+            decoded.as_path(f"{package.directory}/{file}", "a file go list names")
+        )
     }
 
 
@@ -1386,7 +1392,9 @@ def main(argv: list[str]) -> int:
     lists = modes.add_parser(
         "listing", help="say which of the gate's runners to start, for GITHUB_OUTPUT"
     )
-    lists.add_argument("runners", type=int, help="the most runners to start")
+    lists.add_argument(
+        "runners", type=arguments.count, help="the most runners to start"
+    )
     modes.add_parser("gate", help="run this shard of the mutants a change touches")
     verdict = modes.add_parser("verdict", help="judge every shard's report")
     verdict.add_argument("directory", type=Path, help="where the shards' reports are")

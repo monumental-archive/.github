@@ -695,3 +695,10 @@ def test_a_claim_that_cannot_be_made_is_red_by_name(claim_state: ClaimState) -> 
     assert refused(target, claim_state.run_dir) == (
         f"test: could not claim {target}: [Errno 20] Not a directory: '{target}'"
     )
+
+
+def test_a_pid_no_process_can_have_is_not_live(tmp_path: Path) -> None:
+    """One past the system's type, in a name nothing here makes (#3662)."""
+    named = tmp_path / f"org-coverage-{2**31}"
+    named.mkdir()
+    assert not coverage_owner.live(str(named))

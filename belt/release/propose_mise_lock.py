@@ -75,10 +75,19 @@ request's branch and the commit `belt lock-follow` ran on.
 from __future__ import annotations
 
 import argparse
+import json
 import re
 from pathlib import Path
 
-from belt import findings, inputs, lock_follow, lock_idempotent, standing_issue
+from belt import (
+    decoded,
+    findings,
+    inputs,
+    lock_follow,
+    lock_idempotent,
+    standing_issue,
+    workflow_command,
+)
 from belt.release import forge, proposal
 
 BRANCH = "mise-lock"
@@ -187,7 +196,7 @@ def deleted(candidates: Path) -> list[str]:
     )
     if not handed:
         return []
-    paths = proposal.handed_text(listed, "lock-follow's list").splitlines()
+    paths = decoded.lines(proposal.handed_text(listed, "lock-follow's list"))
     refusals = [
         f"refused {path}: {why}" for path in paths if (why := lock_path_refusal(path))
     ]
@@ -220,7 +229,7 @@ def plan_follow_mode() -> int:
     keyed = inputs.required("KEY_PASSED", KEY_WHY) == "true"
     files, gone = followed()
     moved = len(files) + len(gone)
-    proposal.write_outputs(outputs, writes=bool(moved) and keyed)
+    workflow_command.assign(outputs, {"writes": json.dumps(bool(moved) and keyed)})
     if not moved:
         print("nothing to add: every lock is what this head's pins need")
     elif not keyed:
@@ -267,13 +276,13 @@ def plan_mode() -> int:
     handed = check(candidates)
     if handed is None and audit != "success":
         print("the audit handed over no lock and did not pass: no proposal is touched")
-        proposal.write_outputs(outputs, writes=False)
+        workflow_command.assign(outputs, {"writes": "false"})
         return 0
     locks = {} if handed is None else handed[0]
     head = forge.head(repo, default)
     files = proposal.unheld(locks, proposal.blobs(repo, head))
     writes = proposal.writes(repo, BRANCH, files)
-    proposal.write_outputs(outputs, writes=writes and keyed == "true")
+    workflow_command.assign(outputs, {"writes": json.dumps(writes and keyed == "true")})
     if not writes:
         print("nothing to propose: every lock is what `mise lock` writes today")
     elif keyed != "true":

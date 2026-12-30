@@ -76,7 +76,7 @@ def flag_words(text: str) -> list[str]:
 
     """
     words: list[str] = []
-    for line in text.splitlines():
+    for line in decoded.lines(text):
         words.extend(line.partition("#")[0].split())
     return words
 

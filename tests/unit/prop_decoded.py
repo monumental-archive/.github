@@ -10,6 +10,11 @@ The properties of `test_decoded.py`'s rows:
   writes.
 - Depth (D): nesting up to MAX_DEPTH decodes and deeper is refused by
   the bound, whatever the interpreter's stack, arrays and objects alike.
+- Markdown (M): a text `markdown_text` gives holds no NUL, and every
+  character that is not one is as it was (#3721).
+- Lines (L): `lines` gives as many as the text has newlines, and one
+  more where text follows the last; none holds one. `ended_lines` gives
+  as many, which joined are the text. Bytes read as their text does.
 - Refusal (N): a document with a lone surrogate in any string or key, a
   number no float holds and a string no path holds are each the named
   refusal, and every other one is its value (#3685).
@@ -49,6 +54,10 @@ def answers(load: Loader, source: bytes) -> bool:
     except decoded.UndecodableError:
         return True
     return True
+
+
+# Any text, the characters another tool ends a line at among it.
+TEXT = st.one_of(st.text(), st.text(alphabet="ab\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"))
 
 
 # T: a value or UndecodableError, and nothing else, from any input.
@@ -92,6 +101,22 @@ def test_either_side_of_the_bound(depth: int, opener: str) -> None:
     assert f"nested deeper than {decoded.MAX_DEPTH} levels" == str(caught.value)
 
 
+# L: a line ends at a newline and at nothing else.
+@given(TEXT)
+@example("")
+@example("a\r\nb\rc\n")
+def test_a_line_is_a_newline_s(text: str) -> None:
+    """The count of newlines, one more where the text does not end in one."""
+    found = decoded.lines(text)
+    ended = decoded.ended_lines(text)
+    after = text.rpartition("\n")[2]
+    assert len(found) == len(ended) == text.count("\n") + bool(after)
+    assert not any("\n" in line for line in found)
+    assert "".join(ended) == text
+    assert decoded.lines(text.encode()) == [line.encode() for line in found]
+    assert decoded.ended_lines(text.encode()) == [line.encode() for line in ended]
+
+
 # T: a failed tool's words are shown, whatever bytes they are.
 @given(st.binary() | st.text().map(str.encode))
 @example(b"a\xff\r\n")
@@ -105,6 +130,16 @@ def test_any_words_are_shown(source: bytes) -> None:
         assert "\\x" in said
         return
     assert said == read
+
+
+# M: a text given to GitHub to show holds no NUL.
+@given(st.text() | st.text("\0a"))
+def test_a_text_to_show_holds_no_nul(text: str) -> None:
+    """Each is U+FFFD, and every other character is where it was."""
+    shown = decoded.markdown_text(text)
+    assert "\0" not in shown
+    was = zip(text, shown, strict=True)
+    assert all(now == ("\ufffd" if old == "\0" else old) for old, now in was)
 
 
 # N: what a caller could not print, open or count is refused where it is read.

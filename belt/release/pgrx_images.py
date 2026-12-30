@@ -18,7 +18,7 @@ attests, so the image has one byte path.
 
 For each of amd64 and arm64 it extracts
 `<tarballs>/<name>-<version>-pg<major>-linux-<arch>.tar.gz` into
-`staged/<arch>/` and copies the Debian tree the tarball installs,
+`staged/<arch>/tarball/` and copies the Debian tree the tarball installs,
 `pkgroot/usr/lib/postgresql/<major>/lib` and
 `pkgroot/usr/share/postgresql/<major>/extension`, into
 `staged/<arch>/image/lib` and `staged/<arch>/image/share/extension`.
@@ -33,6 +33,7 @@ Refusals, each on stderr as an error workflow command and exit 1:
 - a missing tarball: the extension build did not produce that cell;
 - a tarball without its `lib` or `extension` directory, or without
   either directory of notices;
+- a notice that is a link to nothing: it would not be shipped;
 - a tarball whose `extension` directory does not hold one control file.
 
 THE RECIPE'S DOCKERFILE. The Dockerfile for one of the consumer
@@ -90,6 +91,7 @@ and the tracked-file producer (#1986) it sources, mounted read-only.
 """
 
 import argparse
+import contextlib
 import shutil
 import subprocess
 import sys
@@ -97,7 +99,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import archives, decoded, findings
+from belt import archives, decoded, findings, pg_major
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -105,6 +107,28 @@ if TYPE_CHECKING:
 ARCHES = ("amd64", "arm64")
 # The directories of notices a release tarball holds beside `pkgroot/`.
 NOTICES = (Path("LICENSES"), Path("THIRD-PARTY-LICENSES"))
+
+
+def major(pg: str, subject: str = "") -> int:
+    """Read a Postgres major, `subject` the file that names it.
+
+    The mapping's keys and `--pg` are majors, each spelled as its own
+    number: `17.2` is a version, and `018` names no row.
+
+    Returns:
+        It, as the number majors order by.
+
+    Raises:
+        findings.RefusedError: it is not written as one.
+
+    """
+    with contextlib.suppress(decoded.UndecodableError):
+        number = pg_major.major_of(pg)
+        if str(number) == pg:
+            return number
+    raise findings.RefusedError(
+        f"{pg!r} is not a Postgres major", subject=subject, annotate=True
+    )
 
 
 def tarball_name(crate_dir: str, version: str, pg: str, arch: str) -> str:
@@ -126,8 +150,9 @@ def stage_arch(tarball: Path, pg: str, arch_dir: Path, shown: str) -> None:
     propagates.
 
     Raises:
-        findings.RefusedError: the tarball is missing, or lacks `lib`,
-            `extension` or a directory of notices.
+        findings.RefusedError: the tarball is missing, lacks `lib`,
+            `extension` or a directory of notices, or holds a notice that
+            is a link to nothing.
 
     """
     if not tarball.is_file():
@@ -135,18 +160,27 @@ def stage_arch(tarball: Path, pg: str, arch_dir: Path, shown: str) -> None:
             f"missing {shown} — the extension build did not produce this cell",
             annotate=True,
         )
-    archives.extract(tarball, arch_dir)
+    # Beside the image, so nothing but what is copied can reach it.
+    unpacked = arch_dir / "tarball"
+    archives.extract(tarball, unpacked)
     lib = Path("pkgroot/usr/lib/postgresql") / pg / "lib"
     share = Path("pkgroot/usr/share/postgresql") / pg / "extension"
     for rel in (lib, share, *NOTICES):
-        if not (arch_dir / rel).is_dir():
+        if not (unpacked / rel).is_dir():
             raise findings.RefusedError(f"{shown} has no {rel}", annotate=True)
-    image = arch_dir / "image"
-    shutil.copytree(arch_dir / lib, image / "lib", symlinks=True)
-    shutil.copytree(arch_dir / share, image / "share" / "extension", symlinks=True)
-    licences = image / "usr" / "share" / "licenses" / extension_name(arch_dir / share)
     for rel in NOTICES:
-        shutil.copytree(arch_dir / rel, licences / rel)
+        for notice in sorted((unpacked / rel).rglob("*")):
+            if not notice.exists():
+                raise findings.RefusedError(
+                    f"{shown}: {notice.relative_to(unpacked)} is a link to nothing",
+                    annotate=True,
+                )
+    image = arch_dir / "image"
+    shutil.copytree(unpacked / lib, image / "lib", symlinks=True)
+    shutil.copytree(unpacked / share, image / "share" / "extension", symlinks=True)
+    licences = image / "usr" / "share" / "licenses" / extension_name(unpacked / share)
+    for rel in NOTICES:
+        shutil.copytree(unpacked / rel, licences / rel)
 
 
 class Cell(NamedTuple):
@@ -239,7 +273,7 @@ def read_object(path: Path, load: Callable[[Path], object]) -> dict[str, object]
     """
     try:
         return decoded.as_object(load(path), "the document")
-    except (OSError, decoded.UndecodableError) as err:
+    except decoded.UndecodableError as err:
         raise findings.RefusedError(str(err), subject=str(path), annotate=True) from err
 
 
@@ -333,8 +367,8 @@ def prove(proof: Proof) -> int:
     """Build and run each recipe the major has, copy first.
 
     Every refusal (an unreadable record, a staged tree without one
-    extension, a major with no build image, a reference not pinned by
-    digest) is met before the first docker call.
+    extension, a major with no build image or that is none, a reference
+    not pinned by digest) is met before the first docker call.
 
     Returns:
         0 when every recipe proved, else the failing docker call's status.
@@ -344,7 +378,7 @@ def prove(proof: Proof) -> int:
     ext = extension_name(proof.staged)
     base = base_image(proof.canon / "docker" / "pgrx-base-images.toml", proof.pg)
     ref = f"{proof.image}@{digest}"
-    below = int(proof.pg) < PATH_RECIPE_FLOOR
+    below = major(proof.pg) < PATH_RECIPE_FLOOR
     recipes = ["copy"] if below else ["copy", "path"]
     rendered = {r: consumer_dockerfile(r, ref, base, proof.pg) for r in recipes}
     canon = proof.canon.resolve()

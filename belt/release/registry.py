@@ -388,7 +388,7 @@ def read_metadata_digest(path: Path, refusal: str) -> str:
         digest = decoded.as_str(
             meta.get("containerimage.digest"), "containerimage.digest"
         )
-    except (OSError, decoded.UndecodableError) as e:
+    except decoded.UndecodableError as e:
         raise findings.RefusedError(
             f"{refusal}: {e}", subject=str(path), annotate=True
         ) from None
@@ -468,7 +468,7 @@ def read_digest(path: Path) -> str | None:
     """
     try:
         text = decoded.text_file(path)
-    except OSError, decoded.UndecodableError:
+    except decoded.UndecodableError:
         return None
     digest = text.rstrip("\n")
     return digest if DIGEST.fullmatch(digest) else None
@@ -532,12 +532,6 @@ def index_bytes(dry_run: bytes) -> bytes:
     return body
 
 
-def write_outputs(path: str, outputs: dict[str, str]) -> None:
-    """Append `key=value` lines to the step's GITHUB_OUTPUT."""
-    with Path(path).open("a") as f:
-        f.writelines(f"{k}={v}\n" for k, v in outputs.items())
-
-
 def assemble(reg: Registry, args: Args) -> int:
     """Assemble the per-architecture digests into one index, by digest.
 
@@ -578,8 +572,8 @@ def assemble(reg: Registry, args: Args) -> int:
     # registry-subjects: one index, one leg. The class varies nothing
     # above the per-architecture builds folded here, so the target is the
     # publisher's name for the whole of it.
-    write_outputs(
-        reg.need("GITHUB_OUTPUT"),
+    workflow_command.assign(
+        Path(reg.need("GITHUB_OUTPUT")),
         {
             "image": image,
             "digest": index,

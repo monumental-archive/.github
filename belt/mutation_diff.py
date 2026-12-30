@@ -22,9 +22,9 @@ hunk is placed in a function: a hunk that only deletes lines has no line
 in the new file.
 
 A SETTING OUTSIDE THE TREE CHANGES NOTHING (PINNED). `diff.noprefix`,
-`diff.mnemonicPrefix` and `color.diff` in a user's config change what a
-bare `git diff` prints, and a tool handed that diff finds no file in it,
-selects nothing and passes. git's own flags pin each.
+`diff.mnemonicPrefix`, `diff.submodule` and `color.diff` in a user's config
+change what a bare `git diff` prints, and a tool handed that diff finds no
+file in it, selects nothing and passes. git's own flags pin each.
 
 ONLY WHAT THE CHANGE TOUCHES, WHATEVER IT TOUCHES (#3059). The file that
 adopts a language's leg, and the leg's tool in a lockfile, can change
@@ -56,7 +56,17 @@ from collections import defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import findings, gate_cache_key, queue_head, shard, tracked, typed_std
+from belt import (
+    decoded,
+    findings,
+    inputs,
+    python_runs,
+    queue_head,
+    shard,
+    tracked,
+    typed_std,
+    workflow_command,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -73,6 +83,7 @@ PINNED = (
     "--no-ext-diff",
     "--no-textconv",
     "--find-renames",
+    "--submodule=short",
 )
 # Where one file's part of a diff begins; no line of a file's text does.
 SECTION = re.compile(r"^diff --git ", re.MULTILINE)
@@ -108,7 +119,7 @@ def dirty() -> list[str]:
 
     """
     command = ["status", "--porcelain", "--untracked-files=no"]
-    return os.fsdecode(tracked.answer("read the tree's state", command)).splitlines()
+    return decoded.lines(os.fsdecode(tracked.answer("read the tree's state", command)))
 
 
 def uncommitted(language: str) -> list[findings.RefusedError]:
@@ -186,26 +197,49 @@ def patch(base: str) -> bytes:
     return touched("diff", *PINNED, base, "--")
 
 
+def parted(listed: bytes) -> list[str]:
+    """Name the file of each part of a diff, from its `--raw -z` listing.
+
+    An entry is its modes, objects and status, then its path; a renamed
+    file's is its old path and then its new one.
+
+    Returns:
+        The path of each part, in order: a file's own twice where its type
+        changed.
+
+    """
+    named: list[str] = []
+    fields = iter(tracked.split(listed))
+    for entry in fields:
+        status = entry.rpartition(" ")[2][0]
+        path = next(fields)
+        if status == "R":
+            path = next(fields)
+        named += [path, path] if status == "T" else [path]
+    return named
+
+
 def edited(base: str) -> dict[str, list[range]]:
     """Read the lines the change leaves in each file it edits.
 
     A renamed file is its new name, and holds only the lines the rename
     came with; one renamed and nothing else is not in the answer.
 
-    git prints one part per file, in the order it names the files, so
-    each part is taken with its name and no name is read out of a diff.
+    One answer of git's names the files and then prints their parts, in one
+    order, so each part is taken with its name and no name is read out of a
+    diff. A file that became a link, or a link a file, has two parts: what
+    went, then what came.
 
     Returns:
         Each file's runs of added lines, in the file's order; none for a
         file that only lost lines.
 
     """
-    listed = touched("diff", "--name-only", "--find-renames", "-z", base, "--")
-    flags = ("--unified=0", "--inter-hunk-context=0")
-    diff = touched("diff", *PINNED, *flags, base, "--").decode(errors="replace")
-    parts = SECTION.split(diff)[1:]
+    flags = ("--raw", "-z", "--patch", "--unified=0", "--inter-hunk-context=0")
+    listed, _, diff = touched("diff", *PINNED, *flags, base, "--").partition(b"\0\0")
+    parts = SECTION.split(diff.decode(errors="replace"))[1:]
     found: dict[str, list[range]] = {}
-    for path, part in zip(tracked.split(listed), parts, strict=True):
+    for path, part in zip(parted(listed), parts, strict=True):
         for hunk in HUNK.finditer(part):
             runs = found.setdefault(path, [])
             start = int(typed_std.required(hunk, "start"))
@@ -248,13 +282,16 @@ def texts(source: bytes, path: str) -> dict[str, list[list[bytes]]]:
     by its name, a method of a class there as `Class.method`. mutmut makes
     no mutant in any other. Its text is every line from its first
     decorator to its last line, comments included, since a pragma is one.
-    A file that does not parse is `ast.parse`'s SyntaxError.
+    A file that does not parse is one of `python_runs.UNPARSED`, what
+    `ast.parse` raises.
 
     Returns:
-        Each name's texts, one for each time the file defines it.
+        Each name's texts, one for each time the file defines it, in the
+        file's order.
 
     """
-    lines = source.splitlines()
+    # By `ast`'s rule, whose numbers slice them.
+    lines = decoded.universal_lines(source)
     found: dict[str, list[list[bytes]]] = defaultdict(list)
 
     def read(body: list[ast.stmt], owner: str) -> None:
@@ -264,10 +301,11 @@ def texts(source: bytes, path: str) -> dict[str, list[list[bytes]]]:
                 found[owner + node.name].append(lines[first - 1 : node.end_lineno])
 
     tree = ast.parse(source, filename=path)
-    read(tree.body, "")
     for node in tree.body:
         if isinstance(node, ast.ClassDef):
             read(node.body, f"{node.name}.")
+        else:
+            read([node], "")
     return found
 
 
@@ -284,7 +322,7 @@ def texts_before(path: str, base: str) -> dict[str, list[list[bytes]]]:
         return {}
     try:
         return texts(touched("cat-file", "blob", held), path)
-    except SyntaxError:
+    except python_runs.UNPARSED:
         return {}
 
 
@@ -302,7 +340,7 @@ def functions(path: str, base: str) -> list[str]:
     """
     try:
         now = texts(Path(path).read_bytes(), path)
-    except SyntaxError as bad:
+    except python_runs.UNPARSED as bad:
         raise findings.RefusedError(f"does not parse: {bad}", subject=path) from bad
     before = texts_before(path, base)
     return [name for name, text in now.items() if before.get(name) != text]
@@ -330,8 +368,11 @@ def start(count: int, largest: int, runners: int) -> None:
     how many the plan gives the language.
     """
     of = min(max(1, largest // SLICE), runners) if largest else 0
-    gate_cache_key.write_outputs({
-        "count": str(count),
-        "shards": shard.numbers(of),
-        "of": str(of),
-    })
+    workflow_command.assign(
+        Path(inputs.required("GITHUB_OUTPUT")),
+        {
+            "count": str(count),
+            "shards": shard.numbers(of),
+            "of": str(of),
+        },
+    )

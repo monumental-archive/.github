@@ -12,6 +12,14 @@ generated repository declarations, manifests and nursery tables:
   manifest and section.
 - Idempotence (I): generating over a generated config changes nothing,
   and the org's own rules are never mutated.
+- Invariance (V): a package is declared by exactly the manifests that name
+  it in a section of dependencies, in the order given; a manifest that is
+  gone, is no JSON or holds another shape declares nothing (.github#3659).
+- Refusal (R): each tsconfig's resolved document is its decoded value, and
+  the first that is no JSON is refused by its tsconfig's name.
+- Invariance (V): every project is asked for its files where any project is
+  Node, and none is where none is; a document of another shape read before a
+  Node project is found is refused by its tsconfig's name (.github#3785).
 - Invariance (V): noNodejsModules is off for a file exactly when some
   project lists it and every project that lists it is Node, in
   whichever tsconfig and whichever spelling tsc printed (#2490).
@@ -23,35 +31,23 @@ the ordinary suite (`mise run test`) never imports this file.
 import copy
 import json
 import posixpath
+from pathlib import Path
 
+import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import biome_config as bc
-from belt import decoded
+from belt import decoded, findings, tsconfig
+from tests.support import prop_json, trees
+from tests.support.outcome import outcome
 
 DOMAINS = bc.Domains(
     identity={"react": ["react", "react-dom"], "vue": ["vue"], "qwik": []},
     org=["project", "types", "test"],
 )
 DOMAIN = st.sampled_from([*DOMAINS.identity, *DOMAINS.org, "nope"])
-SCALAR = st.none() | st.booleans() | st.integers() | st.text(max_size=6)
-
-
-def nested(inner: st.SearchStrategy[object]) -> st.SearchStrategy[object]:
-    """Wrap values in an array or an object.
-
-    Returns:
-        The strategy one level deeper.
-
-    """
-    return st.lists(inner, max_size=3) | st.dictionaries(
-        st.text(max_size=6), inner, max_size=3
-    )
-
-
-JSON = st.recursive(SCALAR, nested, max_leaves=10)
-VALUE = st.one_of(st.just("all"), JSON)
+VALUE = st.one_of(st.just("all"), prop_json.JSON)
 CLAIMED = st.sets(st.sampled_from(sorted(DOMAINS.identity)))
 RULE = st.from_regex(r"use[A-Z][a-z]{1,6}", fullmatch=True)
 NURSERY = st.dictionaries(RULE, st.sampled_from([*DOMAINS.identity, *DOMAINS.org, "-"]))
@@ -104,7 +100,7 @@ def test_anything_more_is_a_problem(
 
 
 # A linter that is a list, and domains that are a string.
-@given(JSON)
+@given(prop_json.JSON)
 @example({"linter": []})
 @example({"linter": {"domains": "x"}})
 def test_any_json_is_judged(document: object) -> None:
@@ -132,6 +128,127 @@ def test_missing_exactly_when_declared_and_unclaimed(
     }
     named = {line.split('"')[1] for line in found}
     assert named == expected
+
+
+# Any package.json, whichever way it does not read.
+SECTION = st.sampled_from([*bc.MANIFEST_SECTIONS, "bundleDependencies", "scripts"])
+PACKAGES = st.sets(st.sampled_from(["react", "vue", "@a/b", "left-pad"]))
+MANIFEST: st.SearchStrategy[dict[str, set[str]]] = st.dictionaries(SECTION, PACKAGES)
+UNREAD = st.one_of(
+    st.none(),
+    st.binary().filter(lambda content: not content.strip().startswith(b"{")),
+    st.dictionaries(SECTION, prop_json.SCALAR | st.lists(prop_json.SCALAR)).map(
+        lambda document: json.dumps(document).encode()
+    ),
+)
+PATH = st.sampled_from(["package.json", "a/package.json", "b/package.json"])
+
+
+@given(st.dictionaries(PATH, MANIFEST | UNREAD))
+@example({"package.json": None, "a/package.json": {"dependencies": {"vue"}}})
+@example({"package.json": b"[]", "a/package.json": {"dependencies": {"vue"}}})
+def test_a_package_is_declared_by_each_manifest_naming_it(
+    manifests: dict[str, dict[str, set[str]] | bytes | None],
+) -> None:
+    """Once a section, and never by a section that declares no dependency."""
+    read = {name: held for name, held in manifests.items() if isinstance(held, dict)}
+    files = {
+        name: json.dumps({key: dict.fromkeys(held, "1") for key, held in one.items()})
+        for name, one in read.items()
+    }
+    unread = {name: c for name, c in manifests.items() if not isinstance(c, dict)}
+    with trees.standing({**files, **unread}):
+        found = bc.declared_packages([Path(name) for name in manifests])
+    expected: dict[str, list[str]] = {}
+    for name, held in read.items():
+        for section in bc.MANIFEST_SECTIONS:
+            for package in held.get(section, set()):
+                expected.setdefault(package, []).append(name)
+    assert found == expected
+
+
+@given(
+    st.dictionaries(
+        st.text(max_size=6), prop_json.JSON.map(lambda v: (json.dumps(v), v))
+    ),
+    st.none() | st.tuples(st.text(max_size=6), st.sampled_from([b"", b"\xff", b"{"])),
+)
+def test_each_resolved_document_is_decoded_or_named(
+    documents: dict[str, tuple[str, object]], broken: tuple[str, bytes] | None
+) -> None:
+    """Every document by its tsconfig, or the refusal of the one that is none."""
+    shown = {name: text.encode() for name, (text, _) in documents.items()}
+    if broken is not None:
+        shown |= dict([broken])
+    found = outcome(lambda: bc.read_resolved(shown))
+    if isinstance(found, findings.RefusedError):
+        assert broken is not None
+        said = f"{broken[0]}: tsc --showConfig printed no JSON: "
+        assert str(found).startswith(said)
+    else:
+        assert broken is None
+        assert found == {name: value for name, (_, value) in documents.items()}
+
+
+# What tsc resolves a project to: Node's, another's, a document of no shape the
+# belt reads, or no JSON.
+TYPES = st.lists(st.sampled_from(["jest", "bun"]), max_size=2)
+SHAPELESS = prop_json.SCALAR | st.lists(prop_json.SCALAR, max_size=2)
+RESOLVED = st.one_of(
+    st.tuples(
+        st.just("node"),
+        TYPES.map(lambda types: {"compilerOptions": {"types": [*types, "node"]}}),
+    ),
+    st.tuples(
+        st.just("other"),
+        st.just({})
+        | (TYPES | prop_json.SCALAR).map(
+            lambda types: {"compilerOptions": {"types": types}}
+        ),
+    ),
+    st.tuples(
+        st.just("shapeless"),
+        SHAPELESS | SHAPELESS.map(lambda options: {"compilerOptions": options}),
+    ),
+).map(lambda drawn: (drawn[0], json.dumps(drawn[1]).encode())) | st.tuples(
+    st.just("unread"), st.sampled_from([b"", b"\xff", b"{"])
+)
+PROJECT = st.sampled_from(["tsconfig.json", "x/tsconfig.json", "x/y/tsconfig.json"])
+
+
+@given(st.dictionaries(PROJECT, RESOLVED))
+@example({"tsconfig.json": ("node", b'{"compilerOptions": {"types": ["node"]}}')})
+@example({"tsconfig.json": ("shapeless", b"[]")})
+def test_every_project_lists_its_files_where_one_is_node(
+    projects: dict[str, tuple[str, bytes]],
+) -> None:
+    """Nothing is listed for a tree with no Node project, or for a refusal."""
+    listed: list[str] = []
+
+    def listing(cfg: str) -> bytes:
+        listed.append(cfg)
+        return f"{cfg}'s own".encode()
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(tsconfig, "resolve", lambda cfg: projects[cfg][1])
+        patched.setattr(tsconfig, "listing", listing)
+        found = outcome(lambda: bc.listings(list(projects)))
+    kinds = {name: kind for name, (kind, _) in projects.items()}
+    # Every document is decoded first; the shapes are read up to a Node one.
+    unread = [name for name, kind in kinds.items() if kind == "unread"]
+    decided = [name for name, kind in kinds.items() if kind in {"node", "shapeless"}]
+    if isinstance(found, findings.RefusedError):
+        assert isinstance(found, bc.UnreadableProjectError)
+        [wrong, *_] = unread or decided
+        assert kinds[wrong] != "node"
+        assert found.detail[0].startswith(wrong)
+        assert listed == []
+        return
+    assert unread == []
+    node = bool(decided)
+    assert not node or kinds[decided[0]] == "node"
+    assert listed == (list(projects) if node else [])
+    assert found == {name: f"{name}'s own".encode() for name in listed}
 
 
 # The generated config is a fixed point, and the org's rules stay.

@@ -40,7 +40,7 @@ from typing import TYPE_CHECKING, override
 
 import pytest
 
-from belt import arbitre, arbitre_findings, decoded, findings, launcher
+from belt import arbitre, arbitre_findings, decoded, findings, launcher, tool_run
 from belt.tree import ROOT
 from tests.support import shared as support
 
@@ -492,6 +492,33 @@ def test_a_missing_file_is_refused_by_name(
     refused(adapter.file, err, WORKFLOW)
 
 
+def test_a_uri_is_read_as_the_file_it_names(
+    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The pinned arbitre's own report, of a name its URI has to encode."""
+    named = ".github/workflows/a b%20é#.yml"
+    (adapter.dir / named).write_text(
+        "on: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n"
+        "      - uses: actions/checkout@v4\n"
+    )
+    adapter.enter(monkeypatch, adapter.make_env(ORG_FINDINGS=str(adapter.file)))
+    command = [*arbitre.COMMAND, "--no-online", "--select=unpinned-uses"]
+    status = arbitre_findings.recorded([*command, "--format=sarif", named])
+    _out, err = capfd.readouterr()
+    assert status == arbitre.REPORTED, err
+    assert [(each["subject"], each["message"]) for each in records(adapter.file)] == [
+        (named, "unpinned-uses: - uses: actions/checkout@v4")
+    ]
+
+
+def test_a_uri_of_bytes_that_are_not_utf8_names_their_file() -> None:
+    """The path is the one the file system gives such a name, here of no file."""
+    item = at({"artifactLocation": {"uri": "a%FF.yml"}, "region": {"startLine": 1}})
+    with pytest.raises(arbitre_findings.NotAReportError) as refused_by:
+        arbitre_findings.read_report(sarif(item).encode())
+    assert refused_by.value.subject == os.fsdecode(b"a\xff.yml")
+
+
 def test_a_file_that_is_not_utf8_is_refused_by_name(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -505,6 +532,27 @@ def test_a_file_that_is_not_utf8_is_refused_by_name(
         f"{TASK}: {WORKFLOW}: arbitre exited 1: the output is not arbitre's report:"
         " runs[0].results[0]: locations[0]: not UTF-8: byte 6"
         " cannot be decoded\n"
+    ) in err
+    refused(adapter.file, err, WORKFLOW)
+
+
+@pytest.mark.parametrize("ends", ["\r", "\x85", "\u2028", "\u2029"])
+def test_a_line_end_git_does_not_count_is_refused_by_name(
+    ends: str,
+    adapter: Adapter,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Its line is numbered by YAML's lines, not the file's (#3566)."""
+    (adapter.dir / WORKFLOW).write_bytes(f"# a\n# b{ends}# c\n".encode())
+    adapter.answer(monkeypatch, QUOTED, arbitre.REPORTED)
+    status = run()
+    _out, err = capfd.readouterr()
+    assert status == 1, err
+    assert (
+        f"{TASK}: {WORKFLOW}: arbitre exited 1: the output is not arbitre's report:"
+        f" runs[0].results[0]: locations[0]: line 2 holds a U+{ord(ends):04X}, which"
+        " ends a line in YAML and not in git\n"
     ) in err
     refused(adapter.file, err, WORKFLOW)
 
@@ -612,24 +660,36 @@ def test_no_token_is_refused_before_arbitre_starts(
 def test_no_arbitre_is_refused_by_name(
     adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """No arbitre on PATH: refused by name, exit 1, its one record."""
+    """No arbitre on PATH: refused by name, exit 127, its one record."""
     adapter.answer(
         monkeypatch, sarif(), 0, path=support.git_only(adapter.dir / "empty")
     )
     status = run()
     _out, err = capfd.readouterr()
-    assert status == 1, err
-    assert f"{TASK}: arbitre is not on PATH" in err
-    refused(adapter.file, err)
+    assert status == tool_run.NOT_FOUND, err
+    refused(adapter.file, err, "arbitre")
+
+
+def test_an_arbitre_that_cannot_be_started_is_refused(tmp_path: Path) -> None:
+    """In the system's words: a PATH may end in a file, or hold one not run."""
+    (tmp_path / "file").touch()
+    with pytest.raises(findings.RefusedError) as refused_by:
+        arbitre_findings.started([str(tmp_path / "file" / "arbitre")])
+    got = refused_by.value
+    assert (str(got), got.subject, got.status) == (
+        "Not a directory",
+        "arbitre",
+        tool_run.NOT_EXECUTABLE,
+    )
 
 
 def test_no_arbitre_is_refused_where_it_is_found(tmp_path: Path) -> None:
-    """The refusal carries its words and the status 1."""
+    """The refusal carries the system's words and the shell's status."""
     with pytest.raises(findings.RefusedError) as refused_by:
         arbitre_findings.recorded([str(tmp_path / "arbitre"), "run"])
     assert (str(refused_by.value), refused_by.value.status) == (
-        "arbitre is not on PATH",
-        1,
+        "No such file or directory",
+        tool_run.NOT_FOUND,
     )
 
 

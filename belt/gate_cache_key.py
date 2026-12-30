@@ -149,7 +149,15 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, inputs, pinned, selections, tracked
+from belt import (
+    decoded,
+    findings,
+    inputs,
+    pinned,
+    selections,
+    tracked,
+    workflow_command,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -201,7 +209,7 @@ class Mise(NamedTuple):
 
     version: str
     # Its data directory, the one the cache holds (#3303).
-    data: str
+    data: Path
 
 
 def answered(source: bytes) -> Mise:
@@ -216,7 +224,7 @@ def answered(source: bytes) -> Mise:
     """
     answer = decoded.as_object(decoded.load_json(source), "the answer")
     dirs = decoded.as_object(answer.get("dirs"), "dirs")
-    data = decoded.as_str(dirs.get("data"), "dirs.data")
+    data = decoded.as_path(dirs.get("data"), "dirs.data")
     named = decoded.as_str(answer.get("version"), "version")
     released = RELEASED.match(named)
     if released is None:
@@ -249,7 +257,7 @@ def reported() -> Mise:
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
             f"{asked} did not name mise's version and data directory: {err}",
-            os.fsdecode(done.stderr).splitlines(),
+            decoded.lines(decoded.shown_text(done.stderr)),
         ) from err
 
 
@@ -267,16 +275,20 @@ def cache_directory() -> Path:
         findings.RefusedError: mise cannot be started, or did not say.
 
     """
-    asked = f"`{' '.join(CACHE_PATH)}`"
+    command = " ".join(CACHE_PATH)
     try:
-        done = subprocess.run(CACHE_PATH, capture_output=True, text=True)
+        done = subprocess.run(CACHE_PATH, capture_output=True)
     except OSError as err:
-        raise findings.RefusedError(f"{asked} could not run: {err}") from err
+        raise findings.RefusedError(f"`{command}` could not run: {err}") from err
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"{asked} exited {done.returncode}", done.stderr.splitlines()
+            f"`{command}` exited {done.returncode}",
+            decoded.lines(decoded.shown_text(done.stderr)),
         )
-    return Path(done.stdout.strip())
+    said = printed(command, done.stdout).strip()
+    if not said:
+        raise findings.RefusedError(f"`{command}` printed no directory")
+    return decoded.as_path(said, f"what `{command}` printed")
 
 
 def image(env: Mapping[str, str]) -> str:
@@ -298,7 +310,7 @@ class Facts(NamedTuple):
     # The digest of the repository's mise configs and locks.
     config: str
     # mise's data directory, which the cache is of.
-    data: str
+    data: Path
 
 
 def names(name: str, env: Mapping[str, str], facts: Facts) -> dict[str, str]:
@@ -320,7 +332,7 @@ def names(name: str, env: Mapping[str, str], facts: Facts) -> dict[str, str]:
     }
 
 
-def built_paths(data: str) -> list[str]:
+def built_paths(data: Path) -> list[str]:
     """Spell where mise keeps the tools a compiler built (#3460).
 
     Returns:
@@ -330,15 +342,31 @@ def built_paths(data: str) -> list[str]:
     return [f"{data}/installs/{backend}-*" for backend in BUILT]
 
 
-def built(data: str) -> bool:
+def built(data: Path) -> bool:
     """Say whether an entry would hold a tool.
 
     Returns:
         True where the data directory has one that was built.
 
     """
-    installs = Path(data) / "installs"
+    installs = data / "installs"
     return any(any(installs.glob(f"{backend}-*")) for backend in BUILT)
+
+
+def printed(command: str, output: bytes) -> str:
+    """Read what a command printed, as text.
+
+    Returns:
+        The text.
+
+    Raises:
+        findings.RefusedError: it is not UTF-8, naming the command.
+
+    """
+    try:
+        return decoded.load_text(output)
+    except decoded.UndecodableError as err:
+        raise findings.RefusedError(f"`{command}` printed text that is {err}") from err
 
 
 RELEASE = re.compile(r"^release: \S+$", re.MULTILINE)
@@ -394,14 +422,15 @@ def rustc_verbose(env: Mapping[str, str] | None = None) -> str:
     """
     asked = [pinned.toolchain("rustc"), "-vV"]
     try:
-        done = subprocess.run(asked, capture_output=True, text=True, env=env)
+        done = subprocess.run(asked, capture_output=True, env=env)
     except OSError as err:
         raise findings.RefusedError(str(err)) from err
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"rustc -vV exited {done.returncode}: {done.stderr.strip()}",
+            f"rustc -vV exited {done.returncode}:"
+            f" {decoded.shown_text(done.stderr).strip()}",
         )
-    return done.stdout
+    return printed("rustc -vV", done.stdout)
 
 
 # The cargo inputs a tracked file can carry (#2045): the manifests and
@@ -517,12 +546,14 @@ def compiler_identity(command: str) -> str:
     if found is None:
         return ABSENT
     real = os.path.realpath(found)
-    done = subprocess.run([real, "--version"], capture_output=True, text=True)
+    asked = f"{command} --version"
+    done = subprocess.run([real, "--version"], capture_output=True)
     if done.returncode != 0:
         raise findings.RefusedError(
-            f"{command} --version exited {done.returncode}: {done.stderr.strip()}",
+            f"{asked} exited {done.returncode}:"
+            f" {decoded.shown_text(done.stderr).strip()}",
         )
-    return f"{real}\n{done.stdout}"
+    return f"{real}\n{printed(asked, done.stdout)}"
 
 
 def clang_driver(env: Mapping[str, str]) -> str | None:
@@ -539,10 +570,10 @@ def clang_driver(env: Mapping[str, str]) -> str | None:
         return shutil.which("clang")
     if shutil.which("xcrun") is None:
         return None
-    done = subprocess.run(["xcrun", "--find", "clang"], capture_output=True, text=True)
+    done = subprocess.run(["xcrun", "--find", "clang"], capture_output=True)
     if done.returncode != 0:
         return None
-    return done.stdout.strip() or None
+    return printed("xcrun --find clang", done.stdout).strip() or None
 
 
 def libc_identity() -> str:
@@ -555,10 +586,11 @@ def libc_identity() -> str:
     """
     if shutil.which("ldd") is None:
         return ABSENT
-    done = subprocess.run(["ldd", "--version"], capture_output=True, text=True)
-    if done.returncode != 0 or not done.stdout.strip():
+    done = subprocess.run(["ldd", "--version"], capture_output=True)
+    if done.returncode != 0:
         return ABSENT
-    return done.stdout.splitlines()[0]
+    said = printed("ldd --version", done.stdout)
+    return decoded.lines(said)[0] if said.strip() else ABSENT
 
 
 def toolchain(env: Mapping[str, str]) -> str:
@@ -630,19 +662,6 @@ def parse(argv: list[str] | None) -> Args:
     )
 
 
-def write_outputs(out: dict[str, str]) -> None:
-    """Append a step's outputs to GITHUB_OUTPUT, which the runner names.
-
-    One of several lines stands between delimiters, as GitHub reads it.
-    """
-    lines = "".join(
-        f"{k}<<{NAME}\n{v}\n{NAME}\n" if "\n" in v else f"{k}={v}\n"
-        for k, v in out.items()
-    )
-    with Path(inputs.required("GITHUB_OUTPUT")).open("a") as fh:
-        fh.write(lines)
-
-
 def cargo(env: Mapping[str, str]) -> int:
     """Write the cargo caches' compiler digest and inputs (#1864, #2045).
 
@@ -659,8 +678,10 @@ def cargo(env: Mapping[str, str]) -> int:
         named = cargo_inputs(Path.cwd(), env)
     except OSError as err:
         raise findings.RefusedError(str(err)) from err
-    write_outputs({"digest": digest, "inputs": named})
-    print(f"{NAME}: {digest} for {verbose.splitlines()[0]}, inputs {named}")
+    workflow_command.assign(
+        Path(inputs.required("GITHUB_OUTPUT")), {"digest": digest, "inputs": named}
+    )
+    print(f"{NAME}: {digest} for {decoded.lines(verbose)[0]}, inputs {named}")
     return 0
 
 
@@ -678,7 +699,7 @@ def includes(paths: str) -> int:
 
     """
     said = cache_directory()
-    named = [Path(line) for line in paths.splitlines()]
+    named = [Path(line) for line in decoded.lines(paths)]
     for path in named:
         if path.parent.resolve() != said.resolve():
             raise findings.RefusedError(
@@ -686,7 +707,10 @@ def includes(paths: str) -> int:
                 [".github/actions/mise-includes names the directory for each system"],
             )
     kept = any(path.is_dir() for path in named)
-    write_outputs({"kept": "true" if kept else "false"})
+    workflow_command.assign(
+        Path(inputs.required("GITHUB_OUTPUT")),
+        {"kept": "true" if kept else "false"},
+    )
     print(f"{NAME}: {'a copy to keep' if kept else 'nothing fetched, no entry'}")
     return 0
 
@@ -727,7 +751,10 @@ def main(argv: list[str], now: float | None = None) -> int:
         return includes(args.paths)
     if args.cache == "built":
         kept = built(reported().data)
-        write_outputs({"built": "true" if kept else "false"})
+        workflow_command.assign(
+            Path(inputs.required("GITHUB_OUTPUT")),
+            {"built": "true" if kept else "false"},
+        )
         print(f"{NAME}: {'a tool to keep' if kept else 'nothing built, no entry'}")
         return 0
     try:
@@ -739,6 +766,6 @@ def main(argv: list[str], now: float | None = None) -> int:
     mise = reported()
     facts = Facts(mise.version, plat, clock, config, mise.data)
     out = names(args.name, env, facts)
-    write_outputs(out)
+    workflow_command.assign(Path(inputs.required("GITHUB_OUTPUT")), out)
     print(f"{NAME}: {out['key']} (fallback {out['prefix']}, of {facts.data})")
     return 0

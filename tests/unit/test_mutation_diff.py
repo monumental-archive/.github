@@ -145,6 +145,9 @@ def test_a_users_diff_settings_change_nothing(change: Change) -> None:
     base = change.commit()
     change.git("mv", "a.rs", "b.rs")
     change.write("b.rs", LINES.replace("line 5", "line five"))
+    # A submodule moved: a listing of its commits is no part of a diff (#3660).
+    change.git("update-index", "--add", "--cacheinfo", f"160000,{base},sub")
+    (change.root / "sub").mkdir()
     change.commit()
     plain = mutation_diff.patch(base)
     assert b"rename from a.rs\nrename to b.rs\n" in plain
@@ -155,6 +158,7 @@ def test_a_users_diff_settings_change_nothing(change: Change) -> None:
         "diff.external": "false",
         "diff.planted.textconv": "false",
         "color.diff": "always",
+        "diff.submodule": "log",
     }.items():
         change.git("config", "--global", key, value)
     assert mutation_diff.patch(base) == plain
@@ -238,18 +242,22 @@ def test_a_line_that_is_not_utf8_is_a_line(change: Change) -> None:
     assert mutation_diff.added(base) == {"a.ts": [range(2, 3)]}
 
 
-def test_names_and_parts_that_do_not_pair_are_refused(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The tree moved between git's two answers: no line goes to another file."""
-    part = b"diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -0,0 +1 @@\n+x\n"
-    monkeypatch.setattr(
-        mutation_diff,
-        "touched",
-        lambda *asked: b"a\0b\0" if "--name-only" in asked else part,
-    )
-    with pytest.raises(ValueError, match=r"^zip\(\) argument 2 is shorter"):
-        mutation_diff.added("base")
+def test_a_file_that_became_a_link_is_one_file(change: Change) -> None:
+    """Git prints what went and what came as two parts, under one name (#3660)."""
+    change.write("a.ts", LINES)
+    change.write("b.ts", LINES)
+    change.write("c.ts", "one\n")
+    base = change.commit()
+    for path in ("a.ts", "c.ts"):
+        (change.root / path).unlink()
+    (change.root / "a.ts").symlink_to("b.ts")
+    (change.root / "c.ts").symlink_to("b.ts")
+    change.write("d.ts", "two\n")
+    assert mutation_diff.edited(base) == {
+        "a.ts": [range(1, 2)],
+        "c.ts": [range(1, 2)],
+        "d.ts": [range(1, 2)],
+    }
 
 
 def test_a_change_of_nothing_adds_nothing(change: Change) -> None:
@@ -320,6 +328,14 @@ def test_a_function_is_touched_when_its_text_differs(
     assert mutation_diff.functions("a.py", base) == touched
 
 
+def test_a_function_s_text_is_the_lines_ast_names() -> None:
+    """`ast` ends a line at a lone carriage return, and not at a form feed."""
+    source = b"# a\rb = 1  # \x0c c\r\ndef one():\n    return 1\nc = 2\n"
+    assert mutation_diff.texts(source, "a.py") == {
+        "one": [[b"def one():", b"    return 1"]]
+    }
+
+
 EVERY = ["one", "two", "Box.size", "Box.flat"]
 
 
@@ -362,6 +378,35 @@ def test_a_file_of_the_tree_that_does_not_parse_is_refused_by_name(
         mutation_diff.functions("a.py", base)
     assert refused.value.subject == "a.py"
     assert str(refused.value) == "does not parse: invalid syntax (a.py, line 1)"
+
+
+# Nested deeper than Python reads: each ends its parser in another way (#3660).
+TOO_DEEP = {
+    "the parser's stack": b"x = " + b"-" * 100_000 + b"1\n",
+    "the compiler's": b"x = a" + b".a" * 400_000 + b"\n",
+}
+
+
+@pytest.mark.parametrize("name", sorted(TOO_DEEP))
+def test_a_file_nested_too_deep_does_not_parse(change: Change, name: str) -> None:
+    """Refused by its name in the tree, and no function at the base."""
+    change.write("a.py", "def f(): pass\n")
+    (change.root / "a.py").write_bytes(TOO_DEEP[name])
+    change.git("add", "a.py")
+    base = change.commit()
+    with pytest.raises(findings.RefusedError, match=r"^does not parse: ") as refused:
+        mutation_diff.functions("a.py", base)
+    assert refused.value.subject == "a.py"
+    change.write("a.py", "def f(): pass\n")
+    assert mutation_diff.functions("a.py", base) == ["f"]
+
+
+def test_the_functions_are_in_the_files_order(change: Change) -> None:
+    """A method before a function that stands below its class (#3660)."""
+    base = change.commit()
+    text = "class Box:\n    def size(self): pass\n\n\ndef one(): pass\n"
+    change.write("a.py", text)
+    assert mutation_diff.functions("a.py", base) == ["Box.size", "one"]
 
 
 def test_functions_at_a_base_git_does_not_hold_are_gits_refusal(

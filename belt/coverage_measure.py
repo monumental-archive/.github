@@ -152,8 +152,6 @@ LLVM_WHEN = "(installed with the toolchain, before tasks run — never mid-run)"
 REGEX_META = str.maketrans({c: f"\\{c}" for c in "[]\\.*^$+?(){}|"})
 NO_SOURCE = re.compile(r"No source for code: '([^']*)'")
 TS_FIGURE = re.compile(r"[0-9.]+")
-# A tracefile's count of lines found (LF) or hit (LH) in one file.
-LINE_COUNT = re.compile(r"(LF|LH):\s*(\d+)\s*")
 # `go tool cover -func`'s total line: `total: (statements) <percent>%`,
 # the percent its third word, as awk's `$3`.
 COVER_TOTAL = 2
@@ -212,13 +210,8 @@ def quiet(argv: Sequence[str]) -> str:
         What it printed; empty when it failed.
 
     """
-    done = subprocess.run(
-        argv,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-    )
-    return done.stdout if done.returncode == 0 else ""
+    done = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return decoded.load_text(done.stdout) if done.returncode == 0 else ""
 
 
 def test_task() -> bool:
@@ -293,7 +286,7 @@ def json_file(path: Path, name: str) -> object:
     """
     try:
         return decoded.json_file(path)
-    except OSError:
+    except decoded.UnreadableError:
         return None
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
@@ -376,10 +369,10 @@ def probe() -> list[str]:
 class Surface:
     """The workspace's pgrx extensions, from gate_surface.py (#813)."""
 
+    target_directory: Path
     names: list[str] = field(default_factory=list[str])
     majors: list[str] = field(default_factory=list[str])
     dirs: list[str] = field(default_factory=list[str])
-    target_directory: str = ""
 
 
 def pgrx_surface() -> Surface:
@@ -393,17 +386,13 @@ def pgrx_surface() -> Surface:
         directory.
 
     A read of cargo's account that fails ends the command at the
-    launcher (#2444), as a target_directory that is not a string does,
-    named by the reader (#1676).
+    launcher (#2444), as a target_directory that is no path does, named
+    by the reader (#1676).
 
     """
     document = cargo_workspace.workspace()
     crates = gate_surface.surface(document)
-    surface = Surface(
-        target_directory=decoded.as_str(
-            document.get("target_directory"), "cargo metadata's target_directory"
-        ),
-    )
+    surface = Surface(coverage_run.target_directory(document))
     majors: set[int] = set()
     for crate in crates:
         if crate.kind != "pgrx":
@@ -535,29 +524,6 @@ def profiled(run: Path, env: Mapping[str, str]) -> bool:
     return any(Path(profile).parent.glob("*.profraw"))
 
 
-def lcov_percent(report: Path) -> str:
-    """Read the lines found and hit (LF, LH) summed over every file.
-
-    They are the json summary's `.data[0].totals.lines` count and
-    covered: measured equal on a two-member workspace, 7/17 whole and
-    5/11 with one member excluded.
-
-    Returns:
-        The percentage as `%.16g` prints it, or "" with no line found.
-
-    """
-    try:
-        text = decoded.text_file(report)
-    except OSError:
-        return ""
-    counts = {"LF": 0, "LH": 0}
-    for line in text.splitlines():
-        if count := LINE_COUNT.fullmatch(line):
-            counts[count.group(1)] += int(count.group(2))
-    found, hit = counts["LF"], counts["LH"]
-    return f"{hit * 100 / found:.16g}" if found > 0 else ""
-
-
 def run_directory() -> Path | None:
     """Name this run's measurement directory (coverage_run.py).
 
@@ -644,9 +610,9 @@ def go_leg(leg: Leg) -> list[str]:
         words[COVER_TOTAL].removesuffix("%")
         for words in (
             line.split()
-            for line in read([go, "tool", "cover", f"-func={profile}"])
-            .decode()
-            .splitlines()
+            for line in decoded.lines(
+                decoded.load_text(read([go, "tool", "cover", f"-func={profile}"]))
+            )
         )
         if len(words) > COVER_TOTAL and words[0].startswith("total:")
     ]
@@ -761,7 +727,7 @@ def rust_leg(leg: Leg) -> list[str]:
     # The number is read out of lcov.info, the report Codecov receives
     # (#1528): one run is both the floor's measurement and the badge's
     # upload.
-    pct = lcov_percent(lcov)
+    pct = coverage_merge.lines_percent(lcov)
     if not pct:
         raise findings.RefusedError(
             "could not read a total from the Rust report — a", [READS_NOTHING]
@@ -833,7 +799,7 @@ def rust_branches_leg() -> list[str]:
                 '  [env] FUZZ_TOOLCHAIN = "nightly-YYYY-MM-DD"',
             ],
         )
-    installed = quiet([pinned.toolchain("rustup"), "toolchain", "list"]).splitlines()
+    installed = decoded.lines(quiet([pinned.toolchain("rustup"), "toolchain", "list"]))
     if not any(line.startswith(toolchain) for line in installed):
         raise findings.RefusedError(
             f"FUZZ_TOOLCHAIN='{toolchain}' is declared but not installed",
@@ -848,10 +814,6 @@ def rust_branches_leg() -> list[str]:
     surface = rust_surface(toolchain)
     nightly = os.environ | {"RUSTUP_TOOLCHAIN": toolchain}
     compiler = gate_cache_key.directory_digest(gate_cache_key.rustc_verbose(nightly))
-    if not surface.target_directory:
-        raise findings.RefusedError(
-            "cargo metadata named no target_directory — nowhere to measure Rust into"
-        )
     excludes = [word for name in surface.names for word in ("--exclude", name)]
     target = f"{surface.target_directory}/llvm-cov-target-{compiler}"
     report = read(
@@ -898,16 +860,14 @@ def py_report(python: str, *args: str) -> None:
 
     """
     argv = [python, "-m", "coverage", *args]
-    done = subprocess.run(
-        argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
-    )
-    out = done.stdout.removesuffix("\n")
+    done = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    out = decoded.shown_text(done.stdout).removesuffix("\n")
     if done.returncode == 0:
         if out:
             say(out)
         return
     missing = next(
-        (m.group(1) for m in map(NO_SOURCE.match, out.splitlines()) if m), None
+        (m.group(1) for m in map(NO_SOURCE.match, decoded.lines(out)) if m), None
     )
     if missing is None:
         say(out)

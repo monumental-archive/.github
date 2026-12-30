@@ -121,7 +121,7 @@ def read(path: str) -> str:
     """
     try:
         return decoded.text_file(Path(path))
-    except FileNotFoundError:
+    except decoded.AbsentError:
         return ""
 
 
@@ -205,7 +205,7 @@ class States:
         """
         text = read(STATES) if has(STATES) else ""
         lines: list[tuple[str, str]] = []
-        for line in text.splitlines():
+        for line in decoded.lines(text):
             words = line.split(None, 1)
             if not words or words[0].startswith("#"):
                 continue
@@ -499,7 +499,9 @@ def doi(tree: Tree, *, cited: bool) -> list[str]:
         The shield, the pending comment, or none.
 
     """
-    concept = citation.concept_doi(read("CITATION.cff").splitlines()) if cited else None
+    concept = (
+        citation.concept_doi(decoded.lines(read("CITATION.cff"))) if cited else None
+    )
     if concept:
         return [
             (
@@ -563,7 +565,7 @@ def continuous_image(tree: Tree) -> str:
     policy = ROOT / stele_findings.POLICY
     try:
         document = decoded.json_file(policy)
-    except (OSError, decoded.UndecodableError) as error:
+    except decoded.UndecodableError as error:
         raise UnderivedError(str(error), subject=str(policy)) from None
     found: object = document
     for key in ("evidence", "continuous"):
@@ -761,6 +763,11 @@ def statics(tree: Tree, refused: list[UnderivedError]) -> list[str]:
                 )
             )
             continue
+        try:
+            decoded.as_path(path, f"static shield '{claim}': its file")
+        except decoded.UndecodableError as error:
+            refused.append(UnderivedError(str(error)))
+            continue
         if not has(path):
             refused.append(
                 UnderivedError(
@@ -896,7 +903,7 @@ def marked(text: str) -> Marked:
             badges:begin and, on a later line, one holding badges:end.
 
     """
-    lines = text.splitlines()
+    lines = decoded.lines(text)
     begins = [number for number, line in enumerate(lines, start=1) if BEGIN in line]
     ends = [number for number, line in enumerate(lines, start=1) if END in line]
     match begins, ends:

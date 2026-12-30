@@ -26,7 +26,7 @@ import argparse
 import subprocess
 import sys
 
-from belt import findings, go_modules, pinned
+from belt import decoded, findings, go_modules, pinned
 from belt.skipped import Skip, skipped
 
 NAME = "lint:go-fuzz-seeds"
@@ -42,7 +42,7 @@ def owners(listed: str) -> list[str]:
     """
     targets = False  # pragma: no mutate -- None is falsy as False is; every read is a truth test
     packages: list[str] = []
-    for line in listed.splitlines():
+    for line in decoded.lines(listed):
         if line.startswith("Fuzz"):
             targets = True
             continue
@@ -68,16 +68,15 @@ def module(directory: str) -> int:
         [pinned.toolchain("go"), "test", "-list", TARGETS, "./..."],
         cwd=directory,
         stdout=subprocess.PIPE,
-        text=True,
     )
-    listed = done.stdout
     if done.returncode != 0:
-        sys.stderr.write(listed)
+        sys.stderr.write(decoded.shown_text(done.stdout))
         raise findings.RefusedError(
             f"go test -list failed in {directory} — the fuzz targets cannot be"
             " enumerated"
         )
-    count = sum(1 for line in listed.splitlines() if line.startswith("Fuzz"))
+    listed = decoded.load_text(done.stdout)
+    count = sum(1 for line in decoded.lines(listed) if line.startswith("Fuzz"))
     if count == 0:
         return 0
     packages = owners(listed)
