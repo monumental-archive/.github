@@ -9,7 +9,7 @@ the same files, the belt's tools locked among them (#3459). #3460 names
 each row's cache for the row.
 #1864 adds the cargo caches' compiler digest, read from `rustc -vV`;
 #2045 the digest of every other input that decides what the cargo caches
-hold.
+hold; #3310 the digest of the lock mutmut is built from.
 """
 
 import hashlib
@@ -367,6 +367,25 @@ def test_a_row_says_whether_it_built_a_tool(
     assert launcher.ended(lambda: gate_cache_key.main(["built"])) == 0
     assert outputs(runner.read_text()) == {"built": said}
     assert capfd.readouterr() == (f"gate-cache-key: {SAID[said]}\n", "")
+
+
+# What the kept `mutants/` is named by (#3310).
+def test_the_mutants_are_named_by_the_belts_lock(
+    runner: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The belt's own, whatever repository the step stands in."""
+    monkeypatch.setattr(gate_cache_key, "MISE", tmp_path / "belt")
+    lock = tmp_path / "belt" / "pytest" / "uv.lock"
+    lock.parent.mkdir(parents=True)
+    lock.write_bytes(b"mutmut at a commit\n")
+    digest = hashlib.sha256(b"mutmut at a commit\n").hexdigest()
+    assert gate_cache_key.main(["mutmut"]) == 0
+    assert outputs(runner.read_text()) == {"digest": digest}
+    said = f"gate-cache-key: {digest} for the lock of mutmut\n"
+    assert capfd.readouterr() == (said, "")
 
 
 # Where mise keeps what a config includes, held before it is saved (#3594).

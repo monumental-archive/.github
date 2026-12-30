@@ -62,7 +62,7 @@ honestly blocked on.
 | Valgrind (`conda:valgrind`, conda-forge's build, a sha256 for every package, no attestation, Linux only) | The instruction count of a command case in `audit:speed` (#3313), in the deep tests, never the gate: `cachegrind`'s "I refs", which repeats run to run where a time does not. A Go program's does not repeat, and on arm64 it crashes under Valgrind as its runtime starts (measured on stele, #3313): such a case is judged by its time alone. Upstream releases source alone, and the runner's package manager would leave it unpinned. Renovate moves the pin through the preset's conda-forge rule (#1743) |
 | cargo-semver-checks (`github:` backend, TOFU checksum) | Public API vs published baseline (`audit:semver` — network, Monday cron, per repo), and vs a pull request's base (`break:check`, the gate's lint leg, #1906) — proven first in a consumer |
 | cargo-mutants (`cargo:` backend, compiled `--locked`, pinned `lazy`) | Rust mutation testing (`audit:mutants`' Rust leg — its own weekly workflow, `repo-mutants.yml`, never the audit; and `test:rust-mutants`, the gate's own job, on the lines a change touches, #2977): no unexplained surviving mutant, never a score; adoption is a tracked `.cargo/mutants.toml`; an equivalent mutant is recorded at its site, `// mutants:equivalent <mutation>: <reason>`, from which the leg derives the exclusion (#1355, #1987) — proven first on release-lab |
-| pytest, with pytest-xdist, coverage, Hypothesis and mutmut (one uv project in the belt, `mise/pytest/`, every package pinned exact and locked by hash, #2498) | Python's test runner (#2177): the canon's suite and every repository's `test` run pytest under the belt's `mise/pytest.toml` (`-c`, every warning an error but pytest's own temp-cleanup warning, #2807), measured by `measured`; mutmut is `audit:mutants`' Python leg (its own jobs in `repo-mutants.yml`, never the audit) and `test:python-mutants`, the gate's own jobs on every mutant of the Python functions a pull request touches (#2698, #3089): no unexplained surviving mutant; adoption is a tracked `setup.cfg` `[mutmut]` section, each exclusion a `# pragma: no mutate -- <reason>` on the mutant's line; mutmut keeps its own map of which tests reach each function from one baseline run and judges each mutant by those alone; a mutant no test reaches in process is red (#2177, superseding cosmic-ray, #1771); mutmut 3.10.0 is given its inputs by its three documented routes, its own `[mutmut]` section for the unit suite it judges by and what the copy holds beside the package, `PYTEST_ADDOPTS` for the belt's `-c`, and its two xdist keys with their one warning filter (#2706) |
+| pytest, with pytest-xdist, coverage, Hypothesis and mutmut (one uv project in the belt, `mise/pytest/`, every package pinned exact and locked by hash, mutmut by commit, #2498, #3310) | Python's test runner (#2177): the canon's suite and every repository's `test` run pytest under the belt's `mise/pytest.toml` (`-c`, every warning an error but pytest's own temp-cleanup warning, #2807), measured by `measured`; mutmut is `audit:mutants`' Python leg (its own jobs in `repo-mutants.yml`, never the audit) and `test:python-mutants`, the gate's own jobs on every mutant of the Python functions a pull request touches (#2698, #3089): no unexplained surviving mutant; adoption is a tracked `setup.cfg` `[mutmut]` section, each exclusion a `# pragma: no mutate -- <reason>` on the mutant's line; mutmut keeps its own map of which tests reach each function from one whole-suite run, which a push to the default branch makes for the runs after it (#3310), and judges each mutant by the tests that run its line; a mutant no test reaches in process is red (#2177, superseding cosmic-ray, #1771); mutmut is given its inputs by its three documented routes, its own `[mutmut]` section for the unit suite it judges by and what the copy holds beside the package, `PYTEST_ADDOPTS` for the belt's `-c`, and its two xdist keys with their one warning filter (#2706) |
 | StrykerJS (the repository's own, from its lockfile; the belt pins nothing) | TypeScript mutation testing (`audit:mutants`' TypeScript leg — its own jobs in `repo-mutants.yml`, never the audit; and `test:typescript-mutants`, the gate's own job, on the lines a change adds, #2977): no unexplained surviving mutant; adoption is a tracked root `stryker.config.json`, each exclusion a `// Stryker disable next-line <Mutator>: <reason>` at its site; run `--inPlace` (#1358) — proven first on monumental-archive |
 | `lint:test-adoption` (the belt's own rule, `belt/testing_adoption.py`; no tool) | Adoption is required, not opt-in (#1910): the four mutation legs and `coverage:check` skip clean where their file is absent, so the gate requires adoption — a repository that ships Rust (a `Cargo.toml` outside `vendor/` and `fuzz/`), Go (a root `go.mod`), Python (a `*.py` that is not `test_*.py`, `prop_*.py` or `conftest.py`) or TypeScript (a source that is not a declaration, test or spec) adopts that language's mutation leg and tracks a `.coverage-floor`, red by name otherwise; file names say what is shipped, and each leg's own first step says whether it is adopted (#2895) |
 | cargo-auditable (`github:rust-secure-code/cargo-auditable`, repo-side pin, upstream sha256s) | Release build input of every class that ships a Rust binary (#1334), prebuilt where the `cargo:` backend compiled it per job (187–252 s on edtf v1.3.5). The pgrx-extension class takes the same prebuilt binary: mise installs it on the runner from the caller's pin and lock, and the build mounts it read-only into the container at `/usr/local/bin` (#2710), where it had compiled it with `cargo install` from the same pin, a release tag handed to an installer that takes a crate version. Not `aqua:`: mise's baked registry has no entry (mise 2026.11.6: `no aqua-registry found for rust-secure-code/cargo-auditable`). `mise lock` at 0.7.7 records, for all four platforms, checksums equal to upstream's `.tar.xz.sha256` files (measured 2026-11-17); on Linux mise selects the `unknown-linux-gnu` asset, not musl. A locked install took 2.9 s. Reopen when a mise release's baked aqua registry carries the package |
@@ -4560,7 +4560,7 @@ and mutation, and that command's code is tested in process too
   live.
 - **Mutation.** mutmut mutates a copy of `belt/` (`setup.cfg`'s
   `[mutmut]`), keeps its own map of which tests reach each function
-  from one baseline run, and judges each mutant by those alone, so the
+  from one whole-suite run, and judges each mutant by those alone, so the
   per-file map cosmic-ray needed is gone too. A mutant no test reaches
   in process (`no tests`) is red by name. Since #2706 mutmut is given
   the suite it is designed for, and reads the repository's own
@@ -4611,11 +4611,9 @@ and mutation, and that command's code is tested in process too
   3.10.0, a scratch package: `mutmut run 'pkg.a.x_one__mutmut_*'` exits
   0 with `one` killed and `one_more`, `Box.size` and `Box.flat` not
   checked, so a pattern reaches one function; `mutmut run
-  'pkg.a.x_cached__mutmut_*'` exits 1, since a decorated function holds
-  no mutant. mutmut makes none for a function under `functools.cache`, a
-  property, a method of a nested class or a function defined under an
-  `if`, and does for a static method: the tool's own limit, the same
-  weekly.
+  'pkg.a.x_cached__mutmut_*'` exits 1, since 3.10.0 made no mutant of a
+  decorated function; what the pin makes none of is
+  told in the amendment of #3310 below.
   Since #3177 mutmut runs in a session (belt/session.py), since #3211
   under one cap on the memory it all uses (belt/limits.py): 2 GiB for each
   CPU, since mutmut has no hook to start each test process through. mutmut
@@ -4713,6 +4711,65 @@ errors (the mutation run would judge the suite under a config other
 than the gate's), a filter for the scandir warning (it would also hide
 an unclosed `os.scandir` in the package), and a temp root per worker
 (`PYTEST_DEBUG_TEMPROOT` per loop still raised, 3 of 160).
+
+**Amended 2026-12-30 (#3310): mutmut's main, and a kept
+`mutants/`.** The pin is
+mutmut's main at `ddfedb6f`, by commit, on the owner's word, as gomu's is
+(#3210); #3883 takes it back to a release when one holds the commit.
+mutmut is designed to be run again in the `mutants/` of an earlier run,
+and 3.10.0 cannot be given one that was kept. Probed on a scratch package
+of three modules, a first run's directory copied with its file times into
+a freshly written tree:
+
+| Change since the kept run | 3.10.0 | main |
+| --- | --- | --- |
+| none | every file generated again | `0 files mutated, 3 unmodified` |
+| a helper is extracted, no test changes | the helper's mutant is `no tests`, a wrong red | `killed` |
+| a test file is deleted and its function replaced | exit 1: the deleted test still runs | exit 0, `killed` |
+
+So the push to the default branch fills the directory
+(`belt mutants-python build`, ci.yml's `python-mutants-build`), and the
+gate's runners and the weekly run's start from it. The entry is keyed by
+the digest of `mise/pytest/uv.lock` and the commit, since two commits of
+mutmut call themselves one version and mutmut trusts a directory by its
+version. Each is made from nothing.
+
+The kept map is trusted for a kill, and made again for anything else.
+mutmut compares functions and test files itself, and of a `conftest.py`, or
+a file that is not Python, it knows only that it changed, and warns. A map
+kept over such a change can lack a test, so a mutant reads `no tests` or
+`survived`; it cannot make a kill, which is a test that fails with the
+mutant on after it passed with it off. So where the gate's run on the kept
+map leaves a mutant that is not killed, the leg removes
+`mutants/mutmut-stats.json`, mutmut's own way to have its map made again,
+and runs those mutants once more. Probed on a scratch package: two
+functions edited, one newly reached through a fixture in `conftest.py` and
+one through a data file under `also_copy`, no test file changed. On the
+kept map all 8 mutants were `no tests`; with the file removed, and from
+nothing, all 8 were killed. The weekly run restores its own commit's
+directory, whose map is of its tree, and runs once.
+
+What the commit changes beside, read in its source and changelog: it
+mutates decorated functions and the methods of nested classes, and still
+passes over a function under a caching decorator, an `@overload`, a
+property's setter or deleter and a function defined under an `if`; it
+gives a mutant only the tests that ran the line it changes, and calls one
+on a line no test runs `no tests` without a run; it ends each test by the
+clock at `(its time + 1) * 15`, beside the limits on all of a mutant's
+tests together, and a mutant so ended is a timeout, killed as before; and
+it stops where a collected test is Hypothesis's, which none is, since the
+belt's pytest collects `test_*.py` alone (#3771).
+
+Rejected: `on_dependency_change = rerun`, which makes the whole-suite run on
+every runner of a change to any file that is neither Python nor
+documentation, 113 of the 170 merges that touch `belt/*.py` among main's
+last 300; the weekly run as the one that saves (its directory grows older
+all week); the push starting from the last push's (each entry would rest
+on every one before it); `confirm_survivors` and
+`test_import_time_mutants` (each can only turn into a kill what the leg
+holds red and at none, by the whole suite on every runner); `--exit-code`
+for the verdict (it counts a timeout as a finding, #2672); `mutmut
+junitxml` for the list (it carries no exit code or signal).
 
 **StrykerJS as `audit:mutants`' TypeScript leg** (#1358, under the
 testing standard of #1336; the shape is the other legs'). The measure

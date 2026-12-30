@@ -285,11 +285,12 @@ def texts(source: bytes, path: str) -> dict[str, list[list[bytes]]]:
     """Read the text of each function a Python file defines.
 
     A function is named as mutmut names it: one at the top of the module
-    by its name, a method of a class there as `Class.method`. mutmut makes
-    no mutant in any other. Its text is every line from its first
-    decorator to its last line, comments included, since a pragma is one.
-    A file that does not parse is one of `python_runs.UNPARSED`, what
-    `ast.parse` raises.
+    by its name, a method by its class, and by each class that one is in the
+    body of (`Outer.Inner.method`). mutmut makes no mutant in any other, the
+    methods of a class inside a function among them. Its text is every line
+    from its first decorator to its last line, comments included, since a
+    pragma is one. A file that does not parse is one of
+    `python_runs.UNPARSED`, what `ast.parse` raises.
 
     Returns:
         Each name's texts, one for each time the file defines it, in the
@@ -305,13 +306,10 @@ def texts(source: bytes, path: str) -> dict[str, list[list[bytes]]]:
             if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
                 first = [*node.decorator_list, node][0].lineno
                 found[owner + node.name].append(lines[first - 1 : node.end_lineno])
+            elif isinstance(node, ast.ClassDef):
+                read(node.body, f"{owner}{node.name}.")
 
-    tree = ast.parse(source, filename=path)
-    for node in tree.body:
-        if isinstance(node, ast.ClassDef):
-            read(node.body, f"{node.name}.")
-        else:
-            read([node], "")
+    read(ast.parse(source, filename=path).body, "")
     return found
 
 

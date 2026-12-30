@@ -423,7 +423,7 @@ its tests in a copy of the package, and links a row to a mutant only
 through calls in the row's own process. Both suites run in the gate.
 
 Coverage and mutation see only what runs in the test's process:
-mutmut's map is one baseline run's, over the unit suite, and a
+mutmut's map is one whole run's, over the unit suite, and a
 function that only a child process or only a repository row reaches
 is a `no tests` mutant, which the mutation leg holds red. An in-process
 row also skips an interpreter start, 0.06 s on the runner ([#1766]),
@@ -489,6 +489,7 @@ holds the texts, red on any identifier a `REUSE.toml` names without its
 [#3177]: https://github.com/monumental-archive/.github/issues/3177
 [#3217]: https://github.com/monumental-archive/.github/issues/3217
 [#3237]: https://github.com/monumental-archive/.github/issues/3237
+[#3310]: https://github.com/monumental-archive/.github/issues/3310
 [#3360]: https://github.com/monumental-archive/.github/issues/3360
 [#3370]: https://github.com/monumental-archive/.github/issues/3370
 [#3671]: https://github.com/monumental-archive/.github/issues/3671
@@ -704,8 +705,10 @@ docstring touches none. The verdict and the explanations at the site are the
 weekly run's. Each mutant's timeout is fixed for Rust, so the verdict
 does not depend on how fast the runner is; for Go it is gomu's own, ten
 times what the tests that reach the mutant took unmutated, and a mutant
-that loops is ended by a count ([#3237]); for Python it is mutmut's own,
-in CPU time, which a loaded runner does not move; for
+that loops is ended by a count ([#3237]); for Python they are mutmut's
+own, from what the mutant's tests took unmutated: thirty times that in CPU
+time and fifteen times it by the clock for all of them, and fifteen times
+its own time by the clock for each, a second added to each time first; for
 TypeScript it is StrykerJS's own, scaled from the time that mutant's
 tests took and by how many mutants run at once ([#3154]), because under a
 fixed one a mutant whose tests take longer reads as killed. Each test
@@ -792,11 +795,15 @@ The gate judges only what a pull request touches, on the pull request's
 own run (#3059). The merge queue and the push to the default branch
 mutate nothing: they would judge the same lines again. The push builds
 what the Rust mutation jobs start from, each package alone and all
-together, and judges nothing ([#3370]). A change that touches none of a
-language's code starts none of its runners. A change to a mutation tool
-or to its config, the repository's own or the belt's, can move the
-verdict on lines nobody touched: that is the weekly run's, which judges
-every mutant.
+together, and judges nothing ([#3370]). It fills what the Python mutation
+jobs start from too: mutmut's mutants of the whole package and its map of
+which tests reach which function, for which mutmut judges one mutant whose
+result nobody reads ([#3310]). A mutant not killed on that map is run once
+more, on one made of the pull request's own tree. A change that touches
+none of a language's code starts none of its runners. A change to a
+mutation tool or to its config, the repository's own or the belt's, can
+move the verdict on lines nobody touched: that is the weekly run's, which
+judges every mutant.
 
 Mutation in the gate has one switch for every language, the GitHub
 Actions variable `GATE_MUTANTS`, set on a repository or on the

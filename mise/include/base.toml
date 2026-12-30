@@ -174,13 +174,14 @@ gh = "2.108.0"
 # (the workers), coverage (statement and branch coverage, #1331:
 # `coverage run -m pytest`, which `measured` writes), Hypothesis (the
 # properties, #1332) and mutmut (`audit:mutants`' Python leg, which
-# keeps its own test-to-function map from one baseline run). One
+# keeps its own test-to-function map from one whole-suite run). One
 # environment, not five tools: coverage and mutmut run pytest in their
 # own process, and pytest imports the workers and Hypothesis. It is a
 # uv project in the belt, mise/pytest/: pinned exact in its
-# pyproject.toml, locked by hash in its uv.lock (written by `uv lock
-# --project mise/pytest`, never by hand), both read by Renovate's
-# pep621 manager. belt/pytest_env.py syncs it `--locked` on the
+# pyproject.toml, locked by hash, and mutmut by its commit (#3310), in
+# its uv.lock (written by `uv lock --project mise/pytest`, never by hand),
+# both read by Renovate's pep621 manager. belt/pytest_env.py syncs it
+# `--locked` on the
 # `python` pin below and names its interpreter, from which every task
 # runs pytest, coverage and mutmut as `python -m`. cp315 wheels exist
 # for macOS arm64/x86_64 and manylinux x86_64/aarch64 (coverage's

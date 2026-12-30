@@ -14,6 +14,7 @@ generated environments and pins:
 - Judgment (J): whatever the mise configs include, mise's copy of the canon
   is kept exactly where one of them takes it by address and every directory
   named is there (#3820).
+- Judgment (J): the lock mutmut is built from is named by its bytes (#3310).
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -437,6 +438,21 @@ def test_the_cargo_caches_name_the_compiler_and_the_inputs(runner: Runner) -> No
         return
     assert (status, set(written)) == (0, {"digest", "inputs"})
     assert written["digest"] == hashlib.sha256(RUST).hexdigest()
+
+
+@given(st.binary(max_size=40))
+def test_the_mutants_are_named_by_the_locks_bytes(lock: bytes) -> None:
+    """Whatever it holds: its sha256, the one output."""
+    with (
+        trees.standing({"belt/pytest/uv.lock": lock}) as root,
+        answering(lambda _: Answer(), GITHUB_OUTPUT=str(root / "out")),
+        pytest.MonkeyPatch.context() as patched,
+    ):
+        patched.setattr(gk, "MISE", root / "belt")
+        done = ended("cache", lambda: gk.main(["mutmut"]))
+        written = dict(read_back((root / "out").read_text()))
+    want = {"digest": hashlib.sha256(lock).hexdigest()}
+    assert (done.status, written) == (0, want)
 
 
 @st.composite

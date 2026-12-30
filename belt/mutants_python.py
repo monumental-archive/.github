@@ -1,12 +1,13 @@
 """The Python mutation leg: would the suite fail? (#1354, #2177, #2698).
 
 mutmut mutates a copy of the repository's package in `mutants/`, keeps
-its own map of which tests reach which function from one baseline run,
-and judges each mutant by those tests alone. A mutant the tests still
-pass is a SURVIVOR, and a survivor is a named function to fix. The
-measure is no unexplained survivor, never a score (#1336): delete code
-it proves redundant, kill it with an assertion, or (the code must stay
-and no input can tell) exclude its line with a reason at the site.
+its own map of which tests reach which function from one whole-suite run,
+and judges each mutant by the tests that run the line it changes. A
+mutant the tests still pass is a SURVIVOR, and a survivor is a named
+function to fix. The measure is no unexplained survivor, never a score
+(#1336): delete code it proves redundant, kill it with an assertion, or
+(the code must stay and no input can tell) exclude its line with a reason
+at the site.
 
 ADOPTION IS MUTMUT'S OWN CONFIGURATION, tracked at the repository's
 root: a `[mutmut]` section in `setup.cfg`. Without one the leg skips
@@ -52,17 +53,44 @@ holds no test, so its generation runs none. Two pragmas that hide one
 mutant are each red, and deleting either clears the other. The gate asks
 nothing: the weekly run judges every pragma.
 
+A RUN STARTS FROM THE `mutants/` IT FINDS (#3310), as mutmut is designed
+to: a file whose text is the one its mutants were made from is not
+generated again, and the tests are measured again only where a change can
+have moved which of them reach what. The leg leaves the directory alone,
+and takes what it judges from its own mutants, which mutmut tests afresh
+since they are named to it. `build` fills one from nothing: mutmut has no
+command that only prepares, so it is given one mutant, for which it
+generates the whole package and runs the whole suite for its map. That
+mutant's result is not read. ci.yml's `python-mutants-build` runs it on the
+push to the default branch and saves the directory, for the gate's runners
+and the weekly run's.
+
+A KEPT MAP IS TRUSTED FOR A KILL ALONE (#3310). mutmut compares functions
+and test files itself; of a `conftest.py`, or a file that is not Python, it
+knows only that it changed, and warns. Where such a change makes a test
+reach a function, the kept map lacks the test, and the function's mutants
+read `no tests` or `survived`. It makes no kill of a mutant no test kills: a
+kill is a test that fails with the mutant on, after it passed with it off.
+So `gate` runs its mutants on the map it finds, and where every one is
+killed that is the verdict. Where any is not, it removes the map, for which
+mutmut then runs the whole suite again, and runs those alone once more:
+they are judged by the second run, and the rest by the first. A map the
+first run had to make is of this tree, and so is the weekly run's, which its
+own commit's push made: neither has a second run.
+
 THE VERDICT. A timeout is killed, as in the Rust and Go legs (#2672):
-the suite noticed, by hanging. mutmut's limit is CPU time,
-`(estimated test time + 1) * 15 * 2`, so a loaded runner cannot trip
-it, and a mutant that only slows the code needs about thirty times the
-tests' own time. A survivor is red by its module and function; a
-mutant no test reaches in process (`no tests`) is red by name, since
-belt logic is tested in process, and a call in a child is never
-linked to a mutant (#2177); so is every other outcome that is not a
-kill (`suspicious`, `segfault`, `not checked`). The counts are
-written for the totals job, a timeout and a mutant the memory cap killed
-among the killed; the summary says how many the cap did.
+the suite noticed, by hanging. mutmut ends a mutant at three limits, each
+from the times its tests took in the run that made the map: all of them
+together at `(time + 1) * 15 * 2` of CPU time and at half that by the
+clock, and each test at `(its time + 1) * 15` by the clock. So neither a
+mutant that only slows the code nor a loaded runner ends one before its
+tests take fifteen times as long, and fifteen seconds more. A survivor is
+red by its module and function; a mutant on a line no test runs in process
+(`no tests`) is red by name, since belt logic is tested in process, and a
+call in a child is never linked to a mutant (#2177); so is every other
+outcome that is not a kill (`suspicious`, `segfault`, `not checked`). The
+counts are written for the totals job, a timeout and a mutant the memory
+cap killed among the killed; the summary says how many the cap did.
 
 A MUTANT NEITHER KILLED NOR SURVIVED IS NAMED WITH WHAT ENDED IT (#3198):
 the exit status or the signal of the process that ran its tests, as mutmut
@@ -94,15 +122,15 @@ mutant that grew, and the others run on. mutmut calls that mutant `segfault`
 and keeps its code, -9. The kernel does not say which process it killed, so
 the match is by signal: where the cap ended anything in the run, a
 `segfault` at -9 is a mutant the cap killed, and with nothing ended it stays
-red. The CPU limit on a mutant stays mutmut's own.
+red. The time limits on a mutant stay mutmut's own.
 
 SHARDS: MUTANTS_SHARD=k/n, 1 <= k <= n (belt/shard.py, the one reader,
 #2199) takes every n-th of the population's units, sorted, from the
-k-th, and runs mutmut on them; each shard pays the baseline run once. A
-unit is a module in the weekly run, whose pragma check asks about the
-files a shard mutates whole, and a mutant in the gate (#3829), so there
-no two shards differ by more than one mutant, and one function's are
-shared between them. Unset is 1/1, every unit, and so is the canon's
+k-th, and runs mutmut on them; each shard starts from the kept `mutants/`,
+or makes its own. A unit is a module in the weekly run, whose pragma check
+asks about the files a shard mutates whole, and a mutant in the gate
+(#3829), so there no two shards differ by more than one mutant, and one
+function's are shared between them. Unset is 1/1, every unit, and so is the canon's
 default count (mise/gate-shards.toml, #2405), which a repository raises
 in its GATE_SHARDS variable (#3245). It is not ORG_SHARD: the
 repository's tests, which mutmut runs, read that for their own share.
@@ -126,8 +154,7 @@ it. One in an untouched function is the weekly run's. Only the
 population differs: the mutants of the functions belt/mutation_diff.py's
 `functions` names in the adopted files, in place of every module. The
 log names the functions a shard judges, each with its count. mutmut's
-limit on a mutant stands in the gate too: it is CPU time, so it does not
-depend on how loaded the runner is.
+limits on a mutant stand in the gate too.
 
 THE GATE'S MUTANTS ARE LISTED WITHOUT A TEST (#3829), as a pragma's are:
 mutmut generates a scratch copy of the files that hold a touched
@@ -145,6 +172,7 @@ where mutmut makes no mutant (#3059).
     belt mutants-python             judge every module of this shard
     belt mutants-python listing <n> say which runners to start, n at most
     belt mutants-python gate        judge this shard of a change's mutants
+    belt mutants-python build       fill `mutants/`, and judge nothing
 """
 
 from __future__ import annotations
@@ -156,7 +184,6 @@ import functools
 import os
 import re
 import shlex
-import shutil
 import signal
 import subprocess
 import sys
@@ -195,6 +222,8 @@ LANGUAGE = "python"
 SHARD = "MUTANTS_SHARD"
 SETUP = "setup.cfg"
 COPY = "mutants"
+# Where mutmut keeps its map, which it makes again where the file is gone.
+MAP = Path(COPY, "mutmut-stats.json")
 # A mutant the memory cap killed, in this leg's word: mutmut has none.
 CAPPED = "ended by the memory cap"
 # A mutant the run was named and its list does not hold, in the leg's word.
@@ -221,6 +250,8 @@ pytest_add_cli_args_test_selection = tests/
 # generated every mutant and pytest then found no test (its status 5).
 NO_MUTANT = "no.mutant"
 GENERATED = "failed to collect stats. runner returned 5"
+# What the leg says of a package that holds nothing to judge.
+EMPTY = "mutmut generated no mutant"
 
 
 class Progress:
@@ -359,7 +390,7 @@ def function_of(name: str) -> tuple[str, str]:
     """Split a mutant's name into its module and its function.
 
     Returns:
-        The module and the function, a method as `Class.method`.
+        The module and the function, a method behind each class it is in.
 
     """
     found = MUTANT.fullmatch(name)
@@ -868,6 +899,17 @@ def prepare() -> list[str] | Skip:
     raise ExceptionGroup(label(LANGUAGE), refused)
 
 
+class RunFailedError(findings.RefusedError):
+    """A run of mutmut's that did not end well, or that the memory cap cut."""
+
+    def __init__(self, status: int, capped: int) -> None:
+        """Say its exit, and whether the cap ended part of it."""
+        super().__init__(
+            f"mutmut run exited {status}{limits.blame(capped)}; see above",
+            subject=LANGUAGE,
+        )
+
+
 class Ran(NamedTuple):
     """A run of mutmut's: its exit, what the memory cap ended, and its list.
 
@@ -883,14 +925,13 @@ class Ran(NamedTuple):
 def ran(venv: str, named: list[str]) -> Ran:
     """Run mutmut on the checkout's named mutants, and read its list.
 
-    A copy left by an earlier run is removed first, so the list read
-    is this run's alone.
+    mutmut starts from the `mutants/` that is there, whose list holds what
+    earlier runs found of the mutants not named here.
 
     Returns:
         The run, its list read whatever its exit.
 
     """
-    shutil.rmtree(COPY, ignore_errors=True)
     tree = Path.cwd()
     status, capped = mutate(venv, tree, named)
     return Ran(status, capped, listed(listing(venv, tree)))
@@ -908,31 +949,39 @@ def nothing(where: str, held: str) -> int:
     return 0
 
 
-def judge(
-    venv: str, done: Ran, judged: dict[str, str], where: str, files: list[str]
-) -> int:
-    """Judge this shard's mutants by what the run found of each.
+def found(done: Ran, named: Iterable[str], paths: dict[str, str]) -> dict[str, str]:
+    """Read what a run found of some mutants.
 
-    The files are the adopted ones, which hold every mutant.
+    `paths` is each module's source file. What the memory cap ended is read
+    before another run writes over it.
+
+    Returns:
+        Each mutant's status, by name.
+
+    Raises:
+        RunFailedError: mutmut's run failed.
+
+    """
+    if done.status != 0:
+        raise RunFailedError(done.status, done.capped)
+    judged = {name: done.every.get(name, UNLISTED) for name in named}
+    return at_cap(judged, paths) if done.capped else judged
+
+
+def judge(venv: str, judged: dict[str, str], where: str, paths: dict[str, str]) -> int:
+    """Judge this shard's mutants by what was found of each.
+
+    `paths` is each module's source file.
 
     Returns:
         0 when every mutant was killed, 1 otherwise.
 
     Raises:
-        findings.RefusedError: mutmut's run failed, or it generated no
-            mutant.
+        findings.RefusedError: there is none.
 
     """
-    if done.status != 0:
-        raise findings.RefusedError(
-            f"mutmut run exited {done.status}{limits.blame(done.capped)}; see above",
-            subject=LANGUAGE,
-        )
     if not judged:
-        raise findings.RefusedError("mutmut generated no mutant", subject=LANGUAGE)
-    paths = {module_of(path): path for path in files}
-    if done.capped:
-        judged = at_cap(judged, paths)
+        raise findings.RefusedError(EMPTY, subject=LANGUAGE)
     counts = Counter(judged.values())
     killed = sum(counts[status] for status in KILLED)
     summary(where, f"{len(judged)}\t{killed}\t{len(judged) - killed}\t0\tshard")
@@ -966,15 +1015,12 @@ def weekly(venv: str, k: int, n: int, files: list[str]) -> int:
     if not mine:
         return nothing(where, f"{len(every)} module(s)")
     done = ran(venv, [f"{module}.x*" for module in mine])
-    judged = {
-        name: status
-        for name, status in done.every.items()
-        if function_of(name)[0] in mine
-    }
-    if done.every and not judged:
+    held = [name for name in done.every if function_of(name)[0] in mine]
+    if done.every and not held:
         status = nothing(where, f"{len(done.every)} mutant(s)")
     else:
-        status = judge(venv, done, judged, where, files)
+        paths = {module_of(path): path for path in files}
+        status = judge(venv, found(done, held, paths), where, paths)
     if stale(venv, [path for path in files if module_of(path) in mine]):
         return EXIT_RED
     return status
@@ -1012,6 +1058,8 @@ def population(venv: str, files: list[str]) -> list[str]:
 def gate(venv: str, k: int, n: int, files: list[str]) -> int:
     """Judge shard k of n of the mutants of the functions a change touches.
 
+    One that a kept map does not kill is run once more, on a map of this tree.
+
     Returns:
         0 when every mutant was killed or the shard holds none, 1
         otherwise.
@@ -1028,9 +1076,18 @@ def gate(venv: str, k: int, n: int, files: list[str]) -> int:
     )
     for (module, function), count in counted(mine).items():
         workflow_command.say(f"  {module}:{function}: {count}")
-    done = ran(venv, mine)
-    judged = {name: done.every.get(name, UNLISTED) for name in mine}
-    return judge(venv, done, judged, where, files)
+    paths = {module_of(path): path for path in files}
+    kept = MAP.exists()
+    judged = found(ran(venv, mine), mine, paths)
+    left = [name for name in mine if judged[name] not in KILLED]
+    if kept and left:
+        workflow_command.say(
+            f"{label(LANGUAGE)}: {len(left)} not killed on the kept map: running"
+            " them on a new one"
+        )
+        MAP.unlink()
+        judged |= found(ran(venv, left), left, paths)
+    return judge(venv, judged, where, paths)
 
 
 def list_mutants(most: int) -> int:
@@ -1048,6 +1105,41 @@ def list_mutants(most: int) -> int:
     count = len(population(pytest_env.python(subject=LANGUAGE), files))
     workflow_command.say(f"{label(LANGUAGE)}: {count} mutant(s) listed")
     mutation_diff.start(count, count, most)
+    return 0
+
+
+def build() -> int:
+    """Fill `mutants/` for the leg's runs to start from, and judge nothing (#3310).
+
+    mutmut is given the first mutant of the first adopted file that has one.
+
+    Returns:
+        0 when it is filled, or the leg skips.
+
+    Raises:
+        RunFailedError: the run failed, or the memory cap ended part of it,
+            whose result would be kept.
+        findings.RefusedError: the package has no mutant.
+
+    """
+    files = prepare()
+    if isinstance(files, Skip):
+        return skipped(files.why, subject=LANGUAGE)
+    venv = pytest_env.python(subject=LANGUAGE)
+    first = next(
+        (
+            name
+            for path in files
+            for name in generated(venv, {path: decoded.text_file(Path(path))})
+        ),
+        None,
+    )
+    if first is None:
+        raise findings.RefusedError(EMPTY, subject=LANGUAGE)
+    status, capped = mutate(venv, Path.cwd(), [first])
+    if status != 0 or capped:
+        raise RunFailedError(status, capped)
+    workflow_command.say(f"{label(LANGUAGE)}: {COPY}/ is filled")
     return 0
 
 
@@ -1088,7 +1180,7 @@ class Args(argparse.Namespace):
 
 
 def main(argv: list[str]) -> int:
-    """Run the leg on the shard MUTANTS_SHARD names, or list the gate's.
+    """Run the leg on the shard MUTANTS_SHARD names, or list or build for it.
 
     Returns:
         The leg's status.
@@ -1109,12 +1201,17 @@ def main(argv: list[str]) -> int:
     lists.add_argument(
         "runners", type=arguments.count, help="the most runners it may start"
     )
+    modes.add_parser(
+        "build", help="fill the directory the runs start from, and judge nothing"
+    )
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
     if args.mode == "listing":
         return list_mutants(args.runners)
+    if args.mode == "build":
+        return build()
     try:
         named = shard.parse(os.environ.get(SHARD, ""), SHARD)
     except findings.RefusedError as bad:

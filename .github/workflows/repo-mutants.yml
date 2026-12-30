@@ -66,9 +66,9 @@ permissions:
   contents: read
 
 # WHAT THIS RUN RESTORES (#3158). ci.yml's header has the account of the
-# gate's caches; this run restores its tool cache, the test leg's Go caches
-# and the build cargo-mutants starts from, under the fallback ci.yml states,
-# and writes none (#3370).
+# gate's caches; this run restores its tool cache, the test leg's Go caches,
+# the build cargo-mutants starts from and the mutants mutmut starts from
+# (#3310), under the fallback ci.yml states, and writes none (#3370).
 # tests/repo/release/test_gate_caches.py holds each cache step to this.
 env:
   ORG_GATE_CACHE_FALLBACK: >-
@@ -499,10 +499,10 @@ jobs:
     runs-on: ubuntu-26.04
     # The count is the plan's (#2160): `[mutants] python`, else the
     # canon's one, mutmut's one run over the package (#2405). mutmut
-    # keeps its own test-to-function map from one baseline run (#2177),
-    # so there is no plan job: each shard takes every n-th module, pays
-    # the baseline once and runs mutmut with a worker per core. No
-    # fail-fast: every shard reports its own survivors.
+    # keeps its own test-to-function map (#2177), so there is no plan job:
+    # each shard takes every n-th module, starts from the `mutants/` its
+    # commit's push made (#3310), or makes it, and runs mutmut with a
+    # worker per core. No fail-fast: every shard reports its own survivors.
     strategy:
       fail-fast: false
       matrix:
@@ -558,6 +558,26 @@ jobs:
           path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
+
+      # Two commits of mutmut call themselves one version, so the entry names
+      # the lock mutmut is built from (belt/gate_cache_key.py).
+      - name: Name the mutmut the kept mutants are of
+        id: mutmut
+        run: mise run belt -- gate-cache-key mutmut
+
+      # unattested-path: same standing as the tool cache of ci.yml's `gate`
+      # job, whose marker says what restoring it spends: this job signs and
+      # publishes nothing either. ci.yml's `python-mutants-build` alone saves
+      # it (#3310), so a scheduled run takes the one its own commit's push
+      # made, or mutmut makes it here. Every mutant is judged either way.
+      - name: Restore the kept mutants (unsigned run only)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: mutants
+          key: mutants-python-${{ runner.os }}-${{ steps.mutmut.outputs.digest }}-${{ github.sha }}
+          restore-keys: >-
+            ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
+            && format('mutants-python-{0}-{1}-', runner.os, steps.mutmut.outputs.digest) || '' }}
 
       # The leg writes its counts for the totals job into the summary
       # directory (it creates it) as python.tsv.

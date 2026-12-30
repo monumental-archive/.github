@@ -295,7 +295,7 @@ def after_link(tree: Tree, path: str) -> bool:
 # --- the functions of a Python file ---
 
 FUNCTION = st.sampled_from(["f", "g", "h"])
-OWNER = st.sampled_from(["", "", "Box", "Case"])
+OWNER = st.sampled_from(["", "", "Box", "Case", "Box.Case", "Box.Case.Box"])
 
 
 class Function(NamedTuple):
@@ -329,6 +329,7 @@ def draw_function(draw: st.DrawFn) -> Function:
                 "",
                 "def f(): return 3",
                 "class Box: y = 4",
+                "class Case:\n        def g(self): return 5",
                 's = """a\n  b"""',
                 "s = 'a\x0cb'",
             ]),
@@ -367,9 +368,9 @@ def draw_module(draw: st.DrawFn, functions: list[Function]) -> Written:
     texts: dict[str, list[list[bytes]]] = {}
     for function in functions:
         lines += draw(st.lists(BETWEEN, max_size=2))
-        indent = "    " if function.owner else ""
-        if function.owner:
-            lines.append(f"class {function.owner}:")
+        owners = function.owner.split(".") if function.owner else []
+        lines += [f"{'    ' * depth}class {name}:" for depth, name in enumerate(owners)]
+        indent = "    " * len(owners)
         text = [f"{indent}{line}" for line in function.lines]
         lines += text
         texts.setdefault(function.key, []).append([line.encode() for line in text])

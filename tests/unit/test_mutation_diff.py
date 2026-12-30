@@ -378,6 +378,48 @@ def test_a_function_s_text_is_the_lines_ast_names() -> None:
     }
 
 
+# A class in a class, and one in a function, whose methods mutmut passes over.
+NESTED = """class Outer:
+    @property
+    def flat(self) -> int:
+        return 3
+
+    class Inner:
+        def other(self, a: int) -> int:
+            return a + 2
+
+        class Core:
+            def deep(self) -> int:
+                return 4
+
+
+def top(a: int) -> int:
+    class Local:
+        def hidden(self) -> int:
+            return 5
+
+    return a
+"""
+
+
+def test_a_nested_class_s_method_has_its_dotted_owner(change: Change) -> None:
+    """At any depth in a class's body, and none in a function's (#3310)."""
+    texts = mutation_diff.texts(NESTED.encode(), "a.py")
+    assert [*texts] == [
+        "Outer.flat",
+        "Outer.Inner.other",
+        "Outer.Inner.Core.deep",
+        "top",
+    ]
+    assert texts["Outer.Inner.other"] == [
+        [b"        def other(self, a: int) -> int:", b"            return a + 2"]
+    ]
+    change.write("a.py", NESTED)
+    base = change.commit()
+    change.write("a.py", NESTED.replace("a + 2", "a + 1"))
+    assert mutation_diff.functions("a.py", base) == ["Outer.Inner.other"]
+
+
 EVERY = ["one", "two", "Box.size", "Box.flat"]
 
 

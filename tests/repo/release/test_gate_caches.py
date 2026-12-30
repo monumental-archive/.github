@@ -37,6 +37,10 @@ the weekly mutation run (#3158), to the shape that fixes it:
 - the build cargo-mutants starts from is saved by the job that makes it
   (BUILD_SAVER) alone, which takes no fallback, and restored by the Rust
   mutation jobs of both workflows (#3370);
+- the mutants mutmut starts from are saved by the job that makes them
+  (KEPT_SAVER) alone, under its push's commit, which restores none, and
+  restored by the Python mutation jobs of both workflows, behind the
+  fallback; no other job names the entry (#3310);
 - in the gate's matrix (#1740), the lint and test legs each keep their
   own cargo and Go caches, keyed by leg, and every leg its tool cache;
 - every cargo cache in every workflow names the compiler that fills it
@@ -149,6 +153,23 @@ ROW_TOOLS = f"{DEALT_TOOLS}matrix.slot"
 # The build cargo-mutants starts from, and the one job that saves it (#3370).
 BUILD = "mutants-cargo-"
 BUILD_SAVER = "rust-mutants-build"
+# The mutants mutmut starts from (#3310): the one entry, and the jobs of each
+# workflow that save or restore it.
+KEPT = "mutants-python-"
+KEPT_PATH = "mutants"
+KEPT_KEY = (
+    "mutants-python-${{ runner.os }}-${{ steps.mutmut.outputs.digest }}"
+    "-${{ github.sha }}"
+)
+KEPT_FALLBACK = (
+    "${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && format('mutants-python-{0}-{1}-',"
+    " runner.os, steps.mutmut.outputs.digest) || '' }}"
+)
+KEPT_SAVER = "python-mutants-build"
+KEPT_JOBS = {
+    CI: {(KEPT_SAVER, "save"), ("python-mutants", "restore")},
+    WEEKLY: {("mutants-python", "restore")},
+}
 # A workflow with nothing to report.
 NONE: list[str] = []
 
@@ -658,14 +679,68 @@ def apart(step: Step) -> bool:
 
     Returns:
         True for a cache step over the shard times (`times_findings` holds
-        them), over what the cached lints found (a row of its own does) or
-        over mise's copy of the canon (`copy_findings` does).
+        them), over what the cached lints found (a row of its own does),
+        over mise's copy of the canon (`copy_findings` does) or over the
+        mutants mutmut starts from (`kept_findings` does).
 
     """
-    return times(step) or flat(inputs(step).get("path", "")) in {
-        RESULTS_PATH,
-        COPY_PATH,
-    }
+    return (
+        times(step)
+        or kept(step)
+        or flat(inputs(step).get("path", ""))
+        in {
+            RESULTS_PATH,
+            COPY_PATH,
+        }
+    )
+
+
+def kept(step: Step) -> bool:
+    """Say whether a step is a cache step over what mutmut starts from (#3310).
+
+    Returns:
+        True for one that names its entry, or its directory.
+
+    """
+    given = inputs(step)
+    return "actions/cache" in field(step, "uses") and (
+        KEPT in given.get("key", "") or flat(given.get("path", "")) == KEPT_PATH
+    )
+
+
+def kept_findings(jobs: dict[str, Job], workflow: str) -> list[str]:
+    """Hold who saves and who restores what mutmut starts from (#3310).
+
+    Returns:
+        One message per step that names another entry, saves off a push to
+        the default branch or falls back on it; and per job that saves or
+        restores the entry and should not, or should and does not.
+
+    """
+    out = []
+    found = set()
+    for job_id, job in jobs.items():
+        for step in filter(kept, workflow_yaml.steps(job)):
+            where = f"{job_id}: '{field(step, 'name') or '?'}'"
+            given = {name: flat(value) for name, value in inputs(step).items()}
+            kind = "restore" if "/restore@" in field(step, "uses") else "save"
+            found.add((job_id, kind))
+            if (given.get("path"), given.get("key")) != (KEPT_PATH, KEPT_KEY):
+                out.append(f"{where} names another entry than {KEPT_KEY}")
+            if kind == "restore" and given.get("restore-keys") != KEPT_FALLBACK:
+                out.append(f"{where} has another fallback than {KEPT_FALLBACK}")
+            if kind == "save" and field(step, "if") != (
+                "${{ env.ORG_GATE_CACHE_SAVE == 'true' }}"
+            ):
+                out.append(
+                    f"{where} saves a cache without the default-branch condition"
+                )
+    due = KEPT_JOBS.get(workflow, set())
+    out += [f"{job}: {kind}s the kept mutants" for job, kind in sorted(found - due)]
+    out += [
+        f"{job}: does not {kind} the kept mutants" for job, kind in sorted(due - found)
+    ]
+    return out
 
 
 def findings(text: str, workflow: str = CI) -> list[str]:
@@ -701,6 +776,7 @@ def findings(text: str, workflow: str = CI) -> list[str]:
     ]
     out.extend(tool_cache_findings(workflow_yaml.jobs(document), pushed))
     out.extend(entry_findings(workflow_yaml.jobs(document)))
+    out.extend(kept_findings(workflow_yaml.jobs(document), workflow))
     return out
 
 
@@ -1182,6 +1258,120 @@ def test_a_saver_of_the_mutation_build_that_falls_back_is_named() -> None:
         f"{BUILD_SAVER}: 'Restore the mutation build (unsigned gate only)' falls"
         " back, and saves what it restored",
     )
+
+
+# The mutants mutmut starts from (#3310).
+KEPT_RESTORE = "- name: Restore the kept mutants"
+KEPT_SAVE = "- name: Save the kept mutants"
+RESTORERS = [(CI, "python-mutants"), (WEEKLY, "mutants-python")]
+
+
+@pytest.mark.parametrize(("workflow", "job_id"), RESTORERS)
+def test_a_python_mutation_job_that_saves_what_it_ran_is_named(
+    workflow: str, job_id: str
+) -> None:
+    """Planted: a job that judges mutants keeps its own results for the next."""
+    job = job_text(real(workflow), job_id)
+    restore = block(job, KEPT_RESTORE)
+    save = block(job_text(real(), KEPT_SAVER), KEPT_SAVE)
+    assert_named(
+        plant(job, job.replace(restore, restore + save), workflow),
+        f"{job_id}: saves the kept mutants",
+        workflow,
+    )
+
+
+@pytest.mark.parametrize(("workflow", "job_id"), RESTORERS)
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("env.ORG_GATE_CACHE_FALLBACK == 'true'", "github.ref != ''"),
+        ("&& format('mutants-python-{0}-{1}-'", "&& format('mutants-python-{0}-'"),
+    ],
+    ids=["on the default branch", "to another mutmut's"],
+)
+def test_a_kept_directory_taken_by_another_fallback_is_named(
+    workflow: str, job_id: str, old: str, new: str
+) -> None:
+    """Planted: the weekly run would start from another commit's or lock's."""
+    job = job_text(real(workflow), job_id)
+    restore = block(job, KEPT_RESTORE)
+    assert old in restore
+    assert_named(
+        plant(job, job.replace(restore, restore.replace(old, new)), workflow),
+        f"{job_id}: 'Restore the kept mutants (unsigned"
+        f" {'gate' if workflow == CI else 'run'} only)' has another fallback than",
+        workflow,
+    )
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job_id", "marker", "kind"),
+    [
+        (CI, KEPT_SAVER, KEPT_SAVE, "save"),
+        *((*each, KEPT_RESTORE, "restore") for each in RESTORERS),
+    ],
+)
+def test_a_job_that_drops_its_half_of_the_kept_mutants_is_named(
+    workflow: str, job_id: str, marker: str, kind: str
+) -> None:
+    """Planted: nothing fills the entry, or a runner measures the whole suite."""
+    job = job_text(real(workflow), job_id)
+    assert_named(
+        plant(job, job.replace(block(job, marker), ""), workflow),
+        f"{job_id}: does not {kind} the kept mutants",
+        workflow,
+    )
+
+
+def test_a_build_of_the_mutants_that_starts_from_an_older_one_is_named() -> None:
+    """Planted: each entry would rest on every one before it."""
+    job = job_text(real(), KEPT_SAVER)
+    restore = block(job_text(real(), "python-mutants"), KEPT_RESTORE)
+    make = block(job, "- name: Make the mutants")
+    assert_named(
+        plant(job, job.replace(make, restore + make)),
+        f"{KEPT_SAVER}: restores the kept mutants",
+    )
+
+
+def test_kept_mutants_that_name_no_lock_are_named() -> None:
+    """Planted: two commits of mutmut would share an entry."""
+    job = job_text(real(), KEPT_SAVER)
+    save = block(job, KEPT_SAVE)
+    lone = save.replace("${{ steps.mutmut.outputs.digest }}-", "")
+    assert lone != save
+    assert_named(
+        plant(job, job.replace(save, lone)),
+        f"{KEPT_SAVER}: 'Save the kept mutants (default branch only)' names"
+        " another entry than",
+    )
+
+
+def test_a_save_of_the_mutants_from_any_ref_is_named() -> None:
+    """Planted: the condition of the step gone."""
+    job = job_text(real(), KEPT_SAVER)
+    save = block(job, KEPT_SAVE)
+    condition = "        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' }}\n"
+    assert condition in save
+    assert_named(
+        plant(job, job.replace(save, save.replace(condition, ""))),
+        f"{KEPT_SAVER}: 'Save the kept mutants (default branch only)' saves a"
+        " cache without the default-branch condition",
+    )
+
+
+def test_the_weekly_run_names_the_mutmut_the_gate_does() -> None:
+    """One step gives both their digest, and the leg runs right after the restore."""
+    named = []
+    for workflow, job_id in RESTORERS:
+        steps = workflow_yaml.steps(workflow_yaml.jobs(parsed(real(workflow)))[job_id])
+        (at,) = [i for i, step in enumerate(steps) if kept(step)]
+        assert field(steps[at + 1], "run").startswith("mise run ")
+        named.append(steps[at - 1])
+    assert named[0] == named[1]
+    assert field(named[0], "id") == "mutmut"
+    assert field(named[0], "run") == "mise run belt -- gate-cache-key mutmut"
 
 
 def test_a_mutation_build_without_its_compiler_is_named() -> None:
