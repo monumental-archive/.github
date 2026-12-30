@@ -42,8 +42,13 @@ def written(document: dict[str, object]) -> str:
         separators=(",", "="),
         ensure_ascii=False,  # pragma: no mutate -- None is as false: only truth is read
     )
-    lines = (f"{key} = {encoder.encode(value)}\n" for key, value in document.items())
-    return "".join(lines).replace("\x7f", "\\u007f")
+    text = "".join(
+        f"{key} = {encoder.encode(value)}\n" for key, value in document.items()
+    )
+    return text.replace(
+        "\x7f",
+        "\\u007f",  # pragma: no mutate -- TOML reads a hex digit in either case; the row on DEL holds the escape
+    )
 
 
 def variants(config: Path, out: Path) -> list[tuple[str, Path]]:
