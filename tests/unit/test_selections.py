@@ -1,10 +1,8 @@
 """Table tests for belt/selections.py, the one selection of each kind.
 
-Each row calls the command's `main` in this process, in a planted git
-tree: every selection prints its tracked files NUL-separated, in the
-order the selections are named; an empty tree prints nothing and
-passes; a tree git cannot read is a finding naming the selection; an
-unknown selection is a usage error (#1448, #2007). Which files the
+Each row asks `selected` in a planted git tree: a selection is its
+tracked files, spelled as on disk; of an empty tree it is none; a tree
+git cannot read is a finding (#1448, #2007). Which files the
 action selection takes (by file name, at any depth, outside vendor/,
 tracked only) is tests/unit/test_action_lints.py's
 `test_action_definitions_at_any_depth_and_nothing_else`; which files
@@ -30,7 +28,6 @@ if TYPE_CHECKING:
     from tests.support import shared as support
 
 TASK = "lint:actions"
-USAGE = 2
 FILES = {
     ".github/workflows/ci.yml": "",
     "actions/x/action.yml": "",
@@ -76,70 +73,34 @@ def planted(
 
 
 @pytest.mark.parametrize(
-    ("names", "want"),
+    ("name", "want"),
     [
-        (["workflows"], [".github/workflows/ci.yml"]),
-        (["actions"], [".github/workflows/ci.yml", "actions/x/action.yml"]),
-        (["templates"], ["workflow-templates/gate.yml"]),
-        (
-            ["actions", "templates"],
-            [
-                ".github/workflows/ci.yml",
-                "actions/x/action.yml",
-                "workflow-templates/gate.yml",
-            ],
-        ),
-        (
-            ["templates", "workflows"],
-            ["workflow-templates/gate.yml", ".github/workflows/ci.yml"],
-        ),
+        ("workflows", [".github/workflows/ci.yml"]),
+        ("actions", [".github/workflows/ci.yml", "actions/x/action.yml"]),
+        ("templates", ["workflow-templates/gate.yml"]),
     ],
 )
-def test_each_selection_prints_its_files(
-    names: list[str],
-    want: list[str],
-    planted: Path,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """NUL-separated, every entry terminated, in the order named."""
-    assert planted.is_dir()
-    status = selections.main(names)
-    out, err = capfd.readouterr()
-    assert (status, err) == (0, "")
-    assert out == "".join(f"{path}\0" for path in want)
+def test_each_selection_is_its_files(name: str, want: list[str], planted: Path) -> None:
+    """The tracked files of the kind, in git's order, and no other."""
+    assert selections.selected(name, root=planted) == want
 
 
-def test_an_empty_tree_prints_nothing(
-    tmp_path: Path,
-    track: support.Track,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_an_empty_tree_selects_nothing(tmp_path: Path, track: support.Track) -> None:
     """Nothing selected is an empty list, not a failure."""
     plant(tmp_path, {"README.md": ""}, track)
-    monkeypatch.chdir(tmp_path)
-    status = selections.main(["actions"])
-    assert (status, capfd.readouterr()) == (0, ("", ""))
+    assert selections.selected("actions", root=tmp_path) == []
 
 
-def test_a_name_is_printed_as_on_disk(
-    tmp_path: Path,
-    track: support.Track,
-    capfdbinary: pytest.CaptureFixture[bytes],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_a_name_is_as_on_disk(tmp_path: Path, track: support.Track) -> None:
     """A name with a space and a non-ASCII letter is one entry, unquoted."""
     plant(tmp_path, {".github/workflows/a b\u00e9.yml": ""}, track)
-    monkeypatch.chdir(tmp_path)
-    status = selections.main(["workflows"])
-    out, _err = capfdbinary.readouterr()
-    assert (status, out) == (0, ".github/workflows/a b\u00e9.yml\0".encode())
+    assert selections.selected("workflows", root=tmp_path) == [
+        ".github/workflows/a b\u00e9.yml"
+    ]
 
 
 def test_git_failing_is_the_one_error(
-    tmp_path: Path,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Outside a repository git exits 128: its refusal, never an empty list."""
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
@@ -151,25 +112,7 @@ def test_git_failing_is_the_one_error(
             " fatal: not a git repository"
         ),
     ):
-        selections.main(["workflows", "templates"])
-    assert capfd.readouterr() == ("", "")
-
-
-@pytest.mark.parametrize(
-    ("argv", "error"),
-    [
-        ([], "the following arguments are required: SELECTION"),
-        (["actions", "docs"], "argument SELECTION: invalid choice: 'docs'"),
-    ],
-)
-def test_a_usage_error_exits_2(
-    argv: list[str], error: str, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """The parser refuses the call by name."""
-    with pytest.raises(SystemExit) as exited:
-        selections.main(argv)
-    assert exited.value.code == USAGE
-    assert f"belt selections: error: {error}" in capfd.readouterr().err
+        selections.selected("workflows")
 
 
 # Each kind's files on one tree: the paths a kind selects, and beside

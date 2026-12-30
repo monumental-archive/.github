@@ -13,11 +13,8 @@ run ci` does.
 ONE NAME, ONE READER (#2199). Every variable that names a shard names it
 so, and this module is the only code that reads one: `parse` takes the
 variable's name (ORG_SHARD by default), so a refusal names the variable
-that was read, and `read` reads ORG_SHARD. A bash caller asks
-`belt shard name <VARIABLE>`, which prints `k n` (`1 1` when the
-variable is unset or empty), or refuses with exit 2 when it is
-malformed. A tool that counts shards some
-other way (cargo-mutants from 0) is handed its own terms at the one
+that was read, and `read` reads ORG_SHARD. A tool that counts shards
+some other way (cargo-mutants from 0) is handed its own terms at the one
 place the caller gives it the shard.
 
 EACH SHARD SAYS WHAT IT RAN. A runner that takes a share calls
@@ -68,7 +65,6 @@ This is the rule the lint deal already keeps by construction.
 stdlib only.
 """
 
-import argparse
 import json
 import os
 import re
@@ -404,48 +400,3 @@ def hold(directory: Path, counts: dict[str, int]) -> None:
     sharded = sorted(t for t, n in counts.items() if n > 1)
     named = ", ".join(sharded) or "none sharded"
     workflow_command.say(f"shard: every shard's share is its whole population: {named}")
-
-
-class Args(argparse.Namespace):
-    """The command's arguments, typed as parsed."""
-
-    variable: str
-
-
-def name(variable: str) -> int:
-    """Print the shard a variable names, `k n`, for a bash caller.
-
-    Returns:
-        0, printing `1 1` when the variable is unset or empty.
-
-    Raises:
-        findings.RefusedError: the variable is malformed, a usage error.
-
-    """
-    try:
-        named = parse(os.environ.get(variable, ""), variable)
-    except findings.RefusedError as err:
-        raise findings.RefusedError(str(err), status=2) from err
-    k, n = named or (1, 1)
-    workflow_command.value(f"{k} {n}\n")
-    return 0
-
-
-def main(argv: list[str]) -> int:
-    """Read a shard's name.
-
-    Returns:
-        0 when the name is read; 2 for a malformed command line.
-
-    """
-    parser = argparse.ArgumentParser(
-        prog="belt shard", description="Read a shard's name"
-    )
-    modes = parser.add_subparsers(dest="mode", required=True)
-    name_ = modes.add_parser("name", help="print the shard a variable names, `k n`")
-    name_.add_argument("variable", metavar="VARIABLE")
-    args = parser.parse_args(
-        argv,
-        namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
-    )
-    return name(args.variable)

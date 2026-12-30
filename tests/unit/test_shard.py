@@ -4,11 +4,10 @@ belt/shard.py names a shard (ORG_SHARD=k/n), writes what each shard
 ran, and holds the union of every shard's report to the population it
 chose from. These rows plant the union's two failures (a shard that
 drops an item, one that repeats one) and each of its other refusals, by
-message, a report out of shape refused by its field, each report
-written or not, and the command line's answers; then hand a pytest
-run over a fixture tree its share at 1/2 and 2/2 (shard_runner.py, in
-process), run each share for real, and hold what the two shards
-reported to the whole suite.
+message, a report out of shape refused by its field, and each report
+written or not; then hand a pytest run over a fixture tree its share at
+1/2 and 2/2 (shard_runner.py, in process), run each share for real, and
+hold what the two shards reported to the whole suite.
 """
 
 import json
@@ -27,11 +26,12 @@ from belt import (
     shard,
     shard_runner,
 )
-from tests.support import shared as support
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+
+    from tests.support import shared as support
 
 
 def doc(
@@ -112,39 +112,6 @@ def test_a_named_variable_is_named_in_its_refusal() -> None:
         shard.parse("0/4", "MUTANTS_SHARD")
     want = "MUTANTS_SHARD='0/4' is not a shard (k/n, 1 <= k <= n)"
     assert want == str(caught.value)
-
-
-@pytest.mark.parametrize(
-    ("raw", "want"), [(None, "1 1\n"), ("", "1 1\n"), ("3/4", "3 4\n")]
-)
-def test_name_prints_k_and_n(
-    raw: str | None,
-    want: str,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """`belt shard name <VARIABLE>`: `k n`, and `1 1` unset or empty."""
-    if raw is None:
-        monkeypatch.delenv("MUTANTS_SHARD", raising=False)
-    else:
-        monkeypatch.setenv("MUTANTS_SHARD", raw)
-    assert launcher.ended(lambda: shard.main(["name", "MUTANTS_SHARD"])) == 0
-    assert capfd.readouterr() == (want, "")
-
-
-def test_name_refuses_a_malformed_shard(
-    as_task: Callable[[str], None],
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """Malformed: nothing on stdout, the reader's finding, exit 2."""
-    as_task("audit:mutants")
-    monkeypatch.setenv("MUTANTS_SHARD", "0/4")
-    assert (
-        launcher.ended(lambda: shard.main(["name", "MUTANTS_SHARD"])) == support.USAGE
-    )
-    want = "audit:mutants: MUTANTS_SHARD='0/4' is not a shard (k/n, 1 <= k <= n)\n"
-    assert capfd.readouterr() == ("", want)
 
 
 # The union check, planted: each defect red by name.
@@ -673,28 +640,6 @@ def test_no_report_without_a_directory_and_a_shard(
     reported.set(**values)
     shard.report("pytest", "", ["a"], ["a"])
     assert reported.written() == []
-
-
-@pytest.mark.parametrize(
-    ("argv", "error"),
-    [
-        ([], "belt shard: error: the following arguments are required: mode"),
-        (
-            ["name"],
-            "belt shard name: error: the following arguments are required: VARIABLE",
-        ),
-    ],
-)
-def test_a_malformed_command_line_is_a_usage_error(
-    argv: list[str], error: str, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """No mode, or no variable: argparse's exit 2."""
-    with pytest.raises(SystemExit) as ended:
-        shard.main(argv)
-    out, err = capfd.readouterr()
-    assert (ended.value.code, out) == (2, "")
-    assert err.startswith("usage: belt shard"), err
-    assert err.splitlines()[-1] == error
 
 
 SUITE = {f"test_{name}.py": "def test_it():\n    pass\n" for name in "abcde"}

@@ -155,14 +155,13 @@ def test_a_compiler_is_named_by_its_release_or_refused(answer: Answer | None) ->
         return answer
 
     with answering(told) as tools:
-        done = ended("coverage:check", lambda: gk.main(["digest"]))
+        got = outcome(lambda: gk.directory_digest(gk.rustc_verbose()))
     assert tools.programs() == ["rustc"]
     said = None if answer is None else text_of(answer)
     if said is None or not re.search(r"(?m)^release: \S+$", said):
-        assert (done.status, done.out) == (1, "")
+        assert isinstance(got, findings.RefusedError)
         return
-    whole = hashlib.sha256(said.encode()).hexdigest()
-    assert (done.status, done.out, done.err) == (0, f"{whole[:16]}\n", "")
+    assert got == hashlib.sha256(said.encode()).hexdigest()[:16]
 
 
 NAMES = ("cc", "c++", "clang", "ldd", "xcrun", "gcc-15")
