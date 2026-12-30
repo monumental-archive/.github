@@ -137,7 +137,16 @@ lane.
   and force-pushes their branches itself. A lane whose branch GitHub
   rebased takes the rebased branch before it commits again, with nothing
   of its own left unpushed.
-- Each layer is reviewed on its own diff.
+- Each layer is reviewed on its own diff, and from the bottom up: a
+  layer is reviewed, and the stack armed as far as it, once the layer
+  below is final. The layers above build meanwhile. A late push to a
+  lower layer is then a merge into work still in hand, and not a second
+  review and a second gate of every finished layer above it.
+- A lower layer that moves is no message. A lane merges in what it
+  builds on before each of its own pushes, unasked (the lane prompt).
+  You tell a lane once, when the layer below it is final and at which
+  head, and it merges that and pushes; and again only for a merge that
+  conflicts outside its files.
 
 ## Messages
 
@@ -253,9 +262,12 @@ Commits: every commit is SSH-signed and signed off (`git commit -S
 the GitHub API. Bring the branch up to date by merging in what you
 build on, main or the branch of the lane below (a signed, signed-off
 merge commit with a conventional subject), never by a rebase or a
-force-push. If GitHub has rebased your branch, take the rebased branch
-first (`git fetch`, then `git reset --hard origin/<your branch>`, with
-nothing of yours left unpushed).
+force-push. Before every push of yours, fetch what you build on and
+merge it in if it has moved: nobody tells you each time it does. The
+orchestrator tells you once, when the layer below is final. If GitHub
+has rebased your branch, take the rebased branch first (`git fetch`,
+then `git reset --hard origin/<your branch>`, with nothing of yours
+left unpushed).
 
 The pull request: its title and body are the squash commit. Title
 plus " (#N)" is at most 72 characters; every body line at most 72;
