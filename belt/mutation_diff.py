@@ -21,10 +21,12 @@ at the base, or it was not there. The two texts are compared, and no
 hunk is placed in a function: a hunk that only deletes lines has no line
 in the new file.
 
-A SETTING OUTSIDE THE TREE CHANGES NOTHING (PINNED). `diff.noprefix`,
+A SETTING OUTSIDE THE TREE CHANGES NOTHING (DIFF). `diff.noprefix`,
 `diff.mnemonicPrefix`, `diff.submodule` and `color.diff` in a user's config
 change what a bare `git diff` prints, and a tool handed that diff finds no
-file in it, selects nothing and passes. git's own flags pin each.
+file in it, selects nothing and passes. `diff.autoRefreshIndex` off names a
+file whose time alone moved, and a user's own attributes say which files
+have lines at all. git's own flags pin each, and `-c` one that has no flag.
 
 ONLY WHAT THE CHANGE TOUCHES, WHATEVER IT TOUCHES (#3059). The file that
 adopts a language's leg, and the leg's tool in a lockfile, can change
@@ -76,8 +78,12 @@ if TYPE_CHECKING:
 # Rust it is where another runner pays for its set-up: 146 s at the least on
 # iiif-server, against 2 to 14 s a mutant (#3249).
 SLICE = 20
-# What pins the diff git prints, where a user's config could change it.
-PINNED = (
+# How every diff here starts: what pins the one git prints, where a user's
+# config could change it.
+DIFF = (
+    *("-c", "diff.autoRefreshIndex=true"),
+    *("-c", f"core.attributesFile={os.devnull}"),
+    "diff",
     "--default-prefix",
     "--no-color",
     "--no-ext-diff",
@@ -194,7 +200,7 @@ def patch(base: str) -> bytes:
         The unified diff, `a/` and `b/` before its paths.
 
     """
-    return touched("diff", *PINNED, base, "--")
+    return touched(*DIFF, base, "--")
 
 
 def parted(listed: bytes) -> list[str]:
@@ -236,7 +242,7 @@ def edited(base: str) -> dict[str, list[range]]:
 
     """
     flags = ("--raw", "-z", "--patch", "--unified=0", "--inter-hunk-context=0")
-    listed, _, diff = touched("diff", *PINNED, *flags, base, "--").partition(b"\0\0")
+    listed, _, diff = touched(*DIFF, *flags, base, "--").partition(b"\0\0")
     parts = SECTION.split(diff.decode(errors="replace"))[1:]
     found: dict[str, list[range]] = {}
     for path, part in zip(parted(listed), parts, strict=True):
@@ -271,7 +277,7 @@ def changed(base: str) -> list[str]:
 
     """
     return tracked.split(
-        touched("diff", "--name-only", "--no-renames", "-z", base, "--")
+        touched(*DIFF, "--name-only", "--no-renames", "-z", base, "--")
     )
 
 

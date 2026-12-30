@@ -24,7 +24,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import citations, decoded, launcher
-from tests.support import answering, prop_gh
+from tests.support import answering, git_lists, prop_gh
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -163,12 +163,12 @@ class World:
 
         """
         if "ls-files" in call.argv:
-            if "-z" not in call.argv:
-                return answering.Answer(status=int(not self.canon))
+            if call.argv[-1] == citations.IDENTITY:
+                return git_lists.holds(call, tracked=self.canon)
             held = [
                 d for d in self.docs if call.argv[-1] == "docs" or d.endswith(".md")
             ]
-            return answering.Answer(out="".join(f"{d}\0" for d in held).encode())
+            return git_lists.listed(call, held)
         if "ls-remote" in call.argv:
             tags = self.org.tags[call.argv[-2].rpartition("/")[2]]
             peeled = [f"{t}^{{}}" for t in tags]

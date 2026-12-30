@@ -48,7 +48,7 @@ import pytest
 from belt import decoded, findings, go_toolchain, launcher, limits, mutants_go
 from belt.mutation_tools import GOMU
 from belt.skipped import Skip
-from tests.support import sessions, standins
+from tests.support import sessions, standins, trees
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -1387,6 +1387,12 @@ def test_a_record_in_a_file_gomu_does_not_mutate_is_red(planted: Planted) -> Non
         f"{LABEL}: a/a_test.go:2: //mutants:equivalent is in no mutated file\n"
         f"{LABEL}: b/b.go:6: //mutants:equivalent is in no mutated file\n" + RED_TAIL,
     )
+
+
+def test_a_source_gone_from_the_tree_holds_no_record() -> None:
+    """Deleted and not staged: passed over, and the next is read (#3704)."""
+    with trees.standing({"a.go": None, "b.go": f"package b {SAME}\n"}):
+        assert [record.path for record in mutants_go.read_records()] == ["b.go"]
 
 
 # --- the recorded runs ---

@@ -28,7 +28,7 @@ from hypothesis import strategies as st
 
 from belt import bestpractices_drift as drift
 from belt import decoded, findings, launcher
-from tests.support import answering
+from tests.support import answering, git_lists
 from tests.support.prop_json import JSON
 
 if TYPE_CHECKING:
@@ -218,11 +218,9 @@ def site(
     def answer(call: answering.Call) -> answering.Answer:
         if call.program == "curl":
             return answering.Answer(out=body + b"\n" + code)
-        if "-z" in call.argv:
-            return answering.Answer(
-                out=b"README.md\0" if "README.md" in tracked else b""
-            )
-        return answering.Answer(status=int(drift.FILE not in tracked))
+        if "--literal-pathspecs" in call.argv:
+            return git_lists.listed(call, tracked)
+        return git_lists.listed(call, {"README.md"} & {*tracked})
 
     return answer
 

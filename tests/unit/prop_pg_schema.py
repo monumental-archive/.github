@@ -35,6 +35,7 @@ from hypothesis import strategies as st
 
 from belt import findings, pgrx_env, pgrx_postgres
 from belt import pg_schema as ps
+from tests.support import git_lists
 from tests.support.answering import Answer, Call, answering
 from tests.support.outcome import outcome
 from tests.support.prop_cargo_metadata import WORKSPACES, Package, Workspace
@@ -162,7 +163,9 @@ def test_nothing_is_found_when_the_two_are_one(
         for path, data in ((generated, raw), (recorded, snapshot)):
             if data is not None:
                 path.write_bytes(data)
-        with answering(lambda _: Answer(tracked)) as tools:
+        with answering(
+            lambda call: git_lists.holds(call, tracked=not tracked)
+        ) as tools:
             found = ps.check(str(generated), str(recorded))
     unread = bool(tracked) or snapshot is None or snapshot == b"\xff;"
     surface = read(raw)
@@ -220,19 +223,20 @@ class Tree:
                 Path(each.path).write_bytes(each.snapshot)
 
     def tracked(self, call: Call) -> Answer:
-        """Answer for git: a list, or whether one snapshot is tracked.
+        """List one snapshot where it is tracked, or the files.
 
         Returns:
-            The files, or git's status.
+            The listing.
 
         """
         snapshots = {each.path: each.snapshot for each in self.extensions.values()}
-        if "--error-unmatch" in call.argv:
-            return Answer(snapshots[call.argv[-1]] is None)
+        if "--literal-pathspecs" in call.argv:
+            held = [path for path, said in snapshots.items() if said is not None]
+            return git_lists.listed(call, held)
         files = ["Cargo.toml"]
         if "*.sql" in call.argv:
             files = ["a.sql", *snapshots, *["other/schema.snapshot.sql"] * self.stray]
-        return Answer(out="".join(f"{name}\0" for name in files).encode())
+        return git_lists.listed(call, files)
 
     def answer(self, call: Call) -> Answer:
         """Answer for git, mise and cargo.
@@ -328,7 +332,7 @@ def test_a_tree_with_no_cargo_toml_holds_no_snapshot(*, mode: str, stray: bool) 
 
     def answer(call: Call) -> Answer:
         found = stray and "*.sql" in call.argv
-        return Answer(out=b"schema.snapshot.sql\0" if found else b"")
+        return git_lists.listed(call, ["schema.snapshot.sql"] if found else [])
 
     with answering(answer) as tools:
         status = outcome(lambda: ps.main([mode]))

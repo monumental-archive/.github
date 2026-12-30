@@ -31,6 +31,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded, tsconfig_dials
+from tests.support import git_lists
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.prop_json import JSON
@@ -186,9 +187,7 @@ def test_every_tracked_config_is_judged(
     def answer(call: Call) -> Answer:
         if call.program == "git":
             # What names an environment's file is the refusal's detail.
-            if "--error-unmatch" in call.argv:
-                return Answer(1)
-            return Answer(out="".join(f"{name}\0" for name in configs).encode())
+            return git_lists.listed(call, configs)
         stand_in = decoded.as_object(
             decoded.json_file(Path(call.after("-p"))), "the stand-in"
         )

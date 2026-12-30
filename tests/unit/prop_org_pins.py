@@ -32,7 +32,7 @@ from hypothesis import strategies as st
 
 from belt import canon_lag, decoded, findings, identity, org_pins
 from belt.stele_findings import POLICY
-from tests.support import prop_gh
+from tests.support import git_lists, prop_gh
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.outcome import outcome, words
@@ -245,8 +245,8 @@ class Org:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text)
             return Answer(0 if repo.clones else 128)
-        if "--error-unmatch" in call.argv or "-C" not in call.argv:
-            return Answer(0)
+        if "--literal-pathspecs" in call.argv:
+            return git_lists.holds(call, tracked=True)
         root = Path(call.argv[call.argv.index("-C") + 1])
         kind = {".yml", ".yaml"} if "*.yml" in call.argv else {".json"}
         names = [
@@ -254,7 +254,7 @@ class Org:
             for path in sorted(root.rglob("*"))
             if path.suffix in kind
         ]
-        return Answer(0, "".join(f"{name}\0" for name in names).encode())
+        return git_lists.listed(call, names)
 
     def asked(self, endpoint: str) -> Answer:
         """Answer the listing, or the commit a tag names.
@@ -313,7 +313,7 @@ def test_each_kind_of_finding_names_its_repositories(org: Org, canon: int) -> No
 
     def answer(call: Call) -> Answer:
         if call.argv[-1] == identity.DECLARATION:
-            return Answer(canon)
+            return git_lists.holds(call, tracked=not canon)
         return org(call)
 
     environ = {"GH_TOKEN": "x", "GITHUB_REPOSITORY_OWNER": OWNER}

@@ -42,6 +42,7 @@ from belt import (
     pytest_env,
 )
 from belt import coverage_merge as cm
+from tests.support import git_lists
 from tests.support import shared as support
 from tests.support.answering import Answer, Call, Tools, answering
 from tests.support.measured import VENV
@@ -278,15 +279,15 @@ class Machine:
         return self.failing(step, said)
 
     def git(self, call: Call) -> Answer:
-        """Answer whether a file is tracked, or list the Python that is.
+        """List the one file asked for where it is tracked, or the Python that is.
 
         Returns:
-            git's yes or no, or the listing.
+            The listing.
 
         """
-        if "--error-unmatch" in call.argv:
-            return Answer(int(call.argv[-1] not in self.tracked))
-        return Answer(out=b"a.py\0" if "*.py" in self.tracked else b"")
+        if "--literal-pathspecs" in call.argv:
+            return git_lists.listed(call, self.tracked)
+        return git_lists.listed(call, ["a.py"] if "*.py" in self.tracked else [])
 
     def rustup(self, call: Call) -> Answer:
         """List the components, or the toolchains.

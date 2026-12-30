@@ -32,6 +32,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import coverage_floor, launcher, pgrx_env, pgrx_postgres, pgrx_test
+from tests.support import git_lists
 from tests.support import shared as support
 from tests.support.answering import Answer, Call, Tools, answering
 from tests.support.prop_json import JSON
@@ -177,7 +178,7 @@ class Machine:
         component = b"" if self.fault == "llvm-tools" else b"llvm-tools-x\n"
         cells = "run" in call.argv
         by_program: dict[str, Callable[[], Answer]] = {
-            "git": lambda: Answer(out=b"Cargo.toml\0"),
+            "git": lambda: git_lists.listed(call, ["Cargo.toml"]),
             "rustc": lambda: Answer(out=support.rustc_verbose().encode()),
             "rustup": lambda: Answer(out=component),
             "cargo": lambda: self.cargo(call),

@@ -30,7 +30,8 @@ from hypothesis import strategies as st
 
 from belt import coverage_js_runner as cj
 from belt import findings, shard_runner
-from tests.support.answering import Answer, answering
+from tests.support import git_lists
+from tests.support.answering import answering
 
 VERSION = st.from_regex(r"[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{1,2}", fullmatch=True)
 # pnpm's two spellings of an entry, for a package at a version.
@@ -97,7 +98,7 @@ def test_the_provider_pinned_beside_vitest(
     )
     with (
         tempfile.TemporaryDirectory() as scratch,
-        answering(lambda _: Answer(untracked)),
+        answering(lambda call: git_lists.holds(call, tracked=not untracked)),
     ):
         Path(scratch, "pnpm-lock.yaml").write_bytes((text + entry).encode() + tail)
         if tail and not untracked:
