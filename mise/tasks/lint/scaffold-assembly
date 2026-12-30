@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="A repository built from scaffold/ survives the org's own fixers and gate (canon only)"
 #MISE dir="{{cwd}}"
+#MISE mise_env="rust,pgrx,go,python,typescript,sql,pypi,fuzz"
 #
 # `scaffold/` is the entire per-repo footprint of the governance stack —
 # what every new repository starts from at creation and every import at
@@ -23,14 +24,19 @@
 # report names WHICH task spoke and prints what it said; reading it is
 # the point.
 #
-# Deterministic and offline: the belt is already installed, the stubs are
-# tracked files, and every task the assembled gate runs is one the canon
-# already runs on itself. What the assembly cannot provide is printed,
-# never silently dropped — the Rust and Go legs (the belt pins no `rust`
-# or `go`; a repo declares its own) and `ci`'s `test`/`build` collection
-# (the stub `mise-tasks/test` is a deliberately failing TODO test, which is
-# the scaffold working). No task is excluded: the two fixers this check
+# Deterministic and offline: the stubs are tracked files, every task the
+# assembled gate runs is one the canon already runs on itself, and the
+# belt is installed before this starts. mise installs an environment
+# before it starts a task that names it, one that then skips included,
+# so the header names every environment a `fix:*` or `lint:*` task
+# names, and the mise inside, which is offline (#3753), finds each tool
+# there. What the assembly cannot provide is printed, never silently
+# dropped — the Rust and Go legs (the belt pins no `rust` or `go`; a
+# repo declares its own) and `ci`'s `test`/`build` collection (the stub
+# `mise-tasks/test` is a deliberately failing TODO test, which is the
+# scaffold working). No task is excluded: the two fixers this check
 # found unguarded were the defect, not the assembly, and #860 guarded
-# them. The logic is `belt scaffold-assembly` (belt/scaffold_assembly.py).
+# them. The logic is `belt scaffold-assembly`
+# (belt/scaffold_assembly.py).
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." scaffold-assembly

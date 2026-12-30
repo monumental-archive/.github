@@ -32,9 +32,11 @@ file holds no lone carriage return, U+0085, U+2028 or U+2029, which end a
 line for yq and not for git: a workflow that holds one is refused (#3566).
 A string with one has it as an escape.
 
-What it promises, held by this file's one property: yq reads the file as
-the document drawn. That every other record is what the parser gives is
-held by prop_workflow_yaml.py's, reader by reader.
+What it promises, held by this file's properties: yq reads the file as the
+document drawn, and Hypothesis prints a drawn file as its bytes, so that a
+failing case shows the file and nothing worked out from it (#3795). That
+every other record is what the parser gives is held by
+prop_workflow_yaml.py's, reader by reader.
 
 Hypothesis is imported by `prop_*.py` files alone (`belt/python_properties.py`),
 so what two of them share lives in one.
@@ -48,12 +50,14 @@ import tempfile
 from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import cached_property
 from itertools import starmap
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, override
 
 from hypothesis import given
 from hypothesis import strategies as st
+from hypothesis.vendor.pretty import pretty
 
 from belt import decoded, pinned, workflow_yaml
 
@@ -123,25 +127,144 @@ def words(comment: str) -> str:
     return comment.lstrip("# \t").rstrip()
 
 
+def unread(source: bytes, remarks: list[workflow_yaml.Remark]) -> list[str]:
+    """Ask yq which of a file's comments it does not read.
+
+    yq is given the text the belt gives it, a CRLF read as a line feed:
+    a CR it is left would be the end of what a comment says. A byte order
+    mark is taken off: behind one yq loses a comment it reads without.
+
+    Returns:
+        What each says, in file order; a `#` alone says nothing.
+
+    """
+    text = source.removeprefix(codecs.BOM_UTF8).replace(b"\r\n", b"\n")
+    asked = [pinned.tool("yq"), "-o=json", "-I=0", COMMENTS, "-"]
+    answer = decoded.load_json(subprocess.check_output(asked, input=text))
+    read = [
+        words(line)
+        for comment in decoded.as_array(answer, "comments")
+        for line in decoded.as_str(comment, "comment").split("\n")
+    ]
+    held = Counter(words(remark.text) for remark in remarks)
+    held -= Counter(read)
+    return [one for one in held.elements() if one]
+
+
 @dataclass(frozen=True)
 class Workflow:
     """One drawn file, and what it says.
 
-    `source` is its bytes, and `lines` its lines. `document`, `runs`,
-    `remarks`, `nodes`, `uses` and `scalars` are what the reader of that
-    name in `belt/workflow_yaml.py` gives for it. `sources` are each run's
-    lines as the file holds them, for the line ceiling.
+    `source` is its bytes, and `reading` the page it was written from. All
+    else is worked out from the page, by none of the belt's readers, which
+    it is held against. `document`, `runs`, `remarks`, `nodes`, `uses` and
+    `scalars` are what the reader of that name in `belt/workflow_yaml.py`
+    gives for the file. None is a field: Hypothesis prints each field of a
+    dataclass, and a failing case is read by its file (#3795).
     """
 
     source: bytes
-    lines: list[str]
-    document: dict[str, object]
-    runs: list[workflow_yaml.Run]
-    sources: list[str]
-    remarks: list[workflow_yaml.Remark]
-    nodes: list[workflow_yaml.Node]
-    uses: list[workflow_yaml.Uses]
-    scalars: list[workflow_yaml.Scalar]
+    reading: Reading
+
+    @cached_property
+    def lines(self) -> list[str]:
+        """Give the file by its lines.
+
+        Returns:
+            Each, without its line break.
+
+        """
+        return self.reading.lines
+
+    @cached_property
+    def document(self) -> dict[str, object]:
+        """Give the document drawn.
+
+        Returns:
+            Its mapping.
+
+        """
+        return self.reading.document
+
+    @cached_property
+    def ran(self) -> list[tuple[workflow_yaml.Run, str, int]]:
+        """Read each script the steps run.
+
+        Returns:
+            What `Reading.runs` gives, worked out once for the three below.
+
+        """
+        return self.reading.runs()
+
+    @cached_property
+    def runs(self) -> list[workflow_yaml.Run]:
+        """Give each script the steps run.
+
+        Returns:
+            One Run each, in file order.
+
+        """
+        return [run for run, _, _ in self.ran]
+
+    @cached_property
+    def sources(self) -> list[str]:
+        """Give the lines of each of `runs`, for the line ceiling.
+
+        Returns:
+            Them, as the file holds them.
+
+        """
+        return [source for _, source, _ in self.ran]
+
+    @cached_property
+    def origins(self) -> list[int]:
+        """Give the line the script of each of `runs` is written on.
+
+        Returns:
+            A value's own, and for an alias that of the value it names.
+
+        """
+        return [origin for _, _, origin in self.ran]
+
+    @cached_property
+    def remarks(self) -> list[workflow_yaml.Remark]:
+        """Give each comment.
+
+        Returns:
+            One Remark each, in file order.
+
+        """
+        return self.reading.remarks()
+
+    @cached_property
+    def nodes(self) -> list[workflow_yaml.Node]:
+        """Give each key and value.
+
+        Returns:
+            One Node each, in file order.
+
+        """
+        return self.reading.nodes()
+
+    @cached_property
+    def uses(self) -> list[workflow_yaml.Uses]:
+        """Give the `uses` of each job and step.
+
+        Returns:
+            One Uses each, in the document's order.
+
+        """
+        return self.reading.uses()
+
+    @cached_property
+    def scalars(self) -> list[workflow_yaml.Scalar]:
+        """Give each scalar, a key among them, and no alias.
+
+        Returns:
+            One Scalar each, in file order.
+
+        """
+        return self.reading.scalars()
 
     @contextmanager
     def planted(self) -> Generator[Path]:
@@ -159,25 +282,11 @@ class Workflow:
     def lost(self) -> list[str]:
         """Ask yq which of the file's comments it does not read.
 
-        yq is given the text the belt gives it, a CRLF read as a line feed:
-        a CR it is left would be the end of what a comment says. A byte order
-        mark is taken off: behind one yq loses a comment it reads without.
-
         Returns:
-            What each says, in file order; a `#` alone says nothing.
+            What each says, as `unread` gives it.
 
         """
-        text = self.source.removeprefix(codecs.BOM_UTF8).replace(b"\r\n", b"\n")
-        asked = [pinned.tool("yq"), "-o=json", "-I=0", COMMENTS, "-"]
-        answer = decoded.load_json(subprocess.check_output(asked, input=text))
-        read = [
-            words(line)
-            for comment in decoded.as_array(answer, "comments")
-            for line in decoded.as_str(comment, "comment").split("\n")
-        ]
-        held = Counter(words(remark.text) for remark in self.remarks)
-        held -= Counter(read)
-        return [one for one in held.elements() if one]
+        return unread(self.source, self.remarks)
 
 
 # A tree of drawn files, each by its path.
@@ -677,13 +786,29 @@ class Writer(Page):
         return spread.split("\n")
 
 
-@dataclass(frozen=True)
 class Reading:
-    """What a finished page says, record by record."""
+    """What a finished page says, record by record.
 
-    page: Page
-    document: dict[str, object]
-    lines: list[str]
+    No dataclass: Hypothesis would print its page whole (#3795).
+    """
+
+    def __init__(
+        self, page: Page, document: dict[str, object], lines: list[str]
+    ) -> None:
+        """Hold the page, the document it was written from and its lines."""
+        self.page = page
+        self.document = document
+        self.lines = lines
+
+    @override
+    def __repr__(self) -> str:
+        """Name it, and leave the page to the file beside it.
+
+        Returns:
+            The name.
+
+        """
+        return "Reading()"
 
     def origin(self, at: At) -> At:
         """Follow the aliases above a path to where its value is written.
@@ -767,14 +892,15 @@ class Reading:
             )
         return value
 
-    def runs(self) -> list[tuple[workflow_yaml.Run, str]]:
+    def runs(self) -> list[tuple[workflow_yaml.Run, str, int]]:
         """Read each script the steps run, once, where it is written.
 
         A `run` that is an alias is a record of its own where a step before
         it has given its script.
 
         Returns:
-            Each Run and its lines as the file holds them, in file order.
+            Each Run, its lines as the file holds them and the line its
+            script is written on, in file order.
 
         """
         page = self.page
@@ -782,7 +908,7 @@ class Reading:
         for at in self.holders():
             if STEP.fullmatch("/".join(at)) and "run" in as_dict(self.held(at)):
                 steps.setdefault((*self.origin(at), "run"), at)
-        out: dict[Place, tuple[workflow_yaml.Run, str]] = {}
+        out: dict[Place, tuple[workflow_yaml.Run, str, int]] = {}
         for one, at in steps.items():
             written = self.origin(one)
             if one == written and page.values[one] in out:
@@ -801,7 +927,7 @@ class Reading:
                 alias=alias,
             )
             script = held.text.rstrip("\n") + "\n"
-            out[place] = (run, script if alias else held.source)
+            out[place] = (run, script if alias else held.source, held.line)
         return [out[place] for place in sorted(out)]
 
     def holders(self) -> list[At]:
@@ -1127,20 +1253,11 @@ def drawn(
     if page.block is None and page.rarely():
         page.text = page.text.removesuffix("\n")
     lines = page.text.removesuffix("\n").split("\n")
-    said = Reading(page, document, lines)
-    runs = said.runs()
     mark = page.pick("", "", "\ufeff")
     ending = page.pick("\n", "\n", "\r\n")
     return Workflow(
         source=(mark + page.text.replace("\n", ending)).encode(),
-        lines=lines,
-        document=document,
-        runs=[run for run, _ in runs],
-        sources=[source for _, source in runs],
-        remarks=said.remarks(),
-        nodes=said.nodes(),
-        uses=said.uses(),
-        scalars=said.scalars(),
+        reading=Reading(page, document, lines),
     )
 
 
@@ -1154,11 +1271,20 @@ def test_a_drawn_file_reads_back_as_its_document(workflow: Workflow) -> None:
         assert key_of(workflow_yaml.document(path)) == key_of(workflow.document)
 
 
+@given(workflows())
+def test_a_drawn_file_prints_as_its_bytes(workflow: Workflow) -> None:
+    """In Hypothesis's own words, whatever has been read of it (#3795)."""
+    for name, value in vars(Workflow).items():
+        if isinstance(value, cached_property):
+            getattr(workflow, name)
+    shown = f"Workflow(source={workflow.source!r}, reading=Reading())"
+    assert pretty(workflow).replace(",\n ", ", ") == shown == repr(workflow)
+
+
 def test_a_byte_order_mark_costs_no_comment(tmp_path: Path) -> None:
     """Given the mark, yq loses the first of these, and the belt gives none."""
     path = tmp_path / "w.yml"
     path.write_bytes(codecs.BOM_UTF8 + b"---\n# one\n\na:\n  - b\n# two\n")
     remarks = workflow_yaml.remarks(path)
     assert [remark.text for remark in remarks] == ["one", "two"]
-    held = Workflow(path.read_bytes(), [], {}, [], [], remarks, [], [], [])
-    assert held.lost() == []
+    assert unread(path.read_bytes(), remarks) == []
