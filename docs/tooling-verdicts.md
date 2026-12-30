@@ -172,7 +172,8 @@ the org actually wants banned is target-dependent `_ne_bytes`, explicit
 endianness being what reproducibility requires; and
 `inline_asm_x86_intel_syntax`, Rust's own `asm!` default being Intel.
 `multiple_crate_versions` is allowed for a different reason entirely —
-the duplicate policy is stated once, in each repo's `deny.toml`
+the duplicate policy is stated once, in `mise/deny-org.toml`, and its
+exceptions in the `deny.toml` of the repo whose tree they describe
 (docs/dependency-track.md).
 
 The tenth, `arbitrary_source_item_ordering`, is a contradiction of the
@@ -1095,19 +1096,21 @@ first-party detection could have keyed on the config directory — and
 measured identical from both locations; the rest carry no paths at all.
 
 The boundary, stated once: **who reads the file, whose content it is,
-and whether the tool reads it as data.** Ten configs are delivered —
+and whether the tool reads it as data.** Eleven configs are delivered —
 clippy, rustfmt, arbitre, typos, ruff, biome (generated per run, per
-above), yamllint, rumdl, sqlfluff, committed. Two stay repo-side for
-content rather than readership: `deny.toml`'s skips describe one tree, and
-`.golangci.yml` names the module path in gci's import prefix (plus
-wrapcheck globs for that module's own packages in stele) — proven by
+above), yamllint, rumdl, sqlfluff, committed, and cargo-deny's policy,
+composed per run with the repo's own lists (#3861). Two stay repo-side
+for content rather than readership: `deny.toml` holds those lists, which
+describe one tree, and `.golangci.yml` names the module path in gci's
+import prefix (plus wrapcheck globs for that module's own packages in
+stele) — proven by
 delivering it and watching stele's imports go red against a config
 carrying another repo's identity. biome additionally forced a rename:
 it walks the tree and treats any `biome.json` below the root as a nested
 root config that hard-fails, so the belt's copy is `biome-org.json`, a
 name its discovery ignores. Otherwise: An editor
 (`.editorconfig`, and the language configs whose LSPs read them), GitHub
-(`renovate.json`), or the repo itself (`deny.toml`'s skips, licences,
+(`renovate.json`), or the repo itself (`deny.toml`'s lists, licences,
 `REUSE.toml`) — those stay in the repo. Everything else is delivered.
 *Reopen:* the language configs
 (ruff, biome, golangci, sqlfluff, yamllint) are the live question — one
@@ -1155,15 +1158,18 @@ the bot regenerates its title and nobody present can fix it (#576),
 and in the merge queue `lint:commits` skips a squash commit whose
 author is a GitHub App, judging the entry's own commits alone (#2454).
 
-**Duplicate-version skips now expire** (#445). cargo-deny is silent about
-a `skip`/`skip-tree` entry that matches nothing, so an exception written
-for an upstream lag outlives it by however long nobody looks — the
-failure `#[expect]` exists to prevent. `lint:deny` removes each declared
-skip in turn and re-runs; a variant that still passes proves its entry is
-dead and the gate names it. `belt/deny_skips.py` emits the variants, by
-line-based removal rather than a TOML round trip, because the comment on
-a skip IS the decision and a serialiser drops it. It found a real one on
-its first run: release-lab had a `pgrx` skip subsumed by `pgrx-tests`.
+**Duplicate-version skips now expire** (#445). An exception written for an
+upstream lag outlives it by however long nobody looks — the failure
+`#[expect]` exists to prevent. cargo-deny 0.22.3 says when one is dead:
+`unmatched-skip`, `unnecessary-skip` and `unmatched-skip-root` are
+warnings, as is every other allowance nothing uses, and `lint:deny` runs
+it with `-D warnings` (#3861). The one it does not say is a `skip-tree`
+whose root is in the graph and hides no duplicate, so `lint:deny` removes
+each `skip-tree` in turn and re-runs; a variant that still passes proves
+its entry is dead and the gate names it. `belt/deny_skips.py` writes the
+variants from the decoded config: cargo-deny alone reads them, so no
+comment is lost. The removal found a real one on its first run:
+release-lab had a `pgrx` skip subsumed by `pgrx-tests`.
 
 **shellcheck, retained despite the abandonment flag** (#290 finding 6).
 Renovate's `abandonments:recommended` sweep flags shellcheck (last

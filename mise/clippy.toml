@@ -115,6 +115,7 @@ warn-unsafe-macro-metavars-in-private-macros = true
 # (docs/tooling-verdicts.md).
 #
 # `allowed-duplicate-crates` — the duplicate policy is stated once, in
-# scaffold/deny.toml at `multiple-versions = "deny"`. This file is
-# org-wide, so an entry here would exempt every repo from a rule only one
-# of them broke (docs/dependency-track.md).
+# mise/deny-org.toml at `multiple-versions = "deny"`, and its exceptions
+# in each repo's deny.toml. This file is org-wide, so an entry here would
+# exempt every repo from a rule only one of them broke
+# (docs/dependency-track.md).

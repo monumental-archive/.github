@@ -30,7 +30,7 @@ TASK = "audit:deny"
 # What the audit body reaches for besides the stubs, linked into a PATH
 # of its own so a row cannot reach a real cargo or stele; cp is the
 # stele stub's, keeping the scan the task deletes.
-TOOLS = ("bash", "git", "mktemp", "rm", "cp")
+TOOLS = ("bash", "git", "cp")
 
 
 # locate-project answers that the one manifest is its own root, unlogged:
@@ -228,12 +228,12 @@ def test_a_decided_finding_is_green_though_cargo_deny_exits_1(
     assert done.returncode == 0, done.stderr
     assert done.stdout == f"{TASK}: stele: PASS\n"
     scan = "--format json check advisories"
-    where = "--manifest-path Cargo.toml --config deny.toml"
-    want = [
-        "cargo fetch --locked --quiet --manifest-path Cargo.toml",
-        f"cargo-deny deny {where} {scan}",
-    ]
-    assert calls[:2] == want
+    assert calls[0] == "cargo fetch --locked --quiet --manifest-path Cargo.toml"
+    start, _, rest = calls[1].partition(" --config ")
+    config, _, asked = rest.partition(" ")
+    assert (start, asked) == ("cargo-deny deny --manifest-path Cargo.toml", scan)
+    assert config.endswith("/deny.toml")
+    assert not Path(config).exists(), "the config outlived the task"
 
 
 def test_an_undecided_finding_is_red(audit_deny: AuditDeny) -> None:
@@ -328,14 +328,14 @@ def test_every_missing_input_raises_one_refusal_each(
     assert len(group.value.exceptions) == 2
 
 
-def test_a_root_with_no_policy_raises_the_refusal_on_its_directory(
+def test_a_root_with_no_lists_raises_the_refusal_on_its_directory(
     audit_deny: AuditDeny, tmp_path: Path
 ) -> None:
     """audit_root on a root whose deny.toml is not tracked: refused, on `fuzz`."""
     audit_deny.plant()
     audit_deny.monkeypatch.chdir(audit_deny.root)
     with pytest.raises(findings.RefusedError) as refused:
-        deny_audit.audit_root("fuzz/Cargo.toml", tmp_path, tmp_path / "scan.json")
+        deny_audit.audit_root("fuzz/Cargo.toml", [], tmp_path)
     assert (str(refused.value), refused.value.subject, refused.value.status) == (
         "Cargo.lock present but no deny.toml — copy scaffold/deny.toml from the canon",
         "fuzz",

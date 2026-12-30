@@ -8,6 +8,7 @@
 # property of the feed, not the diff. The exit is the canon's decision
 # in security/vex/, written once: cargo-deny's scan is judged by `stele
 # assert advisories`, as audit:go-vulns is, and a repository keeps no
-# advisory `ignore` (#1926). The body is belt/deny_audit.py.
+# advisory `ignore` (#1926): its deny.toml holds the lists of its tree,
+# and the policy is the canon's mise/deny-org.toml (#3861). The body is belt/deny_audit.py.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." deny-audit

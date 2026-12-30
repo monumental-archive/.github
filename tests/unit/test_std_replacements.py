@@ -13,8 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from belt import findings, launcher, std_replacements
-from belt.tree import MISE
+from belt import decoded, findings, launcher, std_replacements
 from tests.support import shared as support
 from tests.support import standins
 
@@ -33,6 +32,7 @@ printf 'cargo %s\\n' "$*" >> "${STUB_LOG}"
 """
 DENY_STUB = """#!{bash}
 printf 'cargo-deny %s\\n' "$*" >> "${STUB_LOG}"
+printf '%s\\n' "$(<"$5")" > "${STUB_SCANS}/config"
 while IFS= read -r line; do
   printf '%s\\n' "${line}" >&2
 done < "${STUB_SCANS}/${3//\\//-}"
@@ -217,19 +217,25 @@ def test_a_line_of_another_shape_is_refused_by_name(line: str, why: str) -> None
     )
 
 
-def test_the_scan_is_handed_the_belt_config_never_the_repository_one(
+def test_the_scan_is_handed_the_belt_s_check_and_the_targets(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A deny.toml beside the manifest is not named; the scan is online."""
-    (planted.root / "deny.toml").write_text("[bans.std-replacements]\n")
+    """A deny.toml beside the manifest is not read; the scan is online."""
+    (planted.root / "deny.toml").write_text("not TOML\n")
     planted.workspace("", recorded("clean"))
     assert audited(capfd)[0] == 0
     on = "--manifest-path Cargo.toml"
-    config = MISE / "deny-std-replacements.toml"
-    assert planted.calls() == [
-        f"cargo fetch --locked --quiet {on}",
-        f"cargo-deny deny {on} --config {config} --format json check bans",
-    ]
+    fetched, scanned = planted.calls()
+    assert fetched == f"cargo fetch --locked --quiet {on}"
+    start, _, rest = scanned.partition(" --config ")
+    config, _, asked = rest.partition(" ")
+    assert (start, asked) == (f"cargo-deny deny {on}", "--format json check bans")
+    assert config.endswith("/deny-std-replacements.toml")
+    assert not Path(config).exists(), "the config outlived the task"
+    assert decoded.toml_file(planted.scans / "config") == {
+        "bans": {"std-replacements": {}},
+        "graph": {"targets": [{"triple": "x86_64-unknown-linux-gnu"}]},
+    }
 
 
 def test_a_clean_scan_is_green(

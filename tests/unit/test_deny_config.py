@@ -1,0 +1,251 @@
+"""deny_config.py: a tree's lists and the org's policy, as one config (#3861).
+
+Each row composes from the delivered mise/deny-org.toml itself, in a git
+tree of its own. What cargo-deny says of the result is
+tests/repo/test_deny_lint.py's.
+"""
+
+from typing import TYPE_CHECKING
+
+import pytest
+
+from belt import (
+    decoded,
+    deny_config,
+    findings,
+    gate_table,
+    launcher,
+    notices_owed,
+)
+from belt.release.notices import Shipment
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from tests.support import shared as support
+
+LINUX = ["x86_64-unknown-linux-gnu"]
+# One entry of each list, a comment above one, and no line end at the end.
+LISTED = b"""\
+# The lag of a build tool.
+[[bans.skip]]
+crate = "syn@2"
+reason = "lag"
+
+[[bans.skip-tree]]
+crate = "pgrx-tests"
+
+[[bans.build.allow-build-scripts]]
+crate = "ring"
+
+[[bans.build.bypass]]
+crate = "ring"
+allow-globs = ["crypto/**/*.pl"]
+
+[[licenses.exceptions]]
+allow = ["NCSA"]
+crate = "libfuzzer-sys" # its runtime"""
+
+
+@pytest.fixture
+def plant(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[dict[str, bytes]], None]:
+    """Give a row its tree.
+
+    Returns:
+        A function that writes files, tracks them and steps into the tree.
+
+    """
+
+    def planted(files: dict[str, bytes]) -> None:
+        for name, content in files.items():
+            path = tmp_path / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        track(tmp_path)
+        monkeypatch.chdir(tmp_path)
+
+    return planted
+
+
+def refusals(manifest: str) -> list[findings.RefusedError]:
+    """Compose a config that is refused.
+
+    Returns:
+        Each refusal, in the order raised.
+
+    """
+    found: list[findings.RefusedError] = []
+    try:
+        deny_config.repository(manifest, LINUX)
+    except* findings.RefusedError as group:
+        found = list(launcher.leaves(group))
+    assert found
+    return found
+
+
+def test_the_lists_are_first_and_unchanged_and_the_whole_decodes(
+    plant: Callable[[dict[str, bytes]], None],
+) -> None:
+    """The file byte for byte, then the policy's keys beside its entries."""
+    plant({"deny.toml": LISTED})
+    document = deny_config.repository("Cargo.toml", LINUX)
+    assert document.startswith(LISTED + b"\n")
+    policy = decoded.toml_file(deny_config.POLICY)
+    lists = decoded.load_toml(LISTED)
+    whole = decoded.load_toml(document)
+    bans, own = (decoded.as_object(each["bans"], "bans") for each in (policy, lists))
+    build = [decoded.as_object(each["build"], "build") for each in (bans, own)]
+    licences = [
+        decoded.as_object(each["licenses"], "licenses") for each in (policy, lists)
+    ]
+    assert whole == policy | {
+        "bans": bans | own | {"build": build[0] | build[1]},
+        "licenses": licences[0] | licences[1],
+        "graph": {"all-features": True, "targets": [{"triple": LINUX[0]}]},
+    }
+
+
+def test_an_empty_file_is_the_policy(
+    plant: Callable[[dict[str, bytes]], None],
+) -> None:
+    """A tree with nothing to list is held to the policy alone."""
+    plant({"deny.toml": b""})
+    whole = decoded.load_toml(deny_config.repository("Cargo.toml", LINUX))
+    policy = decoded.toml_file(deny_config.POLICY)
+    graph = {"all-features": True, "targets": [{"triple": LINUX[0]}]}
+    assert whole == policy | {"graph": graph}
+
+
+@pytest.mark.parametrize(
+    ("text", "keys"),
+    [
+        (b"[graph]\n", ["graph"]),
+        (b'[advisories]\nignore = ["RUSTSEC-2021-0127"]\n', ["advisories"]),
+        (b"bans = 1\n", ["bans"]),
+        (
+            b'[licenses]\nallow = []\n[[bans.skip]]\ncrate = "a"\n[bans.build]\nx=1\n',
+            ["licenses.allow", "bans.build.x"],
+        ),
+        (b'[bans.std-replacements]\nlevel = "deny"\n', ["bans.std-replacements"]),
+    ],
+)
+def test_each_key_of_the_policy_is_refused_by_name(
+    plant: Callable[[dict[str, bytes]], None], text: bytes, keys: list[str]
+) -> None:
+    """One refusal a key, on the file, each saying where it is decided."""
+    plant({"a/deny.toml": text})
+    assert [
+        (str(each), each.detail, each.subject) for each in refusals("a/Cargo.toml")
+    ] == [
+        (
+            f"{key} is the org's policy — a repository's deny.toml holds its lists",
+            (deny_config.REMEDY,),
+            "a/deny.toml",
+        )
+        for key in keys
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        b'[bans]\nskip = [{ crate = "a" }]\n',
+        b'bans.skip = [{ crate = "a" }]\n',
+        b"[licenses]\n",
+    ],
+)
+def test_a_list_in_another_form_is_refused_with_the_form(
+    plant: Callable[[dict[str, bytes]], None], text: bytes
+) -> None:
+    """It opens a table the policy opens, which TOML allows once."""
+    plant({"deny.toml": text})
+    [refused] = refusals("Cargo.toml")
+    said = "it is no config with the org's policy after it: "
+    assert str(refused).startswith(said)
+    assert (refused.detail, refused.subject) == ((deny_config.FORM,), "deny.toml")
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        (b"[bans\n", "Expected ']' at the end of a table"),
+        (b"# \xff\n", "not UTF-8: byte 2 cannot be decoded"),
+        (b'[bans.skip]\ncrate = "a"\n', "bans.skip is not a list"),
+    ],
+)
+def test_a_file_that_does_not_read_is_refused_on_it(
+    plant: Callable[[dict[str, bytes]], None], text: bytes, said: str
+) -> None:
+    """Not TOML, not UTF-8, or one table where a list is."""
+    plant({"a/deny.toml": text})
+    [refused] = refusals("a/Cargo.toml")
+    assert str(refused).startswith(said)
+    assert refused.subject == "a/deny.toml"
+
+
+def test_no_file_beside_the_manifest_is_refused_on_its_directory(
+    plant: Callable[[dict[str, bytes]], None], tmp_path: Path
+) -> None:
+    """The parent's is never taken, nor one that is not tracked."""
+    plant({"deny.toml": b"", "a/b/Cargo.toml": b""})
+    (tmp_path / "a" / "b" / "deny.toml").write_text("")
+    [refused] = refusals("a/b/Cargo.toml")
+    assert (str(refused), refused.subject) == (deny_config.NO_LISTS, "a/b")
+
+
+def test_every_platform_of_the_gate_has_its_target(
+    plant: Callable[[dict[str, bytes]], None],
+) -> None:
+    """In the order `shards.toml` names them."""
+    named = list(reversed(gate_table.images()))
+    plant({"shards.toml": f"platforms = {named}\n".encode()})
+    assert deny_config.targets() == [
+        "x86_64-pc-windows-msvc",
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin",
+        "aarch64-unknown-linux-gnu",
+        "x86_64-unknown-linux-gnu",
+    ]
+
+
+@pytest.mark.parametrize("files", [{}, {"shards.toml": b""}])
+def test_a_tree_that_names_no_platform_has_the_canon_s(
+    plant: Callable[[dict[str, bytes]], None], files: dict[str, bytes]
+) -> None:
+    """x86-64 Linux: the gate's own default."""
+    plant(files)
+    assert deny_config.targets() == LINUX
+
+
+def test_the_targets_of_the_shipments_follow_the_platforms_once_each(
+    plant: Callable[[dict[str, bytes]], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One two shipments share, or a platform has, is named once; Go's is none."""
+    plant({"shards.toml": b'platforms = ["windows-x64", "linux-arm64"]\n'})
+    shipped = [
+        notices_owed.Declared("rust", Shipment(["cli"], "x86_64-unknown-linux-musl")),
+        notices_owed.Declared("rust", Shipment(["cli"], "x86_64-pc-windows-msvc")),
+        notices_owed.Declared("go", Shipment(["./cmd"], "linux-amd64")),
+        notices_owed.Declared("rust", Shipment(["pg"], "aarch64-unknown-linux-gnu")),
+        notices_owed.Declared("rust", Shipment(["www"], "wasm32-unknown-unknown")),
+        notices_owed.Declared("rust", Shipment(["img"], "x86_64-unknown-linux-musl")),
+    ]
+    monkeypatch.setattr(notices_owed, "declared", lambda: shipped)
+    assert deny_config.targets() == [
+        "x86_64-pc-windows-msvc",
+        "aarch64-unknown-linux-gnu",
+        "x86_64-unknown-linux-musl",
+        "wasm32-unknown-unknown",
+    ]
+
+
+def test_a_config_is_written_whole_where_it_is_asked_for(tmp_path: Path) -> None:
+    """Its directory is made, and one that is there is kept."""
+    path = tmp_path / "a" / "b" / "deny.toml"
+    assert deny_config.write(b"\r\n# x", path) == path
+    assert path.read_bytes() == b"\r\n# x"
+    deny_config.write(b"", path)
+    assert path.read_bytes() == b""

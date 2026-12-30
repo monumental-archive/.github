@@ -43,8 +43,8 @@ shared lives here and nowhere else. Five layers:
    `fuzz`; #3460) and of the Python package index (`pypi`; #3580),
    `tasks/`, its tasks, each naming in its header the environments whose
    tools it starts, and beside them the configs of the tools only the
-   belt runs — `clippy.toml`, `deny-std-replacements.toml`,
-   `rustfmt.toml`, `arbitre.yaml`, `typos.toml`, `ruff.toml`,
+   belt runs — `clippy.toml`, `deny-org.toml`,
+   `deny-std-replacements.toml`, `rustfmt.toml`, `arbitre.yaml`, `typos.toml`, `ruff.toml`,
    `mypy.ini`, `pytest.toml`, `pytest/` (the test environment's
    `pyproject.toml` and `uv.lock`, a uv project Renovate reads, #2498),
    `biome-org.json` (+ `biome-domains.tsv`,
@@ -63,8 +63,10 @@ shared lives here and nowhere else. Five layers:
    drift (#445). The test for whether a config lives here is who reads
    it and whose it is: a file GitHub, a git hook or the release script
    reads stays in the repo, and so does one whose CONTENT is per-repo —
-   `deny.toml`'s skips, `.golangci.yml`'s module path. The belt delivers
-   a config; it cannot invent a repo's identity. The org-wide tool layer
+   `deny.toml`, the lists that describe the repo's dependency tree, which
+   the belt composes with the policy of `deny-org.toml` (#3861), and
+   `.golangci.yml`'s module path. The belt delivers a config; it cannot
+   invent a repo's identity. The org-wide tool layer
    every repo and every machine consumes — exact pins, per-platform
    checksums, GitHub attestations. mise delivers it, to a clone and to
    the gate alike (#3459): a repository's `mise.toml` names

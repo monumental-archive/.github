@@ -13,6 +13,7 @@ config biome-nursery-domains.tsv
 config biome-org.json
 config clippy.toml
 config committed.toml
+config deny-org.toml
 config deny-std-replacements.toml
 config findings.sh
 config gate-shards.toml

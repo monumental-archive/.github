@@ -72,7 +72,7 @@ RULES = {
         "Measure Go condition coverage with gobco: the `go-branches` leg (#1546)."
     ),
     "deny-audit": "Judge each Rust workspace's advisories against the canon's VEX",
-    "deny-lint": "Check each Rust workspace against its own deny.toml",
+    "deny-lint": "Check each Rust workspace against the org's dependency policy",
     "derive-coverage-floor": (
         "Re-derive the coverage floor from the tree being released"
     ),

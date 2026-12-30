@@ -86,8 +86,10 @@ a fresh session **started in the target repo's checkout**.
       to drift and gets the current one at its pinned SHA (#445). The
       stubs below are the files something OUTSIDE the belt reads: editors
       (`.editorconfig`), GitHub (`renovate.json`), the release scripts, or
-      the repo's own identity and policy (licences, `REUSE.toml`,
-      `deny.toml`).
+      what is the repo's own: its identity (licences, `REUSE.toml`) and the
+      lists of its dependency tree (`deny.toml`). A `deny.toml` that states
+      a setting is refused: the policy is the canon's
+      `mise/deny-org.toml` (#3861).
 
 - [ ] **The deletion rides the pin bump** (#620). A delivered config may
       only replace a repo-local copy once the consumer's pinned reference

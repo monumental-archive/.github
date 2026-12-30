@@ -20,16 +20,17 @@ the order.
 at creation or migration time; nothing compares it afterwards.
 
 What is deliberately NOT here: the config of any tool only the belt runs.
-clippy, rustfmt, arbitre, typos, ruff, mypy, biome's RULES, yamllint, rumdl
-and sqlfluff are configured from `mise/` and passed
+clippy, rustfmt, arbitre, typos, ruff, mypy, biome's RULES, cargo-deny's
+policy, yamllint, rumdl and sqlfluff are configured from `mise/` and passed
 to the tool by the task that runs it (#445), so a repo
 carries nothing to drift and gets the current rules at the canon SHA it
 pins. Everything below is here because something OUTSIDE the belt reads
 it — an editor, GitHub, a git hook, the release script — or because its
-CONTENT is genuinely per-repo. `deny.toml`'s skips describe one tree
-(and a second Cargo workspace copies `deny.toml` beside its own
-manifest: `lint:deny` and `audit:deny` check each workspace against the
-file beside it, #2009; a cargo-fuzz harness is a member of the one
+CONTENT is genuinely per-repo. `deny.toml` holds the lists that describe
+one tree and nothing else, and the belt composes them with the policy,
+`mise/deny-org.toml` (#3861). A second Cargo workspace copies `deny.toml`
+beside its own manifest (`lint:deny` and `audit:deny` check each workspace
+with the file beside it, #2009; a cargo-fuzz harness is a member of the one
 workspace and has none, #2930);
 `.golangci.yml` names the module path (gci's import prefix) and, in
 stele, wrapcheck globs for that module's own packages. The belt can

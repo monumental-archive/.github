@@ -71,7 +71,8 @@ toil and the drift hazard this keying removes.
 - A decision here is the only exit for an advisory: `audit:deny` and
   `audit:go-vulns` have stele join each scan against these documents,
   and `lint:deny` refuses an advisory `ignore` in a `deny.toml`
-  (#1926).
+  (#1926), as it does every key there that is not a list of the tree's
+  (#3861).
 - One decision per document, one document per merge: enforced before
   the merge by `lint:vex-one-per-merge` in the gate, and on the push to
   main by `vex-attest.yml` as the backstop. Both print one sentence,

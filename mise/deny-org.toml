@@ -1,0 +1,91 @@
+# The org's dependency policy, of every Rust workspace (#3861): bans,
+# licences and sources in `lint:deny`, advisories in `audit:deny`. It is
+# delivered, never copied. A repository's deny.toml holds the lists that
+# describe its tree, and belt/deny_config.py hands cargo-deny those lists,
+# this file and the targets the repository tests and ships, as one config.
+# docs/dependency-track.md, "The gate: lint:deny", says what each part is
+# for.
+
+[graph]
+# With default features alone, a subtree only a feature brings in is
+# checked by nothing.
+all-features = true
+
+[advisories]
+# The only exit is a decision in security/vex/, keyed by advisory, package
+# and version. An `ignore` would be a second copy, keyed by the advisory
+# alone.
+yanked = "deny"
+# In the whole graph, not only the direct dependencies: an unmaintained
+# crate is the same exposure wherever it stands.
+unmaintained = "all"
+unused-ignored-advisory = "deny"
+
+[licenses]
+# The org's one list: what is not named here is denied. A licence a
+# repository needs is one line added here. One that only a single crate may
+# have is an exception in the repository's own lists.
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "Unicode-3.0",
+  # The Independent JPEG Group's permissive notice licence, which
+  # jpeg-encoder has beside MIT OR Apache-2.0.
+  "IJG",
+]
+# No repository's tree holds every licence of the list. An exception is of
+# one tree, so one that matches nothing there is dead.
+unused-allowed-license = "allow"
+unused-license-exception = "deny"
+# A crate that is never published is the repository's own work, under the
+# repository's own licence.
+private = { ignore = true }
+
+[bans]
+# The tree is a thing a repository resolves, not a thing it tolerates
+# (#445). Where upstream forces a duplicate, the exit is a `[[bans.skip]]`
+# entry in the repository's lists, with its reason.
+multiple-versions = "deny"
+multiple-versions-include-dev = true
+# A `*` requirement is an unpinned intention.
+wildcards = "deny"
+# A bare path dependency (no `version`) between a crate that is not
+# published and the crate it exercises, such as a fuzz harness's, is not a
+# wildcard. A `version` beside that path would be a copy of the release
+# version that the release's version bump never touches, and the next minor
+# release's lockfile refresh fails on it (measured on release-lab, #2009).
+# This loosens nothing publishable: cargo-deny applies it to `publish =
+# false` crates only, and a published crate's path dependency is still
+# `error[wildcard]`.
+allow-wildcard-paths = true
+
+[bans.workspace-dependencies]
+# A dependency two members share is written once, in the workspace's table,
+# and one no member uses is not there.
+duplicates = "deny"
+include-path-dependencies = true
+unused = "deny"
+
+[bans.build]
+# What a build runs is reviewed: a file of a crate with a build script or a
+# procedural macro that is an executable, or a script by its extension or
+# its first line, is let through by name, in the repository's
+# `[[bans.build.bypass]]`.
+executables = "deny"
+interpreted = "deny"
+enable-builtin-globs = true
+
+[sources]
+# crates.io alone. Another registry or a git repository is an org decision,
+# recorded here, never a repository's own default.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+required-git-spec = "rev"
+unused-allowed-source = "deny"
+unused-allowed-org = "deny"

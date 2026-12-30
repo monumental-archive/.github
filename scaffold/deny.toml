@@ -1,75 +1,36 @@
-# This workspace's dependency policy: `mise run lint:deny` checks its
-# bans, licences and sources, `mise run audit:deny` its advisories.
+# What this workspace's dependency tree needs let through, each with its
+# reason. The policy itself is the org's, mise/deny-org.toml of
+# monumental-archive/.github: `mise run lint:deny` checks the bans,
+# licences and sources of this workspace against the two together, and
+# `mise run audit:deny` its advisories. Any other key is refused.
 #
-# One per workspace: a second workspace in the tree has a copy of this
-# file beside its own manifest. A cargo-fuzz harness is a member of the
-# repository's one workspace and is checked by this file.
+# One per workspace: a second workspace in the tree has its own beside its
+# own manifest, and one with nothing to list has an empty file. A cargo-fuzz
+# harness is a member of the repository's one workspace and is checked by
+# this file.
+#
+# Each entry is a table under a header of its own, and its reason is a
+# comment above it:
+#
+#   [[bans.skip]]                       a duplicate version upstream forces;
+#                                       cite the upstream issue
+#   [[bans.skip-tree]]                  the same, for all a crate brings in
+#   [[bans.build.allow-build-scripts]]  a crate that may have a build script
+#   [[bans.build.bypass]]               files of a crate the build check
+#                                       would refuse
+#   [[licenses.exceptions]]             a licence one crate alone may have
+#
+# An entry nothing in the tree uses is red: delete it.
 
-[graph]
-# All targets: the lock is one artifact; policy must not vary by the
-# machine that happens to evaluate it.
-all-features = true
+# A repository with a fuzz harness uncomments these two (#2930). The build
+# script of libfuzzer-sys compiles the libFuzzer runtime every target links,
+# so no harness exists without it. The first entry is what turns that check
+# on: once it is there, every other crate with a build script needs its own.
+# [[bans.build.allow-build-scripts]]
+# crate = "libfuzzer-sys"
 
-[licenses]
-# Pure allowlist — anything not named here is denied by default.
-# Additions are an org decision, not a repo edit.
-allow = [
-  "MIT",
-  "Apache-2.0",
-  "Apache-2.0 WITH LLVM-exception",
-  "BSD-2-Clause",
-  "BSD-3-Clause",
-  "ISC",
-  "Zlib",
-  "Unicode-3.0",
-]
-
-# A repository with a fuzz harness uncomments this entry (#2930).
 # libfuzzer-sys is (MIT OR Apache-2.0) AND NCSA: it vendors LLVM's
-# libFuzzer, which is under NCSA, and no cargo-fuzz target links without
-# it. An exception names the one crate; NCSA in `allow` above would
-# allow it for every crate in the graph.
+# libFuzzer, which is under NCSA, and no cargo-fuzz target links without it.
 # [[licenses.exceptions]]
 # allow = ["NCSA"]
 # crate = "libfuzzer-sys"
-
-[bans]
-# A `*` requirement is an unpinned intention — deny. Duplicate transitive
-# versions are a gate failure too (#445): the tree is a thing the repo
-# resolves, not a thing it tolerates. Where upstream genuinely forces a
-# duplicate, the exit is a written `[[bans.skip]]` entry citing the
-# upstream issue — a decision recorded once, in the repo whose tree it
-# describes, never a standing warning nobody reads.
-wildcards = "deny"
-# A bare path dependency (no `version`) between a crate this repository
-# does not publish and the crate it exercises, such as a fuzz harness's,
-# is not a wildcard. A `version` written beside that path would be a copy
-# of the release version that the release's version bump never touches,
-# and the next minor release's lockfile refresh fails on it (measured on
-# release-lab, #2009). This loosens nothing publishable: cargo-deny
-# applies it to `publish = false` crates only, and a published crate's
-# path dependency is still `error[wildcard]`.
-allow-wildcard-paths = true
-multiple-versions = "deny"
-
-# A repository with a fuzz harness names libfuzzer-sys here (#2930): its
-# build script compiles the libFuzzer runtime every target links, so no
-# harness exists without it. The list is the whole allowance: once it is
-# there, every other crate with a build script needs its own entry.
-# [bans.build]
-# allow-build-scripts = ["libfuzzer-sys"]
-
-[sources]
-# Where dependencies come from is a gated invariant: crates.io only.
-# A git or alternate-registry dependency is an org decision,
-# recorded here as an allow entry, never a repo-local default.
-unknown-registry = "deny"
-unknown-git = "deny"
-allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-
-[advisories]
-# Defaults are already maximal: every advisory class errors. The only
-# exit is a decision in security/vex/ of monumental-archive/.github,
-# keyed by advisory, package and version. Write no `ignore` here: it
-# would be a second copy keyed by the advisory alone, and lint:deny
-# refuses it.

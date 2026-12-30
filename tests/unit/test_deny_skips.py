@@ -1,281 +1,100 @@
-"""Tests for deny_skips.py's one-entry variants (#1555).
+"""deny_skips.py's variants, one for each `skip-tree` of a config (#1555, #3861).
 
-The regression rows of the defect `prop_deny_skips.py` found: a
-variant dropped every line naming the crate, not the one skip entry.
-Two skips of one crate at two versions each lost both, so a needless
-one of the pair was never caught; and a `deny` entry for the crate was
-dropped beside its skip.
+A variant is the config with that one entry gone and nothing else, so the
+check run on it says whether the entry does anything. No `skip` is read:
+cargo-deny says itself that one is dead, which tests/repo/test_deny_lint.py's
+rows hold.
 """
 
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings
+from belt import decoded
 from belt import deny_skips as ds
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
     from pathlib import Path
 
-# The task that runs the helper, whose name its findings carry (#1934).
-TASK = "lint:deny"
-
-
-@pytest.fixture
-def _task(as_task: Callable[[str], None]) -> None:
-    """Run every row as the task does, recording no finding."""
-    as_task(TASK)
-
-
-pytestmark = pytest.mark.usefixtures("_task")
-
-
 TWO_VERSIONS = """\
+[[bans.skip]]
+crate = "syn@2"
+
+[[bans.skip-tree]]
+crate = "windows-sys@0.48"
+reason = "a"
+
+[[bans.skip-tree]]
+crate = "windows-sys@0.52"
+depth = 2
+
 [bans]
-skip = [
-  { crate = "windows-sys@0.48", reason = "a" },
-  { crate = "windows-sys@0.52", reason = "b" },
-]
-"""
-DENIED_TOO = """\
-[bans]
-deny = [
-  { crate = "openssl", wrappers = ["native-tls"] },
-]
-skip = [
-  "openssl@0.10",
-]
+wildcards = "deny"
+
+[graph]
+all-features = true
 """
 
 
-@pytest.fixture
-def deny(tmp_path: Path) -> Callable[[str], Path]:
-    """Write a row's deny.toml for the helper.
+def variants(tmp_path: Path, text: str) -> list[tuple[str, dict[str, object]]]:
+    """Write a config and its variants, and read them.
 
     Returns:
-        A function that writes `text` and returns the file's path.
+        Each crate with its variant's document.
 
     """
-
-    def write(text: str) -> Path:
-        path = tmp_path / "deny.toml"
-        path.write_text(text)
-        return path
-
-    return write
-
-
-def variants(path: Path) -> list[tuple[str, dict[str, object]]]:
-    """Write the variants beside the row's deny.toml, and read them.
-
-    Returns:
-        Each spec with its variant's `[bans]` table.
-
-    """
-    written = ds.variants(str(path), path.parent)
-    found = []
-    for spec, variant in written:
-        config = decoded.load_toml(variant.read_bytes())
-        found.append((spec, decoded.as_object(config["bans"], "[bans]")))
-    return found
-
-
-def crates(bans: dict[str, object], key: str) -> list[str]:
-    """Name the crate of each entry in one `[bans]` list.
-
-    Returns:
-        The `crate` of every entry under `key`, in order.
-
-    """
+    config = tmp_path / "deny.toml"
+    config.write_text(text)
     return [
-        decoded.as_str(decoded.as_object(entry, key)["crate"], f"{key} crate")
-        for entry in decoded.as_array(bans[key], key)
+        (crate, decoded.toml_file(path))
+        for crate, path in ds.variants(config, tmp_path)
     ]
 
 
-# Each variant is missing its own entry and nothing else.
-def test_two_versions_of_one_crate_are_two_variants(
-    capfd: pytest.CaptureFixture[str], deny: Callable[[str], Path]
-) -> None:
-    """Each version's variant keeps the other version's skip."""
-    got = variants(deny(TWO_VERSIONS))
-    assert capfd.readouterr() == ("", "")
-    skipped = [(spec, crates(bans, "skip")) for spec, bans in got]
-    assert skipped == [
-        ("windows-sys@0.48", ["windows-sys@0.52"]),
-        ("windows-sys@0.52", ["windows-sys@0.48"]),
+def test_each_variant_is_the_config_without_its_own_entry(tmp_path: Path) -> None:
+    """Two versions of one crate are two entries, each tested on its own."""
+    bans = {"wildcards": "deny", "skip": [{"crate": "syn@2"}]}
+    graph = {"all-features": True}
+    first = {"crate": "windows-sys@0.48", "reason": "a"}
+    second = {"crate": "windows-sys@0.52", "depth": 2}
+    assert variants(tmp_path, TWO_VERSIONS) == [
+        ("windows-sys@0.48", {"bans": bans | {"skip-tree": [second]}, "graph": graph}),
+        ("windows-sys@0.52", {"bans": bans | {"skip-tree": [first]}, "graph": graph}),
     ]
 
 
-def test_a_deny_entry_for_the_crate_is_kept(
-    capfd: pytest.CaptureFixture[str], deny: Callable[[str], Path]
-) -> None:
-    """Only the skip goes; the deny entry stays."""
-    [(spec, bans)] = variants(deny(DENIED_TOO))
-    assert capfd.readouterr() == ("", "")
-    assert spec == "openssl@0.10"
-    assert bans["skip"] == []
-    assert crates(bans, "deny") == ["openssl"]
+@pytest.mark.parametrize("reason", ["\x07", "\x7f", 'a "b" \\ c\n', "é 𝄞"])
+def test_any_text_is_written_as_it_was_read(reason: str) -> None:
+    """A character TOML refuses raw is escaped, and one past the BMP is whole."""
+    document: dict[str, object] = {"bans": {"skip": [{"reason": reason}]}}
+    assert decoded.load_toml(ds.written(document).encode()) == document
 
 
-# A deny.toml the helper cannot read is refused by name.
+@pytest.mark.parametrize(
+    "text", ["", '[[bans.skip]]\ncrate = "a"\n[bans]\nwildcards = "deny"\n']
+)
+def test_no_skip_tree_writes_no_variant(tmp_path: Path, text: str) -> None:
+    """No `[bans]` at all, or a `skip` alone: nothing to test."""
+    assert variants(tmp_path, text) == []
+    assert [path.name for path in tmp_path.iterdir()] == ["deny.toml"]
+
+
 @pytest.mark.parametrize(
     ("text", "said"),
     [
-        ("[bans\n", "Expected ']' at the end of a table"),
         ("bans = 1\n", "bans is not an object"),
-        ("[bans]\nskip = 1\n", "bans.skip is not a list"),
         ("[bans]\nskip-tree = {}\n", "bans.skip-tree is not a list"),
+        ('[bans]\nskip-tree = ["a"]\n', "bans.skip-tree is not an object"),
+        (
+            '[[bans.skip-tree]]\nname = "a"\n',
+            "bans.skip-tree.crate is not a string",
+        ),
     ],
 )
-def test_each_wrong_document_is_named(
-    text: str, said: str, deny: Callable[[str], Path], capfd: pytest.CaptureFixture[str]
+def test_an_entry_that_cannot_be_tested_is_refused(
+    tmp_path: Path, text: str, said: str
 ) -> None:
-    """Not TOML, `bans` not a table, a skip key not an array: refused on the file."""
-    path = deny(text)
-    with pytest.raises(findings.RefusedError) as refused:
-        ds.variants(str(path), path.parent)
-    assert str(refused.value).startswith(said), refused.value
-    assert (refused.value.subject, refused.value.status) == (str(path), 1)
-    assert capfd.readouterr() == ("", "")
-
-
-def test_no_skip_writes_no_variant(
-    deny: Callable[[str], Path], capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A policy with no skip: nothing to test, nothing said."""
-    path = deny('[bans]\nwildcards = "deny"\n')
-    assert ds.variants(str(path), path.parent) == []
-    assert capfd.readouterr() == ("", "")
-
-
-def test_no_bans_table_writes_no_variant(
-    deny: Callable[[str], Path], capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A policy with no `[bans]` at all: no skip, nothing said."""
-    path = deny("[graph]\nall-features = true\n")
-    assert ds.variants(str(path), path.parent) == []
-    assert capfd.readouterr() == ("", "")
-
-
-def test_an_entry_naming_no_crate_is_not_a_skip() -> None:
-    """A table whose crate is not text, or empty text, is not collected."""
-    skips = [{"crate": 1}, {"reason": "x"}, "", {"crate": "a@1"}]
-    assert ds.entries({"bans": {"skip": skips}}) == [("skip", "a@1")]
-
-
-THRICE = """\
-[bans]
-skip = [
-  { crate = "a@1", reason = "first" },
-  { crate = "a@1", reason = "second" },
-  { crate = "a@1", reason = "third" },
-]
-"""
-
-
-def test_one_crate_skipped_three_times_is_three_variants(
-    capfd: pytest.CaptureFixture[str], deny: Callable[[str], Path]
-) -> None:
-    """The nth variant drops the nth entry and keeps the other two."""
-    got = variants(deny(THRICE))
-    assert capfd.readouterr() == ("", "")
-    reasons = [
-        (
-            spec,
-            [
-                decoded.as_object(entry, "skip")["reason"]
-                for entry in decoded.as_array(bans["skip"], "skip")
-            ],
-        )
-        for spec, bans in got
-    ]
-    assert reasons == [
-        ("a@1", ["second", "third"]),
-        ("a@1", ["first", "third"]),
-        ("a@1", ["first", "second"]),
-    ]
-
-
-DENIED_FIRST = """\
-[bans]
-deny = [
-  { crate = "a@1" },
-]
-skip = [
-  { crate = "a@1", reason = "lag" },
-]
-"""
-
-
-def test_the_same_spec_denied_before_its_skip_is_kept(
-    capfd: pytest.CaptureFixture[str], deny: Callable[[str], Path]
-) -> None:
-    """A `deny` entry above the skip, spelled alike, is not a skip line."""
-    [(spec, bans)] = variants(deny(DENIED_FIRST))
-    assert capfd.readouterr() == ("", "")
-    assert spec == "a@1"
-    assert bans["skip"] == []
-    assert crates(bans, "deny") == ["a@1"]
-
-
-def test_a_closed_skip_array_takes_no_later_line() -> None:
-    """After `skip` closes, the same spec in `deny` is not a second skip."""
-    lines = [
-        "[bans]\n",
-        "skip = [\n",
-        '  { crate = "a@1", reason = "lag" },\n',
-        "]\n",
-        "deny = [\n",
-        '  { crate = "a@1" },\n',
-        "]\n",
-    ]
-    assert ds.variant_without(lines, "skip", "a@1", 1) is None
-
-
-def test_a_policy_that_cannot_be_read_is_refused_by_name(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """No file at the path: a refusal on it, under the task, never a traceback."""
-    path = tmp_path / "deny.toml"
-    with pytest.raises(findings.RefusedError) as refused:
-        ds.variants(str(path), tmp_path)
-    assert (
-        str(refused.value),
-        refused.value.subject,
-        refused.value.status,
-        refused.value.task,
-    ) == (f"[Errno 2] No such file or directory: '{path}'", str(path), 1, TASK)
-    assert capfd.readouterr() == ("", "")
-
-
-def test_a_policy_that_is_not_utf8_is_refused_by_name(
-    tmp_path: Path, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A byte that is not UTF-8: decoded's words, on the file."""
-    path = tmp_path / "deny.toml"
-    path.write_bytes(b"[bans]\n# \xff\n")
-    with pytest.raises(findings.RefusedError) as refused:
-        ds.variants(str(path), tmp_path)
-    assert (str(refused.value), refused.value.subject, refused.value.status) == (
-        "not UTF-8: byte 9 cannot be decoded",
-        str(path),
-        1,
-    )
-    assert capfd.readouterr() == ("", "")
-
-
-def test_a_skip_the_line_rule_cannot_isolate_is_refused(
-    deny: Callable[[str], Path], capfd: pytest.CaptureFixture[str]
-) -> None:
-    """An inline skip array: no line holds the entry alone, so it is refused."""
-    path = deny('[bans]\nskip = ["a@1"]\n')
-    with pytest.raises(findings.RefusedError) as refused:
-        ds.variants(str(path), path.parent)
-    assert (str(refused.value), refused.value.subject, refused.value.status) == (
-        "cannot isolate skip 'a@1'",
-        "",
-        1,
-    )
-    assert capfd.readouterr() == ("", "")
+    """One this cannot name is one nothing checks, so none is passed over."""
+    with pytest.raises(decoded.UndecodableError) as refused:
+        variants(tmp_path, text)
+    assert str(refused.value) == said

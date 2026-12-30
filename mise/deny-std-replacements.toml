@@ -2,5 +2,6 @@
 # #3279): no direct dependency that std or core now replaces, against
 # cargo-deny's upstream list. The empty table turns the check on at the
 # tool's defaults, `scope = "workspace"` and `level = "deny"`. It is
-# delivered, never copied: no repository's deny.toml states it.
+# delivered, never copied: no repository's deny.toml may state it. The
+# belt adds the targets (belt/deny_config.py, #3861).
 [bans.std-replacements]

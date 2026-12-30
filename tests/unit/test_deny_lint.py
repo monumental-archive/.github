@@ -3,8 +3,9 @@
 Both checked the root lockfile only, so a second lockfile in the tree (a
 cargo-fuzz crate's `fuzz/Cargo.lock`, before #2930) met no licence, ban,
 source or advisory policy. Each now takes the tree's roots from
-belt/rust_workspaces.py (#2004) and runs once per root, against the
-`deny.toml` beside that root's manifest, past a red root.
+belt/rust_workspaces.py (#2004) and runs once per root, with the lists of
+the `deny.toml` beside that root's manifest and the org's policy (#3861),
+past a red root.
 
 Each row runs the command the task starts (belt/deny_lint.py or
 belt/deny_audit.py) in this process, ended as the launcher ends it,
@@ -14,46 +15,52 @@ with its lock and its deny.toml. cargo, cargo-deny and stele are stubs
 that log their arguments: cargo answers `locate-project` by path; the
 command starts cargo-deny as `cargo deny` does; cargo-deny refuses the
 root PLANT_DENY_FAILS names and otherwise passes (its advisories scan
-writes JSON to stderr and exits 1, as the real one does for a finding);
-stele prints a PASS report. The real rust_workspaces.py,
-deny_advisories.py, deny_skips.py and stele_findings.py run. Each
-refusing row asserts its message (#650).
+writes JSON to stderr and exits 1, as the real one does for a finding),
+and keeps the config it was handed; stele prints a PASS report. The real
+rust_workspaces.py, deny_config.py, deny_skips.py and stele_findings.py
+run. Each refusing row asserts its message (#650). What the real
+cargo-deny says of a dead allowance is tests/repo/test_deny_lint.py's.
 """
 
 import json
 import os
 import subprocess
+import tempfile
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import deny_audit, deny_lint, findings, launcher, pinned
+from belt import decoded, deny_audit, deny_config, deny_lint, findings, launcher, pinned
 from tests.support import shared as support
 from tests.support import standins
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
 
 
 BASH = support.tool("bash")
-ADVISORY = "RUSTSEC-2021-0127"
 
 # What the bodies reach for besides the stubs, linked into a PATH of
 # their own so a row cannot reach a real cargo or stele.
-TOOLS = ("bash", "git", "mktemp", "rm")
+TOOLS = ("bash", "git")
 
-POLICY = '[bans]\nwildcards = "deny"\n'
-# The two roots: each manifest, lock and policy, tracked.
+LISTS = '[[bans.skip]]\ncrate = "syn@2"\nreason = "lag"\n'
+# The two roots: each manifest, lock and lists, tracked.
 TREE = {
     "Cargo.toml": "[workspace]\n",
     "Cargo.lock": "# planted\n",
-    "deny.toml": POLICY,
+    "deny.toml": LISTS,
     "fuzz/Cargo.toml": "[package]\nname = 'a-fuzz'\n\n[workspace]\n",
     "fuzz/Cargo.lock": "# planted\n",
-    "fuzz/deny.toml": POLICY,
+    "fuzz/deny.toml": LISTS,
 }
 ROOTS = ("Cargo.toml", "fuzz/Cargo.toml")
+# Two skip-trees, each its own table.
+TREES = (
+    '[[bans.skip-tree]]\ncrate = "jobserver@0.1.0"\nreason = "x"\n'
+    '[[bans.skip-tree]]\ncrate = "cc"\nreason = "y"\n'
+)
 
 CARGO_STUB = """#!{bash}
 case "$1" in
@@ -78,6 +85,7 @@ esac
 """
 DENY_STUB = """#!{bash}
 printf 'cargo-deny %s\\n' "$*" >> "${PLANT_LOG}"
+printf '%s\\n' "$(<"$5")" > "${PLANT_LOG}.${3//\\//-}.${5##*/}"
 if [[ $* == *" bans" ]]; then
   echo "planted: bans pass"
   echo "planted: bans pass" >&2
@@ -103,14 +111,27 @@ REPORT = json.dumps({
 })
 
 
-NO_POLICY = (
+NO_LISTS = (
     "lint:deny: fuzz: Cargo.lock present but no deny.toml"
     " — copy scaffold/deny.toml from the canon\n"
 )
 
 
 # How the gate starts every check (#3279).
-GATE = "--offline check -A replaced-in-std"
+GATE = "--offline check -D warnings -A replaced-in-std"
+
+
+def placed(call: str) -> str:
+    """Name a call's config by its place in the scratch directory it is in.
+
+    Returns:
+        The call, its config the path cargo-deny's words end in.
+
+    """
+    words = call.split(" ")
+    scratch = Path(words[5]).relative_to(tempfile.gettempdir()).parts[0]
+    words[5] = words[5].partition(f"{scratch}/")[2]
+    return " ".join(words)
 
 
 def checks(calls: list[str]) -> list[str]:
@@ -121,7 +142,7 @@ def checks(calls: list[str]) -> list[str]:
 
     """
     return [
-        c
+        placed(c)
         for c in calls
         if c.startswith("cargo-deny deny ") and c.endswith(" bans licenses sources")
     ]
@@ -283,23 +304,24 @@ def test_both_roots_are_checked_each_with_its_own_policy(planted: Planted) -> No
 def test_every_call_of_the_gate_is_offline_and_allows_replaced_in_std(
     planted: Planted,
 ) -> None:
-    """The policy check and a skip variant: neither fetches or judges the list."""
+    """The policy check and a variant: neither fetches or judges the list."""
     files = {k: v for k, v in TREE.items() if not k.startswith("fuzz/")}
-    files["deny.toml"] = (
-        POLICY + 'skip = [\n  { crate = "jobserver@0.1.0", reason = "x" },\n]\n'
-    )
+    files["deny.toml"] = TREES
     _done, calls = planted.run_task("lint:deny", files)
     denied = [c.split(" ")[6:] for c in calls if c.startswith("cargo-deny ")]
-    gate = ["--offline", "check", "-A", "replaced-in-std"]
-    assert denied == [[*gate, "bans", "licenses", "sources"], [*gate, "bans"]]
+    gate = ["--offline", "check", "-D", "warnings", "-A", "replaced-in-std"]
+    assert denied == [
+        [*gate, "bans", "licenses", "sources"],
+        *[[*gate, "bans"]] * 2,
+    ]
 
 
-def test_a_missing_fuzz_policy_is_red_naming_fuzz(planted: Planted) -> None:
+def test_a_missing_fuzz_file_is_red_naming_fuzz(planted: Planted) -> None:
     """No fuzz/deny.toml: the finding names `fuzz`; the top is still checked."""
     files = {k: v for k, v in TREE.items() if k != "fuzz/deny.toml"}
     done, calls = planted.run_task("lint:deny", files)
     assert done.returncode == 1, done.stdout + done.stderr
-    assert done.stderr == NO_POLICY
+    assert done.stderr == NO_LISTS
     assert top_only() == checks(calls)
 
 
@@ -318,48 +340,53 @@ def test_a_red_first_root_does_not_hide_the_second(planted: Planted) -> None:
     assert both() == checks(calls)
 
 
-def test_an_advisory_ignore_in_the_fuzz_policy_is_refused_by_file(
+def test_a_policy_key_in_the_fuzz_file_is_refused_and_the_top_still_checked(
     planted: Planted,
 ) -> None:
-    """deny_advisories.py names fuzz/deny.toml, and fuzz is still checked."""
-    files = dict(TREE)
-    files["fuzz/deny.toml"] = f'[advisories]\nignore = ["{ADVISORY}"]\n'
-    done, calls = planted.run_task("lint:deny", files)
-    assert done.returncode == 1, done.stdout + done.stderr
-    assert (
-        f"lint:deny: {ADVISORY}: an advisory ignore in fuzz/deny.toml\n"
-        "  delete the entry: the decision is the canon's security/vex/ file\n"
-        "  for that advisory and package version, which audit:deny reads\n"
-    ) == done.stderr
-    assert both() == checks(calls)
-
-
-def test_an_advisory_ignore_does_not_hide_a_rejected_licence(
-    planted: Planted,
-) -> None:
-    """One root with both: the ignore and the licence are each said."""
-    files = dict(TREE)
-    files["fuzz/deny.toml"] = f'[advisories]\nignore = ["{ADVISORY}"]\n'
-    done, _ = planted.run_task("lint:deny", files, deny_fails="fuzz/Cargo.toml")
-    assert done.returncode == 1, done.stdout + done.stderr
-    ignore = f"lint:deny: {ADVISORY}: an advisory ignore in fuzz/deny.toml\n"
-    assert ignore in done.stderr
-    assert "rejected licence in fuzz/Cargo.toml" in done.stdout
-
-
-def test_a_stale_skip_in_the_fuzz_policy_is_named_with_its_root(
-    planted: Planted,
-) -> None:
-    """A skip the fuzz graph no longer needs: the variant runs there."""
+    """Each key is its own finding, on fuzz/deny.toml, and nothing runs there."""
     files = dict(TREE)
     files["fuzz/deny.toml"] = (
-        POLICY + 'skip = [\n  { crate = "jobserver@0.1.0", reason = "x" },\n]\n'
+        '[advisories]\nignore = ["RUSTSEC-2021-0127"]\n[licenses]\nallow = ["MIT"]\n'
     )
     done, calls = planted.run_task("lint:deny", files)
+    assert (done.returncode, done.stdout) == (1, "")
+    assert done.stderr == "".join(
+        f"lint:deny: fuzz/deny.toml: {key} is the org's policy — a repository's"
+        f" deny.toml holds its lists\n  {deny_config.REMEDY}\n"
+        for key in ("advisories", "licenses.allow")
+    )
+    assert top_only() == checks(calls)
+    assert "cargo fetch --locked --manifest-path fuzz/Cargo.toml" not in calls
+
+
+@pytest.mark.parametrize("task", ["lint:deny", "audit:deny"])
+def test_each_root_is_handed_its_own_lists_and_the_policy(
+    planted: Planted, task: str
+) -> None:
+    """The config cargo-deny reads for a root is what deny_config composes."""
+    files = TREE | {"fuzz/deny.toml": LISTS.replace("syn", "half")}
+    planted.run_task(task, files)
+    handed = [
+        Path(f"{planted.log}.{root.replace('/', '-')}.deny.toml").read_bytes()
+        for root in ROOTS
+    ]
+    policy = deny_config.POLICY.read_bytes()
+    built = ["x86_64-unknown-linux-gnu"]
+    assert handed == [
+        deny_config.composed(built, files[name].encode(), policy)
+        for name in ("deny.toml", "fuzz/deny.toml")
+    ]
+
+
+def test_a_stale_skip_tree_in_the_fuzz_file_is_named_with_its_root(
+    planted: Planted,
+) -> None:
+    """One the fuzz graph no longer needs: the variant runs there."""
+    files = dict(TREE)
+    files["fuzz/deny.toml"] = '[[bans.skip-tree]]\ncrate = "jobserver"\n'
+    done, calls = planted.run_task("lint:deny", files)
     assert done.returncode == 1, done.stdout + done.stderr
-    assert (
-        "lint:deny: fuzz: duplicate-version skip no longer needed: jobserver@0.1.0\n"
-    ) in done.stderr
+    assert ("lint:deny: fuzz: skip-tree no longer needed: jobserver\n") in done.stderr
     assert "  delete the entry from fuzz/deny.toml" in done.stderr
     variant = [
         c for c in calls if c.startswith("cargo-deny deny ") and c.endswith(" bans")
@@ -385,7 +412,7 @@ def test_each_root_is_scanned_and_judged_against_its_lock(planted: Planted) -> N
     done, calls = planted.run_task("audit:deny", TREE)
     assert done.returncode == 0, done.stdout + done.stderr
     scans = [
-        c
+        placed(c)
         for c in calls
         if c.startswith("cargo-deny deny ") and c.endswith("check advisories")
     ]
@@ -401,14 +428,14 @@ def test_each_root_is_scanned_and_judged_against_its_lock(planted: Planted) -> N
     assert done.stdout == "audit:deny: stele: PASS\n" * 2
 
 
-def test_a_missing_fuzz_policy_is_red_and_the_top_still_scanned(
+def test_a_missing_fuzz_file_is_red_and_the_top_still_scanned(
     planted: Planted,
 ) -> None:
     """No fuzz/deny.toml: its finding; the top root judged as before."""
     files = {k: v for k, v in TREE.items() if k != "fuzz/deny.toml"}
     done, calls = planted.run_task("audit:deny", files)
     assert done.returncode == 1, done.stdout + done.stderr
-    assert NO_POLICY.replace("lint:deny", "audit:deny") == done.stderr
+    assert NO_LISTS.replace("lint:deny", "audit:deny") == done.stderr
     stele = [c for c in calls if c.startswith("stele ")]
     assert len(stele) == 1, calls
     assert "--subject Cargo.lock" in stele[0]
@@ -452,14 +479,14 @@ def test_no_cargo_raises_the_refusal(planted: Planted) -> None:
     )
 
 
-def test_a_root_with_no_policy_raises_the_refusal_on_its_directory(
+def test_a_root_with_no_lists_raises_the_refusal_on_its_directory(
     planted: Planted,
 ) -> None:
     """lint_root on a root whose deny.toml is not tracked: refused, on `fuzz`."""
     planted.plant({k: v for k, v in TREE.items() if k != "fuzz/deny.toml"})
     planted.monkeypatch.chdir(planted.root)
     with pytest.raises(findings.RefusedError) as refused:
-        deny_lint.lint_root("fuzz/Cargo.toml")
+        deny_lint.lint_root("fuzz/Cargo.toml", [])
     assert (str(refused.value), refused.value.subject, refused.value.status) == (
         "Cargo.lock present but no deny.toml — copy scaffold/deny.toml from the canon",
         "fuzz",
@@ -470,21 +497,28 @@ def test_a_root_with_no_policy_raises_the_refusal_on_its_directory(
 def test_a_walk_passes_a_red_root_and_a_refused_one(
     capfd: pytest.CaptureFixture[str], as_task: Callable[[str], None]
 ) -> None:
-    """1 is a check's red; a refusal is its finding, and 0 for the launcher."""
+    """1 is a check's red; each refusal is its finding, and 0 for the launcher."""
     as_task("lint:deny")
     asked: list[str] = []
 
     def check(root: str) -> bool:
         asked.append(root)
         if root == "refused":
+            raise ExceptionGroup(
+                "two", [findings.RefusedError(why, subject=root) for why in "ab"]
+            )
+        if root == "alone":
             raise findings.RefusedError("planted", subject=root)
         return root != "red"
 
-    assert deny_lint.walked(["refused", "green"], check) == 0
-    assert capfd.readouterr() == ("", "lint:deny: refused: planted\n")
+    assert deny_lint.walked(["refused", "alone", "green"], check) == 0
+    assert capfd.readouterr() == (
+        "",
+        "lint:deny: refused: a\nlint:deny: refused: b\nlint:deny: alone: planted\n",
+    )
     assert deny_lint.walked(["red", "green"], check) == 1
     assert capfd.readouterr() == ("", "")
-    assert asked == ["refused", "green", "red", "green"]
+    assert asked == ["refused", "alone", "green", "red", "green"]
 
 
 def test_no_stele_is_red_by_name(planted: Planted) -> None:
@@ -531,42 +565,50 @@ def test_a_failed_fetch_reds_the_root_and_the_next_is_still_run(
         assert [c.split(" ")[3] for c in scans] == ["fuzz/Cargo.toml"]
 
 
-def test_a_skip_that_cannot_be_isolated_is_red(planted: Planted) -> None:
-    """A one-line skip array: deny_skips.py says so, and the root is red."""
-    files = dict(TREE)
-    files["fuzz/deny.toml"] = POLICY + 'skip = ["jobserver@0.1.0"]\n'
-    done, _ = planted.run_task("lint:deny", files)
-    assert done.returncode == 1
-    assert done.stderr == "lint:deny: cannot isolate skip 'jobserver@0.1.0'\n"
-
-
-def test_stale_skips_are_named_together_and_their_checks_kept_quiet(
+def test_stale_skip_trees_are_named_together_and_their_checks_kept_quiet(
     planted: Planted,
 ) -> None:
-    """Two needless skips: one finding names both; the variants say nothing."""
-    files = dict(TREE)
-    files["deny.toml"] = POLICY + (
-        "skip = [\n"
-        '  { crate = "jobserver@0.1.0", reason = "x" },\n'
-        '  { crate = "cc@1.0.0", reason = "y" },\n'
-        "]\n"
-    )
-    done, calls = planted.run_task("lint:deny", files)
+    """Two needless ones: one finding names both; the variants say nothing."""
+    done, calls = planted.run_task("lint:deny", TREE | {"deny.toml": TREES})
     assert done.returncode == 1
     said = (
-        "lint:deny: duplicate-version skip no longer needed: jobserver@0.1.0"
-        " cc@1.0.0\n"
+        "lint:deny: skip-tree no longer needed: jobserver@0.1.0 cc\n"
         "  the check passes without it, so the upstream lag it was written"
         " for is over\n"
         "  delete the entry from deny.toml — an exception that outlives its"
         " cause is not a decision\n"
     )
     assert (done.stdout, done.stderr) == ("", said)
-    variant = [c.split(" ") for c in calls if c.endswith(" bans")]
-    head = ["cargo-deny", "deny", "--manifest-path", "Cargo.toml", "--config"]
-    assert [(v[:5], v[6:]) for v in variant] == [(head, [*GATE.split(" "), "bans"])] * 2
-    names = [v[5].rpartition("/")[2] for v in variant]
-    assert names == ["without-0.toml", "without-1.toml"]
+    variant = [placed(c) for c in calls if c.endswith(" bans")]
+    assert variant == [
+        f"cargo-deny deny --manifest-path Cargo.toml --config without-{index}.toml"
+        f" {GATE} bans"
+        for index in range(2)
+    ]
+    left = [
+        decoded.as_object(
+            decoded.toml_file(Path(f"{planted.log}.Cargo.toml.without-{index}.toml"))[
+                "bans"
+            ],
+            "bans",
+        )["skip-tree"]
+        for index in range(2)
+    ]
+    assert left == [
+        [{"crate": "cc", "reason": "y"}],
+        [{"crate": "jobserver@0.1.0", "reason": "x"}],
+    ]
+
+
+def test_a_defect_of_the_platforms_file_is_said_before_any_check(
+    planted: Planted,
+) -> None:
+    """A platform the gate does not have: refused, and no root is checked."""
+    files = TREE | {"shards.toml": 'platforms = ["plan9"]\n'}
+    done, calls = planted.run_task("lint:deny", files)
+    assert done.returncode == 1
+    assert "shards.toml: platforms: plan9: not a platform the gate has" in done.stderr
+    assert calls == []
 
 
 def test_a_quiet_run_says_nothing_and_a_loud_one_everything(

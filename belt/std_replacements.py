@@ -15,8 +15,9 @@ from audit:deny too: that task is also a release's triage, and a
 replaceable crate must never stop a release.
 
 THE CHECK IS THE CANON'S: the config is the delivered
-mise/deny-std-replacements.toml, which holds the one table and nothing
-else, and no repository's deny.toml is read.
+mise/deny-std-replacements.toml, which holds the one table, and after it
+the targets the repository tests and ships (belt/deny_config.py, #3861).
+No repository's deny.toml is read.
 
 THE VERDICT IS READ FROM THE JSON, which cargo-deny writes to stderr,
 and never from the exit status: cargo-deny logs a list it could not
@@ -34,12 +35,14 @@ PATH; stdlib only.
 
 import argparse
 import subprocess
+import tempfile
 from dataclasses import dataclass
-from pathlib import PurePosixPath
+from pathlib import Path
 
 from belt import (
     decoded,
     deny_audit,
+    deny_config,
     deny_lint,
     findings,
     pinned,
@@ -49,7 +52,7 @@ from belt import (
 from belt.skipped import Skip, skipped
 from belt.tree import MISE
 
-CONFIG = MISE / "deny-std-replacements.toml"
+CHECK = MISE / "deny-std-replacements.toml"
 SCAN = ("--format", "json", "check", "bans")
 
 
@@ -129,7 +132,7 @@ def judged(output: bytes, lock: str) -> tuple[str, ...]:
     return scan.found
 
 
-def audit_root(manifest: str) -> bool:
+def audit_root(manifest: str, config: Path) -> bool:
     """Scan one workspace against the upstream list.
 
     A scan that judged nothing is `judged`'s refusal, and a cargo-deny that
@@ -141,18 +144,15 @@ def audit_root(manifest: str) -> bool:
 
     """
     on = ("--manifest-path", manifest)
-    if (
-        deny_lint.run(pinned.toolchain("cargo"), "fetch", "--locked", "--quiet", *on)
-        != 0
-    ):
+    if deny_lint.run(pinned.toolchain("cargo"), "fetch", "--locked", "--quiet", *on):
         return False
     # The status is 0 for a list that was never read, so it is no verdict.
-    command = [*deny_lint.DENY, *on, "--config", str(CONFIG), *SCAN]
+    command = [*deny_lint.DENY, *on, "--config", str(config), *SCAN]
     try:
         scan = subprocess.run(command, stderr=subprocess.PIPE)
     except OSError as err:
         tool_run.unstarted(err, deny_lint.DENY[0])
-    lock = str(PurePosixPath(manifest).with_name("Cargo.lock"))
+    lock = deny_config.beside(manifest, "Cargo.lock")
     found = judged(scan.stderr, lock)
     for message in found:
         findings.finding(lock, message)
@@ -176,4 +176,8 @@ def main(argv: list[str]) -> int:
     found = deny_audit.locks()
     if isinstance(found, Skip):
         return skipped(found.why)
-    return deny_lint.walked(deny_lint.workspaces(), audit_root)
+    roots = deny_lint.workspaces()
+    document = deny_config.composed(deny_config.targets(), CHECK.read_bytes())
+    with tempfile.TemporaryDirectory() as scratch:
+        config = deny_config.write(document, Path(scratch, CHECK.name))
+        return deny_lint.walked(roots, lambda root: audit_root(root, config))

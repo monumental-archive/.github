@@ -1,130 +1,70 @@
-"""Emit deny.toml variants, each with one `bans` skip entry removed.
+"""Write a config once for each `skip-tree` it declares, that one left out.
 
-A duplicate-version skip is an exception to a rule the org otherwise
-enforces absolutely, and cargo-deny will not tell you when one stops
-being needed: a `skip`/`skip-tree` entry that matches nothing is silent
-(measured). So the exception cannot retire itself the way a
-`#[expect(..., reason = "...")]` does, and a skip written for an upstream
-lag outlives the lag by however long nobody looks.
+A `[[bans.skip-tree]]` is an exception to a rule the org otherwise
+enforces absolutely, and cargo-deny does not say when one stops being
+needed: where its root is in the graph and hides no duplicate, it draws no
+warning (measured, 0.22.3). So a skip-tree written for an upstream lag
+outlives the lag by however long nobody looks. Every other dead exception
+is a warning of cargo-deny's own, which `lint:deny` holds red (#3861).
 
-This turns necessity into something testable. For every declared skip
-`variants` writes a copy of the config with exactly that entry gone;
-`lint:deny` (belt/deny_lint.py) then runs `cargo deny check bans`
-against each. A variant that still PASSES proves its entry was doing
-nothing, and the gate says so by name.
+This turns necessity into something testable. `lint:deny`
+(belt/deny_lint.py) runs `cargo deny check bans` against each variant, and
+one that still PASSES proves its entry was doing nothing.
 
-The removal is line-based on purpose. Rewriting parsed TOML would mean
-re-serialising a file full of the reasons those exceptions exist, and a
-comment lost in that round trip is the whole record of a decision. Every
-`*.toml` in the org is taplo-formatted by `lint:toml`, so an array entry
-is one line, which is what makes the narrow match below safe.
+A variant is read by cargo-deny alone and thrown away, so it is the decoded
+config written again, and the comments of the repository's file are not in
+it.
 """
 
-import pathlib
-import re
+import json
+from typing import TYPE_CHECKING
 
-from belt import findings
-from belt.decoded import (
-    UndecodableError,
-    as_array,
-    as_object,
-    ended_lines,
-    text_file,
-    toml_file,
-)
-from belt.typed_std import required
+from belt.decoded import as_array, as_object, as_str, toml_file
 
-SKIP_KEYS = ("skip", "skip-tree")
-# The line that opens a skip array, under `[bans]` or dotted at the top.
-ARRAY_OPEN = re.compile(r"^\s*(?:bans\.)?(skip|skip-tree)\s*=\s*\[\s*(?:#.*)?$")
-ARRAY_CLOSE = re.compile(r"^\s*\]")
+if TYPE_CHECKING:
+    from pathlib import Path
+
+KEY = "skip-tree"
 
 
-def entries(config: dict[str, object]) -> list[tuple[str, str]]:
-    """Collect every bans skip, in declaration order within each key.
+def written(document: dict[str, object]) -> str:
+    """Write a config cargo-deny has read: strings, numbers, lists and tables.
+
+    A table on one line is JSON's object with `=` for `:`, and TOML's strings
+    take every escape JSON writes. DEL alone is one JSON leaves as it is and
+    TOML refuses.
 
     Returns:
-        (key, spec) per entry: `skip` or `skip-tree`, and the crate as
-        the entry writes it, version included. Two skips of one crate at
-        two versions are two entries, each tested on its own. A `bans`
-        that is not a table, or a skip key that is not an array, is
-        refused by `decoded`'s readers, naming which.
+        The TOML text, a line for each of its top-level keys.
 
     """
-    found: list[tuple[str, str]] = []
-    bans = as_object(config.get("bans", {}), "bans")
-    for key in SKIP_KEYS:
-        for item in as_array(bans.get(key, []), f"bans.{key}"):
-            # Both spellings: a bare "crate@version" string, or a table
-            # carrying the reason the org requires with every exception.
-            spec = item.get("crate") if isinstance(item, dict) else item
-            if isinstance(spec, str) and spec:
-                found.append((key, spec))
-    return found
+    lines = (
+        f"{key} = {json.dumps(value, ensure_ascii=False, separators=(',', '='))}\n"
+        for key, value in document.items()
+    )
+    return "".join(lines).replace("\x7f", "\\u007f")
 
 
-def variant_without(
-    lines: list[str], key: str, spec: str, occurrence: int
-) -> list[str] | None:
-    """Drop exactly one entry: the `occurrence`-th `spec` of the `key` array.
+def variants(config: Path, out: Path) -> list[tuple[str, Path]]:
+    """Write one variant per declared skip-tree into `out`.
 
-    Only a line inside that array is a candidate, so the same crate in a
-    `deny` or `allow` list, or skipped at another version, is never
-    removed with it (#1555).
+    A config that does not read, or an entry that names no crate, is
+    refused by `decoded`'s readers.
 
     Returns:
-        The remaining lines, or None when no entry matched.
+        `(crate, path)` per entry, the crate as the entry writes it, in
+        their order; none when there are none.
 
     """
-    # Anchored to the start of an array element, and to the whole spec,
-    # so `foo` never takes `foo-bar`'s line nor `foo@1` take `foo@2`'s.
-    table = re.compile(rf'^\s*\{{\s*crate\s*=\s*"{re.escape(spec)}"')
-    string = re.compile(rf'^\s*"{re.escape(spec)}"\s*,?\s*(?:#.*)?$')
-    inside = False  # pragma: no mutate -- None is as false: only truth is read
-    seen = 0
-    for index, line in enumerate(lines):
-        opened = ARRAY_OPEN.match(line)
-        if opened:
-            inside = required(opened, 1) == key
-        elif ARRAY_CLOSE.match(line):
-            inside = False  # pragma: no mutate -- None is as false: only truth is read
-        elif inside and (table.match(line) or string.match(line)):
-            if seen == occurrence:
-                return lines[:index] + lines[index + 1 :]
-            seen += 1
-    return None
-
-
-def variants(config: str, out: pathlib.Path) -> list[tuple[str, pathlib.Path]]:
-    """Write one variant per declared skip into `out`.
-
-    Returns:
-        `(spec, path)` per entry, none when there are none.
-
-    Raises:
-        findings.RefusedError: the file cannot be read or decoded, on
-            the file; or an entry cannot be isolated.
-
-    """
-    source = pathlib.Path(config)
-    try:
-        text = text_file(source)
-        skips = entries(toml_file(source))
-    except UndecodableError as error:
-        raise findings.RefusedError(str(error), subject=str(source)) from error
-    lines = ended_lines(text)
-    written: list[tuple[str, pathlib.Path]] = []
-    counted: dict[tuple[str, str], int] = {}
-    for index, (key, spec) in enumerate(skips):
-        occurrence = counted.get((key, spec), 0)
-        counted[key, spec] = occurrence + 1
-        kept = variant_without(lines, key, spec, occurrence)
-        if kept is None:
-            # Declared but unmatchable by the line rule: refuse rather
-            # than skip, because a skip this cannot test is a skip
-            # nothing is checking.
-            raise findings.RefusedError(f"cannot isolate {key} '{spec}'")
+    document = toml_file(config)
+    bans = as_object(document.get("bans", {}), "bans")
+    entries = as_array(bans.get(KEY, []), f"bans.{KEY}")
+    found: list[tuple[str, Path]] = []
+    for index, entry in enumerate(entries):
+        named = as_object(entry, f"bans.{KEY}").get("crate")
+        crate = as_str(named, f"bans.{KEY}.crate")
+        rest = entries[:index] + entries[index + 1 :]
         path = out / f"without-{index}.toml"
-        path.write_text("".join(kept))
-        written.append((spec, path))
-    return written
+        path.write_text(written(document | {"bans": bans | {KEY: rest}}))
+        found.append((crate, path))
+    return found

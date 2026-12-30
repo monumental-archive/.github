@@ -24,10 +24,11 @@ CANNOT_JUDGE. The fetch is quiet because its download progress buried
 a red job's verdict (250 of 304 lines, measured).
 
 ONE SCAN PER WORKSPACE (#2009), lint:deny's loop: each root from
-belt/rust_workspaces.py (#2004), against the deny.toml beside its
-manifest, passed by path before `check`. Every root is scanned past a
-red one, a refusal written where it is met, and the task is red when
-any was.
+belt/rust_workspaces.py (#2004), with the config belt/deny_config.py
+composes for it, passed by path before `check`: the org's policy, over
+the targets the repository tests and ships (#3861). Every root is scanned
+past a red one, a refusal written where it is met, and the task is red
+when any was.
 
 The subject is the root's lock, `Cargo.lock` for the top and
 `<dir>/Cargo.lock` for another: what the scan covers. It is a label;
@@ -46,8 +47,15 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from belt import findings, pinned, rust_workspaces, selections, stele_findings, tracked
-from belt.deny_lint import DENY, NO_POLICY, policy, walked
+from belt import (
+    deny_config,
+    findings,
+    pinned,
+    rust_workspaces,
+    selections,
+    stele_findings,
+)
+from belt.deny_lint import DENY, run, walked
 from belt.skipped import Skip, skipped
 from belt.tree import ROOT
 
@@ -68,35 +76,28 @@ def vex_dir() -> Path:
     return ROOT / "security" / "vex"
 
 
-def audit_root(manifest: str, vex: Path, scan: Path) -> bool:
-    """Scan one workspace and have stele judge the scan.
+def audit_root(manifest: str, built: list[str], scratch: Path) -> bool:
+    """Scan one workspace over the targets `built`, and have stele judge the scan.
+
+    A file beside it that is not lists alone is `deny_config.repository`'s
+    refusal.
 
     Returns:
         True when stele judged the root clean; False when it did not, or
         cargo could not fetch the root, its words above.
 
-    Raises:
-        findings.RefusedError: the root has no policy.
-
     """
-    directory, config = policy(manifest)
-    if not tracked.has(config):
-        raise findings.RefusedError(NO_POLICY, subject=directory)
+    document = deny_config.repository(manifest, built)
     on = ("--manifest-path", manifest)
-    fetched = subprocess.run([
-        pinned.toolchain("cargo"),
-        "fetch",
-        "--locked",
-        "--quiet",
-        *on,
-    ]).returncode
-    if fetched != 0:
+    if run(pinned.toolchain("cargo"), "fetch", "--locked", "--quiet", *on):
         return False
+    lists = deny_config.beside(manifest, "deny.toml")
+    config = deny_config.write(document, scratch / lists)
     # The status is 1 for a finding and a failure alike, so it is no
     # verdict; stele judges the scan, an unfinished one CANNOT_JUDGE.
+    scan = scratch / "scan.json"  # pragma: no mutate -- only stele reads it
     with scan.open("wb") as err:
-        subprocess.run([*DENY, *on, "--config", config, *SCAN], stderr=err)
-    lock = f"{directory}/Cargo.lock" if directory else "Cargo.lock"
+        subprocess.run([*DENY, *on, "--config", str(config), *SCAN], stderr=err)
     return (
         stele_findings.main([
             "assert",
@@ -107,9 +108,9 @@ def audit_root(manifest: str, vex: Path, scan: Path) -> bool:
             "--scan",
             str(scan),
             "--vex",
-            str(vex),
+            str(vex_dir()),
             "--subject",
-            lock,
+            deny_config.beside(manifest, "Cargo.lock"),
         ])
         == 0
     )
@@ -153,7 +154,6 @@ def main(argv: list[str]) -> int:
         missing.append(findings.RefusedError(NO_MANIFEST))
     if missing:
         raise ExceptionGroup("audit:deny cannot scan", missing)
-    vex = vex_dir()
+    built = deny_config.targets()
     with tempfile.TemporaryDirectory() as scratch:
-        scan = Path(scratch) / "scan.json"  # pragma: no mutate -- only stele reads it
-        return walked(roots, lambda root: audit_root(root, vex, scan))
+        return walked(roots, lambda root: audit_root(root, built, Path(scratch)))
