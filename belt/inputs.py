@@ -14,6 +14,10 @@ the workflow or task file that states the name:
 - a step does not state it, or the code has a fallback for it: it is
   optional, and read with `.get`.
 
+A value of more than one line is always such an input, never an argument
+(#3859): mise starts a task on Windows through a command line, and a line
+end inside an argument does not survive it.
+
 A repository's name, `GITHUB_REPOSITORY` in most steps, is taken apart
 by `repository` alone (#3723).
 

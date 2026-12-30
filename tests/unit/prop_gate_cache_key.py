@@ -483,7 +483,7 @@ def test_what_a_config_includes_is_kept_where_mise_keeps_it(
     there: set[str],
     status: int | None,
 ) -> None:
-    """Refused where one is not in mise's cache, or is due and is not there."""
+    """Refused where none is named, or one is elsewhere, or is due and not there."""
     files, taken = held
     with trees.standing(files) as root:
         out = root / "out"
@@ -497,12 +497,13 @@ def test_what_a_config_includes_is_kept_where_mise_keeps_it(
             return Answer(status, f"{root / where}\n".encode(), b"mise: \xff\n")
 
         paths = "\n".join(str(root / parent / name) for parent, name in named)
-        with answering(told, real=["git"], GITHUB_OUTPUT=str(out)):
-            got = ended("cache", lambda: gk.main(["includes", paths]))
+        with answering(told, real=["git"], GITHUB_OUTPUT=str(out), DIRECTORIES=paths):
+            got = ended("cache", lambda: gk.main(["includes"]))
         written = dict(read_back(out.read_text())) if out.exists() else {}
     missing = any(parent != "cache" or name not in there for parent, name in named)
     if (
         status != 0
+        or not named
         or any(parent != where for parent, _ in named)
         or (taken and missing)
     ):
