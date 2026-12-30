@@ -301,6 +301,10 @@ SHARD = st.sampled_from(["", "1/1", "1/3", "3/3", "4/3", "x", f"1/{LONG}"])
     config=st.booleans(),
 )
 @example(name="gate", does=QUIET, seed=None, named="", config=True)
+@example(
+    name="gate", does=QUIET._replace(listing=None), seed=None, named="", config=False
+)
+@example(name="gate", does=QUIET._replace(status=1), seed=None, named="", config=False)
 @example(name="audit", does=QUIET, seed="7", named="3/3", config=False)
 @example(name="audit", does=QUIET._replace(status=1), seed="7", named="", config=False)
 @example(
