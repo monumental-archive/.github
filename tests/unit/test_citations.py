@@ -624,3 +624,11 @@ def test_a_run_of_another_host_is_no_run(host: str, count: int) -> None:
     """The host is read whole, as a name is."""
     text = f"https://{host}/{OWNER}/t/actions/runs/7"
     assert len(citations.cited_runs([text], OWNER)) == count
+
+
+def test_a_doc_keeps_a_lone_carriage_return(repo: Repo) -> None:
+    """The text walked is the file's, a byte that is no text replaced (#3679)."""
+    tree = repo(DOC)
+    (tree / "docs/a.md").write_bytes(b"a\rb \xff\n")
+    texts, _, _ = citations.started(tree, Org())
+    assert texts == ["a\rb \ufffd\n"]

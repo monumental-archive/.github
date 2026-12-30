@@ -867,21 +867,23 @@ def gomu(tools: Toolchain, arguments: Sequence[str]) -> str:
         argv = [tools.binary, *arguments]
         with (
             started(argv, tools.env, None, None, output) as tool,
-            output.open(errors="replace") as said,
+            output.open("rb") as said,
         ):
-            running, begun = True, ""
+            running, begun = True, b""
             while running:
                 time.sleep(TICK)
                 running = tool.running()
                 # The last line can be half written: its rest is the next read's.
                 for part in said:
                     begun += part
-                    if begun.endswith("\n"):
-                        workflow_command.say(begun.removesuffix("\n"))
-                        begun = ""
+                    if begun.endswith(b"\n"):
+                        workflow_command.say(
+                            decoded.shown_text(begun).removesuffix("\n")
+                        )
+                        begun = b""
             if begun:
-                workflow_command.say(begun)
-        text = output.read_text(errors="replace")
+                workflow_command.say(decoded.shown_text(begun))
+        text = decoded.shown_text(output.read_bytes())
     status: int = tool.process.returncode
     if status != 0:
         raise GoRefusedError(

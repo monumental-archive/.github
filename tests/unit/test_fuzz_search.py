@@ -3486,14 +3486,14 @@ def test_the_commands_take_no_arguments(capfd: pytest.CaptureFixture[str]) -> No
 def test_the_search_s_errors_and_undecodable_bytes_reach_its_log(
     tmp_path: Path, piped: Callable[[], io.BytesIO]
 ) -> None:
-    """The search's stderr is logged too; a byte no UTF-8 holds is replaced."""
+    """The search's stderr is logged too; a byte no UTF-8 holds is its escape."""
     log = tmp_path / "log"
     pipe = piped()
-    script = "printf 'a\\n'; printf 'b\\377\\n' >&2"
+    script = "printf 'a\\n'; printf 'b\\rc\\377\\n' >&2"
     assert fuzz_search.teed(["bash", "-c", script], log) == 0
-    assert log.read_text() == "a\nb\ufffd\n"
+    assert log.read_bytes() == b"a\nb\rc\\xff\n"
     # Each line is on the pipe as it comes, not when the run ends.
-    assert pipe.getvalue().decode() == "a\nb\ufffd\n"
+    assert pipe.getvalue() == b"a\nb\\rc\\xff\n"
 
 
 def test_a_summary_line_is_on_the_pipe_and_in_the_file_it_makes(

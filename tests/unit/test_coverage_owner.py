@@ -277,6 +277,18 @@ def test_a_tag_that_is_not_utf8_is_replaced(tag_state: Tag) -> None:
 
 
 @pytest.mark.usefixtures("_as_test")
+def test_a_signature_before_a_lone_carriage_return_is_no_first_line(
+    tag_state: Tag,
+) -> None:
+    """The line goes on to its newline, so the tag is written again (#3679)."""
+    tag_state.target.mkdir(parents=True)
+    held = f"{coverage_owner.SIGNATURE}\r# more\n".encode()
+    (tag_state.target / coverage_owner.TAG).write_bytes(held)
+    coverage_owner.claim(tag_state.target, str(tag_state.run_dir))
+    assert tag_state.tag() == CARGO_TAG
+
+
+@pytest.mark.usefixtures("_as_test")
 def test_a_refusal_writes_no_tag(
     tag_state: Tag,
     alive: subprocess.Popen[bytes],

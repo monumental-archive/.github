@@ -118,10 +118,10 @@ def live(run: str) -> bool:
 def tag(target: Path) -> None:
     """Leave cargo's cache directory tag in `target`, unless it holds one."""
     path = target / TAG
-    if path.is_file():
-        first = path.read_text(errors="replace").partition("\n")[0]
-        if first == SIGNATURE:
-            return
+    # Compared as bytes: what is there need be no text.
+    signed = [SIGNATURE.encode()]
+    if path.is_file() and decoded.lines(path.read_bytes())[:1] == signed:
+        return
     path.write_text(TAG_TEXT)
 
 

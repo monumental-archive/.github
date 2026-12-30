@@ -575,7 +575,7 @@ def side_by_side(prepared: list[tuple[Run, dict[str, str]]]) -> None:
             )
             kept = logs / f"pg{run.major}.log"
             workflow_command.say_lines(
-                kept.read_text(errors="replace"), stream=sys.stderr
+                decoded.shown_text(kept.read_bytes()), stream=sys.stderr
             )
     if failed:
         raise findings.RefusedError(
