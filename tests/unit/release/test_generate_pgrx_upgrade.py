@@ -1999,6 +1999,20 @@ def test_the_proof_is_red_on_a_privilege_the_script_set(
 
 
 @LINUX
+def test_the_proof_is_red_on_a_privilege_set_on_no_member(
+    proof_server: PgServer, rig: Rig
+) -> None:
+    """A script can set one on an object its extension does not own."""
+    revoke = "REVOKE EXECUTE ON FUNCTION pg_catalog.pg_sleep(float8) FROM PUBLIC;"
+    result = compare(proof_server, rig, OPEN, OPEN + revoke, "")
+    assert (result.returncode, result.stderr) == (1, unsound("probe", "2"))
+    statements = [line for line in differing(result.stdout) if line[1:3] != "--"]
+    assert statements == [
+        "+REVOKE ALL ON FUNCTION pg_catalog.pg_sleep(double precision) FROM PUBLIC;"
+    ]
+
+
+@LINUX
 def test_the_proof_holds_an_upgrade_that_makes_the_same_grants(
     proof_server: PgServer, rig: Rig
 ) -> None:
