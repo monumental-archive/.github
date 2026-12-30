@@ -194,6 +194,8 @@ class Machine:
     # coverage.py's totals and cargo-llvm-cov's, as each prints them.
     totals: object = field(default_factory=dict[str, object])
     branches: object = field(default_factory=dict[str, object])
+    # What coverage.py says of a step that ended well.
+    said: bytes = b"Wrote it\n"
     majors: tuple[int, ...] = ()
     # The extension's directory from the workspace's root; "" where cargo
     # names no manifest.
@@ -271,9 +273,7 @@ class Machine:
             )
             Path(call.after("-o")).write_text(text)
         said = (
-            b"No source for code: '/t/\xff.py'.\n"
-            if self.fault == step
-            else b"Wrote it\n"
+            b"No source for code: '/t/\xff.py'.\n" if self.fault == step else self.said
         )
         return self.failing(step, said)
 
@@ -560,6 +560,7 @@ PYTHON_FAULTS = {
     "no json": "the Python report could not be read",
     "unwritten": "could not read a total from the Python report",
 }
+TOTALS = {"percent_statements_covered": 80.5, "percent_branches_covered": 70}
 PYTHON_TOTALS = st.one_of(
     JSON,
     st.fixed_dictionaries({
@@ -573,9 +574,11 @@ PYTHON_TOTALS = st.one_of(
     PYTHON_TOTALS,
     st.sampled_from(["", "", "", *PYTHON_FAULTS]),
     st.sampled_from(["all", "all", "rc", "data", "nothing"]),
+    st.sampled_from([b"", b"Wrote it\n"]),
 )
+@example(TOTALS, "", "all", b"")
 def test_the_python_leg_gives_coverages_totals(
-    totals: object, fault: str, left: str
+    totals: object, fault: str, left: str, said: bytes
 ) -> None:
     """Both figures as the report has them; nothing for half a run."""
     with tempfile.TemporaryDirectory() as scratch:
@@ -584,7 +587,7 @@ def test_the_python_leg_gives_coverages_totals(
             written(root, {"run/coverage.rc": "[run]\n"})
         if left in {"all", "data"}:
             written(root, {"run/python/.coverage.h.1": ""})
-        machine = Machine(frozenset({"*.py"}), fault=fault, totals=totals)
+        machine = Machine(frozenset({"*.py"}), fault=fault, totals=totals, said=said)
         done = ended(machine, root, "all", ORG_COVERAGE_RUN=f"{root}/run")
     if left != "all":
         assert (done.status, done.lines) == (0, [])
@@ -604,6 +607,8 @@ def test_the_python_leg_gives_coverages_totals(
             0,
             [f"python {lines}", f"python-branches {branches}"],
         )
+        # Each of the three steps' own words, and no empty line for none.
+        assert done.err == said.decode() * 3
 
 
 @given(st.binary(max_size=8))
@@ -782,7 +787,6 @@ def test_the_legs_named_are_the_trees_and_the_records(
     assert (done.status, done.lines) == (0, want)
 
 
-TOTALS = {"percent_statements_covered": 80.5, "percent_branches_covered": 70}
 HALF_SUMMARY = {"total": {"lines": {"pct": 50}, "branches": {"pct": 25}}}
 DATABASE: dict[str, object] = {
     "profiler": "on",
@@ -851,9 +855,17 @@ def test_every_leg_is_measured_in_order(left: frozenset[str]) -> None:
     assert (done.status, done.lines) == (0, lines)
 
 
-@given(LEGS_LEFT, st.one_of(st.none(), RECORDED))
+@given(
+    left=LEGS_LEFT,
+    recorded=st.one_of(st.none(), RECORDED),
+    run=st.sampled_from([True, True, False]),
+)
+@example(left=frozenset(), recorded=None, run=False)
 def test_the_reports_kept_are_the_runs_own(
-    left: frozenset[str], recorded: list[str] | None
+    *,
+    left: frozenset[str],
+    recorded: list[str] | None,
+    run: bool,
 ) -> None:
     """Named after the lines and kept beside them; a stale one gone."""
     swept: list[str] = []
@@ -869,15 +881,21 @@ def test_the_reports_kept_are_the_runs_own(
             legs = {leg: coverage_floor.fresh(Decimal(50)) for leg in recorded}
             (root / ".coverage-floor").write_text(coverage_floor.render(legs, "v1"))
         patched.setattr(coverage_run, "sweep", swept.append)
+        env = {"ORG_COVERAGE_RUN": f"{root}/run"} if run else {}
         done = ended(
             Machine(left, report=HALF, totals=TOTALS),
             root,
             "reports",
-            ORG_COVERAGE_RUN=f"{root}/run",
             ORG_COVERAGE_REPORTS=f"{root}/out",
+            **env,
         )
         kept = {path.name: path.read_text() for path in (root / "out").iterdir()}
-    assert swept == [f"{root}/run"]
+    assert swept == ([f"{root}/run"] if run else [])
+    if not run and left & {"go.mod", "Cargo.toml"}:
+        refused(done, "the test task ran no measured")
+        return
+    # With no run, the other languages measured nothing.
+    left = left if run else frozenset()
     lines = [line for name in LEFT if name in left for line in LEFT[name].lines]
     wrote = {LEFT[name].report for name in left} - {""}
     if not lines:
