@@ -2826,13 +2826,11 @@ suppressed nothing for three months, and its twin hid a finding under
 a false reason. `lint:biome` now refuses all three forms before biome
 runs: `belt/biome_suppressions.py` reads the tracked list biome is
 handed, comments only — the form in a string, a template literal or a
-regex is not a suppression — and names each file and line. A script's
-comments are `belt/script_source.py`'s, the belt's one reader of them
-(#3838). The answer is a one-line `biome-ignore` above the line the
-finding lands on, which expires, or a config change where the rule is
-wrong for a class of file (this entry's #2116 route, and #2117's
-test-glob override). So the per-file `biome-ignore-all` above is no
-longer an answer at all.
+regex is not a suppression — and names each file and line. The answer
+is a one-line `biome-ignore` above the line the finding lands on,
+which expires, or a config change where the rule is wrong for a class
+of file (this entry's #2116 route, and #2117's test-glob override). So
+the per-file `biome-ignore-all` above is no longer an answer at all.
 
 **Nursery stays on, and this is the ruling rather than the default.**
 Biome prints "not yet stable and may change in the future" beside all 87

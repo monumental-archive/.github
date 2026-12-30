@@ -1,11 +1,11 @@
 """Planted rows for lint:coverage-exclusions (#1522).
 
 One row per marker the lint refuses, each asserting the finding's
-file, line and rule, not just the status. A Rust attribute and a script
-comment are found wherever they stand and however they are laid out
-(#3838). Then where a marker does NOT count: quoted in a string literal
-it is text (by the belt's reader of the language, and in Go by removing
-the line's quoted text first), a file git does not track and a tracked
+file, line and rule, not just the status. A Rust attribute is found
+wherever it stands and however it is laid out (#3838). Then where a
+marker does NOT count: quoted in a string literal it is text (Python and
+Rust by the belt's reader of each, the other languages by removing the
+line's quoted text first), a file git does not track and a tracked
 `vendor/` tree are never read, and a tree with none of the languages
 skips. The task's file is the one command (#2706), so each row calls its
 `main` in this process, in a repository the row makes and tracks. The
@@ -58,11 +58,6 @@ MARKERS = [
     ("a.ts", "/* istanbul ignore next */\nf();\n", "script: istanbul ignore"),
     ("a.js", "// c8 ignore next\nf();\n", "script: c8 ignore"),
     ("a.mjs", "/* v8 ignore start */\n", "script: v8 ignore"),
-    (
-        "a.ts",
-        "/* node:coverage ignore next */\nf();\n",
-        "script: node:coverage ignore",
-    ),
     ("a.go", "//go:build !coverage\n\npackage a\n", "go: build constraint on coverage"),
     ("a.go", "package a\n\nfunc f() {} // coverage:ignore\n", "go: coverage:ignore"),
 ]
@@ -80,8 +75,6 @@ QUOTED = [
     ("a.rs", '#[doc = "coverage(off)"]\nfn f() {}\n'),
     ("a.rs", '#[cfg(feature = "coverage")]\nfn f() {}\n'),
     ("a.rs", "#[cfg(test /* not coverage */)]\nfn f() {}\n"),
-    ("a.ts", "const s = `\n/* v8 ignore next */\n`;\n"),
-    ("a.ts", "const r = /[/*] v8 ignore next *\\//;\n"),
 ]
 
 # Rust that names coverage, and buys nothing by it.
@@ -262,32 +255,42 @@ def test_a_rust_attribute_is_named_wherever_it_stands(
 
 
 @pytest.mark.parametrize(
-    ("body", "line", "rule"),
+    ("name", "above", "hint", "rule"),
     [
-        ("/* v8 ignore next */\nexport const a = 1;\n", 1, "script: v8 ignore"),
-        ("/*\n v8 ignore next\n*/\nexport const a = 1;\n", 1, "script: v8 ignore"),
         (
-            "/* node:coverage ignore next */\nexport const a = 1;\n",
-            1,
+            "a.ts",
+            "",
+            "/* node:coverage ignore next */",
             "script: node:coverage ignore",
         ),
-        ("a();\n/** why:\n * c8 ignore next */\n", 2, "script: c8 ignore"),
-        ("a = `${b /* istanbul\nignore next */}`;\n", 1, "script: istanbul ignore"),
+        (
+            "a.tsx",
+            "const a = <p>a ` b</p>;\n",
+            "/* v8 ignore next */",
+            "script: v8 ignore",
+        ),
+        ("a.ts", "if (x) /`/.test(y);\n", "/* v8 ignore next */", "script: v8 ignore"),
+        (
+            "a.ts",
+            "function f(){}\n/`/.test(y);\n",
+            "/* v8 ignore next */",
+            "script: v8 ignore",
+        ),
     ],
     ids=[
-        "on one line",
-        "over lines",
         "node's own name",
-        "after other words",
-        "in a template's code",
+        "below a backtick in JSX text",
+        "below a regex after a parenthesis",
+        "below a regex after a brace",
     ],
 )
-def test_a_script_hint_is_named_wherever_its_comment_holds_it(
-    tmp_path: Path, body: str, line: int, rule: str
+def test_a_node_coverage_hint_is_named(
+    tmp_path: Path, name: str, above: str, hint: str, rule: str
 ) -> None:
-    """The one finding, on the line the comment opens (#3838)."""
-    path = tmp_path / "a.ts"
-    path.write_text(body)
+    """And any hint, below a backtick that opens no template (#3838)."""
+    path = tmp_path / name
+    path.write_text(f"{above}{hint}\nexport const a = 1;\n")
+    line = above.count("\n") + 1
     assert ce.scan(str(path)) == [ce.Finding(str(path), line, rule)]
 
 

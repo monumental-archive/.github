@@ -23,9 +23,12 @@ one of its lines, past a JSDoc `*`), which is where biome reads it:
 measured, `/** biome-ignore-all … */` and a block comment's second
 line are honoured, and the form mid-sentence is not. The text inside a
 string, a template literal or a regex is not a suppression, so each
-language biome parses is read by a small lexer rather than a line grep:
+language biome parses gets a small lexer rather than a line grep:
 
-- JavaScript and TypeScript: belt/script_source.py's.
+- JavaScript and TypeScript: `//` and `/* */` comments; quoted strings,
+  which end at a newline the way the language ends them; template
+  literals, whose `${…}` holds code again; regex literals, told from
+  division by the token before them.
 - JSON and JSONC: `//` and `/* */`, and double-quoted strings.
 - CSS: `/* */` only, and quoted strings.
 - GraphQL: `#` comments, and quoted and block strings.
@@ -36,22 +39,34 @@ import re
 from pathlib import Path
 
 from belt import decoded, findings
-from belt.script_source import (
-    BLOCK,
-    DOUBLE,
-    LINE,
-    SINGLE,
-    SUFFIXES,
-    Comment,
-    line_at,
-    script_comments,
-)
 from belt.tracked import stdin_paths
 
 FORM = re.compile(r"biome-ignore-(?:all|start|end)(?![\w-])")
+SCRIPT = frozenset({".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"})
 JSON = frozenset({".json", ".jsonc"})
 CSS = frozenset({".css"})
 GRAPHQL = frozenset({".graphql", ".gql"})
+# After one of these words a `/` opens a regex; after any other word,
+# a number, `)`, `]` or `}` it divides.
+OPERAND_BEFORE = frozenset({
+    "await",
+    "case",
+    "delete",
+    "do",
+    "else",
+    "in",
+    "instanceof",
+    "new",
+    "of",
+    "return",
+    "throw",
+    "typeof",
+    "void",
+    "yield",
+})
+# The top of a template stack while a template literal's text is read;
+# any other entry is the brace depth inside one of its `${…}`.
+TEMPLATE = -1
 HEAD = "a biome ignore wider than one line, which biome never re-checks:"
 REMEDY = (
     "a file-wide or range ignore suppresses silently once its reason is gone;",
@@ -60,13 +75,112 @@ REMEDY = (
     "  or a config change where the rule is wrong for a whole class of file",
 )
 
+# The tokens that matter here. A comment's text is its named group. A
+# string, or a regex literal, ends at a newline when it is not closed,
+# and an escape takes the character after it, a newline included; in a
+# regex a `/` inside a `[…]` class does not close it.
+_LINE = r"//(?P<line>[^\n]*)"
+_BLOCK = r"/\*(?P<block>[\s\S]*?)(?:\*/|\Z)"
+_DOUBLE = r'"(?:\\[\s\S]?|[^"\\\n])*"?'
+_SINGLE = r"'(?:\\[\s\S]?|[^'\\\n])*'?"
+_REGEX = r"/(?:\\[\s\S]?|\[(?:\\[\s\S]?|[^\]\\\n])*\]?|[^/\\\[\n])*/?"
+# JavaScript is read one token at a time, by the scanner of the state
+# the lexer is in: a template literal's text, or code, where a `/`
+# opens a regex after an operator and divides after an operand (a
+# word that is not a keyword, a literal, `)`, `]` or `}`).
+_CODE_HEAD = (
+    rf"{_LINE}|{_BLOCK}|(?P<space>\s+)|(?P<string>{_SINGLE}|{_DOUBLE})|(?P<tick>`)"
+)
+_CODE_TAIL = r"(?P<word>[\w$]+)|(?P<brace>[{}])|(?P<closer>[)\]])|[\s\S]"
+AFTER_OPERATOR = re.compile(f"{_CODE_HEAD}|(?P<regex>{_REGEX})|{_CODE_TAIL}")
+AFTER_OPERAND = re.compile(f"{_CODE_HEAD}|{_CODE_TAIL}")
+TEMPLATE_TEXT = re.compile(
+    r"(?P<close>`)|(?P<open>\$\{)|(?P<text>(?:\\[\s\S]?|\$(?!\{)|[^`\\$])+)"
+)
 # JSON, CSS and GraphQL hold no state, so each is one scan, left to
 # right; a GraphQL block string is passed over whole.
 _HASH = r"#(?P<line>[^\n]*)"
 _TRIPLE = r'"""[\s\S]*?(?:"""|\Z)'
-JSON_TOKENS = re.compile(f"{LINE}|{BLOCK}|{DOUBLE}")
-CSS_TOKENS = re.compile(f"{BLOCK}|{SINGLE}|{DOUBLE}")
-GRAPHQL_TOKENS = re.compile(f"{_HASH}|{_TRIPLE}|{DOUBLE}")
+JSON_TOKENS = re.compile(f"{_LINE}|{_BLOCK}|{_DOUBLE}")
+CSS_TOKENS = re.compile(f"{_BLOCK}|{_SINGLE}|{_DOUBLE}")
+GRAPHQL_TOKENS = re.compile(f"{_HASH}|{_TRIPLE}|{_DOUBLE}")
+
+Comment = tuple[int, str]
+
+
+def _line_at(text: str, i: int) -> int:
+    """Count the lines up to and including the one `i` sits on.
+
+    Returns:
+        The line, from 1.
+
+    """
+    return text[:i].count("\n") + 1
+
+
+def _brace(char: str, stack: list[int]) -> None:
+    """Count a brace against the innermost `${…}`, if any is open."""
+    if not stack:
+        return
+    if char == "{":
+        stack[-1] += 1
+    elif stack[-1] == 0:
+        stack.pop()
+    else:
+        stack[-1] -= 1
+
+
+def _scanner(stack: list[int], *, regex_next: bool) -> re.Pattern[str]:
+    """Choose the scanner of the state the lexer is in.
+
+    Returns:
+        TEMPLATE_TEXT inside a template literal's text, else the code
+        scanner for what a `/` does next.
+
+    """
+    if stack and stack[-1] == TEMPLATE:
+        return TEMPLATE_TEXT
+    return AFTER_OPERATOR if regex_next else AFTER_OPERAND
+
+
+def script_comments(text: str) -> list[Comment]:
+    """Find every comment in JavaScript or TypeScript source.
+
+    Every scanner's tokens are at least one character long, so the
+    scan ends where the text does.
+
+    Returns:
+        (line, text) for each comment, markers removed, in order.
+
+    """
+    found: list[Comment] = []
+    stack: list[int] = []
+    regex_next = True
+    i = 0
+    while token := _scanner(stack, regex_next=regex_next).match(text, i):
+        i = token.end()
+        match token.lastgroup:
+            case "line" | "block" as body:
+                found.append((_line_at(text, token.start()), token[body]))
+            case "close":
+                stack.pop()
+            case "open":
+                stack.append(0)
+            case "tick":
+                stack.append(TEMPLATE)
+                regex_next = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
+            case "string" | "regex" | "closer":
+                regex_next = False  # pragma: no mutate -- a flag only ever tested for truth: None reads as False does
+            case "word":
+                regex_next = token[0] in OPERAND_BEFORE
+            case "brace":
+                _brace(token[0], stack)
+                regex_next = token[0] == "{"
+            case "space" | "text":
+                pass
+            case _:
+                regex_next = True
+    return found
 
 
 def plain_comments(text: str, tokens: re.Pattern[str]) -> list[Comment]:
@@ -80,7 +194,7 @@ def plain_comments(text: str, tokens: re.Pattern[str]) -> list[Comment]:
 
     """
     return [
-        (line_at(text, token.start()), token[token.lastgroup])
+        (_line_at(text, token.start()), token[token.lastgroup])
         for token in tokens.finditer(text)
         if token.lastgroup is not None
     ]
@@ -95,7 +209,7 @@ def comments(path: Path, text: str) -> list[Comment]:
 
     """
     suffix = path.suffix.lower()
-    if suffix in SUFFIXES:
+    if suffix in SCRIPT:
         return script_comments(text)
     if suffix in JSON:
         return plain_comments(text, JSON_TOKENS)
