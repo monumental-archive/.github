@@ -3234,23 +3234,26 @@ def test_an_unset_shard_is_the_whole_population(planted: Planted) -> None:
     assert (planted.tmp / "summary" / "rust.tsv").read_text() == "1/1\tskipped\n"
 
 
-def test_a_config_that_is_not_utf8_is_still_judged(planted: Planted) -> None:
-    """Its reason lines are read, an undecodable byte replaced."""
-    config = 'exclude_re = [\n  # a \xff byte\n  "replace banner",\n]\n'
-    planted.plant(
-        package("alpha", str(planted.tree)),
-        listed=NAMES[1:],
-        result=outcomes(2, 2, 0),
-    )
-    (planted.tree / CONFIG).write_bytes(config.encode("latin-1"))
+def test_a_config_that_is_not_utf8_is_refused(planted: Planted) -> None:
+    """cargo-mutants reads no such config either, so nothing is started."""
+    planted.plant(package("alpha", str(planted.tree)), result=outcomes(2, 2, 0))
+    (planted.tree / CONFIG).write_bytes(b"# a \xff byte\n")
     planted.git("add", CONFIG)
     ran = planted.run_leg()
-    assert ran.returncode == 0, ran.stderr
-    assert ran.stdout.splitlines() == [
-        f"{LABEL}: mutating workspace (2 mutants, 1 excluded)",
-        counted(LABEL, 2, 2, excluded=1),
-        limits(LABEL),
-    ]
+    assert (ran.returncode, ran.stdout) == (1, "")
+    assert ran.stderr == (
+        f"audit:mutants: {CONFIG}: not UTF-8: byte 4 cannot be decoded\n"
+    )
+
+
+def test_a_config_gone_from_the_tree_is_refused(planted: Planted) -> None:
+    """Tracked, and deleted from the disk: named, never a traceback (#3660)."""
+    planted.plant(package("alpha", str(planted.tree)), result=outcomes(2, 2, 0))
+    (planted.tree / CONFIG).unlink()
+    ran = planted.run_leg()
+    assert (ran.returncode, ran.stdout) == (1, "")
+    assert ran.stderr.startswith(f"audit:mutants: {CONFIG}: ")
+    assert "No such file or directory" in ran.stderr
 
 
 def test_an_argument_is_a_usage_error(capfd: pytest.CaptureFixture[str]) -> None:

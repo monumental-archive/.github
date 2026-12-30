@@ -443,12 +443,14 @@ def positions(text: str) -> list[tuple[int, str]]:
 def reasons() -> None:
     """Hold every exclusion to its reason line, and to naming no position.
 
+    A config that is not there, or is not UTF-8, is `decoded`'s refusal.
+
     Raises:
         ExceptionGroup: a refusal for each entry with no reason, then
             each that pins a position.
 
     """
-    text = Path(ADOPTION).read_text(errors="replace")
+    text = decoded.text_file(Path(ADOPTION))
     refused = [
         findings.RefusedError(
             f"{ADOPTION}:{number}: {key} entry {entry} has no # reason line above it",
