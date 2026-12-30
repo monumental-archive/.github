@@ -39,6 +39,7 @@ from belt import repo_baseline as rb
 from belt.stele_findings import POLICY
 from belt.tree import ROOT
 from tests.support import shared as support
+from tests.support.answering import Answer, answering
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -2811,3 +2812,54 @@ def test_a_settings_file_that_does_not_decode_carries_its_path(tmp_path: Path) -
         str(path),
         "Expecting value: line 1 column 7 (char 6)",
     )
+
+
+def test_gh_s_words_of_any_bytes_are_said() -> None:
+    """A complaint that is not UTF-8 is shown with its bytes escaped (#3667)."""
+    with answering(lambda _call: Answer(1, b"", b"gh: \xff (HTTP 502)\n")):
+        assert rb.gh(["api", "x"]) == rb.Answer(1, b"", "gh: \\xff (HTTP 502)")
+
+
+def test_a_name_no_process_can_be_given_is_a_read_that_failed() -> None:
+    """A NUL in a name GitHub answered with is said, never a traceback (#3667)."""
+    with answering(support.answers_none) as tools:
+        read = rb.probe("a label", "Issues: read", "labels/a\0", absent="Not Found")
+        answer = rb.gh(["api", "labels/a\0"])
+    assert read == (rb.Read.UNREAD, None)
+    assert answer == rb.Answer(1, b"", "embedded null byte")
+    assert "  gh said:  embedded null byte\n" in tools.err
+
+
+def test_content_that_is_no_base64_is_unread() -> None:
+    """A character base64 has none of is unread, as a bad length is (#3667)."""
+    body = json.dumps({"content": "\x80"}).encode()
+    with answering(lambda _call: Answer(0, body)):
+        assert rb.file_bytes("alpha", "mise.toml") == (rb.Read.UNREAD, None)
+
+
+def test_a_line_break_inside_a_value_ends_no_line() -> None:
+    """U+0085 is written as it is, inside the one line of its string (#3667)."""
+    assert rb.pretty(["a\x85b"]) == ["[", '  "a\x85b"', "]"]
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "said"),
+    [
+        ("BASELINE", {"retired_labels": []}, "labels is not a list"),
+        ("BASELINE", {"labels": []}, "retired_labels is not a list"),
+        ("QUEUE", {}, "merge-queue.json: name is not a string"),
+    ],
+)
+def test_a_settings_file_without_a_key_is_refused(
+    name: str,
+    content: dict[str, object],
+    said: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The key is named, in place of a KeyError (#3667)."""
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps(content))
+    monkeypatch.setattr(rb, name, path)
+    with pytest.raises(decoded.UndecodableError, match=f"^{said}$"):
+        rb.Baseline()

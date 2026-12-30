@@ -31,7 +31,9 @@ output of its own: `repo-deep-tests`'s `fuzz` job runs one runner per
 fuzz target (#1899), from `fuzz-targets`: every `[[bin]]` of a tracked
 fuzz/Cargo.toml, and every `func Fuzz…(… *testing.F)` in a tracked
 `_test.go` of any tracked Go module, the root's or a nested one's. No
-coverage floor holds them (#2090); the nightly search runs each.
+coverage floor holds them (#2090); the nightly search runs each. Two
+targets of one leg are refused, both named: a leg names its runner's
+artifacts, and one would replace the other's (#3664).
 
     belt audit-legs WORKFLOW
         writes to $GITHUB_OUTPUT `<job>`, `true` or `false`, for each job
@@ -46,6 +48,7 @@ import posixpath
 import re
 import string
 import sys
+import unicodedata
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -82,19 +85,17 @@ if TYPE_CHECKING:
 FUZZ_MANIFEST = "fuzz/Cargo.toml"
 # Every Go test file under no vendor/ directory, the root's or a nested one.
 GO_TESTS = (selections.VENDOR, ":!*/vendor/*", "*_test.go")
-# The Go fuzz-target sed coverage-measure.sh carried before #2090, line
-# by line.
-GO_FUZZ = re.compile(
-    r"^func (Fuzz[A-Z0-9_][A-Za-z0-9_]*|Fuzz)\([A-Za-z_][A-Za-z0-9_]* \*testing\.F\)",
-    re.MULTILINE,
-)
+# A Go function of a fuzz test's shape, its identifiers read as Go reads
+# them: letters and digits of any script, and `_`. `is_fuzz` has the rest
+# of go's rule.
+GO_FUZZ = re.compile(r"^func (Fuzz\w*)\(\w+ \*testing\.F\)", re.MULTILINE)
 
 ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 # One runner's entry: `kind`, `target`, its floor `leg` and, for Go,
 # `package` and `module` (directories from the repository root). The
-# leg is unique per target (the measurement refused two that derived
-# one, before #2090), so it names the runner's artifacts.
+# leg is unique per target, since `fuzz_targets` refuses two that share
+# one, so it names the runner's artifacts.
 Target = dict[str, str]
 
 
@@ -116,8 +117,53 @@ def bin_names(manifest: dict[str, object]) -> list[str]:
     return names
 
 
+def is_fuzz(name: str) -> bool:
+    """Say whether go runs a function of this name as a fuzz test.
+
+    Returns:
+        True unless the character after `Fuzz` is a lower-case letter, by
+        Unicode's category, as go asks.
+
+    """
+    after = name.removeprefix("Fuzz")
+    return not after or unicodedata.category(after[0]) != "Ll"
+
+
+def told(target: Target) -> str:
+    """Name a target for a refusal.
+
+    Returns:
+        Its name, and its package or its manifest.
+
+    """
+    return f"{target['target']} in {target.get('package', FUZZ_MANIFEST)}"
+
+
 def fuzz_targets() -> list[Target]:
-    """List the fuzz targets the nightly search runs.
+    """List the fuzz targets the nightly search runs, no two of one leg.
+
+    Returns:
+        `declared`'s entries.
+
+    Raises:
+        findings.RefusedError: two targets share a leg, both named.
+
+    """
+    legs: dict[str, Target] = {}
+    for target in declared():
+        other = legs.setdefault(target["leg"], target)
+        if other is not target:
+            raise findings.RefusedError(
+                f"two fuzz targets share the leg {target['leg']}: {told(other)}, and"
+                f" {told(target)}",
+                ["a leg names its runner's artifacts, so rename one of the two"],
+                annotate=True,
+            )
+    return list(legs.values())
+
+
+def declared() -> list[Target]:
+    """List the fuzz targets the tree declares.
 
     Rust: each `[[bin]]` name of a tracked fuzz/Cargo.toml, in its
     order. Go: each `func Fuzz…(… *testing.F)` in a tracked `_test.go`
@@ -161,6 +207,8 @@ def fuzz_targets() -> list[Target]:
             raise findings.RefusedError(str(err), subject=path, annotate=True) from err
         for match in GO_FUZZ.finditer(text):
             name = str(match.group(1))
+            if not is_fuzz(name):
+                continue
             short = name.removeprefix("Fuzz")
             found.append({
                 "kind": "go",

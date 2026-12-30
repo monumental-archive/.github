@@ -259,6 +259,42 @@ def test_a_single_line_format_finding_carries_shfmt_text(parser: Parser) -> None
     assert path.read_text() == text
 
 
+# What the lint says of an alias of `echo  a` that it judges.
+ALIASED = (
+    "run: value is not shfmt-formatted, and only a literal block is rewritten"
+    " — shfmt writes it as: echo a"
+)
+
+
+@pytest.mark.parametrize(
+    ("steps", "before", "after"),
+    [
+        pytest.param(
+            '- shell: pwsh\n  run: &x "echo  a\\n"\n'
+            "- shell: sh\n  run: |\n    echo  a\n"
+            "- shell: sh\n  run: *x\n",
+            [f"10: {UNFORMATTED}"],
+            [f"12: {ALIASED}"],
+            id="the block it repeats is written",
+        ),
+        pytest.param(
+            "- shell: bash\n  run: &x |\n    echo  a\n- shell: sh\n  run: *x\n",
+            [f"8: {UNFORMATTED}", f"10: {ALIASED}"],
+            NOTHING,
+            id="the block it names is written",
+        ),
+    ],
+)
+def test_a_block_written_moves_what_is_said_of_an_alias(
+    parser: Parser, steps: str, before: list[str], after: list[str]
+) -> None:
+    """Judged where it repeats nothing above it, and fixed with its block (#3795)."""
+    path, found = parser.check("w.yml", workflow(steps))
+    assert found == [f"{path}:{one}" for one in before]
+    assert es.rewrite(path) == 1
+    assert es.check(path) == [f"{path}:{one}" for one in after]
+
+
 def test_a_file_yq_cannot_parse_is_refused_by_name(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:

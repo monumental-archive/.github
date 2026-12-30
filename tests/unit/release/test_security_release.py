@@ -112,7 +112,13 @@ REAL_TOOLS = ("bash", "env", "cat", "cp", "git")
 FAKES = {
     "gh": """\
         #!/usr/bin/env bash
-        echo "gh $*" >> "${FAKE}/calls"
+        said="gh $*"
+        if [[ ${said} == *"--body-file - "* ]]; then
+          # A body on standard input is logged where the words say to read it.
+          IFS= read -r -d '' body || :
+          said="${said%%--body-file - *}--body-file ${body} ${said#*--body-file - }"
+        fi
+        echo "${said}" >> "${FAKE}/calls"
         if [[ -f ${FAKE}/gh.fail ]]; then exit 1; fi
         case "$1 $2" in
           "pr list") cat "${FAKE}/pr.json" ;;
@@ -636,7 +642,7 @@ def test_a_failed_publish_check_files_its_tail(repo: Repo, task: str) -> None:
     repo.run(FILE_ISSUE="true")
     assert repo.calls().endswith(
         f"gh issue create --repo monumental-archive/stele"
-        f" --title {security_release.ISSUE_TITLE} --body {body}"
+        f" --title {security_release.ISSUE_TITLE} --body-file {body}"
         " --label red-check\n"
     )
 
@@ -1020,7 +1026,7 @@ def test_the_issue_names_every_finding_main_still_resolves(repo: Repo) -> None:
         LISTING,
         (
             f"gh issue create --repo monumental-archive/stele --title {title}"
-            f" --body {body} --label red-check\n"
+            f" --body-file {body} --label red-check\n"
         ),
     ]
 

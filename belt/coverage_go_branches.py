@@ -48,8 +48,9 @@ from belt.skipped import Skip, skipped
 if TYPE_CHECKING:
     from decimal import Decimal
 
-# The third word of gobco's `Condition coverage:` line.
-COUNT = re.compile(r"([0-9]+)/([0-9]+)")
+# The third word of gobco's `Condition coverage:` line, each count at most
+# what a 64-bit counter prints.
+COUNT = re.compile(r"([0-9]{1,20})/([0-9]{1,20})")
 LEG = "go-branches"
 NOTHING_READ = "measurement that reads nothing must not become a floor"
 

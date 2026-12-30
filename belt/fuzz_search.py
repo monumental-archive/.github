@@ -88,18 +88,38 @@ def go_corpus(package: str, target: str) -> str:
     return seeds if package == "." else f"{package}/{seeds}"
 
 
-# A Rust search's progress line, stamped: `<secs> #<n> NEW …`.
-RUST_NEW = re.compile(r"^\s*([0-9]+)\s+#[0-9]+\s+NEW(?:\s|$)")
+# A Rust search's progress line, stamped: `<secs> #<n> NEW …`. A target
+# prints into the same log, so a number longer than 64 bits hold, 19
+# digits, is no line of the search's.
+RUST_NEW = re.compile(r"^\s*([0-9]{1,19})\s+#[0-9]+\s+NEW(?:\s|$)")
 
 
-def budget() -> int:
-    """Read each search's whole budget.
+def budget(passes: int = 1) -> int:
+    """Share a search's whole budget out over its passes.
+
+    A pass of no seconds has no end: libFuzzer and Go each read 0 as no
+    limit.
 
     Returns:
-        FUZZ_SECONDS, or BUDGET when it is unset or empty.
+        The whole seconds of one pass, of FUZZ_SECONDS, or of BUDGET when
+        it is unset or empty.
+
+    Raises:
+        findings.RefusedError: FUZZ_SECONDS is no whole number, or gives
+            a pass less than a second.
 
     """
-    return int(os.environ.get("FUZZ_SECONDS") or BUDGET)
+    named = os.environ.get("FUZZ_SECONDS") or str(BUDGET)
+    try:
+        share = int(named) // passes
+    except ValueError:
+        share = 0
+    if share < 1:
+        raise findings.RefusedError(
+            f"FUZZ_SECONDS '{named}' is no whole number of seconds that gives"
+            f" each of {passes} pass(es) at least one"
+        )
+    return share
 
 
 def unknown(target: str, what: str) -> Never:
@@ -133,12 +153,20 @@ def stage_dir() -> Path:
         ORG_FUZZ_CANDIDATES by its absolute path, made if absent; a new
         scratch directory when it is unset or empty.
 
+    Raises:
+        findings.RefusedError: the one named cannot be made.
+
     """
     named = os.environ.get("ORG_FUZZ_CANDIDATES")
     if not named:
         return Path(tempfile.mkdtemp())
     stage = Path(named).absolute()
-    stage.mkdir(parents=True, exist_ok=True)
+    try:
+        stage.mkdir(parents=True, exist_ok=True)
+    except OSError as err:
+        raise findings.RefusedError(
+            f"could not make the stage {stage}: {err.strerror}"
+        ) from err
     return stage
 
 
@@ -216,8 +244,9 @@ def last_new_rust(log: str) -> int | None:
 
 
 # A Go search's progress line, `fuzz: elapsed: <duration>, …, new
-# interesting: <count> …`: its last such duration and count.
-PROGRESS = re.compile(r".*fuzz: elapsed: ([^,]*),.*new interesting: ([0-9]+)")
+# interesting: <count> …`: its last such duration and count, which is as
+# long at most as RUST_NEW's.
+PROGRESS = re.compile(r".*fuzz: elapsed: ([^,]*),.*new interesting: ([0-9]{1,19})\b")
 
 # A Go duration's parts, each a number and its unit.
 PART = re.compile(r"([\d.]+)([hms])")
@@ -230,9 +259,18 @@ def seconds(duration: str) -> int:
     Returns:
         The whole seconds.
 
+    Raises:
+        findings.RefusedError: a part's number is none (`1.2.3s`), or is
+            past any a duration holds.
+
     """
     parts = PART.finditer(duration)
-    return int(sum(float(str(part[1])) * UNIT[str(part[2])] for part in parts))
+    try:
+        return int(sum(float(str(part[1])) * UNIT[str(part[2])] for part in parts))
+    except (ValueError, OverflowError) as err:
+        raise findings.RefusedError(
+            f"could not read the Go duration '{duration}'"
+        ) from err
 
 
 def last_new_go(log: str) -> int | None:
@@ -240,7 +278,8 @@ def last_new_go(log: str) -> int | None:
 
     Returns:
         The `elapsed:` of the last progress line whose `new
-        interesting:` count rose, in seconds; None when none did.
+        interesting:` count rose, in seconds; None when none did. A
+        duration that is none is `seconds`'s refusal.
 
     """
     last = None

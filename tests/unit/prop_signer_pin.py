@@ -90,7 +90,7 @@ def draw_piece(draw: st.DrawFn, digests: list[str]) -> Piece:
         The piece.
 
     """
-    kind = draw(st.sampled_from(KINDS))
+    kind = draw(st.sampled_from(KINDS) | st.sampled_from(["signer", "text"]))
     digest = draw(st.sampled_from(digests))
     named = signer()
     text = {
@@ -139,7 +139,7 @@ def draw_flows(draw: st.DrawFn) -> dict[str, Flow]:
         Each by its path, in git's order.
 
     """
-    digests = draw(st.lists(DIGEST, min_size=1, max_size=2))
+    digests = draw(st.lists(DIGEST, min_size=1, max_size=2, unique=True))
     names = draw(st.sets(st.sampled_from(["a.yml", "b.yaml", "c/d.yml"])))
     return {f"{FLOWS}/{name}": draw_flow(draw, digests) for name in sorted(names)}
 

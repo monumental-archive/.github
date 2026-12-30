@@ -27,7 +27,8 @@ the shard's own part, so the shards' counts are summed (Python, shared
 out by file, and TypeScript, by mutant).
 
 Red, by name, when a shard of n is missing (a shard that died, or whose
-run judged nothing, writes no file), when shards disagree about n,
+run judged nothing, writes no file), when a row names no shard (k/n, as
+belt/shard.py reads one, #2199), when shards disagree about n,
 about adoption, about what the excluded count covers, or about a
 `whole` excluded count, when the judged shards together hold no
 mutant (each shard may hold none; the population may not), and when
@@ -37,7 +38,8 @@ stated; the shards' own findings name their survivors. No language is
 written here.
 
 Numbers are read the way awk read them when this was shell: the
-leading integer of a field, or 0 where it has none.
+leading integer of a field, or 0 where it has none. One of more digits
+than Python reads is refused.
 """
 
 from __future__ import annotations
@@ -47,11 +49,11 @@ import itertools
 import re
 from pathlib import Path
 
-from belt import decoded, findings, workflow_command
+from belt import decoded, findings, shard, workflow_command
 
 EXIT_RED = 1
 COVERS = ("whole", "shard")
-_LEADING = re.compile(r"\s*([-+]?\d+)")
+_LEADING = re.compile(r"\s*([-+]?[0-9]+)")
 
 
 class Args(argparse.Namespace):
@@ -67,9 +69,15 @@ def number(field: str) -> int:
     Returns:
         The integer.
 
+    Raises:
+        decoded.UndecodableError: it has more digits than Python reads.
+
     """
     found = _LEADING.match(field)
-    return int(found.group(1)) if found else 0
+    try:
+        return int(found.group(1)) if found else 0
+    except ValueError as err:
+        raise decoded.UndecodableError(str(err)) from None
 
 
 def shard_order(row: str) -> tuple[int, str]:
@@ -103,19 +111,30 @@ def rows(directory: Path, language: str) -> list[str]:
     return sorted(text.split("\n"), key=shard_order)
 
 
+def named(field: str) -> tuple[int, int] | None:
+    """Read the shard a row's first field names, by the one reader (#2199).
+
+    Returns:
+        (k, n); None where it names none, or in digits Python does not read.
+
+    """
+    try:
+        return shard.parse(field)
+    except findings.RefusedError, ValueError:
+        return None
+
+
 class Tally:
     """What the shards' rows add up to, and every refusal on the way."""
 
-    def __init__(self, language: str, first: str) -> None:
-        """Start an empty tally for one language.
-
-        `first` is the first row in shard order: its n is the one every
-        row must state.
-        """
+    def __init__(self, language: str) -> None:
+        """Start an empty tally for one language."""
         self.language = language
         self.refusals: list[str] = []
-        self.n = first.partition("\t")[0].partition("/")[2]
-        self.seen: set[str] = set()
+        # The n of the first row that names a shard, which every row must
+        # state; 0 until there is one.
+        self.n = 0
+        self.seen: set[int] = set()
         # Whether each shard that reported judged its mutants: one answer
         # across the population, or a refusal.
         self.adopted: set[bool] = set()
@@ -131,7 +150,14 @@ class Tally:
         shard_of, mutants, killed, survived, excluded, covers = itertools.islice(
             itertools.chain(row.split("\t"), itertools.repeat("")), 6
         )
-        k, _, n = shard_of.partition("/")
+        name = named(shard_of)
+        if name is None:
+            self.refusals.append(
+                f'a row names no shard: "{shard_of}" (k/n, 1 <= k <= n)'
+            )
+            return
+        k, n = name
+        self.n = self.n or n
         if n != self.n:
             self.refusals.append(f"shards disagree about n ({self.n}, {n})")
             return
@@ -178,8 +204,8 @@ class Tally:
             self.refusals.append("some shards skipped and some judged")
         self.refusals.extend(
             f"shard {k}/{self.n} reported nothing — it died or judged nothing"
-            for k in range(1, number(self.n) + 1)
-            if str(k) not in self.seen
+            for k in range(1, self.n + 1)
+            if k not in self.seen
         )
 
     def totals(self) -> str:
@@ -262,7 +288,7 @@ def main(argv: list[str]) -> int:
             "no shard reported a summary — every shard died before its last line",
             subject=lang,
         )
-    tally = Tally(lang, found[0])
+    tally = Tally(lang)
     for row in found:
         tally.add(row)
     tally.close()

@@ -29,6 +29,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import biome_domains, findings
+from tests.support import git_lists
 from tests.support.answering import Answer, Call, answering
 from tests.support.biome_domains import TASK
 from tests.support.ended import ended
@@ -355,7 +356,7 @@ class World(NamedTuple):
         """
         if call.program == "git":
             nursery = call.argv[-1].endswith("nursery.tsv")
-            return Answer(int(not self.tracked[nursery]))
+            return git_lists.holds(call, tracked=self.tracked[nursery])
         if self.biome[0] is None:
             raise FileNotFoundError(errno.ENOENT, "gone")
         if call.argv[1] == "--version":

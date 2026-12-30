@@ -63,16 +63,6 @@ ROWS: st.SearchStrategy[list[object]] = st.lists(
 )
 
 
-def answered(given_: prop_gh.Answer) -> answering.Answer:
-    """Hand a drawn answer to the stand-in.
-
-    Returns:
-        The same answer, as the stand-in takes it.
-
-    """
-    return answering.Answer(given_.status, given_.out, given_.err)
-
-
 def included(headers: list[str], body: str) -> bytes:
     """Write what `gh api --include` prints.
 
@@ -135,9 +125,9 @@ def test_api_answers_or_refuses(status: int, out: bytes) -> None:
 
 
 @given(prop_gh.answers(st.binary()))
-def test_quietly_says_whether_the_call_came(answer: prop_gh.Answer) -> None:
+def test_quietly_says_whether_the_call_came(answer: answering.Answer) -> None:
     """True for a status of 0 and no other, whatever was printed."""
-    with answering.answering(lambda _: answered(answer)):
+    with answering.answering(lambda _: answer):
         assert forge.quietly(ENDPOINT) == (answer.status == 0)
 
 
@@ -146,15 +136,15 @@ def test_quietly_says_whether_the_call_came(answer: prop_gh.Answer) -> None:
 def test_a_listing_is_every_row(rows: list[object], data: st.DataObject) -> None:
     """However the forge cut the pages."""
     answer = data.draw(prop_gh.served(prop_gh.paged(st.just(rows))))
-    with answering.answering(lambda _: answered(answer)):
+    with answering.answering(lambda _: answer):
         assert forge.listed(ENDPOINT) == rows
 
 
 # R: any answer to a listing, rows and pages of any shape among them.
 @given(prop_gh.answers(prop_gh.single(JSON | st.lists(JSON | st.lists(JSON)))))
-def test_a_listing_answers_or_refuses(answer: prop_gh.Answer) -> None:
+def test_a_listing_answers_or_refuses(answer: answering.Answer) -> None:
     """Rows that are objects, under a 0; else the belt's refusal."""
-    with answering.answering(lambda _: answered(answer)):
+    with answering.answering(lambda _: answer):
         try:
             rows = forge.listed(ENDPOINT)
         except findings.RefusedError:

@@ -29,7 +29,7 @@ import pytest
 
 from belt import biome, biome_suppressions, launcher
 from belt.decoded import UndecodableError
-from tests.support import mise_npm
+from tests.support import mise_npm, trees
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -328,6 +328,19 @@ def test_lint_clean_says_how_many_files(
     assert status == 0, out
     assert out.splitlines()[-1] == "lint:biome: clean across 2 files"
     assert out.splitlines()[0].startswith("biome-config: domains claimed: none;")
+
+
+def test_lint_passes_over_a_submodule_named_for_a_source(
+    as_task: Callable[[str], None], capfd: pytest.CaptureFixture[str]
+) -> None:
+    """`three.js` is another repository's tree, never a file of this one (#3704)."""
+    as_task("lint:biome")
+    with trees.standing({"a.ts": SOURCE}, submodules=["three.js"]):
+        status = launcher.ended(lambda: biome.main(["lint"]))
+    out, err = capfd.readouterr()
+    assert "three.js" not in err
+    assert status == 0
+    assert out.splitlines()[-1] == "lint:biome: clean across 1 files"
 
 
 # A repository's own package.json, as biome formats one.

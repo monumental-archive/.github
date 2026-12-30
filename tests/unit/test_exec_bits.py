@@ -232,6 +232,6 @@ def test_a_git_that_cannot_answer_ends_the_lint(
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
     with pytest.raises(
         tracked.GitUnanswerableError,
-        match=r"^git could not list the tracked files' modes \(exit 128\): ",
+        match=r"^git could not list the tracked files \(exit 128\): ",
     ):
         exec_bits.main([])

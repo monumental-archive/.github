@@ -33,7 +33,6 @@ from belt.skipped import skipped
 
 NAME = "lint:exec-bits"
 EXECUTABLE = "100755"
-REGULAR = frozenset({"100644", EXECUTABLE})
 
 
 def has_shebang(path: Path) -> bool:
@@ -41,11 +40,9 @@ def has_shebang(path: Path) -> bool:
 
     Returns:
         True when its first bytes are `#!`, any spaces or tabs, then
-        `/`. A file deleted from the working tree has none.
+        `/`.
 
     """
-    if not path.is_file():
-        return False
     with path.open("rb") as file:
         return file.read(2) == b"#!" and file.readline().lstrip(b" \t").startswith(b"/")
 
@@ -57,15 +54,8 @@ def scripts() -> dict[str, str]:
         Each path's mode in the index, in git's order.
 
     """
-    command = ["ls-files", "-s", "-z", "--", ":!vendor/**"]
-    listing = tracked.answer("list the tracked files' modes", command)
-    found: dict[str, str] = {}
-    for record in tracked.split(listing):
-        meta, _, path = record.partition("\t")
-        mode = meta.partition(" ")[0]
-        if mode in REGULAR and has_shebang(Path(path)):
-            found[path] = mode
-    return found
+    modes = tracked.modes(":!vendor/**")
+    return {path: mode for path, mode in modes.items() if has_shebang(Path(path))}
 
 
 def main(argv: list[str]) -> int:

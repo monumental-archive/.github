@@ -59,21 +59,21 @@ ENV = {
 class Forge(NamedTuple):
     """The forge's answers for one job's figures, in the order asked."""
 
-    listing: prop_gh.Answer
-    run: prop_gh.Answer
-    archive: prop_gh.Answer
+    listing: Answer
+    run: Answer
+    archive: Answer
     # Whether each holds, and the figures are this commit's.
     good: bool
 
 
-def came(out: bytes) -> prop_gh.Answer:
+def came(out: bytes) -> Answer:
     """Answer a call that came.
 
     Returns:
         Its answer.
 
     """
-    return prop_gh.Answer(0, out, b"")
+    return Answer(0, out)
 
 
 def bytes_of(value: object) -> st.SearchStrategy[bytes]:
@@ -181,7 +181,7 @@ def tools_of(
             said_ = forges[asked[-1]].archive
         else:
             said_ = forges[asked[-1]].run
-        return Answer(said_.status, said_.out, said_.err)
+        return said_
 
     return answer
 

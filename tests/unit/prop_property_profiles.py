@@ -4,7 +4,8 @@ The example rows over the real plugin are `test_property_profiles.py`'s;
 these are the properties.
 
 - Invariance (V): the plugin refuses exactly the files that hold no
-  Hypothesis test, and exactly the tests that restate a bound.
+  Hypothesis test, exactly the tests that restate a bound, and exactly
+  those whose signature prints an address.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from hypothesis import strategies as st
 from belt.testing import property_profiles
 
 
-# The three tests a property file can hold, as the plugin is handed them.
+# The four tests a property file can hold, as the plugin is handed them.
 @given(st.integers())
 def holds(n: int) -> None:
     """Hold for any integer, as a property file's Hypothesis test does."""
@@ -33,7 +34,14 @@ def bounded(n: int) -> None:
     assert isinstance(n, int)
 
 
-SHAPES = {"holds": holds, "plain": plain, "bounded": bounded}
+@given(n=st.integers())
+def seeded(n: int, table: object = object()) -> None:
+    """Print an address in its signature, which its seed is made from."""
+    assert isinstance(n, int)
+    assert table is not None
+
+
+SHAPES = {"holds": holds, "plain": plain, "bounded": bounded, "seeded": seeded}
 
 
 # The plugin's judgment of what was collected.
@@ -49,7 +57,7 @@ SHAPES = {"holds": holds, "plain": plain, "bounded": bounded}
 def test_exactly_the_files_and_tests_that_break_the_rules(
     collected: list[tuple[str, str]],
 ) -> None:
-    """V: each file with no property, then each test restating a bound."""
+    """V: each file with no property, each restated bound, each address."""
     items = [
         (path, f"{path}::{shape}{i}", SHAPES[shape])
         for i, (path, shape) in enumerate(collected)
@@ -63,10 +71,24 @@ def test_exactly_the_files_and_tests_that_break_the_rules(
             p == path and s != "plain" for p, s in collected
         ):
             bare.append(path)
-    want = [f"{path}: holds no Hypothesis test (no @given)" for path in bare] + [
-        f"{nodeid} sets its own bounds (max_examples=3); the belt's profile owns them"
-        for nodeid, (_, shape) in zip((i[1] for i in items), collected, strict=True)
-        if shape == "bounded"
+    named = [
+        (item[1], shape) for item, (_, shape) in zip(items, collected, strict=True)
+    ]
+    want = [
+        *(f"{path}: holds no Hypothesis test (no @given)" for path in bare),
+        *(
+            f"{nodeid} sets its own bounds (max_examples=3); the belt's profile"
+            " owns them"
+            for nodeid, shape in named
+            if shape == "bounded"
+        ),
+        *(
+            f"{nodeid} draws other inputs in every process: its signature prints a"
+            " memory address (table), which its seed is made from; name the"
+            " annotation with a `type` alias"
+            for nodeid, shape in named
+            if shape == "seeded"
+        ),
     ]
     assert got == want
 

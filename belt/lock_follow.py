@@ -44,13 +44,13 @@ wrote, its words the finding.
 import argparse
 import os
 import shutil
-import subprocess
 from pathlib import Path
 
 from belt import (
     findings,
     mise_config,
     selections,
+    tool_run,
     toolbelt_lock,
     tracked,
     workflow_command,
@@ -66,11 +66,12 @@ def mise(environments: str, *args: str) -> None:
     """Run mise on the tree, unlocked, its output the command's own.
 
     Raises:
-        findings.RefusedError: mise exited with any status but 0.
+        findings.RefusedError: mise exited with any status but 0. One that
+            cannot be started is `tool_run.run`'s.
 
     """
     env = os.environ | {"MISE_LOCKED": "0", "MISE_ENV": environments}
-    status = subprocess.run(["mise", *args], env=env).returncode
+    status = tool_run.run(["mise", *args], env)
     if status:
         raise findings.RefusedError(f"`mise {' '.join(args)}` exited {status}")
 

@@ -440,20 +440,15 @@ def _agreed(text: str, subject: str) -> str:
 def text_file(path: Path | str) -> str:
     """Read a workflow's or an action's text, as yq is given it.
 
+    One that cannot be read, or is not UTF-8, is the reader's refusal, and
+    one that holds what `_agreed` refuses is its; the subject is the file.
+
     Returns:
         The text, in which a line YAML's readers number is git's, with no
         byte order mark.
 
-    Raises:
-        UndecodableError: the file cannot be read, in the system's
-            words, is not UTF-8, or holds what `_agreed` refuses; the
-            subject is the file.
-
     """
-    try:
-        text = decoded.text_file(Path(path)).removeprefix("\ufeff")
-    except OSError as err:
-        raise decoded.UndecodableError(str(err), subject=str(path)) from None
+    text = decoded.text_file(Path(path)).removeprefix("\ufeff")
     return _agreed(text, str(path))
 
 

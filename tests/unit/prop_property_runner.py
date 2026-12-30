@@ -8,13 +8,17 @@ The example rows over the runner and its stand-in pytest are
 - Invariance (V): for any n, the shards 1/n to n/n partition the files:
   every file in exactly one, whatever order the files were listed in
   (#1631); a named shard runs on one worker.
+- Invariance (V): the one report a shard keeps gives each file the time
+  its own process reported, whatever the file is named (#3780).
 """
 
 from __future__ import annotations
 
 import contextlib
+import html
 import io
 import os
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -22,7 +26,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings, launcher, tree
+from belt import findings, launcher, shard_times, tree
 from belt.testing import property_runner
 from tests.support import shared as support
 
@@ -87,6 +91,29 @@ def test_every_run_takes_the_belt_config_and_its_plugin(count: int, files: int) 
     assert "--hypothesis-profile=gate" in argv
     assert argv[-files:] == [str(n) for n in names]
     assert argv[argv.index("-n") + 1] == str(min(count, files))
+
+
+@given(
+    times=st.dictionaries(
+        st.text(st.characters(exclude_categories=["C", "Z"]), min_size=1, max_size=8),
+        st.floats(min_value=0, max_value=1e6),
+        max_size=4,
+    ),
+    died=st.booleans(),
+)
+@example(times={"a&b<c>\"d'.py": 0.25}, died=True)
+def test_the_joined_report_keeps_every_file_s_time(
+    times: dict[str, float], *, died: bool
+) -> None:
+    """V: a report a file, and one that never came: each time, and no more."""
+    with tempfile.TemporaryDirectory() as scratch:
+        reports = [Path(scratch) / f"{i}.xml" for i in range(len(times) + died)]
+        for report, (file, seconds) in zip(reports, times.items(), strict=False):
+            named = html.escape(file)
+            report.write_text(f'<a><testcase file="{named}" time="{seconds}"/></a>')
+        joined = Path(scratch) / "joined.xml"
+        property_runner.join(reports, joined)
+        assert shard_times.pytest_report(joined) == times
 
 
 @given(st.text(max_size=4))

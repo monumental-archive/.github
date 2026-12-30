@@ -43,8 +43,9 @@ from belt import decoded, findings, workflow_command
 # What a run or a listing is asked to mutate: each file and the lines of
 # it, or no lines for the whole of it.
 type Selection = Mapping[str, Sequence[range]]
-# What comes before each message: how long it is, and an empty line.
-HEADER = re.compile(rb"Content-Length: (\d+)\r\n\r\n")
+# What comes before each message: how long it is, under a gigabyte, since a
+# read makes room for all of it first, and an empty line.
+HEADER = re.compile(rb"Content-Length: (\d{1,9})\r\n\r\n")
 # What minimatch reads as syntax; each is escaped to name a file literally.
 SYNTAX = re.compile(r"[\\*?\[\]{}()!]")
 

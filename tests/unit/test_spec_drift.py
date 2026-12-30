@@ -530,3 +530,8 @@ def test_each_coverage_defect_is_a_refusal_of_its_own() -> None:
         ("spec requirement(s) neither mapped nor declined: a", "", 1),
         ("mapping names id(s) the spec does not have: c", "", 1),
     ]
+
+
+def test_an_id_that_holds_a_space_is_read_whole() -> None:
+    """The count is after the last space: the id is mapped as it is written."""
+    assert not list(spec_drift.coverage(["a b 2"], ["a b"]))

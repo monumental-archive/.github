@@ -36,10 +36,9 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import decoded, findings, mise_config, shell_tree, workflow_command
+from belt import decoded, findings, mise_config, shell_tree, tracked, workflow_command
 from belt.shell_ceiling import CEILING, counted
 from belt.skipped import skipped
-from belt.tracked import tracked
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -443,7 +442,7 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt task-shell", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    files = tracked(*TASK_SHELL)
+    files = tracked.files(*TASK_SHELL)
     if not files:
         return skipped("no mise config or task file tracked")
     return task_ceiling(files)

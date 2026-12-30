@@ -36,9 +36,10 @@ characters.
 
 Each loader has a reader that takes a path, `json_file`, `toml_file`,
 `text_file` and `xml_file`, whose refusal carries the file as its
-subject (#3116). The loaders take bytes, for what is not a file the
-caller reads: a tool's output, a request's answer, a member of an
-archive.
+subject (#3116). A file that cannot be read is a refusal too, in the
+system's words, and one that is not there a kind of its own (#3712). The
+loaders take bytes, for what is not a file the caller reads: a tool's
+output, a request's answer, a member of an archive.
 
 XML is read for its elements alone (#2664): each element's name and
 attributes, in document order, which is all a test runner's JUnit
@@ -91,6 +92,22 @@ class UndecodableError(findings.RefusedError, ValueError):
     `ValueError` too, as it was first: a catcher that names
     `ValueError` catches it still.
     """
+
+
+class UnreadableError(UndecodableError):
+    """A file that cannot be read, in the system's own words (#3712).
+
+    `why` is the system's error, for a caller that says it in part.
+    """
+
+    def __init__(self, path: Path, why: OSError) -> None:
+        """Refuse the file for the system's reason."""
+        super().__init__(str(why), subject=str(path))
+        self.why = why
+
+
+class AbsentError(UnreadableError):
+    """A file that is not there, for a caller to whom that is an answer."""
 
 
 def _utf8(source: bytes) -> str:
@@ -365,12 +382,20 @@ def _file[T](path: Path, load: Callable[[bytes], T]) -> T:
         What `load` returns.
 
     Raises:
+        AbsentError: there is no such file.
+        UnreadableError: it cannot be read for another reason.
         UndecodableError: `load` refused the bytes, in its words; the
             subject is the path.
 
     """
     try:
-        return load(path.read_bytes())
+        source = path.read_bytes()
+    except FileNotFoundError as err:
+        raise AbsentError(path, err) from err
+    except OSError as err:
+        raise UnreadableError(path, err) from err
+    try:
+        return load(source)
     except UndecodableError as err:
         raise UndecodableError(str(err), subject=str(path)) from None
 
@@ -378,8 +403,8 @@ def _file[T](path: Path, load: Callable[[bytes], T]) -> T:
 def json_file(path: Path) -> object:
     """Read a file that is one strict JSON document (#3116).
 
-    A file that cannot be read is the system's `OSError`, which names
-    it: whether the file is there is the caller's question.
+    A file that cannot be read is `_file`'s refusal, which names it. Where
+    a file that is not there is an answer, the caller catches `AbsentError`.
 
     Returns:
         The value, to be narrowed by the caller.

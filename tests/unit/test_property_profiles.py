@@ -123,13 +123,19 @@ def collected_by_the_plugin(
     return property_runner.run("gate", paths, environ, pytest_main=inprocess)
 
 
+@pytest.mark.parametrize("name", ["prop_holds.py", "prop_x_test.py"])
 def test_the_plugin_lets_a_property_file_run(
+    name: str,
     pytester: pytest.Pytester,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """A file whose one test is a property, under the profile's bounds, holds."""
-    status = collected_by_the_plugin(pytester, monkeypatch, {"prop_holds.py": HOLDS})
+    """A file whose one test is a property, under the profile's bounds, holds.
+
+    Whatever its name: the runner names the file, so the config's
+    `python_files` leaves out none (#3771).
+    """
+    status = collected_by_the_plugin(pytester, monkeypatch, {name: HOLDS})
     out, err = capfd.readouterr()
     assert (status, err) == (0, ""), out
     assert out.endswith(f"{GATE_LABEL}: 1 file(s) held\n")
@@ -178,6 +184,53 @@ def test_the_plugin_refuses_a_bare_file_and_a_test_with_its_own_bounds(
         f"{GATE_LABEL}: prop_few.py::test_few sets its own bounds"
         " (max_examples=3, derandomize=False); the belt's profile owns them\n"
     )
+
+
+# A name only a type checker resolves, inside a container: on Python 3.15
+# the signature prints it with its owner's address (#3780).
+CONTAINED = """\
+from typing import TYPE_CHECKING
+
+from hypothesis import given, strategies as st
+
+if TYPE_CHECKING:
+    from decimal import Decimal
+
+type Named = dict[str, Decimal]
+
+
+@given(st.just({}), st.integers())
+def test_contained(table: dict[str, Decimal], n: int) -> None:
+    assert not table
+"""
+
+
+def test_a_signature_that_prints_an_address_is_refused(
+    pytester: pytest.Pytester,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Its seed would differ in every process: named, with the remedy."""
+    files = {"prop_seed.py": CONTAINED}
+    status = collected_by_the_plugin(pytester, monkeypatch, files)
+    assert status == 1
+    assert capfd.readouterr().err == (
+        f"{GATE_LABEL}: prop_seed.py::test_contained draws other inputs in every"
+        " process: its signature prints a memory address (table), which its seed"
+        " is made from; name the annotation with a `type` alias\n"
+    )
+
+
+def test_a_type_alias_of_the_same_annotation_is_not_refused(
+    pytester: pytest.Pytester,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The alias prints its own name, so the seed is the test's alone."""
+    text = CONTAINED.replace("table: dict[str, Decimal]", "table: Named")
+    status = collected_by_the_plugin(pytester, monkeypatch, {"prop_seed.py": text})
+    out, err = capfd.readouterr()
+    assert (status, err) == (0, ""), out
 
 
 def test_a_class_of_plain_tests_is_refused_by_its_file(

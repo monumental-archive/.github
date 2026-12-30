@@ -32,10 +32,8 @@ Exit 0 with one line. A git that cannot list the files ends it
 
 import argparse
 import os
-from pathlib import Path
 
-from belt import fuzz_search_rust, rustc, workflow_command
-from belt.tracked import tracked
+from belt import fuzz_search_rust, rustc, tracked, workflow_command
 
 
 class Args(argparse.Namespace):
@@ -46,7 +44,7 @@ class Args(argparse.Namespace):
 
 def refresh() -> None:
     """Give every tracked file the present time."""
-    present = [path for path in tracked() if Path(path).exists()]
+    present = tracked.files()
     for path in present:
         os.utime(path)
     workflow_command.say(

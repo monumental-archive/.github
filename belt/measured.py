@@ -239,7 +239,7 @@ def toplevel() -> str:
 
     """
     named = tracked.answer("name the tree", ["rev-parse", "--show-toplevel"])
-    return os.fsdecode(named).strip()
+    return os.fsdecode(named).removesuffix("\n")
 
 
 def words(command: list[str]) -> list[str]:
@@ -298,12 +298,14 @@ def measure_python(command: list[str], run: Path, root: str) -> list[str]:
 def check_cover_flag(where: str, word: str) -> None:
     """Refuse a measuring flag, in either of go's spellings.
 
+    A word with no dash is no flag: a package, or another flag's value.
+
     Raises:
-        GoRefusedError: the word is one of GO_MEASURING.
+        GoRefusedError: the word is one of GO_MEASURING, one dash or two.
 
     """
-    name = "-" + word.removeprefix("-").removeprefix("-")
-    if name.partition("=")[0] in GO_MEASURING:
+    name = word.partition("=")[0]
+    if name in GO_MEASURING or name.removeprefix("-") in GO_MEASURING:
         raise GoRefusedError(word, where)
 
 
@@ -345,7 +347,7 @@ def measure_go(command: list[str], env: dict[str, str], run: Path) -> None:
     in_test, after_go = False, False
     for word in words(command):
         if in_test:
-            check_cover_flag("on its go test", word)
+            check_cover_flag("on its go test", word.removesuffix(";"))
         starts = word == "test" and after_go
         ends = word in GO_SPAN_ENDS or word.endswith(";")
         in_test = (in_test or starts) and not ends

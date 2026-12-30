@@ -47,7 +47,9 @@ OTHER = "example-owner/other/.github/workflows/x.yml"
 STUB = """\
 import json, os, sys
 with open(os.environ["STUB_CALLS"], "a") as f:
-    f.write(json.dumps(sys.argv[1:]) + "\\n")
+    # A body on standard input is logged where the argv says to read it.
+    read = lambda: sys.stdin.buffer.read().decode()
+    f.write(json.dumps([read() if a == "-" else a for a in sys.argv[1:]]) + "\\n")
 if sys.argv[1:3] == ["issue", "list"]:
     if os.environ.get("STUB_LIST_FAIL"):
         print("HTTP 502: Bad Gateway", file=sys.stderr)
@@ -570,7 +572,7 @@ def test_the_issue_filed(
         REPO,
         "--title",
         f"{PREFIX} 448200001 did not reconcile (run)",
-        "--body",
+        "--body-file",
         body,
         "--label",
         "red-check",
@@ -687,6 +689,38 @@ def test_each_argument_is_required(
         "belt certificate-issues: error: the following arguments are required:"
         " --report, --run-url"
     )
+
+
+def test_an_index_longer_than_a_log_s_is_no_index(
+    harness: Harness, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """More digits than an integer reader takes: exit 2 by name (#3668)."""
+    subject = f"CT index {'9' * 4301}"
+    harness.doc["findings"] = [{"subject": subject}]
+    argv = harness.enter(monkeypatch)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
+    assert (status, capfd.readouterr().err) == (
+        certificate_issues.EXIT_ERROR,
+        (
+            f"{COMMAND}: a finding's subject is not a CT index: {subject!r};"
+            " the checkpoint is not saved\n"
+        ),
+    )
+
+
+def test_a_nul_in_a_finding_is_filed(
+    harness: Harness, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In the title and in the body, where no argument holds one: U+FFFD."""
+    harness.doc["findings"] = [
+        {"subject": "CT index 5", "assertion": "a\0b", "detail": "c\0d"}
+    ]
+    argv = harness.enter(monkeypatch)
+    status = launcher.ended(lambda: certificate_issues.main(argv))
+    assert (status, capfd.readouterr().err) == (0, "")
+    call = harness.gh_calls()[-1]
+    assert call[5] == f"{PREFIX} 5 did not reconcile (a\ufffdb)"
+    assert "\n- **a\ufffdb**: c\ufffdd\n" in call[7]
 
 
 @pytest.mark.parametrize("breaks", ["\r", "\f", "\u2028", "\r\n"])

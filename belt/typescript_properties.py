@@ -429,9 +429,9 @@ def reported(report: Path) -> dict[str, int]:
     """
     try:
         return report_runs(decoded.json_file(report))
-    except OSError as err:
+    except decoded.UnreadableError as err:
         raise findings.RefusedError(
-            f"no vitest JSON report ({err.__class__.__name__})", subject=str(report)
+            f"no vitest JSON report ({err.why.__class__.__name__})", subject=str(report)
         ) from err
     except decoded.UndecodableError as err:
         raise findings.RefusedError(
@@ -574,8 +574,8 @@ def unproven(
 def leaked(listing: Path, files: list[str]) -> list[str]:
     """Name each property file the repository's own vitest run collects.
 
-    A listing that cannot be read raises OSError, and one that is not
-    vitest's raises `decoded.UndecodableError`, each for the caller to
+    A listing that cannot be read raises `decoded.UnreadableError`, and one
+    that is not vitest's `decoded.UndecodableError`, each for the caller to
     name.
 
     Returns:
@@ -630,7 +630,7 @@ def population() -> Population | Skip:
     pins = lock_pins()
     if "fast-check" not in pins:
         return Skip("no fast-check in a tracked lockfile")
-    files = tracked.tracked(NOT_VENDORED, *PROPERTY_FILES)
+    files = tracked.files(NOT_VENDORED, *PROPERTY_FILES)
     if not files:
         return Skip("no *.prop.test.{ts,tsx,mts,cts} tracked")
     return Population(pins, files)
@@ -693,9 +693,9 @@ def collects_none(
         )
     try:
         found = leaked(listing, files)
-    except OSError as err:
+    except decoded.UnreadableError as err:
         raise findings.RefusedError(
-            f"no readable vitest file list ({err.__class__.__name__})",
+            f"no readable vitest file list ({err.why.__class__.__name__})",
             subject=str(listing),
         ) from err
     except decoded.UndecodableError as err:
