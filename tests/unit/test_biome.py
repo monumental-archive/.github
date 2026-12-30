@@ -8,9 +8,10 @@ refused, a file-wide suppression,
 every refusal said in one run, a tsconfig tsc refuses and tsc missing
 (both ending the generator), a generator finding, the clean and red
 lint, the summary shape refused, a report the loader refuses named by
-its reason, the fix written, a finding the fix leaves at 0, the fix's
-status when biome writes no summary (#2496), and the package.json `mise
-lock` writes: left alone by both, and claiming no domain (#3280).
+its reason, a biome that wrote no report named by its status (#3846),
+the fix written, a finding the fix leaves at 0, the fix's status when
+biome writes no summary (#2496), and the package.json `mise lock`
+writes: left alone by both, and claiming no domain (#3280).
 
 The generator's own rows are tests/unit/test_biome_config.py's; the task end
 to end, through mise, is tests/repo/test_biome_suppressions.py's and
@@ -68,7 +69,7 @@ for arg in sys.argv[1:]:
 print("stub biome:", *(a.split("=")[0] for a in sys.argv[1:] if a[:2] == "--"))
 sys.exit(int(os.environ["STUB_RC"]))
 """
-# The stand-in fixer's status, which the command must return as its own.
+# The stand-in's status where it refuses to run.
 REFUSED = 7
 SHAPE = [
     "biome's JSON summary is not the shape this task reads — the reporter is",
@@ -575,7 +576,6 @@ def test_a_warning_or_an_info_alone_fails(
 @pytest.mark.parametrize(
     "report",
     [
-        pytest.param("", id="no report written"),
         pytest.param("[]", id="not an object"),
         pytest.param('{"summary": []}', id="a summary not an object"),
         pytest.param(
@@ -599,6 +599,25 @@ def test_a_summary_not_of_the_shape_read_fails_rather_than_counting_zero(
     assert status == 1
     assert "clean across" not in out
     assert err.splitlines() == [f"lint:biome: {SHAPE[0]}", *SHAPE[1:]]
+
+
+@pytest.mark.parametrize("mode", ["lint", "types"])
+def test_a_biome_that_exits_non_zero_and_writes_no_report_did_not_run(
+    mode: str, tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Named with biome's status, and never as a report of another shape (#3846)."""
+    tree.plant({"a.ts": SOURCE, "package.json": PACKAGE})
+    installed(tree)
+    runs = tree.stub("", REFUSED)
+    assert tree.run(mode) == 1
+    assert capfd.readouterr().err.splitlines() == [
+        (
+            f"{biome.TASKS[mode]}: biome exited with status {REFUSED} and wrote no"
+            " report, so nothing was judged"
+        ),
+        "  what biome said is above",
+    ]
+    assert len(runs.read_text().splitlines()) == 1
 
 
 @pytest.mark.parametrize(
@@ -629,12 +648,20 @@ def test_a_report_the_loader_refuses_is_red_by_its_reason(
     assert "clean across" not in out
 
 
-def test_a_report_the_loader_refuses_leaves_fix_biome_s_status(
-    tree: Tree, capfd: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    "report",
+    [
+        pytest.param("{", id="not JSON"),
+        pytest.param("[]", id="not an object"),
+        pytest.param("{}", id="no summary"),
+    ],
+)
+def test_a_report_with_no_summary_to_read_leaves_fix_biome_s_status(
+    report: str, tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No summary was read, so the fixer's status is biome's (#2496)."""
     tree.plant({"a.ts": SOURCE})
-    tree.stub("{", REFUSED)
+    tree.stub(report, REFUSED)
     assert tree.run("fix") == REFUSED
     assert not capfd.readouterr().err
 
