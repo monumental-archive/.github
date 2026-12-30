@@ -36,6 +36,7 @@ from belt import decoded, findings, pinned, rust_lint, rust_task
 from tests.support import prop_cargo_metadata, trees
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
+from tests.support.workflow_command import printed
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -51,7 +52,7 @@ def test_a_pass_is_kept_as_it_is_said(said: bytes, status: int) -> None:
     with answering(lambda _: Answer(status, said)) as tools:
         code, kept = rust_lint.clippy_pass(["cargo", "clippy"], {"A": "b"})
     shown = said.decode(errors="backslashreplace")
-    assert (code, "".join(kept), tools.out) == (status, shown, shown)
+    assert (code, "".join(kept), tools.out) == (status, shown, printed(shown))
     assert [line.count("\n") for line in kept[:-1]] == [1] * len(kept[:-1])
     assert [call.env for call in tools.calls] == [{"A": "b"}]
 

@@ -30,6 +30,7 @@ from belt import decoded, findings, pytest_env, shard, shard_runner
 from tests.support.answering import Answer, Call, answering
 from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
+from tests.support.workflow_command import printed
 
 PATH = st.from_regex(r"[a-z]{1,3}(/[a-z]{1,3}){0,2}", fullmatch=True)
 NAME = st.text(st.characters(exclude_categories=["Cs"]), min_size=1, max_size=6)
@@ -373,7 +374,7 @@ def test_a_runner_that_lists_nothing_is_refused(
     if status:
         assert isinstance(refused, findings.RefusedError)
         assert f"failed (exit {status})" in str(refused)
-        assert tools.err == 2 * decoded.shown_text(said)
+        assert tools.err == 2 * printed(decoded.shown_text(said))
     elif status == 0 and said == BROKEN:
         # Whichever runner it is, its listing's refusal says what was asked.
         assert isinstance(refused, findings.RefusedError)
