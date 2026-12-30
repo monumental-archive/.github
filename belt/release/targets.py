@@ -60,11 +60,19 @@ IMAGE_TARGETS = {
     "arm64": "aarch64-unknown-linux-musl",
 }
 
-# The target a pgrx extension's container of each arch compiles for: its
-# own, on Debian.
-PGRX_TARGETS = {
-    "amd64": "x86_64-unknown-linux-gnu",
-    "arm64": "aarch64-unknown-linux-gnu",
+
+class Arch(NamedTuple):
+    """The platform that builds an arch, and the target it compiles for."""
+
+    platform: str
+    target: str
+
+
+# Every major of a pgrx extension builds on both arches, amd64 first, each
+# in a container that compiles for its own target, on Debian.
+PGRX_ARCHES = {
+    "amd64": Arch("linux-x64", "x86_64-unknown-linux-gnu"),
+    "arm64": Arch("linux-arm64", "aarch64-unknown-linux-gnu"),
 }
 
 # What `wasm-pack build` compiles a crate for.
@@ -231,7 +239,7 @@ def of_class(one: Stated) -> list[str]:
         case "wasm-npm":
             return [WASM_TARGET]
         case "pgrx-extension":
-            return list(PGRX_TARGETS.values())
+            return [arch.target for arch in PGRX_ARCHES.values()]
         case _:
             return []
 

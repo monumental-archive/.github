@@ -40,9 +40,9 @@ def shipments(crate_dir: Path, majors: Iterable[str]) -> list[notices.Shipment]:
     """
     crate = inventory_plan.package_name(crate_dir)
     return [
-        notices.Shipment([crate], target, f"pg{major}")
+        notices.Shipment([crate], arch.target, f"pg{major}")
         for major in majors
-        for target in targets.PGRX_TARGETS.values()
+        for arch in targets.PGRX_ARCHES.values()
     ]
 
 
@@ -66,7 +66,7 @@ def main(argv: list[str]) -> int:
         prog="belt cell-notices",
         description="Fill one pgrx-extension cell's licence notices",
     )
-    arches: list[str] = list(targets.PGRX_TARGETS)
+    arches: list[str] = list(targets.PGRX_ARCHES)
     parser.add_argument("--crate-dir", required=True, type=Path)
     parser.add_argument("--pg", required=True)
     parser.add_argument("--arch", required=True, choices=arches)
@@ -78,7 +78,7 @@ def main(argv: list[str]) -> int:
     (shipment,) = (
         cell
         for cell in shipments(args.crate_dir, [args.pg])
-        if cell.target == targets.PGRX_TARGETS[args.arch]
+        if cell.target == targets.PGRX_ARCHES[args.arch].target
     )
     try:
         notices.fill(notices_rust.rust, shipment, args.stage)

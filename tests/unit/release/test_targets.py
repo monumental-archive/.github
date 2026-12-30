@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import canon_files, findings
-from belt.release import matrix, targets
+from belt.release import targets
 from tests.support import trees
 
 if TYPE_CHECKING:
@@ -217,8 +217,3 @@ def test_a_table_that_names_nothing_is_refused(tables: str, said: str) -> None:
         declared("rust", tables)
     where = ".github/canon.toml publish.yml"
     assert str(refused.value) == f"{targets.UNREADABLE} — {where} {said}"
-
-
-def test_every_arch_the_matrix_builds_an_extension_on_has_a_target() -> None:
-    """One table names the runner of each arch, the other its target."""
-    assert list(targets.PGRX_TARGETS) == list(matrix.PGRX_ARCHES)

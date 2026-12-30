@@ -111,7 +111,7 @@ TABLE = st.fixed_dictionaries(
 KNOWN = {
     "rust": {
         *targets.TARGETS["rust-binary"][0],
-        *targets.PGRX_TARGETS.values(),
+        *(arch.target for arch in targets.PGRX_ARCHES.values()),
         targets.WASM_TARGET,
     },
     "go": {*targets.TARGETS["go-binary"][0]},

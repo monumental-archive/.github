@@ -38,10 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from belt import decoded, findings, gate_table, inputs, workflow_command
-from belt.release.targets import IMAGE_TARGETS, TARGETS, split
-
-# Every pgrx extension major builds on both arches, amd64 first.
-PGRX_ARCHES = {"amd64": "linux-x64", "arm64": "linux-arm64"}
+from belt.release.targets import IMAGE_TARGETS, PGRX_ARCHES, TARGETS, split
 
 MAPPING_NAME = "docker/pgrx-base-images.toml"
 
@@ -227,11 +224,11 @@ def pgrx_extension(mapping: Path, request: str) -> tuple[dict[str, str], list[st
             {
                 "pg": pg,
                 "arch": arch,
-                "runner": images[platform],
+                "runner": images[built.platform],
                 "build": build,
                 "smoke": smoke,
             }
-            for arch, platform in PGRX_ARCHES.items()
+            for arch, built in PGRX_ARCHES.items()
         ]
     planned = [f"{cell['pg']}-{cell['arch']}" for cell in include]
     floor = t.floor
