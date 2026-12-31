@@ -64,24 +64,24 @@ LABEL = "audit:mutants: python"
 def stand_in(
     monkeypatch: pytest.MonkeyPatch, status: int, text: str
 ) -> list[tuple[str, list[str]]]:
-    """Stand a finished mutmut in: its run's status and its list.
+    """Stand a finished mutmut in: its command's status and its list.
 
     Returns:
-        Each run's interpreter and what it is named, as the leg makes them.
+        Each command's interpreter and its words, as the leg makes them.
 
     """
     ran: list[tuple[str, list[str]]] = []
 
-    def mutate(venv: str, tree: Path, named: list[str]) -> tuple[int, int]:
+    def logged(venv: str, tree: Path, *words: str) -> tuple[int, int]:
         assert tree == Path.cwd()
-        ran.append((venv, named))
+        ran.append((venv, [*words]))
         return status, 0
 
     def listing(venv: str, tree: Path) -> str:
         assert (venv, tree) == (VENV, Path.cwd())
         return text
 
-    monkeypatch.setattr(mutants_python, "mutate", mutate)
+    monkeypatch.setattr(mutants_python, "logged", logged)
     monkeypatch.setattr(mutants_python, "listing", listing)
     return ran
 
@@ -567,7 +567,7 @@ def test_mutmut_runs_the_shards_modules_alone(
     status = launcher.ended(lambda: mutants_python.main([]))
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert ran == [(VENV, ["pkg.add.x*"])]
+    assert ran == [(VENV, ["run", "pkg.add.x*"])]
     assert out == f"{LABEL}: 1 mutant(s), 1 killed (0 by the memory cap), shard 2/2\n"
 
 
@@ -589,7 +589,7 @@ def test_with_no_shard_named_every_module_runs_as_1_of_1(
             "",
         ),
     )
-    assert ran == [(VENV, ["pkg.x*", "pkg.__main__.x*", "pkg.chain.x*"])]
+    assert ran == [(VENV, ["run", "pkg.x*", "pkg.__main__.x*", "pkg.chain.x*"])]
 
 
 def test_a_shard_whose_modules_hold_no_mutant_is_green_whatever_the_exit(
@@ -1170,14 +1170,14 @@ def interpreter(tmp_path: Path, store: standins.Store) -> str:
     return str(store.plant(tmp_path / "python", body))
 
 
-def test_a_run_starts_mutmut_as_a_module_and_prints_to_the_log(
+def test_mutmut_is_started_as_a_module_and_prints_to_the_log(
     interpreter: str, caps: sessions.Caps, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """`-m mutmut run` and what it is named, under the belt's configuration.
+    """`-m mutmut` and the words given, under the belt's configuration.
 
     Its session is capped at 2 GiB for each of four CPUs (#3211).
     """
-    done = mutants_python.mutate(interpreter, Path.cwd(), ["pkg.x*", "pkg.add.x*"])
+    done = mutants_python.logged(interpreter, Path.cwd(), "run", "pkg.x*", "pkg.add.x*")
     assert done == (3, 0)
     options = shlex.join(["-c", str(pytest_run.CONFIG)])
     assert capfd.readouterr() == (f"-m mutmut run pkg.x* pkg.add.x*\n{options}\n", "")
@@ -1196,7 +1196,7 @@ def test_mutmut_leads_a_session_of_its_own_in_the_tree(
 ) -> None:
     """What the leg ends is mutmut and all it started, never the leg's own."""
     python = store.plant(tmp_path / "python", LEADER)
-    assert mutants_python.mutate(str(python), tmp_path, ["pkg"]) == (0, 0)
+    assert mutants_python.logged(str(python), tmp_path, "prepare") == (0, 0)
     said, where = capfd.readouterr().out.splitlines()
     _, group, _, process = said.split()
     assert group == process
@@ -1221,7 +1221,7 @@ def test_a_stopped_leg_writes_the_status_mutmut_had_come_to(
     python = store.plant(tmp_path / "python", STOPPED)
     out = flushed()
     with pytest.raises(SystemExit) as ended:
-        mutants_python.mutate(str(python), tmp_path, ["pkg"])
+        mutants_python.logged(str(python), tmp_path, "prepare")
     assert ended.value.code == 128 + signal.SIGTERM
     assert out.getvalue().splitlines()[-1] == "2/9"
     assert signal.getsignal(signal.SIGTERM) == outer_stops
@@ -1481,18 +1481,24 @@ def test_a_round_asks_about_one_pragma_of_every_function(four: Four) -> None:
     assert mutants_python.rounds([]) == []
 
 
-# An interpreter whose run keeps the copy it was started in and prints the
-# file `said` beside it, and whose list is the file `results` there.
+# An interpreter whose `prepare` keeps the copy it was started in, says its
+# options and ends as the file `status` beside it, and whose list is the file
+# `results` there.
 GENERATES = """#!/bin/sh
 here="${0%/*}"
 case "$3" in
-run) cp -R . "$here/copy"; echo "$PYTEST_ADDOPTS|$4"; cat "$here/said"; exit 1 ;;
-results) test -d tests && cat "$here/results" ;;
+prepare)
+    cp -R . "$here/copy"
+    echo "$PYTEST_ADDOPTS|$4"
+    echo BrokenProcessPool
+    exit "$(cat "$here/status")"
+    ;;
+results) test -f setup.cfg && cat "$here/results" ;;
 esac
 """
 
 
-def generator(store: standins.Store, folder: Path, said: str, listed: str) -> str:
+def generator(store: standins.Store, folder: Path, status: int, listed: str) -> str:
     """Plant that interpreter.
 
     Returns:
@@ -1501,7 +1507,7 @@ def generator(store: standins.Store, folder: Path, said: str, listed: str) -> st
     """
     here = folder / "generator"
     python = store.plant(here / "python", GENERATES)
-    (here / "said").write_text(f"{said}\n")
+    (here / "status").write_text(str(status))
     (here / "results").write_text(listed)
     return str(python)
 
@@ -1514,23 +1520,21 @@ def test_a_generation_is_of_the_files_alone(
 ) -> None:
     """Each file at its path with the text given, and no test beside them.
 
-    The list is the copy's: where the leg stands holds no `tests/`, and the
+    The list is the copy's: where the leg stands holds no `setup.cfg`, and the
     stand-in lists nothing there.
     """
     monkeypatch.chdir(tmp_path)
     names = ["pkg.m.x_total__mutmut_1", "pkg.m.xǁBoxǁsize__mutmut_1"]
     listed = "".join(f"    {name}: not checked\n" for name in names)
-    venv = generator(store, tmp_path, mutants_python.GENERATED, listed)
+    venv = generator(store, tmp_path, 0, listed)
     sources = {"pkg/deep/n.py": "Y = 2\n", "pkg/m.py": HELD, "pkg/a.py": "Z = 3\n"}
     assert mutants_python.generated(venv, sources) == names
     copy = tmp_path / "generator" / "copy"
     assert {path: (copy / path).read_text() for path in sources} == sources
     assert (copy / "setup.cfg").read_text() == (
         "[mutmut]\nsource_paths =\n    pkg/deep/n.py\n    pkg/m.py\n    pkg/a.py\n"
-        "pytest_add_cli_args_test_selection = tests/\n"
     )
-    assert sorted(p.name for p in copy.iterdir()) == ["pkg", "setup.cfg", "tests"]
-    assert list((copy / "tests").iterdir()) == []
+    assert sorted(p.name for p in copy.iterdir()) == ["pkg", "setup.cfg"]
     assert capped_at(caps) == 8 << 30
 
 
@@ -1558,13 +1562,15 @@ def test_a_generation_mutmut_did_not_finish_is_refused(
 ) -> None:
     """Its list would hold no mutant to judge: its exit and its words."""
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
-    venv = generator(store, tmp_path, "BrokenProcessPool", "")
+    venv = generator(store, tmp_path, 1, "")
     with pytest.raises(findings.RefusedError) as raised:
         mutants_python.generated(venv, {"pkg/m.py": HELD})
     refused = raised.value
-    assert str(refused) == ("mutmut run exited 1 before it had generated the mutants:")
+    assert (
+        str(refused) == "mutmut prepare exited 1 before it had generated the mutants:"
+    )
     options = shlex.join(["-c", str(pytest_run.CONFIG)])
-    assert refused.detail == (f"{options}|no.mutant", "BrokenProcessPool")
+    assert refused.detail == (f"{options}|--no-stats", "BrokenProcessPool")
     assert refused.subject == "python"
 
 
@@ -1573,7 +1579,7 @@ def test_a_generation_the_memory_cap_ended_says_so(
 ) -> None:
     """Beside its exit, as for the run itself (#3211)."""
     caps.ended = "python\n"
-    venv = generator(store, tmp_path, "BrokenProcessPool", "")
+    venv = generator(store, tmp_path, 1, "")
     with pytest.raises(
         findings.RefusedError,
         match=r" the mutants; the memory cap ended a process of it:$",
@@ -1851,7 +1857,9 @@ def test_a_survivor_in_the_other_function_of_the_file_is_not_judged(
         f"{GATED}: 2 mutant(s), 2 killed (0 by the memory cap), shard 1/1",
     ]
     assert asked == [["pkg/sub.py"]]
-    assert ran == [(VENV, ["pkg.sub.x_sub__mutmut_1", "pkg.sub.x_sub__mutmut_2"])]
+    assert ran == [
+        (VENV, ["run", "pkg.sub.x_sub__mutmut_1", "pkg.sub.x_sub__mutmut_2"])
+    ]
 
 
 @pytest.mark.parametrize(
@@ -1933,15 +1941,15 @@ def test_the_gate_starts_from_the_kept_mutants_and_judges_its_own(
     ran = stand_in(
         monkeypatch, 0, LISTED.format(add="killed", sub="survived", double="no tests")
     )
-    mutate = mutants_python.mutate
+    logged = mutants_python.logged
     kept = Path("mutants/pkg/sub.py.meta")
     seen: list[str] = []
 
-    def starting(venv: str, tree: Path, named: list[str]) -> tuple[int, int]:
+    def starting(venv: str, tree: Path, *words: str) -> tuple[int, int]:
         seen.append(kept.read_text())
-        return mutate(venv, tree, named)
+        return logged(venv, tree, *words)
 
-    monkeypatch.setattr(mutants_python, "mutate", starting)
+    monkeypatch.setattr(mutants_python, "logged", starting)
     generates(monkeypatch, EVERY)
     gated([ADDED])
     kept.parent.mkdir(parents=True)
@@ -1949,7 +1957,7 @@ def test_the_gate_starts_from_the_kept_mutants_and_judges_its_own(
     assert launcher.ended(lambda: mutants_python.main(["gate"])) == 0
     out, err = capfd.readouterr()
     assert (seen, kept.read_text()) == (["another function's"], seen[0])
-    assert ran == [(VENV, ["pkg.add.x_add__mutmut_1"])]
+    assert ran == [(VENV, ["run", "pkg.add.x_add__mutmut_1"])]
     assert (judged_since(out)[-1], err) == (
         f"{GATED}: 1 mutant(s), 1 killed (0 by the memory cap), shard 1/1",
         "",
@@ -2124,7 +2132,7 @@ def test_the_shards_share_out_the_mutants_and_not_the_functions(
     for k in range(1, 5):
         monkeypatch.setenv("MUTANTS_SHARD", f"{k}/4")
         assert launcher.ended(lambda: mutants_python.main(["gate"])) == 0
-    shares = [named for _, named in ran]
+    shares = [named for _, (_, *named) in ran]
     assert [len(share) for share in shares] == [22, 22, 22, 21]
     assert sorted(name for share in shares for name in share) == sorted(every)
 
@@ -2268,106 +2276,55 @@ def test_a_mode_the_leg_does_not_have_is_a_usage_error(
 
 # What the runs start from, made by the push (#3310).
 @pytest.fixture
-def filling(
-    tmp_path: Path, mutants_leg: support.Enter, track: support.Track
-) -> list[tuple[str, str]]:
-    """Step into a package of three files, the first of them empty of functions.
-
-    Returns:
-        Each file and its text, in the order the leg takes them.
-
-    """
+def filling(tmp_path: Path, mutants_leg: support.Enter, track: support.Track) -> None:
+    """Step into a package the repository mutates."""
     root = support.package_tree(
         tmp_path / "repo", "add", support.ADD, support.SHARED_TESTS, track=track
     )
-    (root / "pkg" / "sub.py").write_text(support.SUB)
-    track(root)
     mutants_leg(root)
-    names = ("pkg/__init__.py", "pkg/add.py", "pkg/sub.py")
-    return [(name, Path(name).read_text()) for name in names]
 
 
-def makes(
-    monkeypatch: pytest.MonkeyPatch, made: dict[str, list[str]]
-) -> list[dict[str, str]]:
-    """Stand the generation in: the mutants of each file it is given.
-
-    Returns:
-        Each generation's files, with their texts.
-
-    """
-    asked: list[dict[str, str]] = []
-
-    def generated(venv: str, sources: dict[str, str]) -> list[str]:
-        assert venv == VENV
-        asked.append(sources)
-        return [name for path in sources for name in made.get(path, [])]
-
-    monkeypatch.setattr(mutants_python, "generated", generated)
-    return asked
-
-
-def test_the_build_names_mutmut_the_first_mutant_there_is(
-    filling: list[tuple[str, str]],
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+@pytest.mark.usefixtures("filling")
+def test_the_build_has_mutmut_prepare_and_judges_no_mutant(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """One file is asked about at a time, and none after the first that has one.
-
-    The mutant's result is not read: it survived.
-    """
-    first = "pkg.add.x_add__mutmut_1"
-    ran = stand_in(monkeypatch, 0, f"    {first}: survived\n")
-    asked = makes(
-        monkeypatch,
-        {
-            "pkg/add.py": [first, "pkg.add.x_add__mutmut_2"],
-            "pkg/sub.py": ["pkg.sub.x_sub__mutmut_1"],
-        },
-    )
+    """One command, naming no mutant; what its list says of each is not read."""
+    ran = stand_in(monkeypatch, 0, "    pkg.add.x_add__mutmut_1: survived\n")
     assert mutants_python.main(["build"]) == 0
-    assert [[*sources.items()] for sources in asked] == [
-        [filling[0]],
-        [filling[1]],
-    ]
-    assert ran == [(VENV, [first])]
+    assert ran == [(VENV, ["prepare"])]
     assert capfd.readouterr() == (f"{LABEL}: mutants/ is filled\n", "")
 
 
+@pytest.mark.usefixtures("filling")
 def test_the_build_skips_a_tree_that_adopts_nothing(
-    filling: list[tuple[str, str]],
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """By name, and no mutant is asked for."""
-    asked = makes(monkeypatch, {filling[1][0]: ["pkg.add.x_add__mutmut_1"]})
+    """By name, and mutmut is not started."""
+    ran = stand_in(monkeypatch, 0, "")
     Path("setup.cfg").write_text("")
     assert mutants_python.main(["build"]) == 0
     assert capfd.readouterr() == (f"{LABEL}: {NO_SECTION.why}, skipped\n", "")
-    assert asked == []
+    assert ran == []
 
 
+@pytest.mark.usefixtures("filling")
 @pytest.mark.parametrize(
     ("done", "said"),
     [
-        ((3, 0), "exited 3"),
+        ((1, 0), "exited 1"),
         ((0, 1), "exited 0; the memory cap ended a process of it"),
         ((137, 1), "exited 137; the memory cap ended a process of it"),
     ],
     ids=["failed", "a part of it capped", "capped"],
 )
 def test_a_build_that_did_not_end_well_is_refused(
-    done: tuple[int, int],
-    said: str,
-    filling: list[tuple[str, str]],
-    monkeypatch: pytest.MonkeyPatch,
+    done: tuple[int, int], said: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """So no entry is saved of it, nor any result that is the cap's."""
-    makes(monkeypatch, {filling[1][0]: ["pkg.add.x_add__mutmut_1"]})
-    monkeypatch.setattr(mutants_python, "mutate", lambda _venv, _tree, _named: done)
-    with pytest.raises(findings.RefusedError) as raised:
+    """So no entry is saved of it, nor any map that is the cap's."""
+    monkeypatch.setattr(mutants_python, "logged", lambda _venv, _tree, _word: done)
+    with pytest.raises(mutants_python.RunFailedError) as raised:
         mutants_python.main(["build"])
-    assert str(raised.value) == f"mutmut run {said}; see above"
+    assert str(raised.value) == f"mutmut prepare {said}; see above"
     assert raised.value.subject == "python"
 
 
@@ -2375,22 +2332,21 @@ def test_a_build_that_did_not_end_well_is_refused(
 def test_a_build_with_no_pytest_is_refused_as_the_leg_is(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The leg is what lacks it, and nothing is generated."""
-    asked = makes(monkeypatch, {})
+    """The leg is what lacks it, and mutmut is not started."""
+    ran = stand_in(monkeypatch, 0, "")
     monkeypatch.setenv("PATH", support.git_only(tmp_path / "git"))
     with pytest.raises(findings.RefusedError, match=r"^python3 missing ") as raised:
         mutants_python.main(["build"])
-    assert (raised.value.subject, asked) == ("python", [])
+    assert (raised.value.subject, ran) == ("python", [])
 
 
+@pytest.mark.usefixtures("filling")
 def test_a_build_of_a_package_with_no_mutant_is_refused(
-    filling: list[tuple[str, str]], monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """As the leg's own run is, once every file was asked about."""
-    ran = stand_in(monkeypatch, 0, "")
-    asked = makes(monkeypatch, {})
+    """As the leg's own run is: mutmut ends well, and lists none."""
+    stand_in(monkeypatch, 0, "")
     with pytest.raises(findings.RefusedError) as raised:
         mutants_python.main(["build"])
     assert str(raised.value) == "mutmut generated no mutant"
     assert raised.value.subject == "python"
-    assert (len(asked), ran) == (len(filling), [])

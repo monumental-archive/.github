@@ -58,14 +58,13 @@ to: a file whose text is the one its mutants were made from is not
 generated again, and the tests are measured again only where a change can
 have moved which of them reach what. The leg leaves the directory alone,
 and takes what it judges from its own mutants, which mutmut tests afresh
-since they are named to it. `build` fills one from nothing: mutmut has no
-command that only prepares, so it is given one mutant, for which it
-generates the whole package and runs the whole suite for its map. That
-mutant's result is not read. ci.yml's `python-mutants-build` runs it on the
-push to the default branch and saves the directory, for the gate's runners
-and the weekly run's. It starts it as `test:python-mutants build`, the task
-the gate's runners start, since the whole suite needs the tools of the
-environments a repository gives that task (#3894).
+since they are named to it. `build` fills one from nothing by `mutmut
+prepare`, which generates the whole package, runs the whole suite for its map
+and stops (#3916). ci.yml's `python-mutants-build` runs it on the push to the
+default branch and saves the directory, for the gate's runners and the weekly
+run's. It starts it as `test:python-mutants build`, the task the gate's
+runners start, since the whole suite needs the tools of the environments a
+repository gives that task (#3894).
 
 A KEPT MAP IS TRUSTED FOR A KILL ALONE (#3310). mutmut compares functions
 and test files itself; of a `conftest.py`, or a file that is not Python, it
@@ -159,10 +158,11 @@ log names the functions a shard judges, each with its count. mutmut's
 limits on a mutant stand in the gate too.
 
 THE GATE'S MUTANTS ARE LISTED WITHOUT A TEST (#3829), as a pragma's are:
-mutmut generates a scratch copy of the files that hold a touched
-function, and its list names each mutant. Every shard lists them the same
-way, and hands mutmut the names of its own. mutmut judges the mutants it
-is named and no other, and one it was named and does not list is red.
+`mutmut prepare --no-stats` generates the mutants of a scratch copy of the
+files that hold a touched function, and mutmut's list names each. Every
+shard lists them the same way, and hands mutmut the names of its own. mutmut
+judges the mutants it is named and no other, and one it was named and does
+not list is red.
 
 THE GATE LISTS BEFORE A RUNNER STARTS (#3829). `listing`, a job of its
 own, counts that population and starts one runner for every SLICE of it
@@ -241,17 +241,11 @@ RESULT = re.compile(r"\s*(\S+): (.+)")
 MUTANT = re.compile(r"(?P<module>.+)\.x[_ǁ](?P<function>[^.]+)__mutmut_[0-9]+")
 # The least seconds between two of mutmut's statuses in the log.
 MINUTE = 60
-# A scratch copy's configuration: mutmut's defaults are its maximum, and
-# its `tests/` is there and empty.
+# A scratch copy's configuration: mutmut's defaults are its maximum.
 ASKING = """[mutmut]
 source_paths =
     {files}
-pytest_add_cli_args_test_selection = tests/
 """
-# A pattern no mutant's name matches, and what mutmut says where it has
-# generated every mutant and pytest then found no test (its status 5).
-NO_MUTANT = "no.mutant"
-GENERATED = "failed to collect stats. runner returned 5"
 # What the leg says of a package that holds nothing to judge.
 EMPTY = "mutmut generated no mutant"
 
@@ -490,10 +484,8 @@ def mutmut(venv: str, *words: str) -> list[str]:
     return [venv, "-m", "mutmut", *words]
 
 
-def mutate(venv: str, tree: Path, named: list[str]) -> tuple[int, int]:
-    """Run mutmut on a tree's named mutants, its progress the job's log.
-
-    Each is a mutant's name, or a pattern of several's.
+def logged(venv: str, tree: Path, *words: str) -> tuple[int, int]:
+    """Run a command of mutmut's on a tree, its progress the job's log.
 
     The status it ended on is written however the run ends, a stop the
     leg was sent included.
@@ -503,7 +495,7 @@ def mutate(venv: str, tree: Path, named: list[str]) -> tuple[int, int]:
         it (`limits.noted`).
 
     """
-    argv = mutmut(venv, "run", *named)
+    argv = mutmut(venv, *words)
     progress = Progress(time.monotonic)
     with (
         tempfile.TemporaryDirectory() as scratch,
@@ -768,15 +760,14 @@ def generated(venv: str, sources: dict[str, str]) -> list[str]:
         for path, source in sources.items():
             (copy / path).parent.mkdir(parents=True, exist_ok=True)
             (copy / path).write_text(source)
-        (copy / "tests").mkdir()
         (copy / SETUP).write_text(ASKING.format(files="\n    ".join(sources)))
         cap = limits.whole_session(copy / limits.CAPPED)
         status, said = session.in_session(
-            mutmut(venv, "run", NO_MUTANT), environment(), copy, cap
+            mutmut(venv, "prepare", "--no-stats"), environment(), copy, cap
         )
-        if GENERATED not in said:
+        if status != 0:
             raise findings.RefusedError(
-                f"mutmut run exited {status} before it had generated the mutants"
+                f"mutmut prepare exited {status} before it had generated the mutants"
                 f"{limits.blame(limits.noted(cap.capped))}:",
                 decoded.lines(said),
                 subject=LANGUAGE,
@@ -902,12 +893,12 @@ def prepare() -> list[str] | Skip:
 
 
 class RunFailedError(findings.RefusedError):
-    """A run of mutmut's that did not end well, or that the memory cap cut."""
+    """A command of mutmut's that did not end well, or that the memory cap cut."""
 
-    def __init__(self, status: int, capped: int) -> None:
-        """Say its exit, and whether the cap ended part of it."""
+    def __init__(self, command: str, status: int, capped: int) -> None:
+        """Say its command and its exit, and whether the cap ended part of it."""
         super().__init__(
-            f"mutmut run exited {status}{limits.blame(capped)}; see above",
+            f"mutmut {command} exited {status}{limits.blame(capped)}; see above",
             subject=LANGUAGE,
         )
 
@@ -927,6 +918,8 @@ class Ran(NamedTuple):
 def ran(venv: str, named: list[str]) -> Ran:
     """Run mutmut on the checkout's named mutants, and read its list.
 
+    Each is a mutant's name, or a pattern of several's.
+
     mutmut starts from the `mutants/` that is there, whose list holds what
     earlier runs found of the mutants not named here.
 
@@ -935,7 +928,7 @@ def ran(venv: str, named: list[str]) -> Ran:
 
     """
     tree = Path.cwd()
-    status, capped = mutate(venv, tree, named)
+    status, capped = logged(venv, tree, "run", *named)
     return Ran(status, capped, listed(listing(venv, tree)))
 
 
@@ -965,7 +958,7 @@ def found(done: Ran, named: Iterable[str], paths: dict[str, str]) -> dict[str, s
 
     """
     if done.status != 0:
-        raise RunFailedError(done.status, done.capped)
+        raise RunFailedError("run", done.status, done.capped)
     judged = {name: done.every.get(name, UNLISTED) for name in named}
     return at_cap(judged, paths) if done.capped else judged
 
@@ -1113,13 +1106,11 @@ def list_mutants(most: int) -> int:
 def build() -> int:
     """Fill `mutants/` for the leg's runs to start from, and judge nothing (#3310).
 
-    mutmut is given the first mutant of the first adopted file that has one.
-
     Returns:
         0 when it is filled, or the leg skips.
 
     Raises:
-        RunFailedError: the run failed, or the memory cap ended part of it,
+        RunFailedError: mutmut failed, or the memory cap ended part of it,
             whose result would be kept.
         findings.RefusedError: the package has no mutant.
 
@@ -1128,19 +1119,12 @@ def build() -> int:
     if isinstance(files, Skip):
         return skipped(files.why, subject=LANGUAGE)
     venv = pytest_env.python(subject=LANGUAGE)
-    first = next(
-        (
-            name
-            for path in files
-            for name in generated(venv, {path: decoded.text_file(Path(path))})
-        ),
-        None,
-    )
-    if first is None:
-        raise findings.RefusedError(EMPTY, subject=LANGUAGE)
-    status, capped = mutate(venv, Path.cwd(), [first])
+    tree = Path.cwd()
+    status, capped = logged(venv, tree, "prepare")
     if status != 0 or capped:
-        raise RunFailedError(status, capped)
+        raise RunFailedError("prepare", status, capped)
+    if not listed(listing(venv, tree)):
+        raise findings.RefusedError(EMPTY, subject=LANGUAGE)
     workflow_command.say(f"{label(LANGUAGE)}: {COPY}/ is filled")
     return 0
 
