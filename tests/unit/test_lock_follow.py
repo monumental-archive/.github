@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import launcher, lock_follow, mise_lock
+from belt import decoded, launcher, lock_follow, mise_lock
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -192,7 +192,7 @@ def test_the_locks_are_solved_for_the_fixed_machine(tree: Tree) -> None:
     tree.monkeypatch.setenv("CONDA_OVERRIDE_OSX", "26.0")
     tree.plant(HELD)
     assert tree.follow({}) == 0
-    machine = json.loads(tree.log.with_name("log.machine").read_text())
+    machine = decoded.json_file(tree.log.with_name("log.machine"))
     assert machine == mise_lock.NONE | mise_lock.SYSTEMS[sys.platform]
 
 
