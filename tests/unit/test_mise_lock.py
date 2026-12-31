@@ -87,7 +87,7 @@ def test_a_platforms_run_holds_its_row_alone(key: str) -> None:
 FIRST = (["mise", "lock"], {"PATH": "/bin"} | NO_GPU)
 
 
-def test_a_tree_never_locked_is_asked_for_its_platforms_then_locked_for_each(
+def test_a_tree_never_locked_keeps_nothing_of_its_first_run(
     tmp_path: Path,
 ) -> None:
     """What the first run wrote, for this machine, is gone before the second.
