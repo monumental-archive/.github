@@ -3,9 +3,9 @@
 The properties of `test_adoption_population.py`'s fixed rows (#1548),
 over generated population documents:
 
-- Invariance (V): every member owes `ci`, `dependencies`, `deep-tests`
-  and `records`, and none owes `audit`; a member that is not the canon
-  owes `public-api` and `own-audits`; a public one owes `scorecard`
+- Invariance (V): every member owes `ci`, `dependencies`, `deep-tests`,
+  `records` and `own-audits`, and none owes `audit`; a member that is not
+  the canon owes `public-api`; a public one owes `scorecard`
   and `dependency-review`, a private one never does;
   `source-attest` is owed exactly when the member is on the source
   track, `release` and `publish` exactly when it has released.
@@ -106,10 +106,9 @@ def test_what_a_member_owes(case: tuple[MemberDoc, bool]) -> None:
     owed = {
         artifact for artifact, _ in ap.obligations(ap.Member.of(member, "m"), canon)
     }
-    assert {"ci", "dependencies", "deep-tests", "records"} <= owed
+    assert {"ci", "dependencies", "deep-tests", "records", "own-audits"} <= owed
     assert "audit" not in owed
     assert ("public-api" in owed) == (not is_canon)
-    assert ("own-audits" in owed) == (not is_canon)
     public = member["visibility"] != "private"
     assert ("scorecard" in owed) == public
     assert ("dependency-review" in owed) == public

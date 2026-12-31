@@ -186,6 +186,7 @@ def test_alternate_names_are_offered() -> None:
     assert "self-dependencies.yml" in owed["dependencies"]
     assert "self-deep-tests.yml" in owed["deep-tests"]
     assert "self-records.yml" in owed["records"]
+    assert "self-own-audits.yml" in owed["own-audits"]
 
 
 def test_the_retired_stub_alone_names_the_five() -> None:
@@ -208,18 +209,19 @@ def test_a_set_missing_records_names_it() -> None:
     assert unmet(app, present) == expected
 
 
-def test_the_canon_passes_on_its_three_self_callers() -> None:
-    """The canon's identity owes three subjects, met by self-* (#1858)."""
+def test_the_canon_passes_on_its_self_callers() -> None:
+    """The canon's identity owes four subjects, met by self-* (#1858, #3926)."""
     canon = member(CANON, tracks=[], visibility="private")
     present = {
         "gate.yml",
         "self-dependencies.yml",
         "self-deep-tests.yml",
         "self-records.yml",
+        "self-own-audits.yml",
     }
     assert unmet(canon, present) == []
+    assert unmet(canon, present - {"self-own-audits.yml"}) == ["own-audits"]
     assert "public-api" not in names(canon)
-    assert "own-audits" not in names(canon)
 
 
 # Documents this reader refuses, each with the message it must print.

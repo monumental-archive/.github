@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 OWNER = "example-org"
 TASK = "audit:adoption"
 IDENTITY = 'owner = "example-org"\nrepo = "canon"\n'
-# Everything a private exclusion owes, and the canon's own three
+# Everything a private exclusion owes, and the canon's own four
 # self-callers: what the clean org's two members carry.
 APP = ["ci.yml", "dependencies.yml", "deep-tests.yml", "records.yml"]
 APP_STUBS = [*APP, "public-api.yml", "own-audits.yml"]
@@ -56,6 +56,7 @@ CANON_STUBS = [
     "self-dependencies.yml",
     "self-deep-tests.yml",
     "self-records.yml",
+    "self-own-audits.yml",
 ]
 
 GH_STUB = """#!/usr/bin/env bash
@@ -242,7 +243,7 @@ def org(tmp_path: Path, tools: Tools) -> Planted:
     return Planted(tmp_path, tools)
 
 
-CLEAN = "audit:adoption: 2 roster repo(s), 10 derived obligations, no silent gaps\n"
+CLEAN = "audit:adoption: 2 roster repo(s), 11 derived obligations, no silent gaps\n"
 
 
 def test_a_clean_org_passes_and_counts(org: Planted) -> None:
@@ -272,7 +273,7 @@ def test_an_unread_member_does_not_end_the_judging() -> None:
     walk = audit_adoption.Walk()
     walk.judge(pop, {"canon": set(CANON_STUBS)}, "canon", [])
     none: list[str] = []
-    assert (walk.checked, walk.gaps) == (4, none)
+    assert (walk.checked, walk.gaps) == (5, none)
 
 
 def test_an_untracked_roster_is_red(org: Planted) -> None:
@@ -522,7 +523,7 @@ def test_a_dated_opt_out_row_excuses_one_gap(org: Planted) -> None:
     org.optout("# comment\napp\tscorecard  2026-12-04 waiting on the stub\n")
     done = org.run_audit()
     assert (done.returncode, done.stderr) == (0, ""), done.stderr
-    assert done.stdout == CLEAN.replace("10 derived", "12 derived")
+    assert done.stdout == CLEAN.replace("11 derived", "13 derived")
 
 
 @pytest.mark.parametrize(

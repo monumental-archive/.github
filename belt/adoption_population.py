@@ -27,8 +27,8 @@ listing — and reads that document as `belt audit-adoption`
 thing that is the canon's: which house workflows a member owes.
 
   ci, dependencies,       every member, always. These ask no track
-  deep-tests, records     question — they are hygiene a repository
-                          owes whatever it publishes, and `ci` is owed
+  deep-tests, records,    question — they are hygiene a repository
+  own-audits              owes whatever it publishes, and `ci` is owed
                           by one that publishes nothing. Being listed
                           at all is what puts a repository under them
                           (stele#181). The scheduled checks are one
@@ -36,14 +36,11 @@ thing that is the canon's: which house workflows a member owes.
                           the single `audit.yml` stub they replaced
                           satisfies none of them.
 
-  public-api, own-audits  every member but the canon itself (the
+  public-api              every member but the canon itself (the
                           repository named on the command line, read
                           from security/identity.toml). The canon
                           publishes no API with a registry baseline,
-                          so it has no subject for the first (#1858).
-                          The caller of its own audit tasks,
-                          self-own-audits.yml, is held in its gate by
-                          lint:audit-scheduled (#3926).
+                          so it has no subject for it (#1858).
 
   scorecard               members the forge does not list as private.
                           Scorecard scores a public repository and
@@ -90,7 +87,7 @@ DEPENDENCIES = ("dependencies.yml", "self-dependencies.yml")
 DEEP_TESTS = ("deep-tests.yml", "self-deep-tests.yml")
 PUBLIC_API = ("public-api.yml",)
 RECORDS = ("records.yml", "self-records.yml")
-OWN_AUDITS = ("own-audits.yml",)
+OWN_AUDITS = ("own-audits.yml", "self-own-audits.yml")
 SCORECARD = ("scorecard.yml",)
 SOURCE_ATTEST = ("source-attest.yml",)
 DEPENDENCY_REVIEW = ("dependency-review.yml", "self-dependency-review.yml")
@@ -232,7 +229,7 @@ def obligations(member: Member, canon: str) -> list[tuple[str, tuple[str, ...]]]
     """Derive what one member owes from what its membership makes apply.
 
     `canon` is the canon's own repository name: the one member that owes
-    no `public-api` or `own-audits` stub, for the reasons above.
+    no `public-api` stub, having no subject for it.
 
     Returns:
         Each owed artifact with the workflow filenames that satisfy it.
@@ -245,7 +242,8 @@ def obligations(member: Member, canon: str) -> list[tuple[str, tuple[str, ...]]]
         ("records", RECORDS),
     ]
     if member.repo != canon:
-        owed.extend((("public-api", PUBLIC_API), ("own-audits", OWN_AUDITS)))
+        owed.append(("public-api", PUBLIC_API))
+    owed.append(("own-audits", OWN_AUDITS))
     if member.visibility != "private":
         owed.extend(
             (("scorecard", SCORECARD), ("dependency-review", DEPENDENCY_REVIEW)),
