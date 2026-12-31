@@ -8,13 +8,12 @@ a connection answered here), and ends it as the launcher does.
 import datetime as dt
 import json
 import urllib.parse
-import urllib.request
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import gate_cache_prune, launcher, typed_std
+from belt import gate_cache_prune, launcher
 from tests.support import hosting
 from tests.support import shared as support
 
@@ -118,7 +117,7 @@ def forge(
     """
     as_task(TASK)
     monkeypatch.setenv("GH_TOKEN", support.FAKE_CREDENTIAL)
-    monkeypatch.setenv("GITHUB_API_URL", f"{API}/")
+    monkeypatch.setenv("GITHUB_API_URL", API)
     monkeypatch.setenv("GITHUB_REPOSITORY", "monumental-archive/example")
     monkeypatch.setenv("GITHUB_REF", MAIN)
     host = Forge()
@@ -339,51 +338,20 @@ def test_a_listing_that_is_not_githubs_is_a_refusal(
     )
 
 
-# How GitHub is asked.
-def test_github_is_asked_as_its_api_is(
+# How GitHub is asked: belt/github_api.py's own rows hold the rest.
+def test_the_caches_are_asked_for_with_the_token_of_the_job(
     forge: Forge, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The API's address, media type, version and token, on both requests."""
+    """The listing, oldest first, and then the one delete."""
     forge.holds(Held("a-1", 1, 1), Held("a-2", 2, 2))
     assert pruned(capfd)[0] == 0
-    listing, deletion = forge.asked
     query = "ref=refs%2Fheads%2Fmain&sort=created_at&direction=asc&per_page=100&page=1"
-    assert (listing.method, listing.target) == ("GET", f"{CACHES}?{query}")
-    assert (deletion.method, deletion.target) == ("DELETE", f"{CACHES}/1")
-    for one in forge.asked:
-        assert one.origin == f"{API}:443"
-        assert one.headers["accept"] == "application/vnd.github+json"
-        assert one.headers["x-github-api-version"] == "2022-11-28"
-        assert one.headers["authorization"] == f"Bearer {support.FAKE_CREDENTIAL}"
-
-
-@pytest.mark.parametrize("unset", ["", None])
-def test_the_api_is_githubs_own_where_none_is_named(
-    forge: Forge,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-    unset: str | None,
-) -> None:
-    """GITHUB_API_URL unset or empty."""
-    monkeypatch.delenv("GITHUB_API_URL")
-    if unset is not None:
-        monkeypatch.setenv("GITHUB_API_URL", unset)
-    assert pruned(capfd)[0] == 0
-    assert [one.origin for one in forge.asked] == ["https://api.github.com:443"]
-
-
-def test_the_token_follows_no_redirect(
-    forge: Forge, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Another host is asked for the page without it."""
-    elsewhere = "https://elsewhere.example.test/x?page=away"
-    forge.said["GET", "1"] = hosting.respond(302, headers={"Location": elsewhere})
-    forge.said["GET", "away"] = hosting.respond(200, b'{"actions_caches": []}')
-    assert pruned(capfd)[0] == 0
-    first, second = forge.asked
-    assert "authorization" in first.headers
-    assert second.origin == "https://elsewhere.example.test:443"
-    assert "authorization" not in second.headers
+    assert [(one.method, one.target) for one in forge.asked] == [
+        ("GET", f"{CACHES}?{query}"),
+        ("DELETE", f"{CACHES}/1"),
+    ]
+    tokens = {one.headers["authorization"] for one in forge.asked}
+    assert tokens == {f"Bearer {support.FAKE_CREDENTIAL}"}
 
 
 @pytest.mark.parametrize("name", ["GH_TOKEN", "GITHUB_REPOSITORY", "GITHUB_REF"])
@@ -397,18 +365,3 @@ def test_an_input_not_set_is_a_refusal(
     monkeypatch.delenv(name)
     assert pruned(capfd) == (1, NONE, [f"{TASK}: {name} must be set"])
     assert forge.asked == []
-
-
-def test_a_request_waits_a_minute_and_no_longer(
-    forge: Forge, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A host that never answers does not hold the job."""
-    waits: list[float] = []
-
-    def answered(_: urllib.request.Request, *, timeout: float) -> typed_std.Answer:
-        waits.append(timeout)
-        return typed_std.Answer(200, b'{"actions_caches": []}', "")
-
-    monkeypatch.setattr(typed_std, "answered", answered)
-    assert pruned(capfd)[0] == 0
-    assert (waits, forge.asked) == ([60], [])

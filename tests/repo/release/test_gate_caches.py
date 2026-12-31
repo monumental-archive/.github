@@ -2644,6 +2644,16 @@ def saves_any(job: Job) -> bool:
     return any(writes(step) for step in workflow_yaml.steps(job))
 
 
+def holds(document: dict[str, object], job: Job) -> dict[str, str]:
+    """Read what a job may do: its own block, or the workflow's where it has none.
+
+    Returns:
+        Each scope it holds, and how.
+
+    """
+    return table(job if "permissions" in job else document, "permissions")
+
+
 def prune_findings(text: str) -> list[str]:
     """Hold the job that deletes what a push replaced (#3908).
 
@@ -2653,11 +2663,12 @@ def prune_findings(text: str) -> list[str]:
         what it holds and what it runs.
 
     """
-    jobs = workflow_yaml.jobs(parsed(text))
+    document = parsed(text)
+    jobs = workflow_yaml.jobs(document)
     out = [
         f"{job_id}: holds actions: write"
         for job_id, job in jobs.items()
-        if job_id != PRUNER and table(job, "permissions").get("actions") == "write"
+        if job_id != PRUNER and holds(document, job).get("actions") == "write"
     ]
     if PRUNER not in jobs:
         return [*out, f"{PRUNER}: no such job"]
@@ -2706,6 +2717,17 @@ def test_a_caller_job_that_may_delete_entries_is_named(job_id: str) -> None:
         )
     assert held != job
     assert prune_findings(plant(job, held)) == [f"{job_id}: holds actions: write"]
+
+
+def test_a_workflow_that_lets_every_job_delete_entries_is_named() -> None:
+    """Planted: the grant at the top, which each job with no block of its own takes."""
+    top = "\npermissions:\n"
+    jobs = workflow_yaml.jobs(parsed(real()))
+    taking = [job_id for job_id, job in jobs.items() if "permissions" not in job]
+    assert {"gate", "pgrx", "python-mutants"} <= set(taking)
+    assert prune_findings(plant(top, f"{top}  actions: write\n")) == [
+        f"{job_id}: holds actions: write" for job_id in taking
+    ]
 
 
 @pytest.mark.parametrize(

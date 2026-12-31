@@ -27,7 +27,7 @@ binary units GitHub counts its limit in. An entry already gone is no failure.
 Any other answer that is not a success is a refusal that names the key.
 
 GH_TOKEN needs `actions: write`. The repository is GITHUB_REPOSITORY, the ref
-GITHUB_REF, the API GITHUB_API_URL (https://api.github.com when unset).
+GITHUB_REF; belt/github_api.py says how GitHub is asked.
 
 Usage:
   belt gate-cache-prune
@@ -35,16 +35,14 @@ Usage:
 
 import argparse
 import datetime as dt
-import os
 import time
 import urllib.parse
 from http import HTTPStatus
 from typing import NamedTuple
 
-from belt import decoded, findings, inputs, typed_std, workflow_command
+from belt import decoded, findings, github_api, inputs, typed_std, workflow_command
 
 NAME = "gate-cache-prune"
-ANSWER_SECONDS = 60
 # The most entries GitHub lists on a page.
 PAGE = 100
 # What GitHub asks a client that makes many deletes to leave between two, or
@@ -149,8 +147,8 @@ def replaced(held: list[Entry]) -> list[Entry]:
     return [entry for entry in held if kept[entry.replaces] is not entry]
 
 
-def ask(method: str, path: str, about: str) -> typed_std.Answer:
-    """Make one request of the repository's caches.
+def ask(method: str, rest: str, about: str) -> typed_std.Answer:
+    """Make one request of the repository's caches, `rest` the end of its path.
 
     Returns:
         The answer, whatever its status.
@@ -159,23 +157,9 @@ def ask(method: str, path: str, about: str) -> typed_std.Answer:
         findings.RefusedError: none came, naming what was asked about.
 
     """
-    api = (os.environ.get("GITHUB_API_URL") or "https://api.github.com").rstrip("/")
-    repository = inputs.required("GITHUB_REPOSITORY")
-    request = typed_std.request(
-        f"{api}/repos/{repository}/actions/caches{path}",
-        headers={
-            "Accept": "application/vnd.github+json",  # pragma: no mutate -- urllib's add_header capitalises a header's name, so no request tells its case; the value is asserted by test_github_is_asked_as_its_api_is
-            "X-GitHub-Api-Version": "2022-11-28",  # pragma: no mutate -- urllib's add_header capitalises a header's name, so no request tells its case; the value is asserted by test_github_is_asked_as_its_api_is
-        },
-        method=method,
-    )
-    # Unredirected: the token goes to the API and to no other host.
-    request.add_unredirected_header(
-        "Authorization",  # pragma: no mutate -- urllib sends a header's name in title case, whatever case it is given
-        f"Bearer {inputs.required('GH_TOKEN')}",
-    )
+    path = f"repos/{inputs.required('GITHUB_REPOSITORY')}/actions/caches{rest}"
     try:
-        return typed_std.answered(request, timeout=ANSWER_SECONDS)
+        return github_api.answered(method, path, token=inputs.required("GH_TOKEN"))
     except typed_std.NoAnswerError as err:
         raise findings.RefusedError(f"{about}: {err.reason}") from err
 

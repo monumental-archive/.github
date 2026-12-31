@@ -173,6 +173,7 @@ from belt import (
     decoded,
     finding_records,
     findings,
+    github_api,
     inputs,
     pinned,
     typed_std,
@@ -196,7 +197,6 @@ TAIL_LINES = 60
 TAIL_CHARS = 4000
 STEP_LINES = 200
 STEP_CHARS = 12000
-LOG_TIMEOUT = 60
 BODY_LIMIT = 60000
 ERROR_MARK = "##[error]"
 STEP_MARK = "##[group]Run "
@@ -665,24 +665,11 @@ def job_log(repo: str, job_id: int) -> str:
 
     """
     token = os.environ.get("GH_TOKEN")
-    api = (os.environ.get("GITHUB_API_URL") or "https://api.github.com").rstrip("/")
     path = f"repos/{repo}/actions/jobs/{job_id}/logs"
     if not token:
         raise StandingIssueError(f"GET {path}: GH_TOKEN is not set")
     try:
-        request = typed_std.request(
-            f"{api}/{path}",
-            headers={
-                "Accept": "application/vnd.github+json",  # pragma: no mutate -- urllib's add_header capitalises a header's name, so no request tells its case; the value is asserted by test_the_log_is_asked_of_the_api
-                "X-GitHub-Api-Version": "2022-11-28",  # pragma: no mutate -- urllib's add_header capitalises a header's name, so no request tells its case; the value is asserted by test_the_log_is_asked_of_the_api
-            },
-        )
-        # Unredirected: the token goes to the API, never to the blob host.
-        request.add_unredirected_header(
-            "Authorization",  # pragma: no mutate -- urllib sends a header's name in title case, whatever case it is given
-            f"Bearer {token}",
-        )
-        answer = typed_std.answered(request, timeout=LOG_TIMEOUT)
+        answer = github_api.answered("GET", path, token=token)
     except typed_std.NotAResponseError as err:
         raise StandingIssueError(f"GET {path} failed: {err}") from err
     except typed_std.NoAnswerError as err:
