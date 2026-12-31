@@ -489,17 +489,18 @@ options:
   --legs LEGS
 """,
     "gate-cache-key": """\
-usage: belt gate-cache-key [-h] {tool,built,includes,cargo,mutmut} ...
+usage: belt gate-cache-key [-h] {tool,built,includes,cargo,go,mutmut} ...
 
 Name the gate's caches: the tool cache, and what the others are made from.
 
 positional arguments:
-  {tool,built,includes,cargo,mutmut}
+  {tool,built,includes,cargo,go,mutmut}
     tool                name the tool cache (#1406)
     built               say whether the job built a tool (#3460)
     includes            hold where mise keeps its copy of the canon (#3594)
     cargo               digest the compiler and the inputs the cargo caches
                         hold
+    go                  digest the modules and the code the Go caches hold
     mutmut              digest the lock mutmut is built from (#3310)
 
 options:
@@ -580,7 +581,15 @@ options:
   -h, --help  show this help message and exit
 """,
     "gate-cache-key cargo": """\
-usage: belt gate-cache-key cargo [-h]
+usage: belt gate-cache-key cargo [-h] [--own-crates]
+
+options:
+  -h, --help    show this help message and exit
+  --own-crates  name the code of the workspace's own crates in `content`
+                (#3934)
+""",
+    "gate-cache-key go": """\
+usage: belt gate-cache-key go [-h]
 
 options:
   -h, --help  show this help message and exit

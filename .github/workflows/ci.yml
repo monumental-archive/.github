@@ -58,11 +58,15 @@ permissions:
 # The fallback is the other half. Off the default branch a restore may
 # take the nearest earlier entry by prefix — the default branch's last
 # — so a pin or lockfile change compiles or installs the difference
-# instead of everything. ON the default branch it may not: a fallback
-# there, saved back under the new key, carried every version ever used
-# forward (#1285, #1330), so the default branch takes an exact hit or
-# builds clean, or from a part of the same key's own build (#3421): what
-# a row that ended red or was cut off had built, kept as `partial-<key>`.
+# instead of everything. ON the default branch it may not take one made
+# from other inputs: saved back under the new key, it carried every
+# version ever used forward (#1285, #1330). So the default branch takes an
+# exact hit, or a part of the same key's own build (#3421): what a row that
+# ended red or was cut off had built, kept as `partial-<key>`. An entry
+# that holds a build of the repository's own code names that code last
+# in its key (#3934), and there the default branch then takes the last
+# entry of the same inputs, which differs in that build alone, builds the
+# difference and saves it. Where nothing of these is kept, it builds clean.
 # An entry is written once for its key, so a part never takes the key the
 # whole belongs under: it is no exact hit, and the next green row writes
 # the whole. It is named in front, so no pull request's fallback, a prefix
@@ -578,6 +582,18 @@ jobs:
           MISE_TASK_CACHE: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && 'write-only' || 'read-only' }}
         run: mise run belt -- gate-shard belt-lints "${SHARD}" "${OF}"
 
+      # THE GO CACHES NAME THE CODE THEY ARE A BUILD OF (#3934). `inputs`
+      # is the digest of the tracked go.sum files; `content`, which the
+      # key ends in, is that and, after a `_`, the digest of the files Go
+      # names for the packages of each module. So a push that changes the
+      # code saves the entry again.
+      - name: Name the code the Go caches hold
+        id: go-key
+        if: ${{ matrix.leg != 'properties' && hashFiles('go.sum') != '' }}
+        env:
+          MISE_ENV: go
+        run: mise run belt -- own-config mise run belt -- gate-cache-key go
+
       # unattested-path: this gate signs and publishes nothing, so
       # the cold-build rule (#117, docs/release.md) permits the Go
       # module and build caches exactly here. Each cache carries
@@ -592,13 +608,14 @@ jobs:
       # branch's entries, and since #1406 it writes none at all. A
       # stale cache is a slower run, never a wrong one.
       #
-      # On the default branch the Go cache takes an exact hit or
-      # nothing (#1285). With restore-keys there, a go.sum change
-      # restored the last cache, the run added to it and saved the
-      # whole under the new key, so every module version ever used
-      # rode along (stele: 1.87 GB restored in 3m58s, where one run's
-      # fill is 775 MB in 17s); so a go.sum change is one cold run on
-      # the default branch, 247s on stele. Every other ref takes the
+      # On the default branch the Go cache takes an exact hit, a part of
+      # it, or the last entry of the same go.sum files (#1285, #3934).
+      # With a fallback past those there, a go.sum change restored the
+      # last cache, the run added to it and saved the whole under the new
+      # key, so every module version ever used rode along (stele: 1.87 GB
+      # restored in 3m58s, where one run's fill is 775 MB in 17s); so a
+      # go.sum change is one cold run on the default branch, 247s on
+      # stele, and a change of the code alone builds the difference. Every other ref takes the
       # fallback and saves nothing (#1406): a pull request or queue
       # entry that changes go.sum starts from the default branch's last
       # cache and compiles the difference, and what it carried over is
@@ -624,12 +641,15 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: gate-go-v2-${{ steps.building.outputs.go || matrix.slot }}-${{ runner.os }}-${{ hashFiles('go.sum') }}
-          restore-keys: >-
+          key: gate-go-v2-${{ steps.building.outputs.go || matrix.slot }}-${{ runner.os }}-${{ steps.go-key.outputs.content }}
+          restore-keys: |
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
             && format('gate-go-v2-{0}-{1}-', steps.building.outputs.go || matrix.slot, runner.os)
             || format('partial-gate-go-v2-{0}-{1}-{2}', steps.building.outputs.go || matrix.slot,
-            runner.os, hashFiles('go.sum')) }}
+            runner.os, steps.go-key.outputs.content) }}
+            ${{ env.ORG_GATE_CACHE_FALLBACK != 'true'
+            && format('gate-go-v2-{0}-{1}-{2}_', steps.building.outputs.go || matrix.slot,
+            runner.os, steps.go-key.outputs.inputs) || '' }}
 
       # THE CARGO CACHES NAME THEIR COMPILER (#1864). `target` is what
       # the compiler that built it made, and a key on Cargo.lock alone
@@ -647,22 +667,27 @@ jobs:
       # toolchain the build takes from the image (`cc`, `c++`, `clang`,
       # the C library; #2066) and every tracked cargo manifest,
       # lockfile, toolchain file and mise config, the commit the belt is
-      # included at among them (#3459). The key carries it after the digest; the fallback prefix
-      # does not.
+      # included at among them (#3459). And it writes `content` (#3934),
+      # what the key ends in after the digest: for a test row, which keeps
+      # the build of the repository's own crates, `inputs` and then the
+      # digest of their code; for a lint row, which checks them whole in
+      # seconds and keeps no incremental data, `inputs` alone.
       - name: Name the compiler the cargo caches hold
         id: rustc
         if: ${{ matrix.leg != 'properties' && hashFiles('Cargo.lock') != '' }}
         env:
           MISE_ENV: rust
-        run: mise run belt -- own-config mise run belt -- gate-cache-key cargo
+          OWN_CRATES: ${{ matrix.leg == 'test' && 'true' || '' }}
+        run: mise run belt -- own-config mise run belt -- gate-cache-key cargo ${OWN_CRATES:+--own-crates}
 
       # unattested-path: same standing as the Go caches above — this
       # gate signs and publishes nothing, cargo checks every registry
       # source against Cargo.lock, and GitHub scopes cache writes per
       # branch; since #1406 only the default branch writes at all.
-      # Marked per declaration (#676). The fallback is off the default
-      # branch only, for the Go cache's reason: a fallback restored and
-      # saved back under a new key is the growth #1330 measured.
+      # Marked per declaration (#676). The fallback to any entry of the
+      # same compiler is off the default branch only, for the Go cache's
+      # reason: one restored and saved back under new inputs is the growth
+      # #1330 measured.
       #
       # No pgrx file rides with `target` (#1940): the belt registers no
       # Postgres in a config.toml, and each build's Postgres is a clone
@@ -675,19 +700,24 @@ jobs:
       # each lint shard keeps its own (#2049). The key and its fallback
       # carry the compiler's digest (#1864), named in the step above.
       #
-      # THE KEY NAMES WHAT DECIDES THE CONTENTS; AN ENTRY IS NEVER
-      # WRITTEN BACK (#2045). Only a default-branch run that missed
-      # saves, so an input the key left out kept a stale entry hitting
-      # for ever: edtf added pg19, and its lint leg built pgrx-pg-sys
-      # cold on every run under an exact hit, Cargo.lock and the
-      # compiler unchanged. So the key ends in `inputs`, the step
+      # THE KEY NAMES WHAT DECIDES THE CONTENTS (#2045, #3934). Only a
+      # default-branch run that missed saves, so an input the key left out
+      # kept a stale entry hitting for ever: edtf added pg19, and its lint
+      # leg built pgrx-pg-sys cold on every run under an exact hit,
+      # Cargo.lock and the compiler unchanged. So the key ends in
+      # `content`, which begins with `inputs`, the step
       # above's digest of every declared input — the toolchain the build
       # takes from the image (`cc`, `c++`, `clang`, the C library;
       # #2066), the tracked manifests, lockfiles, toolchain files and
       # mise configs — and nothing is ever added to
-      # it by hand. The fallback prefix stops at the compiler's digest,
-      # so a pull request still falls back to any entry the same
-      # compiler filled.
+      # it by hand. A test row's goes on, after a `_`, with the digest of
+      # the crates' own code, so a push that changes it saves the entry
+      # again. That push starts from the last entry of the same inputs, so
+      # what it writes back differs in the crates' build alone; one that
+      # moves the inputs finds none and builds from nothing. Off the
+      # default branch the prefix stops at the compiler's digest, so a
+      # pull request still falls back to any entry the same compiler
+      # filled.
       - name: Restore the cargo caches (unsigned gate only)
         id: cargo-cache
         if: ${{ matrix.leg != 'properties' && hashFiles('Cargo.lock') != '' }}
@@ -698,13 +728,16 @@ jobs:
             target
           key: >-
             gate-cargo-${{ steps.building.outputs.rust || matrix.slot }}-${{
-            runner.os }}-${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.inputs }}
-          restore-keys: >-
+            runner.os }}-${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.content }}
+          restore-keys: |
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
             && format('gate-cargo-{0}-{1}-{2}-', steps.building.outputs.rust || matrix.slot,
             runner.os, steps.rustc.outputs.digest)
             || format('partial-gate-cargo-{0}-{1}-{2}-{3}', steps.building.outputs.rust || matrix.slot,
-            runner.os, steps.rustc.outputs.digest, steps.rustc.outputs.inputs) }}
+            runner.os, steps.rustc.outputs.digest, steps.rustc.outputs.content) }}
+            ${{ env.ORG_GATE_CACHE_FALLBACK != 'true'
+            && format('gate-cargo-{0}-{1}-{2}-{3}_', steps.building.outputs.rust || matrix.slot,
+            runner.os, steps.rustc.outputs.digest, steps.rustc.outputs.inputs) || '' }}
 
       # A RESTORED BUILD IS NEVER NEWER THAN THE CHECKOUT (#3389). cargo
       # takes a crate for built when no source file is newer than the
@@ -1100,13 +1133,13 @@ jobs:
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
       # The compiler the cargo caches hold (#1864), as in the `gate`
-      # job: the Rust of the `rust` environment; and the inputs beside
-      # it (#2045), as there.
+      # job: the Rust of the `rust` environment; and beside it the inputs
+      # (#2045) and the content (#3934), as for a test row there.
       - name: Name the compiler the cargo caches hold
         id: rustc
         env:
           MISE_ENV: rust
-        run: mise run belt -- gate-cache-key cargo
+        run: mise run belt -- gate-cache-key cargo --own-crates
 
       # unattested-path: this gate signs and publishes nothing, so the
       # cold-build rule (#117, docs/release.md) permits the cargo cache
@@ -1115,8 +1148,9 @@ jobs:
       # against Cargo.lock, so a poisoned entry cannot change what
       # compiles. Nothing pgrx writes rides with `target`, as in the
       # `gate` job (#1940). The key carries the compiler's digest and
-      # the inputs, its fallback the digest alone, as there (#1864,
-      # #2045).
+      # the content, and falls back as a test row's does there: on the
+      # default branch to the last entry of the same inputs, off it to the
+      # last of the same compiler (#1864, #2045, #3934).
       - name: Restore the cargo caches (unsigned gate only)
         id: cargo-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1126,12 +1160,15 @@ jobs:
             target
           key: >-
             gate-pgrx-${{ steps.cell.outputs.major }}-${{ runner.os
-            }}-${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.inputs }}
-          restore-keys: >-
+            }}-${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.content }}
+          restore-keys: |
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
             && format('gate-pgrx-{0}-{1}-{2}-', steps.cell.outputs.major, runner.os, steps.rustc.outputs.digest)
             || format('partial-gate-pgrx-{0}-{1}-{2}-{3}', steps.cell.outputs.major, runner.os,
-            steps.rustc.outputs.digest, steps.rustc.outputs.inputs) }}
+            steps.rustc.outputs.digest, steps.rustc.outputs.content) }}
+            ${{ env.ORG_GATE_CACHE_FALLBACK != 'true'
+            && format('gate-pgrx-{0}-{1}-{2}-{3}_', steps.cell.outputs.major, runner.os,
+            steps.rustc.outputs.digest, steps.rustc.outputs.inputs) || '' }}
 
       # As in the `gate` job, for the same reason (#3389).
       - name: Make the checkout newer than the restored build
@@ -2044,10 +2081,19 @@ jobs:
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
+      # What the entry below is of (#3934), as in the `gate` job.
+      - name: Name the code the Go caches hold
+        id: go-key
+        if: ${{ hashFiles('go.sum') != '' }}
+        env:
+          MISE_ENV: go
+        run: mise run belt -- gate-cache-key go
+
       # unattested-path: same standing as the `gate` job's Go caches: this
       # job signs and publishes nothing, and go re-verifies every module
       # against go.sum. It is the entry the test leg's first row saves
-      # (#3158), under the slot the plan names; this job saves nothing.
+      # (#3158), under the slot the plan names and the code the step above
+      # does (#3934); this job saves nothing.
       - name: Restore the test leg's Go caches (unsigned gate only)
         if: ${{ hashFiles('go.sum') != '' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -2055,7 +2101,7 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: gate-go-v2-${{ needs.plan.outputs.test-slot }}-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          key: gate-go-v2-${{ needs.plan.outputs.test-slot }}-${{ runner.os }}-${{ steps.go-key.outputs.content }}
           restore-keys: >-
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
             && format('gate-go-v2-{0}-{1}-', needs.plan.outputs.test-slot, runner.os) || '' }}
@@ -2140,10 +2186,19 @@ jobs:
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
+      # What the entry below is of (#3934), as in the `gate` job.
+      - name: Name the code the Go caches hold
+        id: go-key
+        if: ${{ hashFiles('go.sum') != '' }}
+        env:
+          MISE_ENV: go
+        run: mise run belt -- gate-cache-key go
+
       # unattested-path: same standing as the `gate` job's Go caches: this
       # job signs and publishes nothing, and go re-verifies every module
       # against go.sum. It is the entry the test leg's first row saves
-      # (#3158), under the slot the plan names; this job saves nothing.
+      # (#3158), under the slot the plan names and the code the step above
+      # does (#3934); this job saves nothing.
       - name: Restore the test leg's Go caches (unsigned gate only)
         if: ${{ hashFiles('go.sum') != '' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -2151,7 +2206,7 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: gate-go-v2-${{ needs.plan.outputs.test-slot }}-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          key: gate-go-v2-${{ needs.plan.outputs.test-slot }}-${{ runner.os }}-${{ steps.go-key.outputs.content }}
           restore-keys: >-
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
             && format('gate-go-v2-{0}-{1}-', needs.plan.outputs.test-slot, runner.os) || '' }}
@@ -2244,10 +2299,19 @@ jobs:
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
+      # What the entry below is of (#3934), as in the `gate` job.
+      - name: Name the code the Go caches hold
+        id: go-key
+        if: ${{ hashFiles('go.sum') != '' }}
+        env:
+          MISE_ENV: go
+        run: mise run belt -- gate-cache-key go
+
       # unattested-path: same standing as the `gate` job's Go caches: this
       # job signs and publishes nothing, and go re-verifies every module
       # against go.sum. It is the entry the test leg's first row saves
-      # (#3158), under the slot the plan names; this job saves nothing.
+      # (#3158), under the slot the plan names and the code the step above
+      # does (#3934); this job saves nothing.
       - name: Restore the test leg's Go caches (unsigned gate only)
         if: ${{ hashFiles('go.sum') != '' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -2255,7 +2319,7 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: gate-go-v2-${{ needs.plan.outputs.test-slot }}-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          key: gate-go-v2-${{ needs.plan.outputs.test-slot }}-${{ runner.os }}-${{ steps.go-key.outputs.content }}
           restore-keys: >-
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
             && format('gate-go-v2-{0}-{1}-', needs.plan.outputs.test-slot, runner.os) || '' }}

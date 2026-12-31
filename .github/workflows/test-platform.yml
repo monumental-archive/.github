@@ -128,17 +128,19 @@ jobs:
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
-      # The compiler and the inputs the cargo caches below hold (#1864,
-      # #2045), as in the `gate` job.
+      # The compiler, the inputs and the content of the cargo caches below
+      # (#1864, #2045, #3934), as for a test row of the `gate` job.
       - name: Name the compiler the cargo caches hold
         id: rustc
         if: ${{ hashFiles('Cargo.lock') != '' }}
         env:
           MISE_ENV: rust
-        run: mise run belt -- gate-cache-key cargo
+        run: mise run belt -- gate-cache-key cargo --own-crates
 
       # unattested-path: same standing as the `gate` job's cargo caches,
-      # whose marker says why: this job signs and publishes nothing.
+      # whose marker says why: this job signs and publishes nothing. On the
+      # default branch it starts from the last entry of the same inputs, as a
+      # test row there does (#3934).
       - name: Restore the cargo caches (unsigned gate only)
         id: cargo-cache
         if: ${{ hashFiles('Cargo.lock') != '' }}
@@ -147,12 +149,15 @@ jobs:
           path: |
             ~/.cargo/registry
             target
-          key: gate-cargo-${{ matrix.slot }}-${{ runner.os }}-${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.inputs }}
-          restore-keys: >-
+          key: gate-cargo-${{ matrix.slot }}-${{ runner.os }}-${{ steps.rustc.outputs.digest }}-${{ steps.rustc.outputs.content }}
+          restore-keys: |
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
             && format('gate-cargo-{0}-{1}-{2}-', matrix.slot, runner.os, steps.rustc.outputs.digest)
             || format('partial-gate-cargo-{0}-{1}-{2}-{3}', matrix.slot, runner.os,
-            steps.rustc.outputs.digest, steps.rustc.outputs.inputs) }}
+            steps.rustc.outputs.digest, steps.rustc.outputs.content) }}
+            ${{ env.ORG_GATE_CACHE_FALLBACK != 'true'
+            && format('gate-cargo-{0}-{1}-{2}-{3}_', matrix.slot, runner.os,
+            steps.rustc.outputs.digest, steps.rustc.outputs.inputs) || '' }}
 
       # As in the `gate` job, for the same reason (#3389).
       - name: Make the checkout newer than the restored build

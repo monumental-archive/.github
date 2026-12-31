@@ -18,7 +18,8 @@ the weekly mutation run (#3158), to the shape that fixes it:
   fallback restored and saved back on the default branch is the growth
   #1285 and #1330 measured;
 - the caches of what a row builds fall back on the default branch to a
-  part of their own key's build and to nothing else (#3421): what a row
+  part of their own key's build (#3421), and to nothing else but the last
+  entry of the same inputs where the key names the sources (#3934): what a row
   that ended red or was cut off had built, saved as `partial-<key>` by a
   step of its own. An entry is written once for its key, so the save of
   the whole never runs in such a row, and a part never takes its key;
@@ -34,6 +35,10 @@ the weekly mutation run (#3158), to the shape that fixes it:
   the default branch saves;
 - the test leg's Go caches are restored by Go's mutation jobs, which
   never save them (#3158);
+- every restore of a Go entry follows the step that names it, `belt
+  gate-cache-key go`, and ends its key in the `content` that step wrote; the
+  `gate` job's falls back on the default branch as its cargo entry does
+  (#3934);
 - the build cargo-mutants starts from is saved by the job that makes it
   (BUILD_SAVER) alone, which takes no fallback, and restored by the Rust
   mutation jobs of both workflows (#3370);
@@ -47,7 +52,10 @@ the weekly mutation run (#3158), to the shape that fixes it:
   (#1864): its key and fallback prefix carry the `rustc -vV` digest,
   from a step after the job's install; and its key ends in the digest
   of every other input that decides its contents (#2045), which the
-  fallback prefix never carries;
+  fallback off the default branch never carries;
+- a row that keeps the build of the repository's own crates (OWN_CRATES)
+  ends its key in their code too, and falls back on the default branch, after
+  a part, to the last entry of the same inputs (#3934);
 - every restore of a cargo `target`, in every workflow, is followed at
   once by the step that makes the checkout newer than what it restored
   (#3389);
@@ -234,10 +242,13 @@ SAVE_IF = re.compile(
     r"^\$\{\{ env\.ORG_GATE_CACHE_SAVE == 'true' && (?P<rest>.*) \}\}$"
 )
 # A restore's fallback: a prefix off the default branch, and on it nothing,
-# or the part of its own key's build (#3421).
+# or the part of its own key's build (#3421) and then, on a line of its own,
+# the last entry of the same inputs (#3934).
 FALLBACK_KEYS = re.compile(
-    r"^\$\{\{ env\.ORG_GATE_CACHE_FALLBACK == 'true' && (?P<prefix>.+?)"
-    r" \|\| (?:''|(?P<part>format\('partial-.+\))) \}\}$"
+    r"^\$\{\{ env\.ORG_GATE_CACHE_FALLBACK == 'true' && (?P<prefix>(?:(?! \}\}).)+?)"
+    r" \|\| (?:''|(?P<part>format\('partial-(?:(?! \}\}).)+\))) \}\}"
+    r"(?: \$\{\{ env\.ORG_GATE_CACHE_FALLBACK != 'true'"
+    r" && (?P<last>format\((?:(?! \}\}).)+\)) \|\| '' \}\})?$"
 )
 # A save's key: its restore's own, or a part's, which stands before it.
 PRIMARY = re.compile(
@@ -892,13 +903,13 @@ TOOL_SAVE_IF = (
     f"        if: ${{{{ env.ORG_GATE_CACHE_SAVE == 'true' && {BUILT_ANY} }}}}\n"
 )
 GO_KEYS = (
-    "restore-keys: >-\n"
+    "restore-keys: |\n"
     "            ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'\n"
     "            && format('gate-go-v2-{0}-{1}-',"
     " steps.building.outputs.go || matrix.slot, runner.os)\n"
     "            || format('partial-gate-go-v2-{0}-{1}-{2}',"
     " steps.building.outputs.go || matrix.slot,\n"
-    "            runner.os, hashFiles('go.sum')) }}"
+    "            runner.os, steps.go-key.outputs.content) }}\n"
 )
 TOOL_KEYS = (
     "          restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'"
@@ -1127,8 +1138,8 @@ def test_gos_mutation_restores_the_entry_the_test_leg_saves(
 ) -> None:
     """The gate's own Go restore, under the slot the plan names.
 
-    The gate's alone takes a part on the default branch (#3421): these
-    restore the whole or build clean there.
+    The gate's alone takes a part on the default branch (#3421), or the last
+    of the same inputs (#3934): these restore the whole or build clean there.
     """
     gate = workflow_yaml.steps(workflow_yaml.jobs(parsed(real()))["gate"])
     (own,) = [s for s in gate if field(s, "id") == "go-cache"]
@@ -1138,11 +1149,118 @@ def test_gos_mutation_restores_the_entry_the_test_leg_saves(
     slot = TEST_GO.match(inputs(step)["key"])
     assert slot is not None
     named = slot["slot"].removeprefix("${{ ").removesuffix(" }}")
-    whole = re.compile(r"\|\| format\('partial-.+\) \}\}$")
+    whole = re.compile(r"\|\| format\('partial-.+$")
     assert {k: flat(v) for k, v in inputs(step).items()} == {
         k: whole.sub("|| '' }}", flat(v)).replace(ROW_SLOT, named)
         for k, v in inputs(own).items()
     }
+
+
+# THE GO ENTRY NAMES THE CODE IT IS A BUILD OF (#3934), in every job that
+# restores one: by a step of the job's own, under the restore's condition.
+GO_ENTRY = "gate-go-"
+GO_NAMED = "steps.go-key.outputs"
+GO_CONTENT = f"${{{{ {GO_NAMED}.content }}}}"
+
+
+def go_findings(text: str, where: str = CI) -> list[str]:
+    """Hold each restore of a Go entry to the step that names its code.
+
+    Returns:
+        One line per restore whose key does not end in the content, that no
+        such step comes before or one under another condition does, and per
+        restore of the `gate` job's that falls back on the default branch to
+        another entry than the last of the same inputs.
+
+    """
+    out = []
+    for job_id, job in workflow_yaml.jobs(parsed(text)).items():
+        named: list[str] = []
+        for step in workflow_yaml.steps(job):
+            asked = job_installs.started(field(step, "run"), "gate-cache-key")
+            if field(step, "id") == "go-key" and [a.split() for a in asked] == [["go"]]:
+                named = [
+                    flat(field(step, "if")),
+                    table(step, "env").get("MISE_ENV", ""),
+                ]
+            key = flat(inputs(step).get("key", ""))
+            if "/restore@" not in field(step, "uses") or GO_ENTRY not in key:
+                continue
+            label = f"{where}: {job_id}: '{field(step, 'name')}'"
+            if not key.endswith(f"-{GO_CONTENT}") or "hashFiles" in key:
+                out.append(f"{label} key does not end {GO_CONTENT}")
+            if named != [flat(field(step, "if")), "go"]:
+                out.append(f"{label} follows no step that names its code")
+            m = FALLBACK_KEYS.match(flat(inputs(step).get("restore-keys", "")))
+            last = spelled(m["last"] or "") if m else ""
+            own = f"{key.replace('.content', '.inputs')}_" if job_id == "gate" else ""
+            if key.endswith(GO_CONTENT) and last != own:
+                out.append(
+                    f"{label} falls back on the default branch to '{last}', not '{own}'"
+                )
+    return out
+
+
+@pytest.mark.parametrize("path", sorted(WORKFLOWS.glob("*.yml")))
+def test_every_go_entry_names_its_code(path: Path) -> None:
+    """No workflow keys one on go.sum alone."""
+    assert go_findings(path.read_text(), path.name) == NONE
+
+
+def test_the_go_entry_is_restored_by_these_jobs() -> None:
+    """The gate's rows, and Go's mutation in both workflows."""
+    found = {
+        (path.name, job_id)
+        for path in WORKFLOWS.glob("*.yml")
+        for job_id, job in workflow_yaml.jobs(parsed(path.read_text())).items()
+        for step in workflow_yaml.steps(job)
+        if "/restore@" in field(step, "uses")
+        and inputs(step).get("key", "").startswith(GO_ENTRY)
+    }
+    assert found == {(CI, "gate"), *GO_JOBS}
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        (
+            f"-{GO_CONTENT}\n",
+            "-${{ hashFiles('go.sum') }}\n",
+            f"key does not end {GO_CONTENT}",
+        ),
+        (
+            "-- gate-cache-key go\n",
+            "-- gate-cache-key built\n",
+            "follows no step that names its code",
+        ),
+        (
+            "          MISE_ENV: go\n        run: mise run belt -- own-config",
+            "        run: mise run belt -- own-config",
+            "follows no step that names its code",
+        ),
+        (
+            (
+                "format('gate-go-v2-{0}-{1}-{2}_', steps.building.outputs.go"
+                " || matrix.slot,\n            runner.os, steps.go-key.outputs.inputs)"
+            ),
+            (
+                "format('gate-go-v2-{0}-{1}-', steps.building.outputs.go"
+                " || matrix.slot,\n            runner.os)"
+            ),
+            (
+                "falls back on the default branch to"
+                " 'gate-go-v2-${{ steps.building.outputs.go || matrix.slot }}-"
+                "${{ runner.os }}-', not"
+                " 'gate-go-v2-${{ steps.building.outputs.go || matrix.slot }}-"
+                "${{ runner.os }}-${{ steps.go-key.outputs.inputs }}_'"
+            ),
+        ),
+    ],
+    ids=["go.sum alone", "no step", "no Go", "a fallback before the inputs"],
+)
+def test_a_go_entry_named_otherwise_is_named(old: str, new: str, message: str) -> None:
+    """Planted in the `gate` job, each property broken once."""
+    assert go_findings(plant(old, new)) == [f"ci.yml: gate: {GO_RESTORE} {message}"]
 
 
 @pytest.mark.parametrize(("workflow", "job_id"), GO_JOBS)
@@ -1550,7 +1668,7 @@ def test_the_whole_saved_from_a_red_row_is_named() -> None:
             (
                 "format('partial-gate-go-v2-{0}-{1}-{2}',"
                 " steps.building.outputs.go || matrix.slot,\n"
-                "            runner.os, hashFiles('go.sum'))"
+                "            runner.os, steps.go-key.outputs.content)"
             ),
             "format('partial-gate-go-v2-{0}-{1}-', matrix.slot, runner.os)",
             f"saves a part {GO_RESTORE} does not take",
@@ -1713,15 +1831,30 @@ def test_planted_breaches_are_named() -> None:
 # reads is the one the tasks build with, and under the restore's own
 # condition, so it runs wherever the restore does.
 #
-# AND EVERY OTHER INPUT (#2045). An entry is never written back, so the
-# key ends in `inputs`, the same step's digest of the runner image, the
-# tracked manifests, toolchain files and mise configs, the commit the
-# belt is included at among them (#3459). The fallback prefix stops at
-# the compiler's digest and never carries `inputs`.
+# AND EVERY OTHER INPUT (#2045). An entry is saved by a run that missed its
+# key alone, so the key ends in `inputs`, the same step's digest of the
+# runner image, the tracked manifests, toolchain files and mise configs, the
+# commit the belt is included at among them (#3459). Off the default branch
+# the fallback stops at the compiler's digest and never carries `inputs`.
+#
+# AND THE CRATES' OWN CODE, WHERE THE ENTRY HOLDS THEIR BUILD (#3934). The
+# jobs of OWN_CRATES end their key in `content`, and pass the option that puts
+# the code in it: the `gate` job in its test rows alone. On the default branch
+# they fall back to the last entry of the same inputs.
 CARGO_PATHS = ("target", "~/.cargo/registry")
 DIGEST = "steps.rustc.outputs.digest"
 INPUTS = "steps.rustc.outputs.inputs"
+CONTENT = "steps.rustc.outputs.content"
 COMPILER_KEY = f"${{{{ {DIGEST} }}}}-${{{{ {INPUTS} }}}}"
+CONTENT_KEY = f"${{{{ {DIGEST} }}}}-${{{{ {CONTENT} }}}}"
+# The jobs whose entry holds that build, and what each hands the command.
+TEST_ROWS = "${OWN_CRATES:+--own-crates}"
+OWN_CRATES = {
+    (CI, "gate"): TEST_ROWS,
+    (CI, "pgrx"): "--own-crates",
+    (PLATFORM, PACKED): "--own-crates",
+}
+ONLY_TEST_ROWS = "${{ matrix.leg == 'test' && 'true' || '' }}"
 
 
 def holds_cargo(step: Step) -> bool:
@@ -1737,18 +1870,22 @@ def holds_cargo(step: Step) -> bool:
     return any(p in CARGO_PATHS for p in paths)
 
 
-def restore_findings(label: str, restore: Step) -> list[str]:
-    """Hold one cargo restore's key and fallback (#1864, #2045).
+def restore_findings(label: str, restore: Step, ending: str) -> list[str]:
+    """Hold one cargo restore's key and fallback (#1864, #2045, #3934).
+
+    `ending` is what its key ends in: CONTENT_KEY or COMPILER_KEY.
 
     Returns:
-        One line per breach: a key not ending in the digest and the
-        inputs, a fallback without the digest or with the inputs. No
-        fallback crosses no compiler.
+        One line per breach: a key with another end, a fallback without the
+        digest or with the inputs, and one on the default branch to another
+        entry than the last of the same inputs. No fallback crosses no
+        compiler.
 
     """
     out = []
-    if not flat(inputs(restore).get("key", "")).endswith(COMPILER_KEY):
-        out.append(f"{label} key does not end {COMPILER_KEY}")
+    key = flat(inputs(restore).get("key", ""))
+    if not key.endswith(ending):
+        out.append(f"{label} key does not end {ending}")
     keys = flat(inputs(restore).get("restore-keys", ""))
     m = FALLBACK_KEYS.match(keys)
     # A part of the key's own build carries what the key does (#3421).
@@ -1757,6 +1894,28 @@ def restore_findings(label: str, restore: Step) -> list[str]:
         out.append(f"{label} fallback does not carry {DIGEST}")
     if INPUTS in fallback:
         out.append(f"{label} fallback carries {INPUTS}")
+    last = spelled(m["last"] or "") if m else ""
+    own = f"{key.replace(CONTENT, INPUTS)}_" if ending == CONTENT_KEY else ""
+    # Read from the key, so only where the key is right.
+    if key.endswith(ending) and last != own:
+        out.append(f"{label} falls back on the default branch to '{last}', not '{own}'")
+    return out
+
+
+def option_findings(name: str, step: Step, want: str) -> list[str]:
+    """Hold which rows have the crates' code named in their key (#3934).
+
+    Returns:
+        One line where the step hands the command another option than `want`,
+        and one where the `gate` job's would reach a row that is no test row.
+
+    """
+    out = []
+    asked = job_installs.started(field(step, "run"), "gate-cache-key")
+    if [f"cargo {want}".strip()] != [" ".join(after.split()) for after in asked]:
+        out.append(f"{name}: the cargo key is not named with '{want}'")
+    if want == TEST_ROWS and table(step, "env").get("OWN_CRATES") != ONLY_TEST_ROWS:
+        out.append(f"{name}: --own-crates is not the test rows' alone")
     return out
 
 
@@ -1790,11 +1949,15 @@ def compiler_findings(text: str, where: str = "ci.yml") -> list[str]:
             out.append(f"{name}: no `belt gate-cache-key cargo` step with id rustc")
             continue
         at, digest_step = named[0]
+        option = OWN_CRATES.get((where, job_id), "")
+        out += option_findings(name, digest_step, option)
         if not has_a_compiler(digest_step):
             out.append(f"{name}: the rustc digest's step installs no Rust")
         for i, restore in restores:
             label = f"{name}: '{field(restore, 'name')}'"
-            out += restore_findings(label, restore)
+            out += restore_findings(
+                label, restore, CONTENT_KEY if option else COMPILER_KEY
+            )
             if at > i:
                 out.append(f"{label} restores before the rustc digest is read")
             if flat(field(digest_step, "if")) != flat(field(restore, "if")):
@@ -1803,11 +1966,10 @@ def compiler_findings(text: str, where: str = "ci.yml") -> list[str]:
 
 
 # The planted rows' anchors in the real ci.yml (#2045).
-KEYED = f"${{{{ {DIGEST} }}}}-${{{{ {INPUTS} }}}}"
 UNKEYED = f"${{{{ {DIGEST} }}}}"
 LOCKED = f"{UNKEYED}-${{{{ hashFiles('Cargo.lock') }}}}"
 RESTORE = (
-    "\n          restore-keys: >-\n"
+    "\n          restore-keys: |\n"
     "            ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'\n"
     "            && format('"
 )
@@ -1818,7 +1980,23 @@ FALLBACK_INPUTS = FALLBACK_END.replace(
     "steps.rustc.outputs.digest)",
     "format('{0}-{1}', steps.rustc.outputs.digest, steps.rustc.outputs.inputs))",
 )
-CARGO_RUN = "mise run belt -- gate-cache-key cargo"
+# The restore on the default branch of the last entry of the same inputs (#3934).
+LAST_GATE = (
+    "format('gate-cargo-{0}-{1}-{2}-{3}_',"
+    " steps.building.outputs.rust || matrix.slot,\n"
+    f"            runner.os, {DIGEST}"
+)
+LAST_PGRX = (
+    "            ${{ env.ORG_GATE_CACHE_FALLBACK != 'true'\n"
+    "            && format('gate-pgrx-{0}-{1}-{2}-{3}_', steps.cell.outputs.major,"
+    " runner.os,\n"
+    f"            {DIGEST}, {INPUTS}) || '' }}}}\n"
+)
+GATE_KEY = (
+    "gate-cargo-${{ steps.building.outputs.rust || matrix.slot }}-${{ runner.os }}-"
+)
+PGRX_KEY = "gate-pgrx-${{ steps.cell.outputs.major }}-${{ runner.os }}-"
+CARGO_RUN = f"mise run belt -- gate-cache-key cargo {TEST_ROWS}"
 
 
 # Every cargo cache names the compiler that fills it (#1864).
@@ -1855,17 +2033,51 @@ def test_compiler_planted_breaches_are_named() -> None:
                 "            runner.os }}-${{ steps.rustc.outputs.digest }}-",
                 "            runner.os }}-",
             ),
-            f"{gate} key does not end {COMPILER_KEY}",
+            f"{gate} key does not end {CONTENT_KEY}",
+        ),
+        (
+            "a test row's key that ends in the inputs",
+            (
+                f"{CONTENT_KEY}{RESTORE}gate-cargo-",
+                f"{COMPILER_KEY}{RESTORE}gate-cargo-",
+            ),
+            f"{gate} key does not end {CONTENT_KEY}",
+        ),
+        (
+            "a default-branch fallback that stops before the inputs",
+            (f"{LAST_GATE}, {INPUTS})", f"{LAST_GATE})".replace("-{3}_", "-")),
+            (
+                f"{gate} falls back on the default branch to '{GATE_KEY}{UNKEYED}-',"
+                f" not '{GATE_KEY}{COMPILER_KEY}_'"
+            ),
+        ),
+        (
+            "no default-branch fallback",
+            (LAST_PGRX, ""),
+            (
+                f"{pgrx} falls back on the default branch to '',"
+                f" not '{PGRX_KEY}{COMPILER_KEY}_'"
+            ),
+        ),
+        (
+            "the lint rows name the crates too",
+            (ONLY_TEST_ROWS, "true"),
+            "ci.yml: gate: --own-crates is not the test rows' alone",
+        ),
+        (
+            "a pgrx row that names no crates",
+            ("gate-cache-key cargo --own-crates\n", "gate-cache-key cargo\n"),
+            "ci.yml: pgrx: the cargo key is not named with '--own-crates'",
         ),
         (
             "the gate's key omits inputs",
-            (f"{KEYED}{RESTORE}gate-cargo-", f"{LOCKED}{RESTORE}gate-cargo-"),
-            f"{gate} key does not end {COMPILER_KEY}",
+            (f"{CONTENT_KEY}{RESTORE}gate-cargo-", f"{LOCKED}{RESTORE}gate-cargo-"),
+            f"{gate} key does not end {CONTENT_KEY}",
         ),
         (
             "the pgrx key omits inputs",
-            (f"{KEYED}{RESTORE}gate-pgrx-", f"{UNKEYED}{RESTORE}gate-pgrx-"),
-            f"{pgrx} key does not end {COMPILER_KEY}",
+            (f"{CONTENT_KEY}{RESTORE}gate-pgrx-", f"{UNKEYED}{RESTORE}gate-pgrx-"),
+            f"{pgrx} key does not end {CONTENT_KEY}",
         ),
         (
             "a fallback carrying inputs",
