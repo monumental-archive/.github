@@ -321,6 +321,21 @@ each with the reason recorded.
   that result exists. What is measured after it is filed is a dated
   comment. No other brief is touched by this: a brief keeps the shape
   "Briefs" gives it, with what is true today measured in its body.
+- What a repository waits on from projects outside the org is one
+  issue in that repository, `kind: upstream`, and never an issue for
+  each wait. It holds each tool pinned to a commit no release holds,
+  with the steps back to a release, and a row for each fault or lack
+  that is worked round: the upstream report, what is wrong or missing,
+  what is done meanwhile, what can go. It is linked as blocked by each
+  upstream report a row names: the report itself, never an issue of the
+  org's. A row stays while no version the repository pins holds the
+  correction, whether the report is open or closed. Once a release
+  holds it, the triage pass files the work order, which a lane takes:
+  the pin moved by hand where no update has brought it, and whatever
+  the correction removes. The row and its link go when the pinned
+  version holds it: the issue keeps no list of what was adopted. A wait
+  that carries a build of its own is its sub-issue. The issue stays
+  open.
 - A brief is never rebuilt into its answer. Its body stays the question
   record, and the work orders cite it.
 - Defect: says what it costs if left, measured, and names its cause.
@@ -388,7 +403,8 @@ each with the reason recorded.
   recorded on the issue as a blocked-by link (`gh issue edit <n>
   --add-blocked-by <m>`), across repositories as within one. An issue
   blocked on a project outside the org wears `kind: upstream` as its
-  only `kind:` label. No title prefix and no other label says either.
+  only `kind:` label, and is linked as blocked by the upstream report
+  itself. No title prefix and no other label says either.
 - A block is a fact about the work. Never write "the owner schedules
   this" or "on hold" unless the owner said so about that specific issue;
   his order of attention is not a block.

@@ -46,16 +46,26 @@ never a variable, which the tool that starts the tests would pass on: a tool
 started under a cap would then be recorded and limited too, with all it
 starts.
 
-THE ORDER (#3249). `--order` names nextest's configuration of a mutation run,
-which the caller made empty. The run that leaves a test's record adds the
-test there, named by the binary and the test nextest hands it (BINARY, TEST),
-at a priority of minus the whole seconds it took, LAST at the least. So in
-every mutant's run nextest starts the slow tests last, after the quick one
-that would have waited for them. It is clock time, since a test that waits
-makes a mutant wait as long. One that rounds to no second keeps nextest's own
-place, 0. Tests end at once, so each block is written under a lock
-(belt/locked.py), `<file>.lock`: a file of its own, since nextest reads this
-one.
+THE ORDER (#3249, #3898). `--order` names nextest's configuration of a
+mutation run, which the caller made empty. A test is added there, named by
+the binary and the test nextest hands it (BINARY, TEST), for one of two
+things it did:
+
+- It was slow unmutated. The run that leaves its record gives it a priority
+  of minus the whole seconds it took, LAST at the least. So in every mutant's
+  run nextest starts the slow tests last, after the quick one that would have
+  waited for them. It is clock time, since a test that waits makes a mutant
+  wait as long. One that rounds to no second keeps nextest's own place, 0.
+- It caught a mutant. A run that has a record and ends in anything but 0,
+  whatever ended it, gives it FIRST, so nextest starts it before the rest for
+  every mutant after. It is written once however many mutants the test
+  catches: the run that makes the file `<record>.first`, the record's name
+  with that suffix, writes it, and only one run can make it.
+
+nextest obeys the first block that names a test, and the unmutated run's is
+the earlier, so a slow test that catches a mutant still starts last. Tests
+end at once, so each block is written under a lock (belt/locked.py),
+`<file>.lock`: a file of its own, since nextest reads this one.
 
 HOW A PROGRAM IS KNOWN (`record`). By its file name, its working directory
 and its arguments. Two packages can share a test program's name, and cargo
@@ -95,10 +105,11 @@ IGNORED = (signal.SIGPIPE, signal.SIGXFSZ)
 # and in seconds the least, or what is added to it.
 FACTOR = 10
 FLOOR = 30
-# How nextest names a test to the program it starts for it, and the last place
-# it has to give one (its priorities run from 100 to -100).
+# How nextest names a test to the program it starts for it, and the first and
+# the last place it has to give one.
 BINARY = "NEXTEST_BINARY_ID"
 TEST = "NEXTEST_TEST_NAME"
+FIRST = 100
 LAST = -100
 # The kernel's own: where cgroups are, and which one this process is in.
 CGROUPS = Path("/sys/fs/cgroup")
@@ -256,11 +267,10 @@ def record(kept: Path, command: list[str]) -> Path:
     return kept / f"{Path(program).name}.{digest}.cpu"
 
 
-def place(order: Path, took: float) -> None:
-    """Have nextest start this test after every quicker one.
+def place(order: Path, priority: int) -> None:
+    """Have nextest start this test at a priority, the higher the sooner.
 
-    A program nextest started for no test has no place, nor has one that
-    took no whole second.
+    A program nextest started for no test has no place.
 
     Raises:
         findings.RefusedError: a name holds the quote that would end it in
@@ -268,8 +278,7 @@ def place(order: Path, took: float) -> None:
 
     """
     binary, test = os.environ.get(BINARY), os.environ.get(TEST)
-    seconds = round(took)
-    if binary is None or test is None or seconds < 1:
+    if binary is None or test is None:
         return
     for name in (binary, test):
         if "'" in name:
@@ -281,8 +290,22 @@ def place(order: Path, took: float) -> None:
         blocks.write(
             "[[profile.default.overrides]]\n"
             f"filter = 'binary_id(={binary}) & test(={test})'\n"
-            f"priority = {max(-seconds, LAST)}\n"
+            f"priority = {priority}\n"
         )
+
+
+def first_catch(known: Path) -> bool:
+    """Mark that the program with this record has caught a mutant.
+
+    Returns:
+        Whether this run is the first to mark it.
+
+    """
+    try:
+        with known.with_suffix(".first").open("x"):
+            return True
+    except FileExistsError:
+        return False
 
 
 def learning(
@@ -290,7 +313,8 @@ def learning(
 ) -> int:
     """Run the program under the CPU limit its record gives, or record it.
 
-    The run that is recorded takes its place in `order`, where there is one.
+    Where there is an `order`, the run that is recorded takes a slow test's
+    place in it, and the first to catch a mutant takes the first.
 
     Returns:
         Its exit status, negative for a signal's number.
@@ -306,10 +330,14 @@ def learning(
             draft = known.with_suffix(f".{os.getpid()}")
             draft.write_text(f"{end.spent}\n")
             draft.replace(known)
-            if order is not None:
-                place(order, end.took)
-    elif end.code < 0 and round(end.spent) >= seconds:
+            whole = round(end.took)
+            if order is not None and whole > 0:
+                place(order, max(-whole, LAST))
+        return end.code
+    if end.code < 0 and round(end.spent) >= seconds:
         note(known.with_name(limits.ENDED), command[0])
+    if order is not None and end.code != 0 and first_catch(known):
+        place(order, FIRST)
     return end.code
 
 
