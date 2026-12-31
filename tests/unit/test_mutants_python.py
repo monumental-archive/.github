@@ -2292,7 +2292,10 @@ def test_the_build_has_mutmut_prepare_and_judges_no_mutant(
     ran = stand_in(monkeypatch, 0, "    pkg.add.x_add__mutmut_1: survived\n")
     assert mutants_python.main(["build"]) == 0
     assert ran == [(VENV, ["prepare"])]
-    assert capfd.readouterr() == (f"{LABEL}: mutants/ is filled\n", "")
+    assert capfd.readouterr() == (
+        f"{LABEL}: mutants/ is filled by mutmut prepare\n",
+        "",
+    )
 
 
 @pytest.mark.usefixtures("filling")

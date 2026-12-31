@@ -20,7 +20,6 @@ from belt.testing import property_runner
 
 if TYPE_CHECKING:
     import types
-    from collections.abc import Iterator
 
 GATE_LABEL = property_runner.LABELS["gate"]
 HOLDS = """\
@@ -264,19 +263,14 @@ def test_an_item_with_no_function_is_no_property(
 
 
 PROPERTY = Path("prop_x.py")
-# Its phases are all but the one that explains a failure, which traces: mutmut's
-# whole-suite run holds the tool id Hypothesis traces under (#3310).
 FAILS = """\
-from hypothesis import Phase, given, settings, strategies as st
+from hypothesis import given, strategies as st
 
 
-@settings(phases=[Phase.reuse, Phase.generate, Phase.shrink])
 @given(st.integers())
 def test_holds(n):
     assert n < 10
 """
-# The id of `sys.monitoring` Hypothesis traces under.
-TRACING = 3
 
 
 class Profiled:
@@ -319,28 +313,13 @@ def profiled(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> Prof
     return Profiled(pytester, monkeypatch)
 
 
-@pytest.fixture
-def _held() -> Iterator[None]:
-    """Hold the id Hypothesis traces under, where no tool does yet."""
-    mine = sys.monitoring.get_tool(TRACING) is None
-    if mine:
-        sys.monitoring.use_tool_id(TRACING, "another tool")
-    yield
-    if mine:
-        sys.monitoring.free_tool_id(TRACING)
-
-
-@pytest.mark.usefixtures("_held")
 @pytest.mark.parametrize(
     ("profile", "kept"), [("gate", False), ("audit", False), ("fuzz", True)]
 )
 def test_only_the_search_keeps_a_failing_input(
     profile: str, profiled: Profiled, *, kept: bool
 ) -> None:
-    """Each fails for an input it drew, and the fuzz profile alone saves it.
-
-    Whatever holds the tracing id, which a run under mutmut finds held.
-    """
+    """Each fails for an input it drew, and the fuzz profile alone saves it."""
     done = profiled.run(profile, FAILS)
     done.assert_outcomes(failed=1)
     done.stdout.re_match_lines([r"E\s+n=10,$"])
