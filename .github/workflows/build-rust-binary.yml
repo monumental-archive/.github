@@ -192,7 +192,7 @@ jobs:
             --input-of "every class that ships a Rust binary" \
             rust cargo-auditable
       - name: Install mise and the caller's pinned toolchain
-        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           # mise itself is a build input and floats without this pin — the
           # v0.18.2 darwin leg pulled same-day mise 2026.8.4 while every
