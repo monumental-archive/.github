@@ -67,8 +67,8 @@ weekly run: 2 to 4 s a mutant on 1.97.1, 65 to 89 s on 1.100.1. So a run
 is given belt/cargo_env.py's `INCREMENTAL`, over whatever the caller's
 environment says. The listings compile nothing and take the caller's.
 
-NO RUN BUILDS DEBUG INFORMATION (#3249), nor does the survivors'
-measurement; belt/cargo_env.py states it. A mutant is expected to fail its
+NO RUN BUILDS DEBUG INFORMATION (#3249), nor does what is built to class
+the survivors; belt/cargo_env.py states it. A mutant is expected to fail its
 tests, and nobody reads the symbols of one that does (cargo-mutants' book,
 "Choosing a cargo profile"). Measured on iiif-server: 2 to 4 s of build a
 mutant without, 4 to 14 s with. It is one setting weekly, in the gate and in
@@ -91,7 +91,7 @@ crate: 2 s before the first from that, 143 s from all together alone, 203 s
 from nothing. The checkout must hold no
 uncommitted change to a tracked file before the first run. A run that
 leaves one is red by name, beside what it judged, and nothing is built
-after it, by a later run or to measure a survivor: that would no longer be
+after it, by a later run or to class a survivor: that would no longer be
 the commit (#3374). Where `CI` is unset the tool works
 in its own copy, and a clone's tree is never written.
 
@@ -132,12 +132,14 @@ mutated and never built. nextest fails a package that has no test, and
 cargo-mutants would read that as every mutant of it caught, so the run says
 `--no-tests=pass` (measured, nextest 0.9.154). nextest runs no doc test, so
 what it leaves is put to the doc tests in a second run of cargo-mutants, each
-survivor by its whole name and in no shard; one they notice is killed. That
-run mutates only the packages that have doc tests, as cargo metadata's
-`doctest` says: `cargo test --doc` fails on a package with no library, which
-would read as caught too (measured, cargo 1.97.1). An extension keeps `cargo
-test`, as belt/pgrx_test.py runs its suite: its features name one major each
-and cannot all be on.
+survivor by its whole name and in no shard; one they notice is killed. In the
+gate that run is cut to the change's lines too (#3907): cargo-mutants 27.1.0
+holds no deletion of a struct field to the names it is given, and holds every
+mutant to a diff. That run mutates only the packages that have doc tests, as
+cargo metadata's `doctest` says: `cargo test --doc` fails on a package with no
+library, which would read as caught too (measured, cargo 1.97.1). An extension
+keeps `cargo test`, as belt/pgrx_test.py runs its suite: its features name one
+major each and cannot all be on.
 
 One thing the test job does this leg's runs do not: they record no failing
 case of a property test, and replay no committed one (RUN_ENV, #3374). Under
@@ -195,31 +197,36 @@ The tool's own timeout stays, the bound on a test that waits and uses no
 CPU.
 
 A SURVIVOR ON A LINE NO TEST RUNS IS `not covered` (#3175), as in the
-other legs: its remedy is a test and not an assertion, and it is as red.
-Where a mutant survives the doc tests too, and only there, the workspace's tests are run
-once more under coverage, as `belt measured` runs them (#1653), under the
-run's own packages and features, in a build directory of the run's
-scratch, so no cache keeps it. A line the report counts at zero was not
-run; a line it does not name says nothing, and its survivor stays
-`survived`. So does a pgrx extension's: the measurement leaves extensions
-out (#1656). No doc test is measured (#3145), so a line that only one runs
-reads as not run, though it ran there and the doc test did not notice.
+other legs: its remedy is a test and not an assertion, and it is as red. The
+weekly run alone says so (#3907): the other tools know it from the run they
+made, where this leg has to build the workspace again and run every test once
+more, and a pull request does not wait for a name that changes no verdict. In
+the gate such a mutant is `survived`. Weekly, where a mutant survives the doc
+tests too and its file was built, and only there, the workspace's tests are
+run under coverage, as `belt measured` runs them (#1653), under the run's own
+packages and features, in a build directory of the run's scratch, so no cache
+keeps it. A line the report counts at zero was not run; a line it does not
+name says nothing, and its survivor stays `survived`. So does a pgrx
+extension's: the measurement leaves extensions out (#1656). No doc test is
+measured (#3145), so a line that only one runs reads as not run, though it ran
+there and the doc test did not notice.
 
 A SURVIVOR IN A FILE THE BUILD DID NOT READ IS `not built here` (#3360), and
 is not red: a mutant is judged where its code is built. cargo-mutants reads
 the source, and makes mutants in a `#[cfg(windows)] mod` that nothing on
 Linux compiles. The compiler says which files it read, in its dep-info, so no
-list of such files is kept. It is asked by compiling each plain crate as
-lint:rust does (`checked`): every target, so a binary its manifest keeps from
-the tests is read, and a cargo-fuzz harness under its own flags. A file any
-of those builds read is built. Such code is held by the tests of its
-platform's row in `shards.toml`. An item of another
+list of such files is kept. It is asked first of every run with a survivor,
+and alone in the gate, by compiling each plain crate as lint:rust does
+(`checked`), in a build directory of the run's scratch: every target, so a
+binary its manifest keeps from the tests is read, and a cargo-fuzz harness
+under its own flags. A file any of those builds read is built. Such code is
+held by the tests of its platform's row in `shards.toml`. An item of another
 platform inside a file that is built stays a survivor, and red, and its
 remedy is the shape: code only one platform builds is a module in a file of
 its own, behind one `#[cfg(...)] mod`, holding only what that platform's API
 forces there. What decides anything is in code every platform builds. A
-check or a measurement that fails, or that names no file, says nothing of
-what was built, and the survivors stand.
+check that fails, or that names no file, says nothing of what was built, and
+the survivors stand. So do those a failed measurement was asked about.
 
 NO RUNNER STARTS WITHOUT A MUTANT (#3175). In the gate one job lists
 first, `listing`: it counts the mutants on the change's lines, which
@@ -234,11 +241,11 @@ survivors, 3 timeouts), the tally from each `outcomes.json` (a count it
 does not state is red by name, never read as zero), the survivors from
 `missed.txt`, and each site record held to the `--no-config` listings.
 Prints each survivor (file:line:col: the mutation), one summary line
-(mutants, killed, survived, not covered, not built here, excluded) and what
-ended at a limit, of a run that judged nothing too: an unmutated suite the memory cap
-ended says so there. Given MUTANTS_SUMMARY_DIR, a shard that judged
-everything it was given writes its counts to `rust.tsv` there for the job
-that states the totals across shards.
+(mutants, killed, survived, not covered in the weekly run alone, not built
+here, excluded) and what ended at a limit, of a run that judged nothing too:
+an unmutated suite the memory cap ended says so there. Given
+MUTANTS_SUMMARY_DIR, a shard that judged everything it was given writes its
+counts to `rust.tsv` there for the job that states the totals across shards.
 
     belt mutants-rust      judge every mutant of this shard
     belt mutants-rust gate judge this shard of what the change touches
@@ -803,17 +810,19 @@ class Listed:
 class Verdict:
     """Every run's outcome, summed."""
 
+    # Whether it is the gate's, which measures no survivor's line (#3907).
+    gating: bool = False
     total: int = 0
     killed: int = 0
     survived: int = 0
     excluded: int = 0
     survivors: list[str] = field(default_factory=list)
-    # The survivors on a line no test runs.
+    # The survivors on a line no test runs: the weekly run's alone.
     not_covered: list[str] = field(default_factory=list)
     # The mutants no test noticed in a file the build did not read: not
     # survivors, and in no count of them.
     not_built: list[str] = field(default_factory=list)
-    # Why a run's tests could not be measured: its survivors stand.
+    # Why a run's survivors could not be classed: they stand.
     unmeasured: list[findings.RefusedError] = field(default_factory=list)
     # How many test runs the CPU limit ended, how many the memory cap did,
     # and each mutant cargo-mutants itself timed out.
@@ -827,17 +836,6 @@ class Verdict:
     records: list[str] = field(default_factory=list)
     # A refusal for each tracked file a run in place left changed.
     left: list[findings.RefusedError] = field(default_factory=list)
-
-
-@dataclass(frozen=True)
-class Measurement:
-    """What the builds of a run's packages, and its tests, say of the code."""
-
-    # How often each line a source file's report names ran, by its path from
-    # the workspace root.
-    ran: dict[str, dict[int, int]]
-    # Every file the compiler read.
-    built: set[Path]
 
 
 # A blank rustc did not write inside a name: it escapes those.
@@ -902,18 +900,44 @@ def checked(crates: Sequence[Crate]) -> None:
         succeeded(command, rust_task.built_as(crate))
 
 
-def measure(run: Run) -> Measurement:
+def built(run: Run) -> set[Path]:
+    """Ask the compiler which files it reads of one run's crates (#3360).
+
+    Built under the run's own scratch, so no older build's dep-info is there.
+
+    Returns:
+        Each file, resolved.
+
+    Raises:
+        findings.RefusedError: no build says what it read; `succeeded`
+            refuses for a crate that does not compile.
+
+    """
+    folder = run.tests.out / "built"
+    with coverage_run.overriding({"CARGO_TARGET_DIR": str(folder)}):
+        checked(run.target.crates)
+    files = sources_read(folder)
+    if not files:
+        raise findings.RefusedError(
+            f"{run.target.name}: cargo left no dep-info of the files it built",
+            subject=LANGUAGE,
+        )
+    return files
+
+
+def measure(run: Run) -> dict[str, dict[int, int]]:
     """Measure which lines the tests of one run's packages run (#1653).
 
     The tests run as the test leg's do, under `belt measured`'s
     environment and into its report, built under the run's own scratch.
 
     Returns:
-        The lines that ran, and the files that were built.
+        How often each line a source file's report names ran, by its path
+        from the workspace root.
 
     Raises:
-        findings.RefusedError: the tests wrote no measurement, or no build
-            says what it read; `succeeded` refuses for tests that fail.
+        findings.RefusedError: the tests wrote no measurement; `succeeded`
+            refuses for tests that fail.
 
     """
     folder = run.tests.out / "coverage"
@@ -929,16 +953,8 @@ def measure(run: Run) -> Measurement:
         raise findings.RefusedError(
             f"{pinned.spelled(command)} measured no Rust", subject=LANGUAGE
         )
-    with coverage_run.overriding({"CARGO_TARGET_DIR": str(folder)}):
-        checked(run.target.crates)
-    built = sources_read(folder)
-    if not built:
-        raise findings.RefusedError(
-            f"{run.target.name}: cargo left no dep-info of the files it built",
-            subject=LANGUAGE,
-        )
     report_ = coverage_merge.read_lcov(decoded.text_file(export))
-    return Measurement({source: lines for source, (lines, _) in report_.items()}, built)
+    return {source: lines for source, (lines, _) in report_.items()}
 
 
 def sites(survivors: Sequence[str]) -> list[tuple[str, Path, int]]:
@@ -979,7 +995,8 @@ def doc_tested(verdict: Verdict, run: Run, survivors: list[str]) -> list[str]:
 
     Only a mutant the pass names as caught or timed out was noticed: one that
     does not build under the doc tests was never judged by them. The pass can
-    name others, since a config's `examine_re` adds to the names it is given.
+    name others: a config's `examine_re` adds to the names it is given, and
+    cargo-mutants 27.1.0 holds no deletion of a struct field to them.
 
     Returns:
         The survivors left.
@@ -998,31 +1015,59 @@ def doc_tested(verdict: Verdict, run: Run, survivors: list[str]) -> list[str]:
     return [name for name in survivors if name not in noticed]
 
 
-def class_survivors(verdict: Verdict, run: Run, survivors: list[str]) -> None:
-    """Add one run's survivors, those no test covers told apart (#3175).
+def not_built(run: Run, survivors: list[str]) -> list[str]:
+    """Find one run's survivors in a file the build did not read (#3360).
 
-    One in a file the build did not read is no survivor (#3360). A
-    measurement that fails is a finding, and takes no survivor away. None is
-    made of a tree a run left changed, which is no longer the commit (#3374).
+    Returns:
+        Their names, in order.
+
+    """
+    workflow_command.say(
+        f"{label(LANGUAGE)}: {run.target.name}: compiling every target, to see"
+        f" which files are built, for {len(survivors)} survivors"
+    )
+    standing = sites(survivors)
+    files = built(run)
+    return [name for name, path, _ in standing if path.resolve() not in files]
+
+
+def not_covered(run: Run, survivors: list[str]) -> list[str]:
+    """Find one run's survivors on a line no test runs (#3175).
+
+    Returns:
+        Their names, in order.
+
+    """
+    workflow_command.say(
+        f"{label(LANGUAGE)}: {run.target.name}: measuring which lines its tests"
+        f" run, for {len(survivors)} survivors"
+    )
+    standing = sites(survivors)
+    ran = measure(run)
+    return [
+        name for name, path, line in standing if ran.get(str(path), {}).get(line) == 0
+    ]
+
+
+def class_survivors(verdict: Verdict, run: Run, survivors: list[str]) -> None:
+    """Add one run's survivors, each under what is known of its line.
+
+    One in a file the build did not read is no survivor (#3360). Of those
+    left, the weekly run alone tells apart the ones on a line no test runs
+    (#3175, #3907). A question that fails is a finding, and takes no survivor
+    away. None is asked of a tree a run left changed, which is no longer the
+    commit (#3374).
     """
     unbuilt: list[str] = []
     uncovered: list[str] = []
     if survivors and not run.target.pgrx and not verdict.left:
-        workflow_command.say(
-            f"{label(LANGUAGE)}: {run.target.name}: measuring which lines its tests"
-            f" run, for {len(survivors)} survivors"
-        )
         try:
-            standing = sites(survivors)
-            said = measure(run)
+            unbuilt = not_built(run, survivors)
+            left = [name for name in survivors if name not in unbuilt]
+            if left and not verdict.gating:
+                uncovered = not_covered(run, left)
         except findings.RefusedError as refused:
             verdict.unmeasured.append(refused)
-        else:
-            for name, path, line in standing:
-                if path.resolve() not in said.built:
-                    unbuilt.append(name)
-                elif said.ran.get(str(path), {}).get(line) == 0:
-                    uncovered.append(name)
     verdict.survived -= len(unbuilt)
     verdict.not_built.extend(unbuilt)
     verdict.not_covered.extend(uncovered)
@@ -1076,17 +1121,20 @@ def judge(
     log: Sequence[Run | Listed | str],
     found: Sequence[Record],
     left: Sequence[findings.RefusedError] = (),
+    *,
+    gating: bool = False,
 ) -> Verdict:
     """Judge every run in the order it was made; then hold the records.
 
     A string in the log is a run the leg could not make, as said. `left` is
-    what the last run left changed in the tree.
+    what the last run left changed in the tree, and `gating` whether the
+    runs are the gate's.
 
     Returns:
         The summed verdict.
 
     """
-    verdict = Verdict(left=[*left])
+    verdict = Verdict(gating=gating, left=[*left])
     for entry in log:
         if isinstance(entry, str):
             verdict.runs.append(entry)
@@ -1140,7 +1188,8 @@ def report(verdict: Verdict, named: tuple[int, int]) -> None:
 
     What it refuses is one group, which `beside` raises: each tracked file
     left changed, each run that judged nothing, each record that explains
-    nothing and each measurement that failed, then the verdict's own.
+    nothing and each question of the survivors that failed, then the verdict's
+    own.
 
     Raises:
         findings.RefusedError: the leg is red; last in that group.
@@ -1157,10 +1206,11 @@ def report(verdict: Verdict, named: tuple[int, int]) -> None:
         workflow_command.say(f"{label(LANGUAGE)}: not built here: {mutant}")
     k, n = named
     scope = f" shard {k}/{n}:" if n > 1 else ""
+    # Said where it was measured: a count of zero would say every line ran.
+    uncovered = "" if verdict.gating else f" {len(verdict.not_covered)} not covered,"
     workflow_command.say(
         f"{label(LANGUAGE)}:{scope} {verdict.total} mutants, {verdict.killed} killed,"
-        f" {verdict.survived - len(verdict.not_covered)} survived,"
-        f" {len(verdict.not_covered)} not covered,"
+        f" {verdict.survived - len(verdict.not_covered)} survived,{uncovered}"
         f" {len(verdict.not_built)} not built here, {verdict.excluded} excluded"
     )
     at_limits(verdict)
@@ -1341,9 +1391,11 @@ class Leg:
         """Run a target's tests against each mutant, then its doc tests (#3217).
 
         The doc tests are asked about the survivors alone, and in no shard:
-        the survivors are this shard's already. They learn no CPU time, since
-        nothing tells one's program from another's. nextest alone takes an
-        order for its tests, from a file that is there before it starts.
+        the survivors are this shard's already. In the gate they are held to
+        the change's lines too, since a name filter leaves in every deletion
+        of a struct field (#3907). They learn no CPU time, since nothing tells
+        one's program from another's. nextest alone takes an order for its
+        tests, from a file that is there before it starts.
 
         Returns:
             The run.
@@ -1383,6 +1435,7 @@ class Leg:
                 runner(limits.each_capped(kept)),
                 *under,
                 *DOC_TESTS,
+                *self.judging.selecting,
                 *only,
                 *target.documented,
             ],
@@ -1645,7 +1698,7 @@ def mutate_all(
                 leg.log.append(target)
             else:
                 leg.mutate(target)
-        return judge(leg.log, found, leg.left)
+        return judge(leg.log, found, leg.left, gating=gating)
 
 
 def runners(base: str, count: int) -> int:

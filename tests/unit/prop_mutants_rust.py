@@ -589,7 +589,8 @@ class World(NamedTuple):
     leaves: int
     # The starts that judge nothing.
     fails: frozenset[int]
-    # Whether the survivors' measurement fails.
+    # Whether the check of the survivors' files fails, and the measurement.
+    unchecked: bool
     unmeasured: bool
     # What the first run leaves for its counts, and why they are not read; the
     # document it owes, and "", in most.
@@ -649,7 +650,7 @@ def draw_world(draw: st.DrawFn) -> World:
         *(draw(st.booleans()), draw(st.booleans())),
         draw(st.sampled_from([0, 0, 0, 1, 2])),
         frozenset({draw(st.sampled_from([0, 0, 0, 1, 2, 3]))}),
-        draw(FLAG),
+        *(draw(FLAG), draw(FLAG)),
         draw(COUNTS),
     )
 
@@ -759,8 +760,23 @@ class Cargo:
         left = findings.RefusedError("left changed", subject=language)
         return [left] if self.changed else []
 
-    def measure(self, run: mr.Run) -> mr.Measurement:
-        """Say which lines ran and which files were built.
+    def built(self, run: mr.Run) -> set[Path]:
+        """Say which files were built.
+
+        Returns:
+            The world's own.
+
+        Raises:
+            RefusedError: the world's check fails.
+
+        """
+        del run
+        if self.world.unchecked:
+            raise findings.RefusedError("built nothing", subject="rust")
+        return {Path(m.path).resolve() for m in self.world.mutants if m.built}
+
+    def measure(self, run: mr.Run) -> dict[str, dict[int, int]]:
+        """Say which lines ran, which the weekly run alone asks (#3907).
 
         Returns:
             The world's own.
@@ -770,15 +786,14 @@ class Cargo:
 
         """
         del run
+        assert not self.world.gating
         if self.world.unmeasured:
             raise findings.RefusedError("measured nothing", subject="rust")
         ran: dict[str, dict[int, int]] = {}
         for m in self.world.mutants:
             if m.ran is not None:
                 ran.setdefault(m.path, {})[m.line] = m.ran
-        return mr.Measurement(
-            ran, {Path(m.path).resolve() for m in self.world.mutants if m.built}
-        )
+        return ran
 
     def stand_in(self, patched: pytest.MonkeyPatch, postgres: Postgres) -> None:
         """Take cargo's place, and the change's, for the leg."""
@@ -786,6 +801,7 @@ class Cargo:
         patched.setattr(mr, "tools", lambda: None)
         patched.setattr(cargo_workspace, "workspace", lambda: workspace)
         patched.setattr(session, "echoed", self.echoed)
+        patched.setattr(mr, "built", self.built)
         patched.setattr(mr, "measure", self.measure)
         patched.setattr(mutation_diff, "measured", lambda _: "base")
         patched.setattr(mutation_diff, "patch", lambda _: b"")
@@ -905,20 +921,22 @@ def owed(world: World, postgres: Postgres) -> Owed:
         starts = judged_by(world, target, asked, starts)
         if not target.pgrx:
             plain = asked.survivors[before:]
-    # The survivors of the plain crates are measured, where the tree is still
+    # The survivors of the plain crates are asked about, where the tree is still
     # the commit when every run has ended.
     if not plain or asked.left:
         return asked
-    if world.unmeasured:
+    if world.unchecked:
         asked.unmeasured = 1
         return asked
     by_name = {m.name: m for m in world.mutants}
-    for name in plain:
-        mutant = by_name[name]
-        if not mutant.built:
-            asked.not_built.append(name)
-        elif mutant.ran == 0:
-            asked.not_covered.append(name)
+    asked.not_built = [name for name in plain if not by_name[name].built]
+    built = [name for name in plain if by_name[name].built]
+    # The weekly run alone asks of those left which lines ran (#3907).
+    if built and not world.gating:
+        if world.unmeasured:
+            asked.unmeasured = 1
+        else:
+            asked.not_covered = [name for name in built if by_name[name].ran == 0]
     taken = {*asked.not_built, *asked.not_covered}
     asked.survivors = [name for name in asked.survivors if name not in taken]
     return asked
@@ -1049,6 +1067,7 @@ def test_the_build_makes_each_run_its_start(
         in_place=False,
         leaves=0,
         fails=frozenset(),
+        unchecked=False,
         unmeasured=False,
         counts=COUNTED,
     )

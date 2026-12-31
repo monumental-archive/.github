@@ -827,6 +827,15 @@ def test_the_push_makes_the_build_and_ci_needs_it(language: str, line: str) -> N
     assert required(line, job, asked)
 
 
+def test_ci_needs_the_cache_prune() -> None:
+    """Due on every push that may save an entry, and skipped green elsewhere (#3908)."""
+    asked = asked_by("cache-prune").removeprefix("always() && ")
+    env = decoded.as_object(workflow_yaml.document(WORKFLOW)["env"], "env")
+    saving = " ".join(decoded.as_str(env["ORG_GATE_CACHE_SAVE"], "SAVE").split())
+    assert saving == f"${{{{ {asked} }}}}"
+    assert required("cache prune", "cache-prune", asked)
+
+
 def test_the_build_is_made_as_a_runner_makes_it() -> None:
     """The runners' steps and environment, less the install of cargo-mutants."""
     jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))

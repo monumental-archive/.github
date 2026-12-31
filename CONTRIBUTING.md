@@ -495,6 +495,8 @@ holds the texts, red on any identifier a `REUSE.toml` names without its
 [#3671]: https://github.com/monumental-archive/.github/issues/3671
 [#3808]: https://github.com/monumental-archive/.github/issues/3808
 [#3829]: https://github.com/monumental-archive/.github/issues/3829
+[#3907]: https://github.com/monumental-archive/.github/issues/3907
+[#3908]: https://github.com/monumental-archive/.github/issues/3908
 
 ### A random test varies everything its boundary takes
 
@@ -741,7 +743,8 @@ platform inside a file that is built stays a survivor, and red. So code
 only one platform builds is a module in a file of its own, behind one
 `#[cfg(...)] mod`, and holds only what that platform's API forces there;
 what decides anything is in code every platform builds, where the leg
-judges it.
+judges it. The weekly run alone says whether a test runs a Rust survivor's
+line, and names it `not covered` where none does ([#3907]).
 
 Rust's mutants are listed before any runner starts (#3175). One job,
 `gate (rust mutants listing)`, counts those on the change's lines and
@@ -797,14 +800,14 @@ The gate judges only what a pull request touches, on the pull request's
 own run (#3059). The merge queue and the push to the default branch
 mutate nothing: they would judge the same lines again. The push builds
 what the Rust mutation jobs start from, each package alone and all
-together, and judges nothing ([#3370]). It fills what the Python mutation
-jobs start from too: mutmut's mutants of the whole package and its map of
-which tests reach which function ([#3310]). A mutant not killed on that map
-is run once more, on one made of the pull request's own tree. A change that
-touches none of a language's code starts none of its runners. A change to a
-mutation tool or to its config, the repository's own or the belt's, can
-move the verdict on lines nobody touched: that is the weekly run's, which
-judges every mutant.
+together, and judges nothing ([#3370]). It deletes the cache entries it has
+replaced ([#3908]). It fills what the Python mutation jobs start from too:
+mutmut's mutants of the whole package and its map of which tests reach which
+function ([#3310]). A mutant not killed on that map is run once more, on one
+made of the pull request's own tree. A change that touches none of a
+language's code starts none of its runners. A change to a mutation tool or to
+its config, the repository's own or the belt's, can move the verdict on lines
+nobody touched: that is the weekly run's, which judges every mutant.
 
 Mutation in the gate has one switch for every language, the GitHub
 Actions variable `GATE_MUTANTS`, set on a repository or on the

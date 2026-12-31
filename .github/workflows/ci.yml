@@ -70,6 +70,13 @@ permissions:
 # nothing restored is ever saved, so nothing carried over is written
 # back. Mise's copy of the canon (#3594) has no fallback on any ref: mise
 # reads nothing of another commit's copy.
+#
+# AND THE PUSH DELETES WHAT IT REPLACED (#3908). GitHub ejects the entry
+# read longest ago, and a replaced one was often read by the push that
+# replaced it, so it outlived entries a pull request still needs. The job
+# `gate (cache prune)` runs after every job that saves and keeps, of the
+# entries whose keys differ in their last part alone, the one read last. An
+# entry CodeQL's default setup saved is judged too, by what moves in its key.
 # tests/repo/release/test_gate_caches.py holds each cache step in ci.yml and
 # repo-mutants.yml to this.
 env:
@@ -1456,6 +1463,51 @@ jobs:
           path: ~/.cache/mise/task-artifacts
           key: lint-results-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
 
+  # THE ENTRIES THIS PUSH REPLACED ARE DELETED (#3908), once every job that
+  # saves one has ended, whatever its result: an entry a red row saved
+  # replaces an older one too. `belt gate-cache-prune` says which go and
+  # why. It reads every entry of the default branch, so those the weekly
+  # mutation run, the deep tests and CodeQL's default setup saved are pruned
+  # here as well.
+  #
+  # `actions: write` is this job's alone. It checks out nothing and runs
+  # none of the caller's code: the belt is the canon's tree, so nothing a
+  # pull request writes ever holds the permission.
+  cache-prune:
+    name: gate (cache prune)
+    needs:
+      - gate
+      - test-platform
+      - pgrx
+      - coverage
+      - shard-times
+      - rust-mutants-build
+      - go-mutants-build
+      - python-mutants-build
+    # ORG_GATE_CACHE_SAVE's own terms, as for the shard times.
+    if: >-
+      ${{ always() && github.event_name == 'push'
+      && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    runs-on: ubuntu-26.04
+    # A second is left between two deletes, so a first run in a repository
+    # full of replaced entries takes minutes; every later one, seconds.
+    timeout-minutes: 15
+    permissions:
+      actions: write # deletes the cache entries this push replaced
+      contents: read # reads the canon tree the caller pinned
+    steps:
+      - name: Resolve the canon tree (the ref the caller pinned)
+        id: canon
+        uses: $/.github/actions/canon
+        with:
+          environments: ""
+
+      - name: Delete the cache entries this push replaced
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+          GH_TOKEN: ${{ github.token }}
+        run: python -I "${CANON_PATH:?}" gate-cache-prune
+
   # THE TWO CONTROLS THE ORG SIGNS A SOURCE LEVEL FOR (#3546), run from the
   # canon's own tree: every commit is signed off (ORG_SOURCE_DCO), and no
   # called workflow holds a signing identity unmarked
@@ -2839,6 +2891,7 @@ jobs:
       - pgrx
       - coverage
       - shard-times
+      - cache-prune
       - source-controls
       - release-triage
       - rust-mutants-listing
@@ -2891,8 +2944,8 @@ jobs:
           # a skip is not a failure: the test platforms where no task is
           # packed (#3384), the pgrx legs where the caller has no
           # extension, the coverage job where no leg was split, the
-          # shard times off the default branch's push, the source controls
-          # off a pull request and the merge queue (#3546), the release triage
+          # shard times and the cache prune off the default branch's push, the
+          # source controls off a pull request and the merge queue (#3546), the release triage
           # where it is not due (#2727), a language's mutation where its
           # job's own `if:` is false (#2977, #3059). A job added later is
           # one line here and no shell.
@@ -2903,6 +2956,8 @@ jobs:
             pgrx legs=${{ needs.pgrx.result }}=${{ needs.plan.outputs.pgrx != '[]' }}
             coverage=${{ needs.coverage.result }}=${{ needs.plan.outputs.split }}
             shard times=${{ needs.shard-times.result }}=${{ github.event_name == 'push'
+              && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+            cache prune=${{ needs.cache-prune.result }}=${{ github.event_name == 'push'
               && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
             source controls=${{ needs.source-controls.result }}=${{ github.event_name == 'pull_request'
               || github.event_name == 'merge_group' }}

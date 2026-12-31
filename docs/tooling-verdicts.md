@@ -5248,6 +5248,34 @@ one of a package as `rust_out`, in the package's directory, with no argument
 clean one would set the limit of the rest. Their run is held to the memory cap
 and to cargo-mutants' own timeout.
 
+**A survivor's doc tests cut to the change, and its line measured weekly**
+(#3907). cargo-mutants 27.1.0 does not hold the deletion of a struct field to
+its name filters (sourcefrog/cargo-mutants#632, corrected on its main by
+sourcefrog/cargo-mutants#634, in no release on 2026-12-31). So the doc tests'
+run, which names the survivors by `--re`, mutated every field deletion of every
+documented package beside them: 19 for one survivor of iiif-server's (run
+52989633537, shard 3/8). It holds every mutant to a diff. Probed on a scratch
+crate with a struct expression of two fields and a function `double`, the
+change touching `double` alone:
+
+```text
+$ cargo mutants --list --re '^src/lib\.rs:14:7: replace \* with \+ in double$'
+src/lib.rs:8:9: delete field shared from struct Walker expression in fresh
+src/lib.rs:9:9: delete field count from struct Walker expression in fresh
+src/lib.rs:14:7: replace * with + in double
+$ cargo mutants --list --in-diff change.diff --re '^src/lib\.rs:14:7: replace \* with \+ in double$'
+src/lib.rs:14:7: replace * with + in double
+```
+
+So in the gate that run is handed the change's `--in-diff` too. The weekly run
+has no diff, and keeps the extra mutants, which change no verdict, until a
+release holds the correction. No pin at the commit that holds it: the gate
+needs nothing of it, and upstream's main moves the population in other ways.
+The gate no longer measures which lines the tests run either: a workspace built
+from nothing under coverage and every test run once more, for a name,
+`not covered`, that changes no verdict. It asks only which files were built,
+which does change one. The weekly run asks both.
+
 **The slowest tests started last, built with no debug information**
 (#3249). cargo-mutants runs every test of the mutated package for each
 mutant, and nextest starts them by name, so a mutant that a quick test
