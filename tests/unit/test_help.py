@@ -86,6 +86,9 @@ RULES = {
         "lint:fuzz-build, and the committed corpus of a cargo-fuzz target (#1889)."
     ),
     "fuzz-search-go": "Run the scheduled Go fuzz search",
+    "gate-cache-prune": (
+        "Delete the cache entries a push to the default branch has replaced (#3908)."
+    ),
     "gate-surface-lint": (
         "lint:gate-surface: every crate the publish path builds is compiled by the\n"
         "gate."
