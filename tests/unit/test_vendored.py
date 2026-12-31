@@ -102,11 +102,13 @@ def test_a_correct_tree_passes_and_counts(
     assert lint(capfd) == (0, [f"{TASK}: 2 files verified against 1 manifests"], [])
 
 
+@pytest.mark.parametrize("scheme", ["http", "https"])
 def test_a_manifest_that_pins_an_archive_is_verified(
-    tree: Tree, capfd: pytest.CaptureFixture[str]
+    tree: Tree, capfd: pytest.CaptureFixture[str], scheme: str
 ) -> None:
     """An archive's address and sha256 stand where a repository's commit does."""
-    tree.plant(skill_tree({MANIFEST: manifest(PINNED, ARCHIVE)}))
+    source = {**ARCHIVE, "archive": f"{scheme}://example.org/suite/suite-1.0.tgz"}
+    tree.plant(skill_tree({MANIFEST: manifest(PINNED, source)}))
     assert lint(capfd) == (0, [f"{TASK}: 2 files verified against 1 manifests"], [])
 
 
@@ -195,10 +197,13 @@ def test_a_commit_that_moves_reds(
     ("key", "value", "why"),
     [
         pytest.param(
-            "archive", value, "an https address is required", id=f"archive-{name}"
+            "archive",
+            value,
+            "an http or https address is required",
+            id=f"archive-{name}",
         )
         for name, value in (
-            ("http", "http://example.org/suite.tgz"),
+            ("another-scheme", "ftp://example.org/suite.tgz"),
             ("no-host", "https:///suite.tgz"),
             ("scheme-alone", "https://"),
             ("space", "https://example.org/a suite.tgz"),
@@ -223,7 +228,7 @@ def test_a_commit_that_moves_reds(
 def test_an_archive_key_not_of_its_form_reds(
     tree: Tree, capfd: pytest.CaptureFixture[str], key: str, value: str, why: str
 ) -> None:
-    """The address is https, and the hash is a whole sha256."""
+    """The address is http or https, and the hash is a whole sha256."""
     tree.plant(skill_tree({MANIFEST: manifest(PINNED, {**ARCHIVE, key: value})}))
     assert lint(capfd) == (
         1,

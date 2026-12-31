@@ -20,7 +20,7 @@ from it:
 Work published as an archive, with no repository and commit to name,
 states the archive in place of `repo` and `commit` (#3917):
 
-    archive = "https://<where it is published>"
+    archive = "<the http or https address it is published at>"
     sha256 = "<the archive's own sha256>"
     upstream_path = "<path in that archive>"
 
@@ -32,8 +32,9 @@ The rules, each red with its own message:
   2. A manifest states upstream_path and one source: repo and commit,
      or archive and sha256. A key missing is red, and so are keys of
      both sources. commit is a full 40-character SHA: a branch, a tag
-     or a short SHA moves. archive is an https address, and sha256 is
-     64 lowercase hex characters.
+     or a short SHA moves. archive is an http or https address: it is
+     never opened, and the hashes hold the bytes. sha256 is 64
+     lowercase hex characters.
   3. Every tracked file a manifest covers, other than the manifest, is
      listed under [files] with its sha256. Unlisted is red, listed and
      untracked is red, listed and different is red, and a [files]
@@ -79,7 +80,7 @@ MANIFEST = "PINNED.toml"
 VENDORED = ":(glob)**/vendor/**"
 SHA256 = re.compile(r"[0-9a-f]{64}", re.ASCII)
 COMMIT = re.compile(r"[0-9a-f]{40}", re.ASCII)
-HTTPS = re.compile(r"https://[^/\s]\S*")
+ADDRESS = re.compile(r"https?://[^/\s]\S*")
 
 
 def vendor_root(path: str) -> str:
@@ -194,7 +195,13 @@ class Lint:
                 "its source is an upstream commit or an archive, never both"
             )
         elif archive:
-            self.pin(manifest, head, "archive", HTTPS, "an https address is required")
+            self.pin(
+                manifest,
+                head,
+                "archive",
+                ADDRESS,
+                "an http or https address is required",
+            )
             self.pin(
                 manifest,
                 head,

@@ -14,6 +14,8 @@
 # so a local `cargo mutants` run's mutants.out/ logs reddened the gate.
 # The list is git's (belt/typos.py); --force-exclude keeps the config's
 # extend-exclude applying to the paths named. typos still checks each
-# named file's NAME.
+# named file's NAME. vendor/ is left out (#3917): another project's
+# spelling is not this repository's to correct, and lint:vendored holds
+# those files.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." typos

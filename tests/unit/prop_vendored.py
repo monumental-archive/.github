@@ -37,8 +37,13 @@ NAMES = st.sets(st.sampled_from(["x.md", "y z.sh", "é/w"]), max_size=2)
 SHA = st.from_regex(r"[0-9a-f]{40}", fullmatch=True)
 SHA256 = st.from_regex(r"[0-9a-f]{64}", fullmatch=True)
 SHORT = st.from_regex(r"[0-9a-f]{7}", fullmatch=True)
-ADDRESS = "https://example.org/a.tgz"
-ADDRESSES = [ADDRESS, ADDRESS, "http://example.org/a.tgz", "https://", "https:///a"]
+ADDRESSES = [
+    "https://example.org/a.tgz",
+    "http://example.org/a.tgz",
+    "ftp://example.org/a.tgz",
+    "http://",
+    "https:///a",
+]
 # What each key may hold, by the form it is of; upstream_path is of both.
 REPOSITORY = {
     "repo": st.just("https://github.com/o/r"),
@@ -169,14 +174,15 @@ def is_hex(value: str, length: int) -> bool:
 
 
 def is_address(value: str) -> bool:
-    """Say whether a value is an https address.
+    """Say whether a value is an http or https address.
 
     Returns:
         True when a host follows the scheme and no space is in it.
 
     """
-    host = value.removeprefix("https://").partition("/")[0]
-    return value.startswith("https://") and host != "" and value.split() == [value]
+    scheme, _, rest = value.partition("://")
+    host = rest.partition("/")[0]
+    return scheme in {"http", "https"} and host != "" and value.split() == [value]
 
 
 def of_head(head: dict[str, object]) -> list[str]:
