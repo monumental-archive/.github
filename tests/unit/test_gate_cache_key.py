@@ -1451,6 +1451,16 @@ def test_a_module_below_the_root_is_read_where_it_is(
 
 
 @pytest.mark.usefixtures("machine_pins")
+def test_the_go_sources_are_read_where_the_tree_is(
+    module: Named, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The root is the argument, for Go and git alike."""
+    here = gate_cache_key.go_sources(module.root)
+    monkeypatch.chdir(tmp_path)
+    assert gate_cache_key.go_sources(module.root) == here
+
+
+@pytest.mark.usefixtures("machine_pins")
 def test_a_go_that_cannot_list_the_packages_is_a_refusal(module: Named) -> None:
     """A `go.mod` that is none: Go's words, and no key."""
     module.write("go.mod", "not a module\n")

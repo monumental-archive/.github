@@ -708,7 +708,10 @@ def go_packages(module: Path) -> list[object]:
     # One object after another, each closed by a brace alone on its line,
     # which no text inside one can hold: JSON escapes a line break.
     listed = b"[" + done.stdout.replace(b"\n}\n{\n", b"\n},\n{\n") + b"]"
-    return decoded.as_array(decoded.load_json(listed), f"what `{asked}` printed")
+    return decoded.as_array(
+        decoded.load_json(listed),
+        "the packages",  # pragma: no mutate -- a text in brackets decodes to a list or is refused as no JSON, so the words are never said
+    )
 
 
 def package_files(package: object) -> list[Path]:
