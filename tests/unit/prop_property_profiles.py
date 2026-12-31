@@ -9,9 +9,9 @@ these are the properties.
   whose signature prints an address.
 - Invariance (V): what is read of a search's record is each failing input
   and each test the fuzzer could not run, and no failure it has marked
-  fixed (#3806); read again, it is the same but for an input given as its
-  choices alone, which is in its test's corpus by then, where the next
-  search tries it (#3808).
+  fixed (#3806). An input saved as its choices alone is given only where its
+  test has no whole one (#3882), and is in the test's corpus by the time the
+  record is read again, where the next search tries it (#3808).
 """
 
 from __future__ import annotations
@@ -254,7 +254,8 @@ FAILURES = st.lists(
         st.none() | st.tuples(WORDS, WORDS, st.none() | WORDS),
     ),
     max_size=4,
-    unique_by=lambda each: each.choices,
+    # One state holds the same choices once; two can each hold them.
+    unique_by=lambda each: (each.state, each.choices),
 )
 
 
@@ -310,25 +311,27 @@ def test_the_record_is_every_failure_but_the_fixed(
     database = HypofuzzDatabase(InMemoryExampleDatabase())
     targets: list[types.SimpleNamespace] = []
     want: list[list[str]] = []
-    moved: dict[bytes, list[tuple[int, ...]]] = {}
+    moved: dict[bytes, set[tuple[int, ...]]] = {}
     for i, (failures, fatal) in enumerate(tests):
         nodeid, key = f"prop_x.py::t{i}", bytes([i]) * 48
-        moved[key] = [
-            choices
-            for state, choices, said in failures
-            if said is None and state is not FailureState.FIXED
-        ]
+        whole: list[list[str]] = []
+        alone: list[list[str]] = []
+        moved[key] = set()
         targets.append(
             types.SimpleNamespace(nodeid=nodeid, database_key=key, database=database)
         )
         for state, choices, said in failures:
             seen = None if said is None else observed(said)
             database.failures(state=state).save(key, choices, seen)
-            if state is not FailureState.FIXED:
-                kind = "choices" if said is None else "input"
-                parts = [repr(choices)] if said is None else said
-                told = "\n".join(part for part in parts if part)
-                want.append([nodeid, kind, printable(told)])
+            if state is FailureState.FIXED:
+                continue
+            if said is None:
+                alone.append([nodeid, "choices", repr(choices)])
+                moved[key].add(choices)
+            else:
+                told = "\n".join(part for part in said if part)
+                whole.append([nodeid, "input", printable(told)])
+        want += whole or alone
         if fatal is not None:
             database.fatal_failures.save(key, FatalFailure(nodeid, fatal))
             want.append([nodeid, "unrun", printable(fatal)])
@@ -351,4 +354,4 @@ def test_the_record_is_every_failure_but_the_fixed(
     for read, told_of in zip(got, (want, again), strict=True):
         assert sorted(map(repr, read)) == sorted(map(repr, told_of))
     for key, inputs in moved.items():
-        assert sorted(database.corpus.fetch(key)) == sorted(inputs)
+        assert set(database.corpus.fetch(key)) == inputs

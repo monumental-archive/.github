@@ -36,8 +36,10 @@ The search's verdict is read here too (#3806). `recorded` collects
 the tests as the search did, with HypoFuzz's own collection, and asks its
 database, through the two modules its dashboard reads, for what the search
 recorded against each. The keys are the fuzzer's, so none has to agree
-with them. `record` writes the answer for the runner, which starts it in a
-process of its own and says it as findings.
+with them. A test's failures are read together: one saved with no account
+is told only where the test has none that is whole (#3882). `record` writes
+the answer for the runner, which starts it in a process of its own and says
+it as findings.
 
 This module imports nothing of the belt. Hypothesis draws some inputs from
 the literals of every local module its process has loaded (#3780), and
@@ -209,7 +211,8 @@ class Recorded(NamedTuple):
 
     test: str
     # `input` for a failing input, `choices` for one saved with nothing said
-    # of it yet, `unrun` for a test the fuzzer could not run.
+    # of it yet where the test has no `input`, `unrun` for a test the fuzzer
+    # could not run.
     kind: str
     told: str
 
@@ -219,33 +222,42 @@ def recorded(args: list[str]) -> list[Recorded]:
 
     A failure in the state fixed is none: the fuzzer tries a saved one
     again, and moves it there once the code holds. A failing input is saved
-    before its observation, so a search ended between the two leaves an
-    input alone, which is given as the choices that make it. The fuzzer passes
-    over such a failure at the start of a search, so it is moved to the test's
-    corpus, which the fuzzer does try there (#3808): the next search records
-    it whole while the code fails, and drops it once the code holds.
+    before its observation, so a search ended between the two leaves the
+    choices that make it alone. The fuzzer passes over such a failure at the
+    start of a search, so it is moved to the test's corpus, which the fuzzer
+    does try there (#3808): the next search records it whole while the code
+    fails, and drops it once the code holds.
+
+    Choices alone are given only for a test with no whole failure (#3882). The
+    fuzzer saves a failure shrunk before it deletes it unshrunk, so they can
+    be a second copy of one that is whole in the other state. Shrinking
+    changes the choices, so nothing in the database ties the two together.
 
     Returns:
-        Each failing input, shrunk or not yet, with its reason and its
-        traceback, then what kept the fuzzer from running a test, in the
-        order the tests were collected.
+        For each test, in the order they were collected: each failing input,
+        shrunk and then not yet, with its reason and its traceback, or where
+        there is none each one's choices; then what kept the fuzzer from
+        running it.
 
     """
     facts: list[Recorded] = []
     for target in collect_tests(args).fuzz_targets:
         nodeid: object = target.nodeid
         test, key, held = str(nodeid), target.database_key, target.database
+        whole: list[Recorded] = []
+        alone: list[Recorded] = []
         for state in (FailureState.SHRUNK, FailureState.UNSHRUNK):
             for choices in list(held.failures(state=state).fetch(key)):
                 seen = held.failure_observations(state=state).fetch(key, choices)
                 if seen is None:
-                    facts.append(Recorded(test, "choices", repr(choices)))
+                    alone.append(Recorded(test, "choices", repr(choices)))
                     held.failures(state=state).delete(key, choices)
                     held.corpus.save(key, choices)
                 else:
                     why = (seen.status_reason, seen.metadata.traceback)
                     told = "\n".join(filter(None, (seen.representation, *why)))
-                    facts.append(Recorded(test, "input", told))
+                    whole.append(Recorded(test, "input", told))
+        facts += whole or alone
         fatal = held.fatal_failures.fetch(key)
         if fatal is not None:
             facts.append(Recorded(test, "unrun", fatal.traceback))

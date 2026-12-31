@@ -3,14 +3,17 @@
 Each row plants property files and runs the gate over them, its pytest
 a real in-process one that loads the belt's plugin, so the plugin's
 hook judges what that pytest collected. The last row runs a property
-under each profile, one of which keeps an example database (#3671). The
-runner's own rows, and those on what the plugin reads of a search's record,
-are test_property_runner.py's.
+under each profile, one of which keeps an example database (#3671). What the
+plugin reads of a search's record is read here from a database the row wrote
+(#3882), and from one a real search left in test_property_runner.py, which has
+the runner's own rows too.
 """
 
 from __future__ import annotations
 
+import importlib
 import sys
+import types
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -19,7 +22,7 @@ import pytest
 from belt.testing import property_runner
 
 if TYPE_CHECKING:
-    import types
+    from collections.abc import Generator
 
 GATE_LABEL = property_runner.LABELS["gate"]
 HOLDS = """\
@@ -232,6 +235,132 @@ def test_a_type_alias_of_the_same_annotation_is_not_refused(
     status = collected_by_the_plugin(pytester, monkeypatch, {"prop_seed.py": text})
     out, err = capfd.readouterr()
     assert (status, err) == (0, ""), out
+
+
+@pytest.fixture
+def plugin(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> Generator[types.ModuleType]:
+    """Import the plugin itself, for a row to read a record in this process.
+
+    `pytester` puts back the modules it brings. The Hypothesis among them
+    takes the interpreter's one tracing slot, and gives it up as the row ends.
+
+    Yields:
+        The module.
+
+    """
+    del pytester
+    monkeypatch.delitem(sys.modules, property_runner.PLUGIN, raising=False)
+    yield importlib.import_module(property_runner.PLUGIN)
+    sys.modules["hypothesis.internal.branches"].uninstall()
+
+
+def account(choices: tuple[int, ...]) -> dict[str, object]:
+    """Write what HypoFuzz saves of a failing input beside its choices.
+
+    Returns:
+        The observation's fields.
+
+    """
+    return {
+        "type": "test_case",
+        "status": "failed",
+        "status_reason": "AssertionError",
+        "representation": f"test_x{choices}",
+        "arguments": {},
+        "how_generated": "",
+        "features": {},
+        "timing": {},
+        "metadata": {
+            "traceback": None,
+            "reproduction_decorator": None,
+            "predicates": {},
+            "backend": {},
+            "sys_argv": [],
+            "os_getpid": 0,
+            "imported_at": 0.0,
+            "data_status": 3,
+        },
+        "property": "",
+        "run_start": 0.0,
+        "stability": None,
+    }
+
+
+@pytest.mark.parametrize(
+    ("whole", "alone", "told"),
+    [
+        pytest.param(
+            [("UNSHRUNK", (1000,))],
+            [("SHRUNK", (1000,))],
+            [("input", "test_x(1000,)\nAssertionError")],
+            id="one failure, its shrunk save cut short",
+        ),
+        pytest.param(
+            [("UNSHRUNK", (1234,))],
+            [("SHRUNK", (1000,))],
+            [("input", "test_x(1234,)\nAssertionError")],
+            id="one failure, shrunk to other choices",
+        ),
+        pytest.param(
+            [],
+            [("SHRUNK", (1000,))],
+            [("choices", "(1000,)")],
+            id="choices alone, shrunk",
+        ),
+        pytest.param(
+            [],
+            [("UNSHRUNK", (1000,))],
+            [("choices", "(1000,)")],
+            id="choices alone, unshrunk",
+        ),
+        pytest.param(
+            [("UNSHRUNK", (1234,)), ("SHRUNK", (1000,))],
+            [],
+            [
+                ("input", "test_x(1000,)\nAssertionError"),
+                ("input", "test_x(1234,)\nAssertionError"),
+            ],
+            id="a whole failure in each state",
+        ),
+    ],
+)
+def test_choices_alone_are_told_only_where_no_failure_is_whole(
+    plugin: types.ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    whole: list[tuple[str, tuple[int, ...]]],
+    alone: list[tuple[str, tuple[int, ...]]],
+    told: list[tuple[str, str]],
+) -> None:
+    """The two states are read together, and choices alone go to the corpus.
+
+    A search ended inside its save of a shrunk failure leaves the choices
+    alone there, and the failure whole where it was unshrunk (#3882).
+    """
+    hypofuzz = importlib.import_module("hypothesis.extra.hypofuzz.database")
+    memory = importlib.import_module("hypothesis.database").InMemoryExampleDatabase()
+    database, key = hypofuzz.HypofuzzDatabase(memory), b"k" * 48
+    for state, choices in whole:
+        seen = hypofuzz.Observation.from_dict(account(choices))
+        database.failures(state=plugin.FailureState[state]).save(key, choices, seen)
+    for state, choices in alone:
+        database.failures(state=plugin.FailureState[state]).save(key, choices, None)
+    target = types.SimpleNamespace(
+        nodeid="prop_x.py::test_x", database_key=key, database=database
+    )
+    collected = types.SimpleNamespace(fuzz_targets=[target])
+    monkeypatch.setattr(plugin, "collect_tests", lambda _: collected)
+    assert plugin.recorded(["prop_x.py"]) == [
+        ("prop_x.py::test_x", kind, text) for kind, text in told
+    ]
+    left = [
+        (state, choices)
+        for state in ("UNSHRUNK", "SHRUNK")
+        for choices in database.failures(state=plugin.FailureState[state]).fetch(key)
+    ]
+    assert left == whole
+    assert list(database.corpus.fetch(key)) == [choices for _, choices in alone]
 
 
 def test_a_class_of_plain_tests_is_refused_by_its_file(

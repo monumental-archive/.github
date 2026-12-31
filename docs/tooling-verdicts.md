@@ -5696,11 +5696,13 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
     again until the code holds, when HypoFuzz marks it fixed. HypoFuzz writes
     an input's choices first and its observation second, and passes over a
     failure with no observation, so one whose search ended between the two
-    would be red every night, whatever the code became. The belt names it in
-    a finding and moves it to the test's corpus, which every search replays:
-    the next one records it whole while the code fails, and drops it once
-    the code holds. Refused: deleting it, since the next search might not
-    find it again on code that still fails.
+    would be red every night, whatever the code became. The belt moves it to
+    the test's corpus, which every search replays: the next one records it
+    whole while the code fails, and drops it once the code holds. A finding
+    names it only where the test has no whole failure (#3882): HypoFuzz saves
+    a failure shrunk before it deletes it unshrunk, so it can be a second copy
+    of one already named. Refused: deleting it, since the next search might
+    not find it again on code that still fails.
   - **The record is read, and nothing is run a second time** (#3806,
     2026-12-30). The tests are collected as the fuzzer collects them
     (`hypothesis.extra.hypofuzz.collection`), in a process of its own, and
