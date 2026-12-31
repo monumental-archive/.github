@@ -188,6 +188,19 @@ def environment_of(name: str) -> str:
     return Path(name).stem.removeprefix("mise").removeprefix(".")
 
 
+def lock_command(lock: str, *args: str) -> str:
+    """Spell the `mise lock` a person runs to write one lock.
+
+    Returns:
+        It, under the environment whose lock this is: a plain one writes the
+        root's alone.
+
+    """
+    named = environment_of(lock)
+    under = [f"MISE_ENV={named}"] if named else []
+    return " ".join([*under, "mise lock", *args])
+
+
 def environments(task: Task) -> list[str]:
     """Name the environments a task runs in, its `mise_env` (#3460).
 
@@ -437,6 +450,11 @@ def belt_tasks() -> dict[str, Task]:
     return directory_tasks([p.relative_to(ROOT).as_posix() for p in paths], ROOT)
 
 
+# How a person writes a tree's locks (#3932): MISE_LOCKED=0 since a locked mise
+# starts no task once a pin has moved.
+WRITE_LOCKS = "MISE_LOCKED=0 mise run belt -- lock-follow"
+
+
 def untracked(environment: str) -> list[str]:
     """Say that the tree has no file for an environment, and how it gets one.
 
@@ -452,7 +470,7 @@ def untracked(environment: str) -> list[str]:
     said = (
         f"the tree tracks no {config}, which holds the {environment} tools:"
         " `git add` an empty one, run `mise run fix:canon-files`, then"
-        f" `MISE_ENV={environment} mise lock`"
+        f" `{WRITE_LOCKS}`"
     )
     return [said]
 

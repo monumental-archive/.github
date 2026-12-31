@@ -18,7 +18,8 @@ No mise.toml tracked is a skip, said so. Else, in the tree itself:
   a locked run refuses the entry. Each is named as the belt pins it: a
   bare `uv` is no name in the config, and mise answers it with the
   newest one;
-- one `mise lock` with every environment of the tree in MISE_ENV
+- one `mise lock`, solved for one fixed machine (belt/mise_lock.py,
+  #3932), with every environment of the tree in MISE_ENV
   (`mise.<env>.toml`, tracked), which writes `mise.lock`, each
   `mise.<env>.lock` and the graphs under `.mise/locks/`, and removes
   the graph of a version no config names any more;
@@ -45,10 +46,12 @@ import argparse
 import os
 import shutil
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from belt import (
     findings,
     mise_config,
+    mise_lock,
     selections,
     tool_run,
     toolbelt_lock,
@@ -57,23 +60,25 @@ from belt import (
 )
 from belt.skipped import skipped
 
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
 # What `mise lock` starts for a `pipx:` tool, by the keys of
 # mise/include/base.toml.
 GRAPH_TOOLS = ("python", "aqua:astral-sh/uv")
 
 
-def mise(environments: str, *args: str) -> None:
-    """Run mise on the tree, unlocked, its output the command's own.
+def start(command: list[str], env: Mapping[str, str]) -> None:
+    """Run mise on the tree, its output the command's own.
 
     Raises:
         findings.RefusedError: mise exited with any status but 0. One that
             cannot be started is `tool_run.run`'s.
 
     """
-    env = os.environ | {"MISE_LOCKED": "0", "MISE_ENV": environments}
-    status = tool_run.run(["mise", *args], env)
+    status = tool_run.run(command, env)
     if status:
-        raise findings.RefusedError(f"`mise {' '.join(args)}` exited {status}")
+        raise findings.RefusedError(f"`{' '.join(command)}` exited {status}")
 
 
 def relock() -> list[str]:
@@ -88,8 +93,9 @@ def relock() -> list[str]:
     """
     configs = mise_config.tree_configs()
     environments = toolbelt_lock.environments(configs)
-    mise(environments, "install", *GRAPH_TOOLS)
-    mise(environments, "lock")
+    env = os.environ | {"MISE_LOCKED": "0", "MISE_ENV": environments}
+    start(["mise", "install", *GRAPH_TOOLS], env)
+    mise_lock.write(env, start)
     toolbelt_lock.check(configs)
     locks = [*map(mise_config.lock_of, configs), selections.LOCK_TREES]
     listing = ["ls-files", "-z", "--modified", "--others", *locks]

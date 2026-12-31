@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, lock_idempotent, tracked
+from belt import decoded, findings, lock_idempotent, mise_lock, tracked
 from belt.skipped import Skip
 from tests.support import mise_npm
 from tests.support import shared as support
@@ -37,6 +37,7 @@ seen = {
     "cwd": str(here),
     "locked": os.environ.get("MISE_LOCKED"),
     "environments": os.environ["MISE_ENV"],
+    "machine": {k: v for k, v in os.environ.items() if k.startswith("CONDA_")},
     "conf": os.environ["MISE_CONFIG_DIR"],
     "conf_entries": os.listdir(os.environ["MISE_CONFIG_DIR"]),
     "trusted": os.environ["MISE_TRUSTED_CONFIG_PATHS"],
@@ -176,6 +177,19 @@ def test_an_unchanged_lock_passes_in_scratch(
     assert call["locked"] == "0"
     assert (call["conf"], call["conf_entries"]) == (str(scratch / "conf"), [])
     assert not scratch.exists()
+
+
+def test_the_locks_are_solved_for_the_fixed_machine(
+    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As belt/mise_lock.py has it, never for this machine (#3932)."""
+    monkeypatch.setenv("CONDA_OVERRIDE_OSX", "26.0")
+    tree.add("mise.lock", LOCK)
+    tree.add("mise.toml", "[tools]\n")
+    status, _, err = judged(capfd)
+    assert (status, err) == (0, "")
+    [call] = tree.calls()
+    assert call["machine"] == mise_lock.NONE | mise_lock.SYSTEMS[sys.platform]
 
 
 def test_every_config_beside_a_lock_is_copied(

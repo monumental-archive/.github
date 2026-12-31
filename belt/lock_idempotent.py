@@ -13,7 +13,8 @@ files of the tree those include (#3459) and the tracked files under
 `.mise/locks/` there, the trees of its `npm:` and `pipx:` tools (#3280,
 #3618), and `mise lock` runs THERE, never in the tree. mise keeps a tree
 it finds and resolves again one it does not, which any newer dependency
-would then move. The run sees an empty MISE_CONFIG_DIR, and MISE_LOCKED=0, since the
+would then move. The run is solved for one fixed machine (belt/mise_lock.py,
+#3932). It sees an empty MISE_CONFIG_DIR, and MISE_LOCKED=0, since the
 config's own `locked` would lock it otherwise (#3336). Each fresh lock is
 compared byte for byte with the committed one.
 
@@ -60,6 +61,7 @@ from belt import (
     decoded,
     findings,
     mise_config,
+    mise_lock,
     selections,
     tool_run,
     tracked,
@@ -248,12 +250,15 @@ def regenerated(held: list[str], scratch: Path, n: int) -> Path:
         "MISE_TRUSTED_CONFIG_PATHS": str(scratch),
     }
     try:
-        done = subprocess.run(
-            ["mise", "lock"],
-            cwd=top / d,
-            env=env,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
+        done = mise_lock.write(
+            env,
+            lambda command, machine: subprocess.run(
+                command,
+                cwd=top / d,
+                env=machine,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+            ),
         )
     except OSError as err:
         tool_run.unstarted(err, "mise")

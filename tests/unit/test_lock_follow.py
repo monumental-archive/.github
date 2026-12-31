@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import launcher, lock_follow
+from belt import decoded, launcher, lock_follow, mise_lock
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -35,6 +35,8 @@ if sys.argv[1] == os.environ.get("STUB_FAILS"):
 if call == "lock --check" and "STUB_REFUSES" in os.environ:
     sys.exit(os.environ["STUB_REFUSES"])
 if call == "lock":
+    machine = {k: v for k, v in os.environ.items() if k.startswith("CONDA_")}
+    pathlib.Path(os.environ["STUB_LOG"] + ".machine").write_text(json.dumps(machine))
     for name, text in json.loads(os.environ["STUB_WRITES"]).items():
         path = pathlib.Path(name)
         if text is None:
@@ -183,6 +185,15 @@ def test_uv_is_installed_before_the_lock_is_written(tree: Tree) -> None:
         f"0 go,rust install {GRAPH_TOOLS}\n0 go,rust lock\n"
         "- go,rust config ls\n- go,rust lock --check\n"
     )
+
+
+def test_the_locks_are_solved_for_the_fixed_machine(tree: Tree) -> None:
+    """As belt/mise_lock.py has it, never for this machine (#3932)."""
+    tree.monkeypatch.setenv("CONDA_OVERRIDE_OSX", "26.0")
+    tree.plant(HELD)
+    assert tree.follow({}) == 0
+    machine = decoded.json_file(tree.log.with_name("log.machine"))
+    assert machine == mise_lock.NONE | mise_lock.SYSTEMS[sys.platform]
 
 
 def test_a_tree_with_no_environment_locks_the_base(tree: Tree) -> None:

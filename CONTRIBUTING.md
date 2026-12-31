@@ -73,13 +73,16 @@ executable form:
    `MISE_ENV=<name> mise x -- <command>`.
 
    To move a pin, edit its version in the file that holds it and run
-   `mise lock <tool>`, then `mise install`, both under
-   `MISE_ENV=<name>` where the file is an environment's. The canon
-   commit is a pin too: it moves in every include and the gate stub
-   together, with a `mise lock` after it, under every environment the
-   repository has (`MISE_ENV=rust,pgrx mise lock`), since the belt's
-   tools are in those locks. To try a version that is not locked, for
-   one command, run
+   `MISE_LOCKED=0 mise run belt -- lock-follow`, then `mise install`,
+   under `MISE_ENV=<name>` where the file is an environment's. The first
+   writes every lock of the repository, its environments' among them,
+   solved for one fixed machine, so the lock is the same whoever writes it
+   (#3932); a `mise lock` by hand solves your own platform for your own
+   machine. `MISE_LOCKED=0` lets mise start the task while the
+   moved pin has no lock. The canon commit is a pin too: it moves in every
+   include and the gate stub together, with the same command after it,
+   since the belt's tools are in those locks. To try a version that is not
+   locked, for one command, run
    `MISE_LOCKED=0 mise x <tool>@<version> -- <command>`, which writes no
    lock.
 

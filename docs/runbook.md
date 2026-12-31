@@ -22,8 +22,9 @@ written for two moments: wiring a repository in, and a release going wrong.
    environment the repository needs (`scaffold/README.md`), which `fix`
    fills. Name the default branch in `canon.toml` and give it a table
    for each workflow the repository runs (step 2). `git add` them, run
-   `mise lock` and the once-per-clone lines of `CONTRIBUTING.md`,
-   requirement 1, then `mise run fix`: it writes every workflow,
+   `MISE_LOCKED=0 mise run belt -- lock-follow` and the once-per-clone
+   lines of `CONTRIBUTING.md`, requirement 1, then `mise run fix`:
+   it writes every workflow,
    `.config/mise/conf.d/canon.toml`, `.editorconfig`,
    `.github/CODEOWNERS`, `.miserc.toml`, `mise.linux.toml`,
    `lefthook.yml`, `renovate.json`, `mise.toml` and each environment's

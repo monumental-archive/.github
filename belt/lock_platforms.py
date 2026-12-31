@@ -210,7 +210,12 @@ def report(
     ]
     for key in sorted(missing):
         tools = " ".join(sorted({tool for tool, _ in missing[key]}))
-        detail.append(f"  mise lock --platform {key} {tools}")
+        command = mise_config.lock_command(str(lock), "--platform", key, tools)
+        detail.append(f"  {command}")
+    detail += [
+        "then solve them for one fixed machine, not for this one:",
+        f"  {mise_config.WRITE_LOCKS}",
+    ]
     findings.finding("", f"{lock} lacks platforms the release builds on:", detail)
 
 

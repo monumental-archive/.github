@@ -107,6 +107,14 @@ RED = (
     "  each binary leg runs `mise install --locked` on its target's own runner\n"
     "  and fails there, after the tag is minted (#810). Resolve them with:\n"
     "    mise lock --platform macos-x64 node\n"
+    "  then solve them for one fixed machine, not for this one:\n"
+    "    MISE_LOCKED=0 mise run belt -- lock-follow\n"
+)
+
+
+# The same, of an environment's lock: mise writes that one under its name alone.
+RUST_RED = RED.replace("mise.lock", "mise.rust.lock").replace(
+    "    mise lock ", "    MISE_ENV=rust mise lock "
 )
 
 
@@ -448,7 +456,9 @@ def test_every_missing_platform_gets_its_command(
         " on its target's own runner\n"
         "  and fails there, after the tag is minted (#810). Resolve them with:\n"
         "    mise lock --platform linux-arm64 node\n"
-        "    mise lock --platform macos-x64 node\n",
+        "    mise lock --platform macos-x64 node\n"
+        "  then solve them for one fixed machine, not for this one:\n"
+        "    MISE_LOCKED=0 mise run belt -- lock-follow\n",
         capfd=capfd,
         checked=checked,
     )
@@ -763,7 +773,7 @@ def test_a_found_lock_is_named_in_the_red(
     status = lock_platforms.main([])
     out, err = capfd.readouterr()
     assert status == 1, out + err
-    assert err == RED.replace("mise.lock", "mise.rust.lock", 1)
+    assert err == RUST_RED
     assert "in mise.lock cover" in out
 
 
@@ -781,7 +791,7 @@ def test_a_red_lock_leaves_the_next_judged(
     assert lock_platforms.main([]) == 1
     assert capfd.readouterr() == (
         "",
-        RED + RED.replace("mise.lock", "mise.rust.lock", 1),
+        RED + RUST_RED,
     )
 
 

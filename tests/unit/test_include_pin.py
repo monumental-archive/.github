@@ -31,7 +31,7 @@ HEAD = (
 )
 FIX = (
     "  include the belt's tools and tasks at that commit, and mise-tasks,"
-    " and no other tasks; then `mise lock`"
+    " and no other tasks; then `MISE_LOCKED=0 mise run belt -- lock-follow`"
 )
 
 
