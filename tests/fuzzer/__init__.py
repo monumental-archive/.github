@@ -1,1 +1,1 @@
-"""Unit rows: belt Python imported and called in process (#2706)."""
+"""Rows whose outcome waits on the real fuzzer's own clock (#3926)."""

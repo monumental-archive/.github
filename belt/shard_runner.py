@@ -113,7 +113,6 @@ from belt import (
     decoded,
     findings,
     pinned,
-    pytest_env,
     pytest_run,
     shard,
     tool_run,
@@ -333,25 +332,6 @@ def runner(command: Sequence[str]) -> Run | None:
         if name == "go" and rest[:1] == ["test"]:
             return Run("go test", head, rest[1:])
     return None
-
-
-def pytest_command(command: Sequence[str], *under: str) -> list[str]:
-    """Put a `pytest …` command on the belt's pytest environment (#2498).
-
-    The arguments every belt pytest run carries (#2401) go after the
-    command's own, so the belt's `-c` is the one pytest reads (the last)
-    whatever the command names. No argument of the command's is read or
-    refused. `under` is the interpreter's own arguments before the
-    module, coverage's run of it.
-
-    Returns:
-        The environment's interpreter running the command as a module.
-
-    An environment that cannot be built refuses through pytest_env.py.
-
-    """
-    python = [pytest_env.python(), *under]
-    return [*python, "-m", *command, *pytest_run.arguments()]
 
 
 @dataclass(frozen=True)
@@ -788,7 +768,7 @@ def pytest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
 
     """
     command = [*run.head, *run.rest]
-    listing = pytest_command([
+    listing = pytest_run.command([
         *command,
         "--collect-only",
         "--verbosity=-1",

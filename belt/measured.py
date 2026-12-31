@@ -138,6 +138,7 @@ from belt import (
     inputs,
     once,
     pinned,
+    pytest_run,
     shard,
     shard_runner,
     tool_run,
@@ -270,7 +271,7 @@ def measure_python(command: list[str], run: Path, root: str) -> list[str]:
     own process, and a child that starts the belt runs the repository's
     tracked belt under the belt's Python, unmeasured (#2199), so the run that
     holds the suite is the measurement. The environment's own coverage
-    runs the command shard_runner.pytest_command puts there: the tracer
+    runs the command pytest_run.command puts there: the tracer
     is a compiled extension, and the environment is built on the suite's
     Python (pytest_env.py).
 
@@ -286,7 +287,7 @@ def measure_python(command: list[str], run: Path, root: str) -> list[str]:
         return command
     rc = run / "coverage.rc"
     coverage = ("-m", "coverage", "run", f"--rcfile={rc}")
-    rewritten = shard_runner.pytest_command(command, *coverage)
+    rewritten = pytest_run.command(command, *coverage)
     if not rc.is_file():
         (run / "python").mkdir(exist_ok=True)
         partial = run / f"coverage.rc.{os.getpid()}"
@@ -595,7 +596,7 @@ def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path |
     if into is not None:
         command = measure(command, env, *into)
     elif run_of("pytest", command) is not None:
-        command = shard_runner.pytest_command(command)
+        command = pytest_run.command(command)
     return command, reader
 
 
