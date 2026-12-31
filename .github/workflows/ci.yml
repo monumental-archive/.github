@@ -2548,11 +2548,10 @@ jobs:
   # mutants of the whole package and runs the whole suite, to learn which
   # test reaches which function, before the first mutant, and it is designed
   # to start again from the `mutants/` an earlier run left. So the push to
-  # the default branch makes that directory (belt/mutants_python.py's
-  # `build`) and saves it for the runners above and repo-mutants.yml's. It
-  # starts the runners' own task, which names the tools the suite starts
-  # (#3894). mutmut has no command that only prepares, so it judges one mutant,
-  # whose result nothing reads.
+  # the default branch makes that directory with `mutmut prepare`
+  # (belt/mutants_python.py's `build`) and saves it for the runners above and
+  # repo-mutants.yml's. It starts the runners' own task, which names the tools
+  # the suite starts (#3894).
   #
   # It restores no `mutants/`: each entry is made from nothing, so nothing
   # drifts from one to the next. It asks nothing of GATE_MUTANTS, since the
