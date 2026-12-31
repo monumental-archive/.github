@@ -273,9 +273,10 @@ what you checked.
 
 Local checks: never run `mise run ci`, a leg, or a whole suite
 locally. `git add` new files first (belt linters read tracked files
-only), then run the unit test file of each module you changed, and
-each lint:* or fix:* for the file types in the diff, one command at a
-time: no `-n`, and nothing in the background. `lint:python-types`
+only), then run the unit test file of each module you changed, one
+command at a time: no `-n`, and nothing in the background. Run each
+fix:* for the file types in the diff, then their lint:* together, in
+one command (`mise run lint:python ::: lint:typos`). `lint:python-types`
 reads the whole tree, so run it once, before the push. Never run a
 whole property file here: run the one property you changed or are
 fixing, by name, and let the gate run the rest. From `tests/repo`,
