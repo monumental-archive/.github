@@ -82,6 +82,10 @@ mise under the repository's config restores it first and exactly, and the
 hold that no other workflow has it, and that the pinned mise keeps what it
 fetches in the directories the action names (#3820).
 
+What a push replaced, one job deletes (#3908). `prune_findings` holds it: when
+it runs and after which jobs, that it alone may write to the caches' API, and
+that nothing of the caller's runs beside that permission.
+
 The planted rows each break one property on the real file and assert the
 message that names it.
 """
@@ -2616,3 +2620,149 @@ def test_the_pinned_mise_keeps_what_it_fetches_where_the_action_says(
     names = [PurePosixPath(p).name for p in dict(read_back(written))["path"].split()]
     assert names
     assert [name for name in names if not (cache / name).is_dir()] == []
+
+
+# The entries a push replaced, and the one job that deletes them (#3908).
+PRUNER = "cache-prune"
+PRUNE_IF = f"${{{{ always() && {SAVE.removeprefix('${{ ')}"
+PRUNE_HOLDS = {"actions": "write", "contents": "read"}
+PRUNE_RUN = 'python -I "${CANON_PATH:?}" gate-cache-prune'
+LOCAL_CALL = "$/.github/workflows/"
+
+
+def saves_any(job: Job) -> bool:
+    """Say whether a job writes a cache, itself or in the workflow it calls.
+
+    Returns:
+        True where one of its steps saves an entry.
+
+    """
+    called = field(job, "uses")
+    if called.startswith(LOCAL_CALL):
+        jobs = workflow_yaml.jobs(parsed(real(called.removeprefix(LOCAL_CALL))))
+        return any(map(saves_any, jobs.values()))
+    return any(writes(step) for step in workflow_yaml.steps(job))
+
+
+def holds(document: dict[str, object], job: Job) -> dict[str, str]:
+    """Read what a job may do: its own block, or the workflow's where it has none.
+
+    Returns:
+        Each scope it holds, and how.
+
+    """
+    return table(job if "permissions" in job else document, "permissions")
+
+
+def prune_findings(text: str) -> list[str]:
+    """Hold the job that deletes what a push replaced (#3908).
+
+    Returns:
+        One message per other job that may write to the caches' API; and for
+        the job itself, one per breach in when it runs, what it waits for,
+        what it holds and what it runs.
+
+    """
+    document = parsed(text)
+    jobs = workflow_yaml.jobs(document)
+    out = [
+        f"{job_id}: holds actions: write"
+        for job_id, job in jobs.items()
+        if job_id != PRUNER and holds(document, job).get("actions") == "write"
+    ]
+    if PRUNER not in jobs:
+        return [*out, f"{PRUNER}: no such job"]
+    job = jobs[PRUNER]
+    if flat(field(job, "if")) != PRUNE_IF:
+        out.append(f"{PRUNER}: does not run on {PRUNE_IF}")
+    needs = {
+        decoded.as_str(each, "a job needed")
+        for each in decoded.as_array(job["needs"], "needs")
+    }
+    out.extend(
+        f"{PRUNER}: does not wait for {job_id}, which saves an entry"
+        for job_id, other in jobs.items()
+        if saves_any(other) and job_id not in needs
+    )
+    if table(job, "permissions") != PRUNE_HOLDS:
+        out.append(f"{PRUNER}: holds other permissions than {PRUNE_HOLDS}")
+    ran = [
+        field(step, "run") or field(step, "uses") for step in workflow_yaml.steps(job)
+    ]
+    if ran != ["$/.github/actions/canon", PRUNE_RUN]:
+        out.append(f"{PRUNER}: runs more than the canon's own command")
+    return out
+
+
+def test_the_push_deletes_what_it_replaced() -> None:
+    """After every job that saves, by the canon's own code, with the one grant."""
+    assert prune_findings(real()) == NONE
+    job = workflow_yaml.jobs(parsed(real()))[PRUNER]
+    assert field(job, "name") == "gate (cache prune)"
+    assert "timeout-minutes" in job
+
+
+@pytest.mark.parametrize("job_id", ["gate", "test-platform"])
+def test_a_caller_job_that_may_delete_entries_is_named(job_id: str) -> None:
+    """Planted: a pull request's code beside `actions: write`."""
+    job = job_text(real(), job_id)
+    if "    permissions:\n" in job:
+        held = job.replace(
+            "    permissions:\n", "    permissions:\n      actions: write\n"
+        )
+    else:
+        held = job.replace(
+            "    needs: plan\n",
+            "    needs: plan\n    permissions:\n      actions: write\n",
+        )
+    assert held != job
+    assert prune_findings(plant(job, held)) == [f"{job_id}: holds actions: write"]
+
+
+def test_a_workflow_that_lets_every_job_delete_entries_is_named() -> None:
+    """Planted: the grant at the top, which each job with no block of its own takes."""
+    top = "\npermissions:\n"
+    jobs = workflow_yaml.jobs(parsed(real()))
+    taking = [job_id for job_id, job in jobs.items() if "permissions" not in job]
+    assert {"gate", "pgrx", "python-mutants"} <= set(taking)
+    assert prune_findings(plant(top, f"{top}  actions: write\n")) == [
+        f"{job_id}: holds actions: write" for job_id in taking
+    ]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ("always() && github", "github", "does not run on"),
+        ("== 'push'", "!= 'pull_request'", "does not run on"),
+        ("      - pgrx\n", "", "does not wait for pgrx, which saves an entry"),
+        (
+            "      - test-platform\n",
+            "",
+            "does not wait for test-platform, which saves an entry",
+        ),
+        (
+            "      contents: read",
+            "      contents: write",
+            f"holds other permissions than {PRUNE_HOLDS}",
+        ),
+        (
+            f"        run: {PRUNE_RUN}\n",
+            f"        run: {PRUNE_RUN}\n\n      - run: mise run test\n",
+            "runs more than the canon's own command",
+        ),
+    ],
+    ids=["a red gate", "a queue", "a job", "a called workflow", "a grant", "a task"],
+)
+def test_a_prune_that_is_otherwise_is_named(old: str, new: str, message: str) -> None:
+    """Planted: each property of the job, broken once."""
+    job = job_text(real(), PRUNER)
+    assert old in job
+    (got,) = prune_findings(plant(job, job.replace(old, new, 1)))
+    assert got.startswith(f"{PRUNER}: {message}")
+
+
+def test_a_gate_without_its_prune_is_named() -> None:
+    """Planted: the job gone, so nothing is ever deleted."""
+    job = job_text(real(), PRUNER)
+    assert prune_findings(plant(job, "")) == [f"{PRUNER}: no such job"]
