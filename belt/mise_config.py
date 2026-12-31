@@ -188,6 +188,19 @@ def environment_of(name: str) -> str:
     return Path(name).stem.removeprefix("mise").removeprefix(".")
 
 
+def lock_command(lock: str, *args: str) -> str:
+    """Spell the `mise lock` a person runs to write one lock.
+
+    Returns:
+        It, under the environment whose lock this is: a plain one writes the
+        root's alone.
+
+    """
+    named = environment_of(lock)
+    under = [f"MISE_ENV={named}"] if named else []
+    return " ".join([*under, "mise lock", *args])
+
+
 def environments(task: Task) -> list[str]:
     """Name the environments a task runs in, its `mise_env` (#3460).
 

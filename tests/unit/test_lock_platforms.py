@@ -112,6 +112,12 @@ RED = (
 )
 
 
+# The same, of an environment's lock: mise writes that one under its name alone.
+RUST_RED = RED.replace("mise.lock", "mise.rust.lock").replace(
+    "    mise lock ", "    MISE_ENV=rust mise lock "
+)
+
+
 def plant(
     root: Path, files: dict[str, str], untracked: dict[str, str], *, env: support.Env
 ) -> None:
@@ -767,7 +773,7 @@ def test_a_found_lock_is_named_in_the_red(
     status = lock_platforms.main([])
     out, err = capfd.readouterr()
     assert status == 1, out + err
-    assert err == RED.replace("mise.lock", "mise.rust.lock", 1)
+    assert err == RUST_RED
     assert "in mise.lock cover" in out
 
 
@@ -785,7 +791,7 @@ def test_a_red_lock_leaves_the_next_judged(
     assert lock_platforms.main([]) == 1
     assert capfd.readouterr() == (
         "",
-        RED + RED.replace("mise.lock", "mise.rust.lock", 1),
+        RED + RUST_RED,
     )
 
 

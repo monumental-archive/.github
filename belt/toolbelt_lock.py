@@ -249,18 +249,6 @@ def read_pairs(configs: list[str]) -> list[Pair]:
     return read
 
 
-def upgrade(lock: str) -> str:
-    """Spell the command that gives a lock its trees.
-
-    Returns:
-        It, under the environment whose lock this is.
-
-    """
-    named = mise_config.environment_of(lock)
-    under = f"MISE_ENV={named} " if named else ""
-    return f"{under}mise lock --upgrade"
-
-
 def judged(pair: Pair) -> bool:
     """Hold each tool that installs a tree to it, and mise's files to git.
 
@@ -273,13 +261,14 @@ def judged(pair: Pair) -> bool:
     trees = {tool: pair.trees.get(tool, []) for tool in pair.pinned}
     unhashed = [tool for tool, held in trees.items() if not all(held)]
     if unhashed:
+        upgrade = mise_config.lock_command(str(pair.lock), "--upgrade")
         findings.finding(
             "",
             f"{pair.lock} holds no dependency tree for: {' '.join(unhashed)}",
             [
                 "a version pins none of the packages such a tool installs. Run",
                 (
-                    f"`{upgrade(str(pair.lock))}`, then"
+                    f"`{upgrade}`, then"
                     f" `{mise_config.WRITE_LOCKS}`, and commit each lock they"
                     f" write and {pair.lock.parent / LOCK_TREES}/"
                 ),

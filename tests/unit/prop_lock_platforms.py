@@ -289,7 +289,7 @@ def test_a_platform_a_build_runs_on_and_a_tool_is_not_locked_for_is_red(
     )
     resolved = {line for line in decoded.lines(err) if "mise lock --platform" in line}
     assert resolved == {
-        f"    mise lock --platform {key} {' '.join(listed)}"
+        f"    MISE_ENV=rust mise lock --platform {key} {' '.join(listed)}"
         for key, listed in red.items()
     }
     if not platforms:
