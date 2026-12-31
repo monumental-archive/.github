@@ -52,7 +52,7 @@ from __future__ import annotations
 import argparse
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import biome_domains, decoded, findings, typed_std, workflow_command
+from belt import answers, biome_domains, decoded, findings, workflow_command
 from belt.skipped import skipped
 from belt.tree import MISE
 
@@ -93,8 +93,8 @@ def fetch(url: str) -> bytes | None:
 
     """
     try:
-        answer = typed_std.answered(typed_std.request(url), timeout=FETCH_SECONDS)
-    except typed_std.NoAnswerError:
+        answer = answers.answered(answers.request(url), timeout=FETCH_SECONDS)
+    except answers.NoAnswerError:
         return None
     return answer.body if answer.ok else None
 

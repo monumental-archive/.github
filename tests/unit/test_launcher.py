@@ -9,10 +9,11 @@ and nothing for a text that starts none. The rows that run the
 launcher as a process are tests/repo/test_launcher.py's.
 """
 
+import argparse
 import importlib.util
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 import pytest
 
@@ -148,6 +149,11 @@ def test_launched_names_the_commands_a_text_starts(
             ["testing_adoption"],
             f"{USAGE}belt: error: unknown command 'testing_adoption'\n",
             id="underscores",
+        ),
+        pytest.param(
+            ["nosuch", "--flag", "x"],
+            f"{USAGE}belt: error: unknown command 'nosuch'\n",
+            id="arguments after it, which are not read",
         ),
         pytest.param(
             ["not-a.name"],
@@ -307,6 +313,26 @@ def test_main_is_handed_the_rest_of_argv(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(launcher, "found", found)
     assert launcher.launch(["planted", "--flag", "--", "x"]) == 0
     assert planted.argv == ["--flag", "--", "x"]
+
+
+def test_a_command_that_runs_builds_no_parser_of_the_launchers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The parser is for a call that names no command (#3919)."""
+    monkeypatch.setattr(sys, "argv", ["belt"])
+    planted = Planted(REFUSED_STATUS, "")
+
+    def found(command: str) -> Planted:
+        assert command == "planted"
+        return planted
+
+    def built(*_args: object, **_options: object) -> NoReturn:
+        pytest.fail("the launcher built its parser")
+
+    monkeypatch.setattr(launcher, "found", found)
+    monkeypatch.setattr(argparse, "ArgumentParser", built)
+    assert launcher.launch(["planted", "x"]) == REFUSED_STATUS
+    assert planted.argv == ["x"]
 
 
 def test_the_help_is_argparses(

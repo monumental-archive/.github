@@ -2,7 +2,7 @@
 
 urllib wraps only a failure to connect or send in its `URLError`. A
 connection that ends later reaches the caller as `http.client`'s own
-exceptions, so the one reader (`typed_std.answered`) and each of its callers have a
+exceptions, so the one reader (`answers.answered`) and each of its callers have a
 row per place it can end. A path is read by how it begins, so a caller
 that appends its own still names the place:
 

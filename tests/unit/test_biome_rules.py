@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, NoReturn, override
 
 import pytest
 
-from belt import biome_rules, findings, launcher, typed_std
+from belt import answers, biome_rules, findings, launcher
 from tests.support import dropping_host
 from tests.support import shared as support
 
@@ -656,9 +656,9 @@ def test_the_fetch_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
 
     def refuse(request: urllib.request.Request, *, timeout: float) -> NoReturn:
         asked.append(timeout)
-        raise typed_std.NoAnswerError(request.full_url, "down")
+        raise answers.NoAnswerError(request.full_url, "down")
 
-    monkeypatch.setattr(typed_std, "answered", refuse)
+    monkeypatch.setattr(answers, "answered", refuse)
     assert biome_rules.fetch("http://127.0.0.1:1/schema.json") is None
     assert asked == [60.0]
 

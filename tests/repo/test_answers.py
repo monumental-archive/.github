@@ -1,11 +1,11 @@
-"""The law that typed_std.py alone opens a URL and builds a request (#1682, #2177).
+"""The law that answers.py alone opens a URL and builds a request (#1682, #2177).
 
 Read from every tracked file's syntax tree: no file but
-`belt/typed_std.py` calls `urlopen`, `OpenerDirector.open` or `.open`
+`belt/answers.py` calls `urlopen`, `OpenerDirector.open` or `.open`
 on an opener it builds or annotates, and no belt module builds a
 `urllib.request.Request` itself. Each spelling of an open and a build
-is planted and found; typed_std's own opener and a file's `open` are
-not opens. The readers themselves are tests/unit/test_typed_std.py's.
+is planted and found; the module's own `urlopen` and a file's `open` are
+not opens. The readers themselves are tests/unit/test_answers.py's.
 """
 
 import ast
@@ -19,11 +19,11 @@ from tests.repo import support as repo_support
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-# The calls typeshed answers as `Any`, made only in typed_std.py.
+# The calls typeshed answers as `Any`, made only in answers.py.
 OPENS = frozenset({"urllib.request.urlopen", "urllib.request.OpenerDirector.open"})
 OPENER = "urllib.request.OpenerDirector"
 BUILD = "urllib.request.build_opener"
-HOME = "belt/typed_std.py"
+HOME = "belt/answers.py"
 
 
 def receivers(tree: ast.AST, qualify: Callable[[ast.expr], str | None]) -> set[str]:
@@ -96,9 +96,9 @@ def opens(text: str) -> list[int]:
     return sorted(found)
 
 
-# No tracked file but typed_std.py opens a URL itself (#1682).
+# No tracked file but answers.py opens a URL itself (#1682).
 def test_the_tree_holds_the_law() -> None:
-    """Every tracked Python file opens URLs through typed_std."""
+    """Every tracked Python file opens URLs through answers."""
     root = repo_support.CANON
     listed = repo_support.tracked(root, "*.py")
     breaches = [
@@ -135,10 +135,10 @@ def test_each_spelling_is_an_open(text: str) -> None:
 
 
 def test_the_typed_opener_and_a_file_are_not_opens() -> None:
-    """Planted: typed_std's urlopen, a path's open, and open() pass."""
+    """Planted: answers.urlopen, a path's open, and open() pass."""
     text = (
-        "import typed_std\nfrom pathlib import Path\n"
-        "typed_std.urlopen(r, timeout=1, opener=o)\n"
+        "import answers\nfrom pathlib import Path\n"
+        "answers.urlopen(r, timeout=1, opener=o)\n"
         "Path('x').open()\nopen('x')\n"
     )
     assert opens(text) == []
@@ -162,7 +162,7 @@ def builds(text: str) -> list[int]:
 
 
 def test_no_belt_module_builds_a_request_itself() -> None:
-    """Every belt module builds its requests through typed_std.request."""
+    """Every belt module builds its requests through answers.request."""
     listed = repo_support.tracked(repo_support.CANON, "belt/*.py", "belt/**/*.py")
     breaches = [
         f"{path}:{line}: builds a request outside {HOME}"
