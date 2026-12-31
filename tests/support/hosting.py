@@ -1,6 +1,6 @@
 """Hosts answered in this process, for a property over what a host answers.
 
-The belt asks a host through `typed_std` alone, which is urllib. Here
+The belt asks a host through `answers` alone, which is urllib. Here
 urllib and `http.client` are the real ones, and only the connection is
 stood in for: what a request sends is kept, and the row says the bytes
 that come back.

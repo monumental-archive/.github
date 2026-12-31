@@ -30,7 +30,7 @@ import difflib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, tracked, typed_std, workflow_command
+from belt import answers, decoded, findings, tracked, workflow_command
 from belt.skipped import skipped
 
 if TYPE_CHECKING:
@@ -63,8 +63,8 @@ def fetch(url: str) -> str:
 
     """
     try:
-        answer = typed_std.answered(typed_std.request(url), timeout=FETCH_SECONDS)
-    except typed_std.NoAnswerError as err:
+        answer = answers.answered(answers.request(url), timeout=FETCH_SECONDS)
+    except answers.NoAnswerError as err:
         raise findings.RefusedError(UNFETCHED) from err
     if not answer.ok:
         raise findings.RefusedError(UNFETCHED)

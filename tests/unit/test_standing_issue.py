@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, override
 
 import pytest
 
-from belt import decoded, finding_records, findings, launcher, typed_std
+from belt import answers, decoded, finding_records, findings, launcher, typed_std
 from belt import standing_issue as standing
 from tests.support import dropping_host
 from tests.support import shared as support
@@ -2434,14 +2434,14 @@ def test_the_log_is_asked_of_the_api(
     def refused(request: urllib.request.Request, timeout: int) -> None:
         asked.append(request)
         assert timeout == standing.LOG_TIMEOUT
-        raise typed_std.NoAnswerError(request.full_url, "down")
+        raise answers.NoAnswerError(request.full_url, "down")
 
     if given is None:
         monkeypatch.delenv("GITHUB_API_URL", raising=False)
     else:
         monkeypatch.setenv("GITHUB_API_URL", given)
     monkeypatch.setenv("GH_TOKEN", BEARER)
-    monkeypatch.setattr(typed_std, "answered", refused)
+    monkeypatch.setattr(answers, "answered", refused)
     path = f"repos/{REPO}/actions/jobs/7/logs"
     with pytest.raises(standing.StandingIssueError) as failed:
         standing.job_log(REPO, 7)

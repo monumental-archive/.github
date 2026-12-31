@@ -24,7 +24,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import biome_rules, decoded, findings, typed_std
+from belt import answers, biome_rules, decoded, findings
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
 from tests.support.prop_json import JSON
@@ -174,19 +174,19 @@ def test_the_command_is_red_exactly_where_something_is_unnamed(
         named = "".join(f"- Name: {name}\n" for name in carried)
         return Answer(out=f"Domains\n\n{named}\nDescription\n".encode())
 
-    def answered(request: object, *, timeout: float) -> typed_std.Answer:
+    def answered(request: object, *, timeout: float) -> answers.Answer:
         assert timeout == biome_rules.FETCH_SECONDS
         assert getattr(request, "full_url", "").endswith("/1.2.3/schema.json")
         if fetched is None:
-            raise typed_std.NoAnswerError("the schema", "no route")
-        return typed_std.Answer(fetched, document.encode(), "")
+            raise answers.NoAnswerError("the schema", "no route")
+        return answers.Answer(fetched, document.encode(), "")
 
     with (
         tempfile.TemporaryDirectory() as scratch,
         answering(answer),
         pytest.MonkeyPatch.context() as patched,
     ):
-        patched.setattr(typed_std, "answered", answered)
+        patched.setattr(answers, "answered", answered)
         patched.setattr(biome_rules, "MISE", Path(scratch))
         block = {rule: "off" for rule, named in nursery.items() if named}
         config = {"linter": {"rules": {"nursery": block}}}
