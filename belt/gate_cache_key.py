@@ -104,12 +104,12 @@ away from the stable leg's executables, and keeps each compiler's
 dependencies warm.
 
 THE CARGO KEY NAMES EVERY DECLARED INPUT, ONCE (#2045). An entry is
-saved only by a default-branch run that missed, and never written back,
-so an input the key does not name leaves a stale entry hitting for
-ever: edtf added pg19, its lint tasks built `--features pg19`, and the
-lint leg compiled pgrx-pg-sys cold on every run under an exact hit,
-because Cargo.lock and the compiler had not moved. #1414 and #1864 each
-added one input by hand; this names them all. So `cargo` writes
+saved only by a default-branch run that missed its key, so an input the
+key does not name leaves a stale entry hitting for ever: edtf added pg19,
+its lint tasks built `--features pg19`, and the lint leg compiled
+pgrx-pg-sys cold on every run under an exact hit, because Cargo.lock and
+the compiler had not moved. #1414 and #1864 each added one input by hand;
+this names them all. So `cargo` writes
 `inputs` beside `digest`: the sha256 over, in order, the runner image
 and the toolchain the build takes from it (below), and the content of
 every tracked file the cargo manifests, lockfiles, toolchain files and
@@ -120,6 +120,26 @@ variables that reach cargo. Tracked only (`tracked()`, #1986): an
 untracked Cargo.toml builds nothing in CI. The workflow puts `inputs`
 after `digest` in the key and leaves the fallback prefix at `digest`, so
 a pull request still falls back to any entry the same compiler filled.
+
+AN ENTRY THAT HOLDS THE OWN CRATES' BUILD NAMES THEIR SOURCES (#3934). A test
+row keeps the workspace's own crates with cargo's incremental data (#3477),
+and no input moves when only their code does, so its entry went on hitting
+while every run built the difference again. So `cargo` writes `content` too,
+and a key ends in it. Without `--own-crates` it is `inputs`, for an entry that
+gains nothing from the sources. With it, it is `<inputs>_<sources>`: `sources`
+is the sha256 over every tracked file under the directory of each member cargo
+names, spelled as the inputs' files are. A push to the default branch that
+moves the sources alone starts from the last entry of the same inputs, by the
+prefix that ends at the `_`, and saves its own. One that moves the inputs finds
+none there and builds from nothing, so no entry carries a dependency another
+lock chose.
+
+THE GO CACHES ARE NAMED THE SAME WAY (#3934). `go` writes `inputs`, the sha256
+over the tracked `go.sum` files, and `content`, `<inputs>_<sources>`, which
+every Go key ends in. `sources` is over the files Go itself names: each tracked
+module's `go.mod`, and every file `go list` puts in a list of a package of it,
+a test's, an embedded one and one another platform builds among them. Go is
+asked with its proxy off, and needs no module downloaded to say it.
 
 THE KEY NAMES THE TOOLCHAIN, NOT THE IMAGE'S BUILD NUMBER (#2066). The
 image is in the key because a build reads from it: cargo does not
@@ -148,7 +168,8 @@ by its commit and pytest and its plugins by their hashes. The workflow puts
 it in the key and in the fallback prefix alike, and the commit after it.
 
 A KEY'S LAST PART IS WHAT MOVES WHEN ITS CONTENTS ARE REPLACED (#3908). It is
-the digest of the entry's inputs, or the commit, and everything before the
+the digest of the entry's inputs, with that of the sources after a `_` where
+it holds their build (#3934), or the commit, and everything before the
 last `-` names the thing kept: the row, the platform, the compiler, the mise
 version. On each push to the default branch belt/gate_cache_prune.py takes two
 entries whose keys differ in the last part alone for one thing at two
@@ -171,11 +192,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from belt import (
+    cargo_workspace,
     decoded,
     findings,
     identity,
     inputs,
     mise_config,
+    offline,
     pinned,
     pytest_env,
     selections,
@@ -185,7 +208,7 @@ from belt import (
 from belt.tree import MISE
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
 NAME = "gate-cache-key"
 # The backends whose tools a compiler builds at install (#3460). mise names
@@ -487,14 +510,26 @@ def contents(
         Each file as `<path>\0<sha256>\n`, paths sorted.
 
     """
-    spelt = b""
-    for path in sorted(set(tracked.tracked(*pathspecs, root=root))):
+    return spelt(root, tracked.tracked(*pathspecs, root=root), without)
+
+
+def spelt(
+    root: Path, paths: Iterable[str], without: re.Pattern[bytes] | None = None
+) -> bytes:
+    r"""Spell files of the tree for a digest, as `contents` does.
+
+    Returns:
+        Each file as `<path>\0<sha256>\n`, paths sorted, each once.
+
+    """
+    lines = b""
+    for path in sorted(set(paths)):
         text = (root / path).read_bytes()
         if without is not None:
             text = without.sub(rb"\1", text)
         digest = hashlib.sha256(text).hexdigest().encode()
-        spelt += os.fsencode(path) + b"\0" + digest + b"\n"
-    return spelt
+        lines += os.fsencode(path) + b"\0" + digest + b"\n"
+    return lines
 
 
 def config_digest(root: Path) -> str:
@@ -609,11 +644,121 @@ def cargo_inputs(root: Path, env: Mapping[str, str]) -> str:
     return hashlib.sha256(taken + held).hexdigest()
 
 
+def member_directories(document: Mapping[str, object]) -> list[str]:
+    """Name each workspace member's directory, from cargo's account of it.
+
+    Returns:
+        Each one relative to the workspace's root, in cargo's order. An
+        account that does not say where one is, is `decoded`'s refusal.
+
+    """
+    root = decoded.as_path(document.get("workspace_root"), "workspace_root")
+    packages = decoded.as_array(document.get("packages"), "packages")
+    manifests = [
+        decoded.as_path(
+            decoded.as_object(package, "a package").get("manifest_path"),
+            "a package's manifest_path",
+        )
+        for package in packages
+    ]
+    return [manifest.parent.relative_to(root).as_posix() for manifest in manifests]
+
+
+def crate_sources(root: Path) -> str:
+    r"""Digest the code of the workspace's own crates (#3934).
+
+    Returns:
+        The sha256, in hex, over each tracked file under a member's directory
+        as `<path>\0<sha256>\n`, paths sorted. A cargo that cannot name the
+        members is refused.
+
+    """
+    members = member_directories(cargo_workspace.workspace(cwd=root))
+    return hashlib.sha256(contents(root, *members)).hexdigest()
+
+
+# The question whose answer is every package of a module and its files, read
+# from the module alone: `-find` looks up no import, and `-e` lists a package
+# that would not build.
+GO_LIST = ("list", "-find", "-e", "-json", "./...")
+
+
+def go_packages(module: Path) -> list[object]:
+    """Ask Go for the packages of the module in a directory, off the network.
+
+    Returns:
+        Each package, as Go's JSON has it.
+
+    Raises:
+        findings.RefusedError: Go could not list them, in its own words.
+
+    """
+    done = subprocess.run(
+        [pinned.toolchain("go"), *GO_LIST],
+        cwd=module,
+        capture_output=True,
+        env={**os.environ, **offline.GO},
+    )
+    asked = f"go {' '.join(GO_LIST)}"
+    if done.returncode != 0:
+        raise findings.RefusedError(
+            f"`{asked}` exited {done.returncode} in {module}",
+            decoded.lines(decoded.shown_text(done.stderr)),
+        )
+    # One object after another, each closed by a brace alone on its line,
+    # which no text inside one can hold: JSON escapes a line break.
+    listed = b"[" + done.stdout.replace(b"\n}\n{\n", b"\n},\n{\n") + b"]"
+    return decoded.as_array(
+        decoded.load_json(listed),
+        "the packages",  # pragma: no mutate -- a text in brackets decodes to a list or is refused as no JSON, so the words are never said
+    )
+
+
+def package_files(package: object) -> list[Path]:
+    """Name a package's files: those of every list Go keeps of them.
+
+    Returns:
+        Each one's path, as Go gives the package's directory. A package Go
+        describes otherwise is `decoded`'s refusal.
+
+    """
+    fields = decoded.as_object(package, "a package")
+    directory = decoded.as_path(fields.get("Dir"), "a package's Dir")
+    return [
+        directory / decoded.as_str(name, f"a name in {field}")
+        for field, names in fields.items()
+        if field.endswith("Files")
+        for name in decoded.as_array(names, field)
+    ]
+
+
+def go_sources(root: Path) -> str:
+    r"""Digest the code of the repository's Go packages (#3934).
+
+    Returns:
+        The sha256, in hex, over each tracked module's `go.mod` and each file
+        of its packages as `<path>\0<sha256>\n`, paths sorted. A Go that
+        cannot list the packages is refused.
+
+    """
+    modules = selections.selected("go-modules", root)
+    # Go names a directory by its real path.
+    top = root.resolve()
+    named = [
+        path.relative_to(top).as_posix()
+        for module in modules
+        for package in go_packages((top / module).parent)
+        for path in package_files(package)
+    ]
+    return hashlib.sha256(spelt(root, [*modules, *named])).hexdigest()
+
+
 class Args(argparse.Namespace):
     """The command line, typed where argparse writes it."""
 
     cache: str
     name: str
+    own_crates: bool
 
 
 def parse(argv: list[str] | None) -> Args:
@@ -633,9 +778,15 @@ def parse(argv: list[str] | None) -> Args:
     caches.add_parser(
         "includes", help="hold where mise keeps its copy of the canon (#3594)"
     )
-    caches.add_parser(
+    crates = caches.add_parser(
         "cargo", help="digest the compiler and the inputs the cargo caches hold"
     )
+    crates.add_argument(
+        "--own-crates",
+        action="store_true",
+        help="name the code of the workspace's own crates in `content` (#3934)",
+    )
+    caches.add_parser("go", help="digest the modules and the code the Go caches hold")
     caches.add_parser("mutmut", help="digest the lock mutmut is built from (#3310)")
     return parser.parse_args(
         argv,
@@ -643,8 +794,10 @@ def parse(argv: list[str] | None) -> Args:
     )
 
 
-def cargo(env: Mapping[str, str]) -> int:
-    """Write the cargo caches' compiler digest and inputs (#1864, #2045).
+def cargo(env: Mapping[str, str], *, own_crates: bool) -> int:
+    """Write the cargo caches' compiler digest, inputs and content.
+
+    `own_crates` is whether the entry holds a build of them (#3934).
 
     Returns:
         0.
@@ -655,16 +808,42 @@ def cargo(env: Mapping[str, str]) -> int:
     """
     verbose = rustc_verbose()
     digest = rustc_digest(verbose)
+    root = Path.cwd()
     try:
-        named = cargo_inputs(Path.cwd(), env)
+        named = cargo_inputs(root, env)
+        content = f"{named}_{crate_sources(root)}" if own_crates else named
     except OSError as err:
         raise findings.RefusedError(str(err)) from err
     workflow_command.assign(
-        Path(inputs.required("GITHUB_OUTPUT")), {"digest": digest, "inputs": named}
+        Path(inputs.required("GITHUB_OUTPUT")),
+        {"digest": digest, "inputs": named, "content": content},
     )
     workflow_command.say(
-        f"{NAME}: {digest} for {decoded.lines(verbose)[0]}, inputs {named}"
+        f"{NAME}: {digest} for {decoded.lines(verbose)[0]}, content {content}"
     )
+    return 0
+
+
+def go() -> int:
+    """Write the Go caches' inputs and content (#3934).
+
+    Returns:
+        0.
+
+    Raises:
+        findings.RefusedError: a file the key names cannot be read.
+
+    """
+    root = Path.cwd()
+    try:
+        named = hashlib.sha256(contents(root, "go.sum", "*/go.sum")).hexdigest()
+        content = f"{named}_{go_sources(root)}"
+    except OSError as err:
+        raise findings.RefusedError(str(err)) from err
+    workflow_command.assign(
+        Path(inputs.required("GITHUB_OUTPUT")), {"inputs": named, "content": content}
+    )
+    workflow_command.say(f"{NAME}: content {content} for the Go caches")
     return 0
 
 
@@ -754,7 +933,9 @@ def main(argv: list[str], now: float | None = None) -> int:
     # os.environ alone finds `ImageOS` there (#3303).
     env = os.environ
     if args.cache == "cargo":
-        return cargo(env)
+        return cargo(env, own_crates=args.own_crates)
+    if args.cache == "go":
+        return go()
     if args.cache == "mutmut":
         return mutmut()
     if args.cache == "includes":

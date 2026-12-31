@@ -504,6 +504,7 @@ holds the texts, red on any identifier a `REUSE.toml` names without its
 [#3926]: https://github.com/monumental-archive/.github/issues/3926
 [#3907]: https://github.com/monumental-archive/.github/issues/3907
 [#3908]: https://github.com/monumental-archive/.github/issues/3908
+[#3934]: https://github.com/monumental-archive/.github/issues/3934
 
 ### A random test varies everything its boundary takes
 
@@ -803,18 +804,19 @@ repository mutates, in path order. The verdict job names each range left
 out, in its log and in the run's summary, and the weekly run judges it:
 the cap changes when a survivor there is found, never whether.
 
-The gate judges only what a pull request touches, on the pull request's
-own run (#3059). The merge queue and the push to the default branch
-mutate nothing: they would judge the same lines again. The push builds
-what the Rust mutation jobs start from, each package alone and all
-together, and judges nothing ([#3370]). It deletes the cache entries it has
-replaced ([#3908]). It fills what the Python mutation jobs start from too:
-mutmut's mutants of the whole package and its map of which tests reach which
-function ([#3310]). A mutant not killed on that map is run once more, on one
-made of the pull request's own tree. A change that touches none of a
-language's code starts none of its runners. A change to a mutation tool or to
-its config, the repository's own or the belt's, can move the verdict on lines
-nobody touched: that is the weekly run's, which judges every mutant.
+The gate judges only what a pull request touches, on the pull request's own run
+(#3059). The merge queue and the push to the default branch mutate nothing: they
+would judge the same lines again. The push builds what the Rust mutation jobs
+start from, each package alone and all together, and judges nothing ([#3370]).
+It deletes the cache entries it has replaced ([#3908]). It saves a Rust test
+build and a Go build again where the repository's own code changed ([#3934]). It
+fills what the Python mutation jobs start from too: mutmut's mutants of the
+whole package and its map of which tests reach which function ([#3310]). A
+mutant not killed on that map is run once more, on one made of the pull
+request's own tree. A change that touches none of a language's code starts none
+of its runners. A change to a mutation tool or to its config, the repository's
+own or the belt's, can move the verdict on lines nobody touched: that is the
+weekly run's, which judges every mutant.
 
 Mutation in the gate has one switch for every language, the GitHub
 Actions variable `GATE_MUTANTS`, set on a repository or on the

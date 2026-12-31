@@ -354,10 +354,19 @@ jobs:
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
+      # What the entry below is of (#3934), as in the `gate` job.
+      - name: Name the code the Go caches hold
+        id: go-key
+        if: ${{ hashFiles('go.sum') != '' }}
+        env:
+          MISE_ENV: go
+        run: mise run belt -- gate-cache-key go
+
       # unattested-path: same standing as ci.yml's Go caches: this
       # job signs and publishes nothing, and go re-verifies every module
       # against go.sum. It is the entry the test leg's first row saves
-      # (#3158), under the slot the plan names; this job saves nothing.
+      # (#3158), under the slot the plan names and the code the step above
+      # does (#3934); this job saves nothing.
       - name: Restore the test leg's Go caches (unsigned run only)
         if: ${{ hashFiles('go.sum') != '' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -365,7 +374,7 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: gate-go-v2-${{ needs.adoption.outputs.test-slot }}-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          key: gate-go-v2-${{ needs.adoption.outputs.test-slot }}-${{ runner.os }}-${{ steps.go-key.outputs.content }}
           restore-keys: >-
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
             && format('gate-go-v2-{0}-{1}-', needs.adoption.outputs.test-slot, runner.os) || '' }}
@@ -458,10 +467,19 @@ jobs:
           key: ${{ steps.tool-key.outputs.key }}
           restore-keys: ${{ env.ORG_GATE_CACHE_FALLBACK == 'true' && steps.tool-key.outputs.prefix || '' }}
 
+      # What the entry below is of (#3934), as in the `gate` job.
+      - name: Name the code the Go caches hold
+        id: go-key
+        if: ${{ hashFiles('go.sum') != '' }}
+        env:
+          MISE_ENV: go
+        run: mise run belt -- gate-cache-key go
+
       # unattested-path: same standing as ci.yml's Go caches: this
       # job signs and publishes nothing, and go re-verifies every module
       # against go.sum. It is the entry the test leg's first row saves
-      # (#3158), under the slot the plan names; this job saves nothing.
+      # (#3158), under the slot the plan names and the code the step above
+      # does (#3934); this job saves nothing.
       - name: Restore the test leg's Go caches (unsigned run only)
         if: ${{ hashFiles('go.sum') != '' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -469,7 +487,7 @@ jobs:
           path: |
             ~/go/pkg/mod
             ~/.cache/go-build
-          key: gate-go-v2-${{ needs.adoption.outputs.test-slot }}-${{ runner.os }}-${{ hashFiles('go.sum') }}
+          key: gate-go-v2-${{ needs.adoption.outputs.test-slot }}-${{ runner.os }}-${{ steps.go-key.outputs.content }}
           restore-keys: >-
             ${{ env.ORG_GATE_CACHE_FALLBACK == 'true'
             && format('gate-go-v2-{0}-{1}-', needs.adoption.outputs.test-slot, runner.os) || '' }}
