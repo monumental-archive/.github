@@ -636,9 +636,10 @@ Runtime failures, audit reds and discoveries.
 - Renovate moves every repository's canon pin once a tag exists. A canon
   release that changes a consumer's own file reds that bump: the lane
   makes the hand-made bump (pin and file change, one commit).
-- One repository's half of another's change is a sub-issue of the
-  standing list issue for that pair, closed by the pull request that
-  moves the pin.
+- One repository's half of another's change is a sub-issue of that
+  change's own issue, in the repository that makes its half, closed by
+  the pull request that moves the pin. No repository keeps a standing
+  issue for another's changes.
 - Pin bumps before policy edits. When a change moves a strict-decode
   epoch there is no valid intermediate state: pin, consuming edits and
   policy land in one atomic pull request, measured both directions
