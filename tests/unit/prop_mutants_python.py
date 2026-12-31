@@ -159,7 +159,7 @@ def test_a_run_is_its_status_and_what_the_cap_ended(
     names = [*itertools.starmap(mangled, named)]
     out = io.StringIO()
     with playing(run) as commands, contextlib.redirect_stdout(out):
-        done = mutants_python.mutate("python", Path.cwd(), names)
+        done = mutants_python.logged("python", Path.cwd(), "run", *names)
     assert done == (run.status, run.ended)
     assert commands == [["python", "-m", "mutmut", "run", *names]]
     assert out.getvalue().count("\n") >= b"".join(run.writes).count(b"\n")
@@ -497,20 +497,19 @@ COMMENT = "# pragma: no mutate -- why"
         min_size=1,
     ),
     list_=st.lists(MUTANT, max_size=5),
-    done=st.tuples(st.integers(0, 3), st.booleans(), VALUE),
+    done=st.tuples(st.integers(0, 3), VALUE),
 )
 def test_a_generation_lists_the_files_without_the_pragmas_dropped(
     held: dict[str, list[bool]],
     list_: list[tuple[str, str, int]],
-    done: tuple[int, bool, str],
+    done: tuple[int, str],
 ) -> None:
     """The pragmas asked about are gone from the copy, and no other line is.
 
-    mutmut's list is read where it said it had generated the mutants; where it
-    did not, its exit and its words are the refusal.
+    mutmut's list is read where it ended well; where it did not, its exit and
+    its words are the refusal.
     """
-    status, generates, words = done
-    said = f"{words}\n{mutants_python.GENERATED}" if generates else words
+    status, said = done
     sources = {
         path: [f"x{n} = {n}  {COMMENT}" for n in range(len(drops))]
         for path, drops in held.items()
@@ -550,13 +549,15 @@ def test_a_generation_lists_the_files_without_the_pragmas_dropped(
             Path(path).parent.mkdir(parents=True, exist_ok=True)
             Path(path).write_text("\n".join(lines))
         bare = mutants_python.bared(dropped)
-        if generates:
+        if status == 0:
             names = {mangled(*one): None for one in list_}
             assert mutants_python.generated("python", bare) == [*names]
         else:
             with pytest.raises(findings.RefusedError) as raised:
                 mutants_python.generated("python", bare)
-            assert str(raised.value).startswith(f"mutmut run exited {status} before")
+            assert str(raised.value).startswith(
+                f"mutmut prepare exited {status} before"
+            )
             assert raised.value.detail == tuple(decoded.lines(said))
 
 
@@ -570,43 +571,37 @@ SHARD = (
 
 
 @given(
-    made=st.dictionaries(
-        st.sampled_from(["pkg/a.py", "pkg/b.py", "pkg/c.py"]),
-        st.lists(MUTANT.map(lambda one: mangled(*one)), max_size=2),
-        max_size=3,
-    ),
+    list_=st.lists(MUTANT, max_size=3),
     done=st.tuples(st.integers(0, 2), st.integers(0, 2)),
 )
-def test_a_build_is_of_the_first_mutant_or_refused(
-    made: dict[str, list[str]], done: tuple[int, int]
+def test_a_build_is_a_preparation_that_ended_well_and_lists_a_mutant(
+    list_: list[tuple[str, str, int]], done: tuple[int, int]
 ) -> None:
-    """The first of the first file with one; and no run that did not end well."""
-    ran: list[list[str]] = []
+    """Mutmut prepares once; its failure is refused as one before an empty list."""
+    ran: list[tuple[str, ...]] = []
 
-    def mutate(_venv: str, _tree: Path, named: list[str]) -> tuple[int, int]:
-        ran.append(named)
+    def logged(_venv: str, _tree: Path, *words: str) -> tuple[int, int]:
+        ran.append(words)
         return done
 
-    def generated(_venv: str, sources: dict[str, str]) -> list[str]:
-        (path,) = sources
-        return made[path]
-
+    listing = "".join(f"    {mangled(*one)}: not checked\n" for one in list_)
     with (
-        trees.standing(dict.fromkeys(made, "")),
         pytest.MonkeyPatch.context() as patched,
         contextlib.redirect_stdout(io.StringIO()),
     ):
-        patched.setattr(mutants_python, "prepare", lambda: [*made])
+        patched.setattr(mutants_python, "prepare", list)
         patched.setattr(pytest_env, "python", lambda subject: subject)
-        patched.setattr(mutants_python, "generated", generated)
-        patched.setattr(mutants_python, "mutate", mutate)
+        patched.setattr(mutants_python, "logged", logged)
+        patched.setattr(mutants_python, "listing", lambda _venv, _tree: listing)
         got = outcome(lambda: mutants_python.main(["build"]))
-    every = [name for names in made.values() for name in names]
-    assert ran == [every[:1]][: len(every)]
-    if every and done == (0, 0):
+    assert ran == [("prepare",)]
+    if done != (0, 0):
+        assert isinstance(got, mutants_python.RunFailedError)
+    elif list_:
         assert got == 0
     else:
         assert isinstance(got, findings.RefusedError)
+        assert str(got) == mutants_python.EMPTY
 
 
 @given(

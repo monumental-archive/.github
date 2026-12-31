@@ -4717,8 +4717,9 @@ an unclosed `os.scandir` in the package), and a temp root per worker
 
 **Amended 2026-12-30 (#3310): mutmut's main, and a kept
 `mutants/`.** The pin is
-mutmut's main at `ddfedb6f`, by commit, on the owner's word, as gomu's is
-(#3210); #3883 takes it back to a release when one holds the commit.
+mutmut's main at `d535cc4d` since #3916, and was at `ddfedb6f`, by commit, on
+the owner's word, as gomu's is; #3210 takes it back to a release when one
+holds the commit.
 mutmut is designed to be run again in the `mutants/` of an earlier run,
 and 3.10.0 cannot be given one that was kept. Probed on a scratch package
 of three modules, a first run's directory copied with its file times into
@@ -4739,6 +4740,17 @@ a row that starts `tsc` (#3894). The entry is keyed by
 the digest of `mise/pytest/uv.lock` and the commit, since two commits of
 mutmut call themselves one version and mutmut trusts a directory by its
 version. Each is made from nothing.
+
+The build is `mutmut prepare`, which generates the mutants, makes the map and
+stops, and a scratch copy's mutants are listed after `mutmut prepare
+--no-stats`, which only generates them and runs no test (#3916,
+boxed/mutmut#753). Until that commit the build named mutmut one mutant whose
+result nothing read, and the listing named it a pattern no mutant matches. Probed
+2026-12-31 at `d535cc4d`, a package of two functions with a test of one:
+`prepare` exits 0 and leaves `mutmut-stats.json` and 3 mutants `not checked`;
+in a copy with no `tests/`, `prepare --no-stats` exits 0 and `results --all
+true` lists the same 3; and on a package that holds no mutant `prepare` exits
+0 and the list is empty, so an empty list is what the leg refuses.
 
 The kept map is trusted for a kill, and made again for anything else.
 mutmut compares functions and test files itself, and of a `conftest.py`, or
@@ -4764,7 +4776,13 @@ on a line no test runs `no tests` without a run; it ends each test by the
 clock at `(its time + 1) * 15`, beside the limits on all of a mutant's
 tests together, and a mutant so ended is a timeout, killed as before; and
 it stops where a collected test is Hypothesis's, which none is, since the
-belt's pytest collects `test_*.py` alone (#3771).
+belt's pytest collects `test_*.py` alone (#3771). `d535cc4d` brings more: the
+line recorder leaves `sys.monitoring` tool id 3 to Hypothesis
+(boxed/mutmut#754), so a unit row that runs a property traces as it does
+outside mutmut; a mutated function keeps its exact signature; a mutant that
+raises `KeyboardInterrupt` is killed, where it had a status of its own; a run
+stopped as it writes a file's results keeps them; and under the fork server
+macOS's logging is off in the tests' processes.
 
 Rejected: `on_dependency_change = rerun`, which makes the whole-suite run on
 every runner of a change to any file that is neither Python nor

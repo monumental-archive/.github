@@ -43,7 +43,7 @@ dependencies = [
 requires-dist = [
     { name = "coverage", specifier = "==7.18.0" },
     { name = "hypothesis", extras = ["fuzz"], specifier = "==6.178.0" },
-    { name = "mutmut", git = "https://github.com/boxed/mutmut?rev=ddfedb6f6656fc21aa40769777374ad833e934d6" },
+    { name = "mutmut", git = "https://github.com/boxed/mutmut?rev=d535cc4d67a76167cca44eaa279534dc50283ce0" },
     { name = "pytest", specifier = "==9.2.0" },
     { name = "pytest-xdist", specifier = "==3.9.0" },
 ]
@@ -368,7 +368,7 @@ wheels = [
 [[package]]
 name = "mutmut"
 version = "3.10.0"
-source = { git = "https://github.com/boxed/mutmut?rev=ddfedb6f6656fc21aa40769777374ad833e934d6#ddfedb6f6656fc21aa40769777374ad833e934d6" }
+source = { git = "https://github.com/boxed/mutmut?rev=d535cc4d67a76167cca44eaa279534dc50283ce0#d535cc4d67a76167cca44eaa279534dc50283ce0" }
 dependencies = [
     { name = "click" },
     { name = "coverage" },
