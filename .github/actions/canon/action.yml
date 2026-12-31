@@ -75,7 +75,7 @@ runs:
       run: '"${GITHUB_ACTION_PATH}/resolve.sh"'
     # No tool cache: a job that signs or judges installs cold (#117).
     - name: Install the belt
-      uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
       env:
         # The canon tree alone, and its lock is law.
         MISE_TRUSTED_CONFIG_PATHS: ${{ steps.resolve.outputs.path }}
