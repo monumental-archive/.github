@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, lock_idempotent, tracked
+from belt import decoded, findings, lock_idempotent, mise_lock, tracked
 from belt.skipped import Skip
 from tests.support import mise_npm
 from tests.support import shared as support
@@ -37,6 +37,7 @@ seen = {
     "cwd": str(here),
     "locked": os.environ.get("MISE_LOCKED"),
     "environments": os.environ["MISE_ENV"],
+    "machine": {k: v for k, v in os.environ.items() if k.startswith("CONDA_")},
     "conf": os.environ["MISE_CONFIG_DIR"],
     "conf_entries": os.listdir(os.environ["MISE_CONFIG_DIR"]),
     "trusted": os.environ["MISE_TRUSTED_CONFIG_PATHS"],
@@ -70,6 +71,16 @@ version = "13.0.0"
 
 [[tools.jq]]
 version = "1.7"
+"""
+PLATFORMS = """\
+[[tools.rg]]
+version = "14.1.1"
+
+[tools.rg."platforms.linux-x64"]
+checksum = "sha256:00"
+
+[tools.rg."platforms.macos-arm64"]
+checksum = "sha256:00"
 """
 
 
@@ -176,6 +187,41 @@ def test_an_unchanged_lock_passes_in_scratch(
     assert call["locked"] == "0"
     assert (call["conf"], call["conf_entries"]) == (str(scratch / "conf"), [])
     assert not scratch.exists()
+
+
+def test_each_platform_is_solved_for_the_tables_machine(
+    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The runs are belt/mise_lock.py's, never this machine's own (#3932)."""
+    monkeypatch.setenv("CONDA_OVERRIDE_OSX", "26.0")
+    tree.add("mise.lock", PLATFORMS)
+    tree.add("mise.toml", "[tools]\n")
+    status, _, err = judged(capfd)
+    assert (status, err) == (0, "")
+    assert [(call["argv"], call["machine"]) for call in tree.calls()] == [
+        (["lock", "--platform", key], mise_lock.NO_GPU | mise_lock.MACHINES[key])
+        for key in ("linux-x64", "macos-arm64")
+    ]
+
+
+def test_a_failed_platform_is_named(
+    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first that fails ends the directory's runs."""
+    tree.add("mise.lock", PLATFORMS)
+    tree.add("mise.toml", "[tools]\n")
+    monkeypatch.setenv("STUB_MODE", "fail")
+    assert judged(capfd) == (
+        1,
+        "",
+        (
+            "mise resolving\n"
+            "mise ERROR no registry answered\n"
+            f"{TASK}: CANNOT_JUDGE mise.lock — `mise lock --platform linux-x64`"
+            " failed in\n"
+            "  scratch (above). Not judged, not passed.\n"
+        ),
+    )
 
 
 def test_every_config_beside_a_lock_is_copied(
@@ -538,7 +584,7 @@ def test_a_fresh_lock_of_the_wrong_shape_is_refused_naming_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The loader's refusal is written, naming the lock it read."""
-    tree.add("mise.lock", LOCK)
+    tree.add("mise.lock", PLATFORMS)
     tree.add("mise.toml", "[tools]\n")
     monkeypatch.setenv("STUB_MODE", "fresh")
     monkeypatch.setenv("STUB_FRESH", fresh)
@@ -551,7 +597,7 @@ def test_a_fresh_lock_of_the_wrong_shape_is_refused_naming_it(
 def test_a_committed_lock_of_the_wrong_shape_is_refused_naming_it(
     tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Not judged, by its path in the tree; the next directory's lock is."""
+    """By its path in the tree, before mise runs; the next directory's is judged."""
     tree.add("a/mise.lock", "tools = 1\n")
     tree.add("a/mise.toml", "[tools]\n")
     tree.add("mise.lock", LOCK)
@@ -561,7 +607,8 @@ def test_a_committed_lock_of_the_wrong_shape_is_refused_naming_it(
     status, out, err = judged(capfd)
     assert (status, out) == (1, "")
     assert err.startswith(
-        f"{TASK}: a/mise.lock: tools is not an object\n"
+        f"{TASK}: a/mise.lock: cannot be read — tools is not an object\n"
+        "  a file this cannot read is not one it may pass\n"
         f"{TASK}: mise.lock is NOT what `mise lock` writes today.\n"
     )
     assert err.endswith(drifted("mise.lock"))

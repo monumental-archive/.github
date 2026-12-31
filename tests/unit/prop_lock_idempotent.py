@@ -7,8 +7,10 @@
 - `main` (V): a run is green exactly where every lock has its config and is
   what `mise lock` wrote. Each other lock is named: a stray, one that
   drifted, one of a directory mise could not lock, and one, committed or
-  fresh, that is no lock; none of them hides another's. The drifted ones
-  that were regenerated, and no other, are handed over.
+  fresh, that is no lock. One that is no lock is refused before mise is
+  asked for its directory where git holds it, or where mise wrote it for a
+  directory whose locks named no platform. The drifted ones that were
+  regenerated, and no other, are handed over.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -108,9 +110,13 @@ def test_an_include_is_followed_only_inside_the_repository(
 
 
 BROKEN = "tools = 1\n"
+# A lock that names a platform, which is then what mise is asked for.
+PLACED = prop_toml.written({
+    "tools": {"rg": [{"version": "2", "platforms": {"linux-x64": {}}}]}
+})
 TEXT = st.sampled_from([
     prop_toml.written(lock({"rg": ["1"]})),
-    prop_toml.written(lock({"rg": ["2"]})),
+    PLACED,
     "# another\n",
     BROKEN,
 ])
@@ -123,20 +129,33 @@ class Held(NamedTuple):
     new: str
     config: bool
 
-    def kind(self, *, fails: bool) -> str:
-        """Say what a run shows of it, where mise fails on its directory or not.
 
-        Returns:
-            One of the five verdicts a run says.
+def kinds_of(locks: dict[str, Held], *, fails: bool) -> dict[str, str]:
+    """Say what a run shows of one directory's locks, where mise fails or not.
 
-        """
-        if not self.config:
-            return "stray"
-        if fails:
-            return "failed"
-        if self.old == self.new:
-            return "same"
-        return "broken" if BROKEN in {self.old, self.new} else "drifted"
+    Returns:
+        Each lock's kind: `unread` for those of a directory refused for one
+        lock that is none, `broken` for one refused by itself.
+
+    """
+    owned = [held for held in locks.values() if held.config]
+    placed = any(held.old == PLACED for held in owned)
+    whole = ""
+    if any(held.old == BROKEN for held in owned):
+        whole = "unread"
+    elif fails:
+        whole = "failed"
+    elif not placed and any(held.new == BROKEN for held in owned):
+        whole = "unread"
+    kinds = {}
+    for name, held in locks.items():
+        if not held.config:
+            kinds[name] = "stray"
+        elif whole or held.old == held.new:
+            kinds[name] = whole or "same"
+        else:
+            kinds[name] = "broken" if held.new == BROKEN else "drifted"
+    return kinds
 
 
 HELD = st.builds(Held, TEXT, TEXT, st.sampled_from([True, True, False]))
@@ -171,9 +190,11 @@ def ran(drawn: Drawn, dirty: dict[str, str], candidates: str) -> tuple[int, str,
                 planting[f"{top}/{name.removesuffix('lock')}toml"] = ""
 
     def mise(call: Call) -> Answer:
-        assert call.argv[1:] == ["lock"]
         assert call.cwd is not None
         cwd = Path(call.cwd)
+        placed = any(path.read_text() == PLACED for path in cwd.glob("mise*.lock"))
+        where = ["--platform", "linux-x64"] if placed else []
+        assert call.argv[1:] == ["lock", *where]
         below = cwd.as_posix().rpartition("/tree")[2].partition("/")[2]
         locks, fails = drawn[below or "."]
         trees.write(Path.cwd(), dirty)
@@ -208,6 +229,8 @@ MOVED = Held(
     prop_toml.written(lock({"rg": ["2"]})),
     config=True,
 )
+# And one that names a platform, which mise writes as no lock.
+SPOILED = Held(PLACED, BROKEN, config=True)
 
 
 @given(
@@ -219,6 +242,7 @@ MOVED = Held(
 @example(drawn={"a": ({"mise.lock": OUTSIDE}, "start")}, dirty={}, handed=True)
 @example(drawn={"a": ({"mise.lock": OUTSIDE}, "status")}, dirty={}, handed=True)
 @example(drawn={".": ({"mise.lock": MOVED}, "")}, dirty={}, handed=True)
+@example(drawn={".": ({"mise.lock": SPOILED}, "")}, dirty={}, handed=True)
 def test_a_lock_is_green_only_as_mise_writes_it(
     *, drawn: Drawn, dirty: dict[str, str], handed: bool
 ) -> None:
@@ -232,11 +256,21 @@ def test_a_lock_is_green_only_as_mise_writes_it(
             if path.is_file()
         }
     kinds = {
-        Path(top, name).as_posix(): (held, held.kind(fails=bool(fails)))
+        Path(top, name).as_posix(): (locks[name], kind)
         for top, (locks, fails) in drawn.items()
-        for name, held in locks.items()
+        for name, kind in kinds_of(locks, fails=bool(fails)).items()
     }
-    changed = bool(dirty) and any(held.config for held, _ in kinds.values())
+    # mise is asked for a directory unless git holds a lock there that is none.
+    owned = {
+        top: ([held.old for held in locks.values() if held.config], fails)
+        for top, (locks, fails) in drawn.items()
+    }
+    asked = {
+        top: fails
+        for top, (olds, fails) in owned.items()
+        if olds and BROKEN not in olds
+    }
+    changed = bool(dirty) and bool(asked)
     green = not changed and all(kind == "same" for _, kind in kinds.values())
     assert status == (0 if green else 1)
     assert ("the working tree CHANGED" in err) == changed
@@ -244,14 +278,12 @@ def test_a_lock_is_green_only_as_mise_writes_it(
         for each, words in SAID.items():
             said = f"lock-idempotent: {words.format(path)}" in out + err
             assert said == (kind == each), (path, each)
-    assert err.count("tools is not an object") == sum(
+    unread = {
+        Path(path).parent for path, (_, kind) in kinds.items() if kind == "unread"
+    }
+    assert err.count("tools is not an object") == len(unread) + sum(
         kind == "broken" for _, kind in kinds.values()
     )
-    asked = {
-        top: fails
-        for top, (locks, fails) in drawn.items()
-        if any(held.config for held in locks.values())
-    }
     assert err.count("CANNOT_JUDGE") == sum(f == "status" for f in asked.values())
     assert err.count("mise: Permission denied") == sum(
         fails == "start" for fails in asked.values()

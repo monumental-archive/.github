@@ -11,6 +11,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import re
 import tempfile
 from pathlib import Path
 from typing import NamedTuple
@@ -25,7 +26,16 @@ from tests.support.ended import ended
 
 GRAPHS = [".mise/locks/npm-x/1/aube-lock.yaml", ".mise/locks/npm-y/2/package.json"]
 LOCKS = ["mise.lock", "mise.go.lock", "mise.rust.lock", *GRAPHS]
-TEXT = st.sampled_from(["a\n", "b\n"])
+KEYS = ["linux-x64", "macos-arm64"]
+# Locks that name no platform, one, and both.
+TEXT = st.sampled_from([
+    "# a\n",
+    *(
+        '[[tools.x]]\nversion = "1"\n'
+        + "".join(f'[tools.x."platforms.{key}"]\n' for key in named)
+        for named in (KEYS[:1], KEYS)
+    ),
+])
 CALLS = ["install python aqua:astral-sh/uv", "lock", "config ls", "lock --check"]
 
 
@@ -63,10 +73,13 @@ class Tree(NamedTuple):
         """
         asked = " ".join(call.argv[1:])
         assert call.env["MISE_ENV"] == ",".join(sorted(self.environments))
-        assert call.env.get("MISE_LOCKED") == ("0" if asked in CALLS[:2] else None)
-        if asked == self.failing:
+        unlocked = asked not in CALLS[2:]
+        assert call.env.get("MISE_LOCKED") == ("0" if unlocked else None)
+        # The lock's runs are one for each platform, or one for them all first.
+        written = call.argv[1] == "lock" and unlocked
+        if ("lock" if written else asked) == self.failing:
             return Answer(3, err=b"why")
-        if asked == "lock":
+        if written:
             for name, text in self.writes.items():
                 Path(name).unlink(missing_ok=True)
                 if text is not None:
@@ -88,11 +101,11 @@ TREE = st.builds(
 REMOVED = Tree(
     root=True,
     environments=set(),
-    held={GRAPHS[0]: "a\n"},
+    held={GRAPHS[0]: "# a\n"},
     writes={GRAPHS[0]: None},
     failing=None,
 )
-WRITTEN = REMOVED._replace(writes={"mise.lock": "a\n"})
+WRITTEN = REMOVED._replace(writes={"mise.lock": "# a\n"})
 ROOTLESS = REMOVED._replace(root=False, environments={"go"})
 
 
@@ -123,7 +136,7 @@ def test_the_locks_that_moved_are_the_ones_handed_over(tree: Tree, handed: str) 
         return
     if tree.failing:
         assert (status, out, given_over) == (1, "", {})
-        assert f"`mise {tree.failing}`" in err
+        assert re.search(rf"`mise {tree.failing}( --platform [^`]+)?`", err)
         return
     lines = [
         f"{'removed' if text is None else 'wrote'} {name}"
