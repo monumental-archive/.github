@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>monumental-archive/.github#v8.0.1"],
+  "extends": ["github>monumental-archive/.github#v9.0.0"],
   "mise": {
     "description": "The belt's tools are pinned in the files a repository includes (#3459), whose names Renovate's mise manager does not know. The pattern is added to the manager's own, which keep reading the root mise.toml.",
     "managerFilePatterns": ["/^mise/include/[^/]+\\.toml$/"]
