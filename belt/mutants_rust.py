@@ -156,10 +156,13 @@ run's directory of limits (belt/limited.py's `--order`), which nextest reads
 as a tool's configuration, below the repository's own. The leg makes it
 empty, since the unmutated run reads it too. Measured on iiif-server, 33
 mutants: 45 to 67 s of test a mutant by name, 0 to 3 s with the slow ones
-last. nextest is not told to end the tests still running: it kills them, and
-`belt limited` with them, which then cleans up after neither (measured,
-0.9.154; docs/tooling-verdicts.md). `cargo test`, which judges an extension
-and runs the doc tests, takes no order.
+last. A quicker test that fails under a mutant is written there too, at
+nextest's first place, so it starts before the rest for every mutant after it
+(#3898): a package of thousands of quick tests made each mutant wait for all
+those named before the one that catches it. nextest is not told to end the
+tests still running: it kills them, and `belt limited` with them, which then
+cleans up after neither (measured, 0.9.154; docs/tooling-verdicts.md). `cargo
+test`, which judges an extension and runs the doc tests, takes no order.
 
 THE GATE'S TIMEOUT IS FIXED (TIMEOUT), so a
 verdict does not depend on how fast the runner ran the unmutated tests,

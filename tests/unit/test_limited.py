@@ -121,20 +121,20 @@ def ends(monkeypatch: pytest.MonkeyPatch) -> Callable[[int, float, float], None]
 
 
 @pytest.fixture
-def lasts(monkeypatch: pytest.MonkeyPatch) -> Callable[[float, int], None]:
+def lasts(monkeypatch: pytest.MonkeyPatch) -> Callable[[float, str], None]:
     """Be the parent of a real child nextest started for a test.
 
     Returns:
-        The teller: the seconds the clock says it took, and its status.
+        The teller: the seconds the clock says it took, and how it ends.
 
     """
     monkeypatch.setenv("NEXTEST_BINARY_ID", "alpha::codec")
     monkeypatch.setenv("NEXTEST_TEST_NAME", "tests::a_slow")
 
-    def tell(seconds: float, status: int = 0) -> None:
+    def tell(seconds: float, how: str = "exit 0") -> None:
         readings = iter([1000.0, 1000.0 + seconds])
         clock = SimpleNamespace(monotonic=lambda: next(readings))
-        argv = ["sh", "-c", f"exit {status}"]
+        argv = ["sh", "-c", how]
         monkeypatch.setattr(limited, "time", clock)
         monkeypatch.setattr(
             os, "fork", lambda: os.posix_spawn("/bin/sh", argv, os.environ)
@@ -188,6 +188,18 @@ def ordered(folder: Path) -> tuple[int, str]:
     options = [*held(folder), "--limits", str(folder), "--order", str(order)]
     status = limited.main([*options, *PROGRAM])
     return status, order.read_text().removeprefix("# first\n")
+
+
+def recorded(folder: Path) -> Path:
+    """Leave the program's record, as the unmutated run does.
+
+    Returns:
+        The record.
+
+    """
+    made = limited.record(folder, PROGRAM)
+    made.write_text("1.26\n")
+    return made
 
 
 def block(priority: int) -> str:
@@ -574,53 +586,103 @@ def test_a_first_clean_run_takes_its_place_by_the_seconds_it_took(
 
 
 def test_a_run_that_fails_takes_no_place(
-    lasts: Callable[[float, int], None], folder: Path
+    lasts: Callable[[float, str], None], folder: Path
 ) -> None:
-    """It says nothing of how long the test takes."""
-    lasts(3, 1)
+    """Unmutated, it caught nothing, nor says how long the test takes."""
+    lasts(3, "exit 1")
     assert ordered(folder) == (1, "")
 
 
-def test_a_run_with_a_record_takes_no_second_place(
+def test_a_mutants_run_that_passes_takes_no_place(
     lasts: Callable[[float], None], folder: Path
 ) -> None:
-    """A mutant's run: its test has its place from the unmutated one."""
-    limited.record(folder, PROGRAM).write_text("1.26\n")
+    """It caught nothing, and has a slow test's place from the unmutated run."""
+    recorded(folder)
     lasts(3)
     assert ordered(folder) == (0, "")
 
 
-def test_a_run_given_no_order_writes_none(
-    lasts: Callable[[float], None], folder: Path
+@pytest.mark.parametrize(
+    ("how", "status"),
+    [("exit 1", 1), ("kill -KILL $$", 137)],
+    ids=["red", "a signal"],
+)
+def test_a_test_that_catches_a_mutant_takes_the_first_place_once(
+    lasts: Callable[[float, str], None], folder: Path, how: str, status: int
 ) -> None:
-    """An extension's, whose tests nextest does not start."""
-    lasts(3)
+    """Whatever ended it, and nothing more for the next it catches (#3898)."""
+    record = recorded(folder)
+    lasts(0.01, how)
+    assert ordered(folder) == (status, block(100))
+    assert record.with_suffix(".first").exists()
+    lasts(0.01, how)
+    assert ordered(folder) == (status, "")
+
+
+def test_two_catches_that_end_at_once_leave_one_block(
+    lasts: Callable[[float, str], None], folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other comes and goes while the first is about to write."""
+    recorded(folder)
+    lasts(0.01, "exit 1")
+    others: list[tuple[int, str]] = []
+    take = locked.exclusive
+
+    @contextmanager
+    def meeting(path: Path) -> Generator[None]:
+        monkeypatch.setattr(locked, "exclusive", take)
+        lasts(0.01, "exit 1")
+        others.append(ordered(folder))
+        with take(path):
+            yield
+
+    monkeypatch.setattr(locked, "exclusive", meeting)
+    assert ordered(folder) == (1, block(100))
+    assert others == [(1, "")]
+
+
+def test_a_run_given_no_order_writes_none(
+    lasts: Callable[[float, str], None], folder: Path
+) -> None:
+    """An extension's, whose tests nextest does not start, mutated or not."""
+    name = limited.record(folder, PROGRAM).name
+    lasts(3, "exit 0")
     assert learnt(folder) == 0
-    assert list(files(folder)) == [limited.record(folder, PROGRAM).name]
+    assert list(files(folder)) == [name]
+    lasts(3, "exit 1")
+    assert learnt(folder) == 1
+    assert list(files(folder)) == [name]
 
 
 @pytest.mark.parametrize("name", ["NEXTEST_BINARY_ID", "NEXTEST_TEST_NAME"])
 def test_a_program_started_for_no_test_has_no_place(
-    lasts: Callable[[float], None],
+    lasts: Callable[[float, str], None],
     folder: Path,
     monkeypatch: pytest.MonkeyPatch,
     name: str,
 ) -> None:
     """Nextest's own listing is one: a filter takes both names."""
-    lasts(3)
     monkeypatch.delenv(name)
+    lasts(3, "exit 0")
     assert ordered(folder) == (0, "")
+    lasts(3, "exit 1")
+    assert ordered(folder) == (1, "")
 
 
+@pytest.mark.parametrize("mutated", [False, True], ids=["slow", "a catch"])
 @pytest.mark.parametrize("name", ["NEXTEST_BINARY_ID", "NEXTEST_TEST_NAME"])
 def test_a_name_that_holds_a_quote_is_refused(
-    lasts: Callable[[float], None],
+    lasts: Callable[[float, str], None],
     folder: Path,
     monkeypatch: pytest.MonkeyPatch,
     name: str,
+    *,
+    mutated: bool,
 ) -> None:
     """It would end the filter early: named, and nothing is written."""
-    lasts(3)
+    if mutated:
+        recorded(folder)
+    lasts(3, "exit 1" if mutated else "exit 0")
     monkeypatch.setenv(name, "tests::it's")
     with pytest.raises(
         findings.RefusedError,
