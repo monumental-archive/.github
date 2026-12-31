@@ -1,12 +1,11 @@
-"""Every tracked file under vendor/ is pinned to its upstream commit (#1160).
+"""Every tracked file under vendor/ is pinned to what its upstream published.
 
 The belt's linters skip vendor/ on purpose: vendored text is someone
 else's, and linting it would mean editing it. Skipping it left nothing
 asking what is there, so a tracked file under vendor/ was checked by
-nothing at all. This is that missing half. It generalises the private
-repository's scripts/check-vendored-pins.sh, which covered one
-subdirectory and only `.md` files, and reads the same manifest format
-unchanged:
+nothing at all. This is that missing half (#1160). A manifest,
+PINNED.toml, names an upstream commit or archive, and the files taken
+from it:
 
     repo = "https://github.com/<owner>/<repo>"
     commit = "<40 hex characters>"
@@ -18,13 +17,24 @@ unchanged:
     [omitted]
     "<path>" = "<why it was not taken>"
 
+Work published as an archive, with no repository and commit to name,
+states the archive in place of `repo` and `commit` (#3917):
+
+    archive = "<the http or https address it is published at>"
+    sha256 = "<the archive's own sha256>"
+    upstream_path = "<path in that archive>"
+
 The rules, each red with its own message:
 
   1. A tracked file under vendor/ is covered by the PINNED.toml in its
      own directory, or else the nearest one in an ancestor that is
      still under that vendor/ directory. No covering manifest is red.
-  2. A manifest states repo, commit and upstream_path, and commit is a
-     full 40-character SHA. A branch, a tag or a short SHA moves.
+  2. A manifest states upstream_path and one source: repo and commit,
+     or archive and sha256. A key missing is red, and so are keys of
+     both sources. commit is a full 40-character SHA: a branch, a tag
+     or a short SHA moves. archive is an http or https address: it is
+     never opened, and the hashes hold the bytes. sha256 is 64
+     lowercase hex characters.
   3. Every tracked file a manifest covers, other than the manifest, is
      listed under [files] with its sha256. Unlisted is red, listed and
      untracked is red, listed and different is red, and a [files]
@@ -38,10 +48,11 @@ TOML, a path listed twice) is red with tomllib's line and fault, and
 nothing it covers is verified.
 
 OFFLINE BY CONSTRUCTION. Nothing here fetches upstream, so nothing here
-proves the pinned commit really holds these bytes: that is review's
-job, when the manifest is written. What the gate proves is that the
-tree has not moved since. Tracked files only, hashed as they stand in
-the working tree.
+proves the pinned commit or archive really holds these bytes, nor that
+the archive at that address has that sha256: that is review's job, when
+the manifest is written. What the gate proves is that the tree has not
+moved since. Tracked files only, hashed as they stand in the working
+tree.
 
   nothing tracked under a vendor/ directory: a skip, exit 0;
   every file verified: a count, exit 0;
@@ -67,9 +78,9 @@ from belt.skipped import skipped
 EXIT_RED = 1
 MANIFEST = "PINNED.toml"
 VENDORED = ":(glob)**/vendor/**"
-KEYS = ("repo", "upstream_path")
 SHA256 = re.compile(r"[0-9a-f]{64}", re.ASCII)
 COMMIT = re.compile(r"[0-9a-f]{40}", re.ASCII)
+ADDRESS = re.compile(r"https?://[^/\s]\S*")
 
 
 def vendor_root(path: str) -> str:
@@ -124,7 +135,7 @@ class Lint:
         self.red(
             f"{path} has no PINNED.toml in its directory or any ancestor under "
             f"{vendor_root(path)}/ — vendored text must be pinned to an upstream"
-            " commit"
+            " commit or archive"
         )
         return None
 
@@ -169,21 +180,59 @@ class Lint:
         return good
 
     def keys(self, manifest: str, head: dict[str, object]) -> None:
-        """Report each required key missing, then a commit that moves.
+        """Hold a manifest to one whole source, a commit or an archive.
 
-        A key whose value is not a string is missing, as an empty one is.
+        A manifest with a key of neither is held to a commit's.
         """
-        for key in KEYS:
+        repository = [key for key in ("repo", "commit") if key in head]
+        archive = [key for key in ("archive", "sha256") if key in head]
+        for key in ("upstream_path",) if archive else ("repo", "upstream_path"):
             if not text(head, key):
                 self.red(f"{manifest} is missing required key '{key}'")
-        commit = text(head, "commit")
-        if commit is None:
-            self.red(f"{manifest} is missing required key 'commit'")
-        elif not COMMIT.fullmatch(commit):
+        if repository and archive:
             self.red(
-                f"{manifest} pins commit '{commit}' — a full 40-character "
-                "commit SHA is required; a branch, a tag or a short SHA moves"
+                f"{manifest} states both '{repository[0]}' and '{archive[0]}' — "
+                "its source is an upstream commit or an archive, never both"
             )
+        elif archive:
+            self.pin(
+                manifest,
+                head,
+                "archive",
+                ADDRESS,
+                "an http or https address is required",
+            )
+            self.pin(
+                manifest,
+                head,
+                "sha256",
+                SHA256,
+                "the archive's own sha256 is required, 64 lowercase hex characters",
+            )
+        else:
+            self.pin(
+                manifest,
+                head,
+                "commit",
+                COMMIT,
+                "a full 40-character commit SHA is required; a branch, a tag or a "
+                "short SHA moves",
+            )
+
+    def pin(
+        self,
+        manifest: str,
+        head: dict[str, object],
+        key: str,
+        form: re.Pattern[str],
+        required: str,
+    ) -> None:
+        """Report one key of a source that is missing or not of its form."""
+        value = text(head, key)
+        if value is None:
+            self.red(f"{manifest} is missing required key '{key}'")
+        elif not form.fullmatch(value):
+            self.red(f"{manifest} pins {key} '{value}' — {required}")
 
     def verify(self, manifest: str, path: str, want: str) -> None:
         """Hash one listed, tracked file against its manifest's sha256."""
@@ -235,8 +284,8 @@ def main(argv: list[str]) -> int:
             f"{counted}, {lint.problems} problems above",
             [
                 (
-                    "vendored text is verified, never linted: re-fetch at a full "
-                    "commit and update PINNED.toml in the same change"
+                    "vendored text is verified, never linted: re-fetch from a full "
+                    "commit or an archive and update PINNED.toml in the same change"
                 )
             ],
         )
