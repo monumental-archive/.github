@@ -59,6 +59,8 @@ FORMAT = "formatting differs from the org's — run fix:python"
 # What each planted file holds. No tool reads it, but lint:yaml's own
 # check does: a file opens with its document start (#3464).
 OPENED = "---\n"
+# A word typos corrects, in two halves so that this file holds none.
+TYPO = "t" + "eh"
 
 
 class Row(NamedTuple):
@@ -170,13 +172,13 @@ ROWS = {
         "",
     ),
 }
-# Every tracked file is the kind: the skip is an empty tree, and the
+# Every tracked file outside vendor/ is the kind: the skip is an empty tree, and the
 # other kind's file is handed too.
 EVERY = {
     "lint:typos": Row(
         typos.main,
         "typos",
-        ["a.txt"],
+        ["a.txt", "vendor/b.txt"],
         "new.txt",
         [["typos", "--force-exclude", "-c", str(MISE / "typos.toml")]],
         ["a.txt", "other.txt"],
@@ -201,9 +203,13 @@ class Ran(Protocol):
     """A task's command, run in a tree that tracks some files."""
 
     def __call__(
-        self, task: str, files: list[str], untracked: tuple[str, ...] = ()
+        self,
+        task: str,
+        files: list[str],
+        untracked: tuple[str, ...] = (),
+        text: str = OPENED,
     ) -> int:
-        """Run the command; its status."""
+        """Run the command, every file holding the text; its status."""
         ...
 
 
@@ -217,20 +223,26 @@ def ran(
     """Give a row its task's command, run in a tree it plants.
 
     Returns:
-        The runner: the task, the files to track and the files to leave
-        untracked, in; the command's status as the launcher ends it, out.
+        The runner: the task, the files to track, the files to leave
+        untracked and what each holds, in; the command's status as the
+        launcher ends it, out.
 
     """
 
-    def run(task: str, files: list[str], untracked: tuple[str, ...] = ()) -> int:
+    def run(
+        task: str,
+        files: list[str],
+        untracked: tuple[str, ...] = (),
+        text: str = OPENED,
+    ) -> int:
         as_task(task)
         for rel in files:
             (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-            (tmp_path / rel).write_text(OPENED)
+            (tmp_path / rel).write_text(text)
         track(tmp_path)
         for rel in untracked:
             (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
-            (tmp_path / rel).write_text(OPENED)
+            (tmp_path / rel).write_text(text)
         monkeypatch.chdir(tmp_path)
         return launcher.ended(lambda: COMMANDS[task].main([]))
 
@@ -273,6 +285,14 @@ def test_the_tool_s_red_is_the_command_s_status(
     calls = record(2)
     status = ran(task, COMMANDS[task].files)
     assert (status, len(calls), capfd.readouterr()) == (2, 1, ("", ""))
+
+
+def test_typos_leaves_vendor_out(ran: Ran, record: support.Record) -> None:
+    """Another project's spelling, in a name or a text, is not ours (#3917)."""
+    calls = record(0)
+    name = f"{TYPO}.txt"
+    assert ran("lint:typos", [name, f"vendor/x/{name}"], text=f"{TYPO}\n") == 0
+    assert [handed for _, handed in calls] == [[name]]
 
 
 def test_a_red_rumdl_is_lint_markdown_s_refusal(
