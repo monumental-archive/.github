@@ -3,8 +3,9 @@
 The task rows in test_python_properties.py start the runner as a child
 of the task body, which nothing in their process measures; these rows
 call `run` and `main` themselves. The rows that need what a search leaves
-behind run the real fuzzer over planted files (#3806), and read its record
-with the plugin's own reader. The plugin's collection has its own rows, in
+behind write its database with HypoFuzz's own classes (#3926), and read it
+with the plugin's own reader; the real fuzzer's are tests/fuzzer/'s, which run
+nightly. The plugin's collection has its own rows, in
 test_property_profiles.py.
 """
 
@@ -13,10 +14,8 @@ from __future__ import annotations
 import functools
 import importlib
 import json
-import math
 import os
 import random
-import subprocess
 import sys
 import time
 import types
@@ -30,9 +29,10 @@ from belt import decoded, findings, launcher, pytest_run, session, shard, shard_
 from belt.testing import property_runner
 from belt.tree import ROOT
 from tests.support import sessions
+from tests.support.fuzzed import FAILED, FAILING, PLANTED, account, in_this_process
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable
 
     from tests.support import shared as support
 
@@ -654,292 +654,159 @@ def test_the_search_stops_when_its_budget_is_spent(
     assert (ended, slept) == (None, [session.TICK])
 
 
-# The real fuzzer, over a planted file (#3806).
-PLANTED = Path("prop_planted.py")
-# One failing property twice: Hypothesis's own run keys the plain one
-# otherwise than the fuzzer does, and the parametrized one the same.
-FAILING = """\
-import pytest
-from hypothesis import given, strategies as st
+# A search's record, over a database the row writes (#3926).
 
 
-@given(st.integers())
-def test_plain(n):
-    assert n < 1000
+class Written:
+    """The example database of the planted file, as a search leaves it."""
 
+    def __init__(self, plugin: types.ModuleType) -> None:
+        """Collect the planted file as the fuzzer does, for each test's key."""
+        PLANTED.write_text(FAILING)
+        self.hypofuzz = importlib.import_module("hypothesis.extra.hypofuzz.database")
+        self.args = property_runner.arguments("fuzz", [PLANTED], seed=None, report=None)
+        targets = plugin.collect_tests(self.args).fuzz_targets
+        self.keys = {target.nodeid: target.database_key for target in targets}
+        # HypoFuzz's own database writes from a thread: a row's is on the disk
+        # once it is saved.
+        examples = importlib.import_module("hypothesis.database")
+        self.database = self.hypofuzz.HypofuzzDatabase(
+            examples.DirectoryBasedExampleDatabase(
+                Path(os.environ[property_runner.STORAGE], "examples")
+            )
+        )
 
-@pytest.mark.parametrize("top", [1000])
-@given(n=st.integers())
-def test_parametrized(n, top):
-    assert n < top
-"""
-# A property whose own text stays as it is while the code it tests is fixed.
-CALLS = """\
-from code_under_test import holds
-from hypothesis import given, strategies as st
+    def failures(self, state: str) -> types.SimpleNamespace:
+        """Name the failures of one state.
 
+        Returns:
+            HypoFuzz's own entry for them.
 
-@given(st.integers())
-def test_calls(n):
-    assert holds(n)
-"""
-# A fixture that raises, in words no UTF-8 file can carry.
-BROKEN = """\
-import pytest
-from hypothesis import given, strategies as st
+        """
+        entry: types.SimpleNamespace = self.database.failures(
+            state=self.hypofuzz.FailureState[state]
+        )
+        return entry
+
+    def fails(
+        self, test: str, state: str, told: dict[str, object] | None = None
+    ) -> None:
+        """Save that 1000 fails a test, with what it told where it did."""
+        seen = None if told is None else self.hypofuzz.Observation.from_dict(told)
+        self.failures(state).save(self.keys[test], (1000,), seen)
 
 
 @pytest.fixture
-def broken():
-    raise OSError("no \\udcff")
-
-
-@given(n=st.integers())
-def test_broken(broken, n):
-    pass
-"""
-# A failure no second try gives: HypoFuzz keeps it as it found it, unshrunk.
-ONCE = """\
-from hypothesis import given, strategies as st
-
-CALLS = []
-
-
-@given(st.just(7))
-def test_once(n):
-    CALLS.append(n)
-    assert len(CALLS) != 5
-"""
-FAILED = (
-    "the search found an input that fails it — commit it as an @example row with"
-    " its fix:"
-)
-
-
-def in_this_process(
-    monkeypatch: pytest.MonkeyPatch, record: Callable[[list[str]], None]
-) -> None:
-    """Stand in for the process that reads a search's record."""
-
-    def here(argv: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
-        record(argv[4:])
-        return subprocess.CompletedProcess(argv, 0, b"")
-
-    own = types.SimpleNamespace(run=here, PIPE=None, STDOUT=None)
-    monkeypatch.setattr(property_runner, "subprocess", own)
-
-
-class Fuzzed:
-    """The real fuzzer over the working directory's planted file."""
-
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Hold the storage this run was given."""
-        self.monkeypatch = monkeypatch
-        self.storage = Path(os.environ[property_runner.STORAGE])
-
-    def holding(self, *words: str) -> list[Path]:
-        """List the database's entries that hold every one of some words.
-
-        Returns:
-            Their paths. One the fuzzer took away meanwhile is not one.
-
-        """
-        held: list[Path] = []
-        for path in (self.storage / "examples").rglob("*"):
-            try:
-                text = path.read_bytes()
-            except IsADirectoryError, FileNotFoundError:
-                continue
-            if all(word.encode() in text for word in words):
-                held.append(path)
-        return held
-
-    def spent(self, when: Callable[[], bool]) -> None:
-        """Spend the budget once the database says so, and at its end at last."""
-
-        def clock() -> float:
-            return math.inf if when() else time.monotonic()
-
-        waiting = types.SimpleNamespace(monotonic=clock, sleep=time.sleep)
-        self.monkeypatch.setattr(property_runner, "time", waiting)
-
-    def search(self, when: Callable[[], bool]) -> list[str]:
-        """Search the planted file until `when`.
-
-        Returns:
-            The arguments its record is read with.
-
-        """
-        self.spent(when)
-        argv = property_runner.fuzzer([PLANTED])
-        assert property_runner.searched(argv, 300, self.storage / "log") is None
-        return argv[argv.index("--") + 1 :]
-
-
-@pytest.fixture
-def fuzzed(
-    pytester: pytest.Pytester,
-    labelled: Callable[[str], None],
-    monkeypatch: pytest.MonkeyPatch,
-) -> Fuzzed:
-    """Ready the real fuzzer, on one core, in a directory of the row's own.
-
-    `pytester` gives the directory, and puts back the modules a reading in
-    this process imports.
+def written(plugin: types.ModuleType) -> Written:
+    """Plant the file and an empty database for it.
 
     Returns:
-        The fuzzer.
+        The database.
 
     """
-    sessions.bare(monkeypatch)
-    labelled("fuzz")
-    monkeypatch.setenv(property_runner.STORAGE, str(pytester.path / "storage"))
-    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
-    monkeypatch.setenv("FUZZ_SECONDS", "300")
-    monkeypatch.setattr(os, "cpu_count", lambda: 1)
-    (pytester.path / "storage").mkdir()
-    return Fuzzed(monkeypatch)
+    return Written(plugin)
 
 
-@pytest.fixture
-def plugin(
-    fuzzed: Fuzzed, monkeypatch: pytest.MonkeyPatch
-) -> Generator[types.ModuleType]:
-    """Import the plugin itself, for a row to read a record in this process.
-
-    The Hypothesis it brings takes the interpreter's one tracing slot, and
-    gives it up as the row ends.
-
-    Yields:
-        The module.
-
-    """
-    del fuzzed
-    monkeypatch.delitem(sys.modules, property_runner.PLUGIN)
-    yield importlib.import_module(property_runner.PLUGIN)
-    sys.modules["hypothesis.internal.branches"].uninstall()
+def searching(monkeypatch: pytest.MonkeyPatch, saves: Callable[[], None]) -> None:
+    """Stand in for a search its budget ended: it saves what it is told to."""
+    monkeypatch.setattr(property_runner, "searched", lambda *_: saves())
 
 
-def test_a_real_search_that_finds_a_failure_is_red_with_its_input(
-    fuzzed: Fuzzed, capfd: pytest.CaptureFixture[str]
+PLAIN = f"{PLANTED}::test_plain"
+PARAMETRIZED = f"{PLANTED}::test_parametrized[1000]"
+
+
+def test_a_recorded_failure_is_red_with_its_input(
+    written: Written,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Plain and parametrized alike: each named, with its input and its why."""
-    PLANTED.write_text(FAILING)
-    fuzzed.spent(
-        lambda: all(
-            fuzzed.holding('"failed"', name, "n=1000,")
-            for name in ("test_plain(", "test_parametrized(")
-        )
-    )
+
+    def saves() -> None:
+        written.fails(PLAIN, "SHRUNK", account("test_plain(\n    n=1000,\n)"))
+        told = account("test_parametrized(\n    n=1000,\n)", "Failed at 13", "n = 1000")
+        written.fails(PARAMETRIZED, "SHRUNK", told)
+
+    searching(monkeypatch, saves)
     assert property_runner.guided(FUZZ_LABEL, [PLANTED]) == 1
-    err = capfd.readouterr().err
-    where = Path.cwd() / PLANTED
-    assert (
-        f"{FUZZ_LABEL}: prop_planted.py::test_plain: {FAILED}\n"
+    assert capfd.readouterr().err == (
+        f"{FUZZ_LABEL}: {PLAIN}: {FAILED}\n"
         "  test_plain(\n"
         "      n=1000,\n"
         "  )\n"
-        f"  AssertionError at {where}:7\n"
-        "  n = 1000\n"
-    ) in err
-    assert (
-        f"{FUZZ_LABEL}: prop_planted.py::test_parametrized[1000]: {FAILED}\n"
+        "  AssertionError\n"
+        f"{FUZZ_LABEL}: {PARAMETRIZED}: {FAILED}\n"
         "  test_parametrized(\n"
-        "      top=1000,\n"
         "      n=1000,\n"
         "  )\n"
-        f"  AssertionError at {where}:13\n"
-        "  n = 1000, top = 1000\n"
-    ) in err
+        "  Failed at 13\n"
+        "  n = 1000\n"
+    )
 
 
-def test_a_failure_the_fuzzer_has_marked_fixed_is_no_finding(
-    fuzzed: Fuzzed, plugin: types.ModuleType
+def test_a_failure_marked_fixed_is_no_finding(
+    written: Written, plugin: types.ModuleType
 ) -> None:
-    """One search records it; the next, over the fixed code, takes it back."""
-    code = Path("code_under_test.py")
-    PLANTED.write_text(CALLS)
-    code.write_text("def holds(n):\n    return n < 1000\n")
-    args = fuzzed.search(lambda: bool(fuzzed.holding('"failed"', "n=1000,")))
-    assert {each.test for each in plugin.recorded(args)} == {
-        "prop_planted.py::test_calls"
-    }
-    failures = fuzzed.holding('"failed"', "n=1000,")
-    code.write_text("def holds(n):\n    return True\n")
-    fuzzed.search(lambda: not all(path.exists() for path in failures))
-    assert plugin.recorded(args) == []
+    """The fuzzer moves a failure to that state once the code holds."""
+    written.fails(PLAIN, "FIXED", account("test_plain(n=1000)"))
+    assert list(written.failures("FIXED").fetch(written.keys[PLAIN])) == [(1000,)]
+    assert plugin.recorded(written.args) == []
 
 
-def test_a_test_the_fuzzer_could_not_run_is_red(
-    fuzzed: Fuzzed,
+def test_a_test_the_search_could_not_run_is_red(
+    written: Written,
     plugin: types.ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Its fixture raised: named, with the traceback, every character printable."""
-    PLANTED.write_text(BROKEN)
-    fuzzed.spent(lambda: bool(fuzzed.holding("OSError: no ", '"nodeid"')))
+    """Named, with the traceback, every character printable."""
+    fatal = written.hypofuzz.FatalFailure(
+        PLAIN, "Traceback (most recent call last):\nOSError: no \udcff"
+    )
+    searching(
+        monkeypatch,
+        lambda: written.database.fatal_failures.save(written.keys[PLAIN], fatal),
+    )
     in_this_process(monkeypatch, lambda args: plugin.record(*args))
     assert property_runner.guided(FUZZ_LABEL, [PLANTED]) == 1
-    first, *lines = capfd.readouterr().err.splitlines()
-    assert first == (
-        f"{FUZZ_LABEL}: prop_planted.py::test_broken: the search could not run it:"
+    assert capfd.readouterr().err == (
+        f"{FUZZ_LABEL}: {PLAIN}: the search could not run it:\n"
+        "  Traceback (most recent call last):\n"
+        "  OSError: no \\udcff\n"
     )
-    assert lines[0] == "  Traceback (most recent call last):"
-    assert lines[-1] == "  OSError: no \\udcff"
 
 
-def test_a_failure_no_second_try_gives_is_red(
-    fuzzed: Fuzzed, plugin: types.ModuleType
+def test_a_failure_whole_unshrunk_alone_is_red_by_its_input(
+    written: Written, plugin: types.ModuleType
 ) -> None:
-    """By its input: HypoFuzz keeps it, and does not mark it fixed."""
-    PLANTED.write_text(ONCE)
-    args = fuzzed.search(lambda: bool(fuzzed.holding('"phase": "failed"')))
-    [once] = plugin.recorded(args)
-    assert (once.test, once.kind) == ("prop_planted.py::test_once", "input")
-    lines = once.told.splitlines()
-    assert lines[:4] == [
-        *("test_once(", "    n=7,", ")"),
-        f"AssertionError at {Path.cwd() / PLANTED}:9",
+    """HypoFuzz keeps a failure no second try gives there, as it found it."""
+    written.fails(PLAIN, "UNSHRUNK", account("test_plain(n=1000)"))
+    assert plugin.recorded(written.args) == [
+        (PLAIN, "input", "test_plain(n=1000)\nAssertionError")
     ]
-    assert lines[-1] == "prop_planted.py:9: AssertionError"
 
 
-def test_a_failure_saved_without_its_observation_is_tried_again(
-    fuzzed: Fuzzed,
+def test_a_failure_with_its_choices_alone_is_red_and_moved_to_the_corpus(
+    written: Written,
     plugin: types.ModuleType,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """Red, moved to the corpus, and an ordinary failure after the next search.
-
-    HypoFuzz saves an input's choices first and what they gave second, and
-    passes over a failure that has the first alone. The next search's code
-    fails for that one input, which none of its literals is, so what it
-    records it has from the corpus.
-    """
-    code = Path("code_under_test.py")
-    PLANTED.write_text(CALLS)
-    code.write_text("def holds(n):\n    return n < 1000\n")
-    args = fuzzed.search(lambda: bool(fuzzed.holding('"phase": "failed"')))
-    for path in fuzzed.holding('"failed"', '"representation"'):
-        path.unlink()
+    """Red once: the fuzzer passes over it where it was, and tries its corpus."""
+    written.fails(PLAIN, "SHRUNK")
     in_this_process(monkeypatch, lambda args: plugin.record(*args))
-    assert property_runner.found([PLANTED], fuzzed.storage / "recorded.json") == 1
+    record = Path(os.environ[property_runner.STORAGE], "recorded.json")
+    assert property_runner.found([PLANTED], record) == 1
     assert capfd.readouterr().err == (
-        f"{FUZZ_LABEL}: prop_planted.py::test_calls: the search found an input that"
+        f"{FUZZ_LABEL}: {PLAIN}: the search found an input that"
         " fails it, and ended before it saved its account, only the choices that"
         " make it — the next search tries it again:\n"
         "  (1000,)\n"
     )
-    assert plugin.recorded(args) == []
-    [target] = plugin.collect_tests(args).fuzz_targets
-    assert (1000,) in target.database.corpus.fetch(target.database_key)
-    code.write_text("def holds(n):\n    return n ^ 5 != 1005\n")
-    fuzzed.search(lambda: bool(fuzzed.holding('"failed"', "n=1000,")))
-    assert {(each.test, each.kind) for each in plugin.recorded(args)} == {
-        ("prop_planted.py::test_calls", "input")
-    }
+    key = written.keys[PLAIN]
+    assert list(written.failures("SHRUNK").fetch(key)) == []
+    assert list(written.database.corpus.fetch(key)) == [(1000,)]
 
 
 @pytest.mark.parametrize(
@@ -966,17 +833,17 @@ def test_a_record_of_another_shape_is_refused(
 
 @pytest.mark.parametrize(("broken", "status"), [(PLANTED.name, 2), ("conftest.py", 4)])
 def test_a_record_that_cannot_be_read_is_refused_in_pytests_words(
-    broken: str, status: int, fuzzed: Fuzzed
+    broken: str, status: int, storage: Path
 ) -> None:
     """The tests no longer collect: refused, and never read as no failure.
 
     pytest says why on its output for a test file, and on its error stream
     for a conftest.
     """
-    PLANTED.write_text(CALLS)
+    PLANTED.write_text(FAILING)
     Path(broken).write_text("import nowhere\n")
     with pytest.raises(findings.RefusedError) as refused:
-        property_runner.found([PLANTED], fuzzed.storage / "recorded.json")
+        property_runner.found([PLANTED], storage / "recorded.json")
     assert str(refused.value) == (
         f"the search's record could not be read (exit {status}):"
     )

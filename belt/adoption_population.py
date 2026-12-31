@@ -39,9 +39,11 @@ thing that is the canon's: which house workflows a member owes.
   public-api, own-audits  every member but the canon itself (the
                           repository named on the command line, read
                           from security/identity.toml). The canon
-                          publishes no API with a registry baseline
-                          and defines no audit task outside its belt,
-                          so it has no subject for either (#1858).
+                          publishes no API with a registry baseline,
+                          so it has no subject for the first (#1858).
+                          The caller of its own audit tasks,
+                          self-own-audits.yml, is held in its gate by
+                          lint:audit-scheduled (#3926).
 
   scorecard               members the forge does not list as private.
                           Scorecard scores a public repository and
@@ -230,7 +232,7 @@ def obligations(member: Member, canon: str) -> list[tuple[str, tuple[str, ...]]]
     """Derive what one member owes from what its membership makes apply.
 
     `canon` is the canon's own repository name: the one member that owes
-    no `public-api` or `own-audits` stub, having no subject for either.
+    no `public-api` or `own-audits` stub, for the reasons above.
 
     Returns:
         Each owed artifact with the workflow filenames that satisfy it.

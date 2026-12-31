@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+#MISE description="The belt reads what the real fuzzer records (tests/fuzzer, nightly, never the gate)"
+#MISE mise_env="python"
+# Each row waits on what `hypothesis fuzz` has written, which is the fuzzer's
+# own timing (#3926). In the gate the same readings are over a database the
+# row writes (tests/unit/test_property_runner.py). Through the git decoy, as
+# `test` is, and on the belt's pytest environment and arguments; never
+# through `measured`, which would measure coverage.
+set -euo pipefail
+decoy="$(mktemp -d)"
+rc=0
+trap 'rc=$?; rm -rf "${decoy}"; [[ -n ${org_done:-} || ${rc} -ne 0 ]] || rc=1; exit "${rc}"' EXIT
+python3 -I . git-decoy plant "${decoy}"
+python3 -I . git-decoy run "${decoy}" -- python3 -c '
+from belt import shard_runner, tool_run
+command = ["pytest", "-v", "-n", "auto", "--durations=0", "tests/fuzzer"]
+tool_run.become(shard_runner.pytest_command(command))'
+org_done=1

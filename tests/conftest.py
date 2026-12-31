@@ -1,6 +1,6 @@
 """The hooks every belt test runs under, and its fixtures (#2177, #2706).
 
-Three hooks hold every test of both suites, unasked: one around
+Three hooks hold every test of every suite, unasked: one around
 collection, two around each test. The two are hooks, `tryfirst` and
 `trylast`, because they must run before any fixture the test takes is
 set up and after every one is torn down: a fixture, autouse or not, is
@@ -37,7 +37,7 @@ Two more hold the run, before the first of those and after the last:
   every test and every process one starts have it. An xdist worker is a
   run of its own, with a directory of its own.
 
-And these are asked for by name, in both suites:
+And these are asked for by name, in every suite:
 
 - `env`: `support.environment`, the one environment a process a test
   starts is given, for the processes that remain (git, stele, a shell
@@ -61,6 +61,9 @@ And these are asked for by name, in both suites:
   change's base committed (#2698);
 - `session_tree` and `outer_stops`: a tool that leaves processes behind,
   and what a stop does outside a session (#3143, #3173);
+- `storage` and `plugin`: a directory of the row's own with a search's empty
+  storage, and the belt's Hypothesis plugin, imported to read what is in it
+  (#3926);
 - `alive`: a child process, sleeping, for a row that needs a live pid
   other than the runner's own (#1872).
 
@@ -71,6 +74,7 @@ reach the tree.
 
 from __future__ import annotations
 
+import importlib
 import os
 import shutil
 import signal
@@ -82,19 +86,21 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-# The helpers both suites share assert as the rows do (#2706): pytest
+# The helpers the suites share assert as the rows do (#2706): pytest
 # rewrites a module's asserts only when it is a test module, a conftest
 # or registered before it is imported, so a failing helper assert shows
 # its values only when registered here, first.
 pytest.register_assert_rewrite("tests.support")
 
 from belt import pinned, session, tool_run
+from belt.testing import property_runner
 from tests.support import sessions, standins
 from tests.support import shared as support
 from tests.support.workflow_command import Runner, runner_in
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterator, Mapping
+    from types import ModuleType
 
 # The fixture tests run pytest on planted trees (tests/unit/test_conftest.py,
 # tests/unit/test_pytest_config.py).
@@ -278,6 +284,50 @@ def as_task(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], None]:
         monkeypatch.setenv("ORG_FINDINGS", "")
 
     return name
+
+
+@pytest.fixture
+def storage(
+    pytester: pytest.Pytester,
+    as_task: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> Path:
+    """Stand a row where `audit:python-fuzz` stands before a search (#3926).
+
+    `pytester` gives the directory, and puts back the modules a reading in
+    this process imports.
+
+    Returns:
+        The search's storage directory, empty.
+
+    """
+    as_task(property_runner.LABELS["fuzz"])
+    path = pytester.path / "storage"
+    path.mkdir()
+    monkeypatch.setenv(property_runner.STORAGE, str(path))
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
+    return path
+
+
+@pytest.fixture
+def plugin(storage: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[ModuleType]:
+    """Import the plugin itself, for a row to read a record in this process.
+
+    With a Hypothesis of its own, which reads the storage's name as it is
+    imported: under `-v` pytest has one already, imported before the row named
+    any. The row's takes the interpreter's one tracing slot, and gives it up
+    as the row ends.
+
+    Yields:
+        The module.
+
+    """
+    del storage
+    for name in [n for n in sys.modules if n.partition(".")[0] == "hypothesis"]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.delitem(sys.modules, property_runner.PLUGIN, raising=False)
+    yield importlib.import_module(property_runner.PLUGIN)
+    sys.modules["hypothesis.internal.branches"].uninstall()
 
 
 @pytest.fixture

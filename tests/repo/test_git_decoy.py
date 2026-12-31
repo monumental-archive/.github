@@ -1,7 +1,7 @@
 """The canon's `test` task file run under the decoy (#1463).
 
 The rows run the `test` task's own file over a planted tree: the belt,
-and in `tests/` a passing test and one that runs `git add` with
+a passing unit test and a repository one that runs `git add` with
 whatever environment it was given. The file runs with `GIT_DIR` at a
 throwaway repository, the environment git hands a pre-push hook in a
 linked worktree (#857). The throwaway stands in for the real
@@ -76,12 +76,13 @@ class Task:
         base = Path(tmp)
         tree = base / "tree"
         # The runner and all it reads, as the tree's own: the whole belt,
-        # and in `tests/`, the one root the body names, the planted tests.
+        # and in the two roots the body names, a planted test each.
         self.plant_belt(tree)
-        (tree / "tests").mkdir()
-        (tree / "tests" / "test_ok.py").write_text(PASSING)
+        for root in ("unit", "repo"):
+            (tree / "tests" / root).mkdir(parents=True)
+        (tree / "tests" / "unit" / "test_ok.py").write_text(PASSING)
         leaky = LEAKY.replace("{ENV}", SCRUB if scrubbed else "None")
-        (tree / "tests" / "test_leaky.py").write_text(leaky)
+        (tree / "tests" / "repo" / "test_leaky.py").write_text(leaky)
         return tree, throwaway(base / "real", env=self.make_env)
 
 

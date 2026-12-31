@@ -32,8 +32,8 @@
 # whatever tree they ran in, and so had only ever audited this one. This
 # repository is also a repository, and its own tree is walked by
 # calling those same workflows from self-dependencies.yml,
-# self-deep-tests.yml and self-records.yml (#1858), never by a second
-# copy of their jobs here.
+# self-deep-tests.yml, self-records.yml and self-own-audits.yml (#1858,
+# #3926), never by a second copy of their jobs here.
 name: slsa
 
 "on":
