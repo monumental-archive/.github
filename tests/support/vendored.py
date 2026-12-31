@@ -19,9 +19,21 @@ SKILL = b"# upstream skill\n"
 REFERENCE = b"# upstream reference\n"
 MANIFEST = "vendor/atlas/PINNED.toml"
 HINT = (
-    "  vendored text is verified, never linted: re-fetch at a full commit "
-    "and update PINNED.toml in the same change"
+    "  vendored text is verified, never linted: re-fetch from a full commit "
+    "or an archive and update PINNED.toml in the same change"
 )
+
+# The two sources a manifest may state.
+REPOSITORY = {
+    "repo": "https://github.com/ariga/atlas",
+    "commit": COMMIT,
+    "upstream_path": "skills/atlas",
+}
+ARCHIVE = {
+    "archive": "https://example.org/suite/suite-1.0.tgz",
+    "sha256": "5e" * 32,
+    "upstream_path": "suite-1.0",
+}
 
 
 def sha(data: bytes) -> str:
@@ -36,21 +48,16 @@ def sha(data: bytes) -> str:
 
 def manifest(
     files: dict[str, bytes],
-    commit: str = COMMIT,
+    source: dict[str, str] = REPOSITORY,
     drop: str = "",
 ) -> str:
-    """Render a PINNED.toml in the private repository's existing format.
+    """Render a PINNED.toml over some files, from a source less one key.
 
     Returns:
         The manifest text, with an [omitted] table that must not matter.
 
     """
-    head = {
-        "repo": "https://github.com/ariga/atlas",
-        "commit": commit,
-        "upstream_path": "skills/atlas",
-        "retrieved": "2026-11-13",
-    }
+    head = {**source, "retrieved": "2026-11-13"}
     lines = ["# Pinned upstream copy - do NOT edit these files by hand."]
     lines += [f'{k} = "{v}"' for k, v in head.items() if k != drop]
     lines += ["", "[files]"]

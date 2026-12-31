@@ -16,10 +16,12 @@ import pytest
 from belt import vendored
 from tests.support import shared as support
 from tests.support.vendored import (
+    ARCHIVE,
     COMMIT,
     MANIFEST,
     PINNED,
     REFERENCE,
+    REPOSITORY,
     SKILL,
     TASK,
     Tree,
@@ -100,6 +102,16 @@ def test_a_correct_tree_passes_and_counts(
     assert lint(capfd) == (0, [f"{TASK}: 2 files verified against 1 manifests"], [])
 
 
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_a_manifest_that_pins_an_archive_is_verified(
+    tree: Tree, capfd: pytest.CaptureFixture[str], scheme: str
+) -> None:
+    """An archive's address and sha256 stand where a repository's commit does."""
+    source = {**ARCHIVE, "archive": f"{scheme}://example.org/suite/suite-1.0.tgz"}
+    tree.plant(skill_tree({MANIFEST: manifest(PINNED, source)}))
+    assert lint(capfd) == (0, [f"{TASK}: 2 files verified against 1 manifests"], [])
+
+
 def test_an_unlisted_file_reds(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
     """Every file is covered, not only `.md` — the old check's gap."""
     tree.plant(skill_tree({"vendor/atlas/extra/run.sh": b"#!/bin/sh\n"}))
@@ -167,7 +179,9 @@ def test_a_commit_that_moves_reds(
     tree: Tree, capfd: pytest.CaptureFixture[str], commit: str
 ) -> None:
     """Anything but 40 lowercase hex can come to name another commit."""
-    tree.plant(skill_tree({MANIFEST: manifest(PINNED, commit=commit)}))
+    tree.plant(
+        skill_tree({MANIFEST: manifest(PINNED, {**REPOSITORY, "commit": commit})})
+    )
     assert lint(capfd) == (
         1,
         [],
@@ -179,12 +193,116 @@ def test_a_commit_that_moves_reds(
     )
 
 
-@pytest.mark.parametrize("key", ["repo", "commit", "upstream_path"])
-def test_a_missing_key_reds(
-    tree: Tree, capfd: pytest.CaptureFixture[str], key: str
+@pytest.mark.parametrize(
+    ("key", "value", "why"),
+    [
+        pytest.param(
+            "archive",
+            value,
+            "an http or https address is required",
+            id=f"archive-{name}",
+        )
+        for name, value in (
+            ("another-scheme", "ftp://example.org/suite.tgz"),
+            ("no-host", "https:///suite.tgz"),
+            ("scheme-alone", "https://"),
+            ("space", "https://example.org/a suite.tgz"),
+            ("path", "suite.tgz"),
+            ("empty", ""),
+        )
+    ]
+    + [
+        pytest.param(
+            "sha256",
+            value,
+            "the archive's own sha256 is required, 64 lowercase hex characters",
+            id=f"sha256-{name}",
+        )
+        for name, value in (
+            ("a-commit", COMMIT),
+            ("uppercase", "5E" * 32),
+            ("empty", ""),
+        )
+    ],
+)
+def test_an_archive_key_not_of_its_form_reds(
+    tree: Tree, capfd: pytest.CaptureFixture[str], key: str, value: str, why: str
 ) -> None:
-    """repo, commit and upstream_path are each required."""
-    tree.plant(skill_tree({MANIFEST: manifest(PINNED, drop=key)}))
+    """The address is http or https, and the hash is a whole sha256."""
+    tree.plant(skill_tree({MANIFEST: manifest(PINNED, {**ARCHIVE, key: value})}))
+    assert lint(capfd) == (
+        1,
+        [],
+        red(f"{MANIFEST} pins {key} '{value}' — {why}", verified=2),
+    )
+
+
+@pytest.mark.parametrize(
+    ("source", "repository", "archive"),
+    [
+        pytest.param({**REPOSITORY, **ARCHIVE}, "repo", "archive", id="both-whole"),
+        pytest.param(
+            {**REPOSITORY, "sha256": ARCHIVE["sha256"]},
+            "repo",
+            "sha256",
+            id="a-commit-and-a-sha256",
+        ),
+        pytest.param(
+            {**ARCHIVE, "commit": COMMIT}, "commit", "archive", id="an-archive-commit"
+        ),
+        pytest.param(
+            {**REPOSITORY, "archive": ""}, "repo", "archive", id="an-empty-archive"
+        ),
+    ],
+)
+def test_a_manifest_of_both_forms_is_red(
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    source: dict[str, str],
+    repository: str,
+    archive: str,
+) -> None:
+    """One finding, naming a key of each form; no key is called missing."""
+    tree.plant(skill_tree({MANIFEST: manifest(PINNED, source)}))
+    assert lint(capfd) == (
+        1,
+        [],
+        red(
+            f"{MANIFEST} states both '{repository}' and '{archive}' — its source "
+            "is an upstream commit or an archive, never both",
+            verified=2,
+        ),
+    )
+
+
+def test_an_archive_without_its_sha256_is_red(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """An address alone pins nothing: what it serves can change."""
+    tree.plant(skill_tree({MANIFEST: manifest(PINNED, ARCHIVE, drop="sha256")}))
+    assert lint(capfd) == (
+        1,
+        [],
+        red(f"{MANIFEST} is missing required key 'sha256'", verified=2),
+    )
+
+
+# Each form's keys; an archive's sha256 has a row of its own above.
+KEYS = [
+    pytest.param(REPOSITORY, "repo", id="repo"),
+    pytest.param(REPOSITORY, "commit", id="commit"),
+    pytest.param(REPOSITORY, "upstream_path", id="repository-upstream_path"),
+    pytest.param(ARCHIVE, "archive", id="archive"),
+    pytest.param(ARCHIVE, "upstream_path", id="archive-upstream_path"),
+]
+
+
+@pytest.mark.parametrize(("source", "key"), KEYS)
+def test_a_missing_key_reds(
+    tree: Tree, capfd: pytest.CaptureFixture[str], source: dict[str, str], key: str
+) -> None:
+    """Every key of the form a manifest takes is required."""
+    tree.plant(skill_tree({MANIFEST: manifest(PINNED, source, drop=key)}))
     assert lint(capfd) == (
         1,
         [],
@@ -214,7 +332,7 @@ def test_a_missing_manifest_reds(tree: Tree, capfd: pytest.CaptureFixture[str]) 
     """A vendored file with nothing covering it is pinned to nothing."""
     tree.plant(skill_tree({MANIFEST: None}))
     gone = "has no PINNED.toml in its directory or any ancestor under vendor/"
-    why = "vendored text must be pinned to an upstream commit"
+    why = "vendored text must be pinned to an upstream commit or archive"
     assert lint(capfd) == (
         1,
         [],
@@ -295,12 +413,14 @@ def test_a_manifest_absent_from_the_working_tree_reds(
     assert err[0].startswith(f"{TASK}: {MANIFEST} cannot be read: "), err
 
 
-@pytest.mark.parametrize("key", ["repo", "commit", "upstream_path"])
+@pytest.mark.parametrize(
+    ("source", "key"), [*KEYS, pytest.param(ARCHIVE, "sha256", id="sha256")]
+)
 def test_a_key_that_is_not_a_string_is_missing(
-    tree: Tree, capfd: pytest.CaptureFixture[str], key: str
+    tree: Tree, capfd: pytest.CaptureFixture[str], source: dict[str, str], key: str
 ) -> None:
     """A number where a string belongs is no value at all."""
-    text = manifest(PINNED, drop=key).replace("[files]", f"{key} = 1\n[files]")
+    text = manifest(PINNED, source, drop=key).replace("[files]", f"{key} = 1\n[files]")
     tree.plant(skill_tree({MANIFEST: text}))
     assert lint(capfd) == (
         1,
@@ -354,7 +474,7 @@ def test_a_nested_vendor_directory_is_bounded_by_its_own_root(
         red(
             "web/vendor/lib.js has no PINNED.toml in its directory or any "
             "ancestor under web/vendor/ — vendored text must be pinned to "
-            "an upstream commit",
+            "an upstream commit or archive",
             verified=0,
             manifests=0,
         ),

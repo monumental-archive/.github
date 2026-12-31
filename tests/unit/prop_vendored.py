@@ -2,10 +2,12 @@
 
 The properties of `test_vendored.py`'s fixed rows (#3655), over generated
 trees: files under several vendor/ directories, one inside another, some
-with a PINNED.toml whose every key and entry is drawn.
+with a PINNED.toml, of a commit, an archive or both, whose every key and
+entry is drawn.
 
 - V: the findings are the ones the tree holds, one a broken rule and no
-  others: a file no manifest covers, each key missing, a commit that moves,
+  others: a file no manifest covers, each key missing, keys of both forms, a
+  commit that moves, an archive's address or sha256 not of its form,
   each entry that is no sha256, not tracked, gone from the disk or of other
   bytes, and each file not listed. The count is of the files that match.
 - R: a manifest that is not TOML, whose [files] is no table, or that is gone
@@ -16,7 +18,7 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import hashlib
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from hypothesis import given
 from hypothesis import strategies as st
@@ -25,12 +27,33 @@ from belt import vendored
 from tests.support import prop_toml, trees
 from tests.support.ended import ended
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 TASK = "lint:vendored"
 # Nearest first, so a file's manifest is the first above it.
 DIRECTORIES = ("vendor/a/b", "vendor/a", "vendor", "sub/vendor/c")
 NAMES = st.sets(st.sampled_from(["x.md", "y z.sh", "é/w"]), max_size=2)
 SHA = st.from_regex(r"[0-9a-f]{40}", fullmatch=True)
+SHA256 = st.from_regex(r"[0-9a-f]{64}", fullmatch=True)
 SHORT = st.from_regex(r"[0-9a-f]{7}", fullmatch=True)
+ADDRESSES = [
+    "https://example.org/a.tgz",
+    "http://example.org/a.tgz",
+    "ftp://example.org/a.tgz",
+    "http://",
+    "https:///a",
+]
+# What each key may hold, by the form it is of; upstream_path is of both.
+REPOSITORY = {
+    "repo": st.just("https://github.com/o/r"),
+    "commit": SHA | SHA.map(str.upper) | SHORT,
+}
+ARCHIVE = {
+    "archive": st.sampled_from(ADDRESSES),
+    "sha256": SHA256 | SHA256.map(str.upper) | SHA,
+}
+FORMS = (REPOSITORY, REPOSITORY, ARCHIVE, ARCHIVE, {**REPOSITORY, **ARCHIVE})
 # What is wrong with a covered file's entry, if anything.
 ENTRIES = ("right", "right", "right", "other", "no sha256", "unlisted")
 # What a manifest is.
@@ -76,11 +99,8 @@ def draw_manifest(draw: st.DrawFn, covered: list[str]) -> Manifest:
     """
     odd = prop_toml.VALUE | st.sampled_from(["", "main"])
     head: dict[str, object] = {}
-    for key, good in (
-        ("repo", st.just("https://github.com/o/r")),
-        ("commit", SHA | SHA.map(str.upper) | SHORT),
-        ("upstream_path", st.just("skills")),
-    ):
+    form = {**draw(st.sampled_from(FORMS)), "upstream_path": st.just("skills")}
+    for key, good in form.items():
         match draw(st.sampled_from(["good", "good", "good", "odd", "absent"])):
             case "good":
                 head[key] = draw(good)
@@ -143,6 +163,28 @@ def rendered(at: str, manifest: Manifest, files: dict[str, bytes]) -> str:
     return prop_toml.written({**manifest.head, "files": entries})
 
 
+def is_hex(value: str, length: int) -> bool:
+    """Say whether a value is a whole lowercase hash.
+
+    Returns:
+        True when it has that many characters, each a hexadecimal one.
+
+    """
+    return len(value) == length and set(value) <= set("0123456789abcdef")
+
+
+def is_address(value: str) -> bool:
+    """Say whether a value is an http or https address.
+
+    Returns:
+        True when a host follows the scheme and no space is in it.
+
+    """
+    scheme, _, rest = value.partition("://")
+    host = rest.partition("/")[0]
+    return scheme in {"http", "https"} and host != "" and value.split() == [value]
+
+
 def of_head(head: dict[str, object]) -> list[str]:
     """Say what is wrong with a manifest's head.
 
@@ -150,16 +192,26 @@ def of_head(head: dict[str, object]) -> list[str]:
         The words each finding holds, in order.
 
     """
+    of_archive = not head.keys().isdisjoint(ARCHIVE)
     wrong = [
         f"missing required key '{key}'"
-        for key in ("repo", "upstream_path")
+        for key in (["upstream_path"] if of_archive else ["repo", "upstream_path"])
         if not isinstance(head.get(key), str) or not head[key]
     ]
-    commit = head.get("commit")
-    if not isinstance(commit, str):
-        return [*wrong, "missing required key 'commit'"]
-    moves = len(commit) != len("0" * 40) or not set(commit) <= set("0123456789abcdef")
-    return [*wrong, "pins commit '"] if moves else wrong
+    if of_archive and not head.keys().isdisjoint(REPOSITORY):
+        return [*wrong, "never both"]
+    pins: dict[str, Callable[[str], bool]] = (
+        {"archive": is_address, "sha256": lambda value: is_hex(value, 64)}
+        if of_archive
+        else {"commit": lambda value: is_hex(value, 40)}
+    )
+    for key, holds in pins.items():
+        value = head.get(key)
+        if not isinstance(value, str):
+            wrong.append(f"missing required key '{key}'")
+        elif not holds(value):
+            wrong.append(f"pins {key} '")
+    return wrong
 
 
 def of_manifest(at: str, tree: Tree) -> list[tuple[str, str]]:

@@ -201,7 +201,7 @@ RULES = {
     "typescript-properties-lint": (
         "The design conditions of a repository's fast-check properties (#1549)."
     ),
-    "typos": "lint:typos: spell-check every tracked file's contents and name.",
+    "typos": "lint:typos: spell-check tracked files, contents and names, bar vendor/.",
     "unpack-go-legs": "Unpack the go-binary legs the release SBOM describes",
     "vendored": "Every tracked file under vendor/ matches its PINNED.toml",
     "version-mirrors": (
