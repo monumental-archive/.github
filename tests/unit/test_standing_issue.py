@@ -29,7 +29,14 @@ from typing import TYPE_CHECKING, override
 
 import pytest
 
-from belt import decoded, finding_records, findings, launcher, typed_std
+from belt import (
+    decoded,
+    finding_records,
+    findings,
+    github_api,
+    launcher,
+    typed_std,
+)
 from belt import standing_issue as standing
 from tests.support import dropping_host
 from tests.support import shared as support
@@ -2417,43 +2424,21 @@ def test_a_log_that_is_not_utf8_is_shown(
     assert "```text\n\\xff boom\n```" in body_of(stubbed.gh_calls()[-1])
 
 
-@pytest.mark.parametrize(
-    ("given", "api"),
-    [
-        (None, "https://api.github.com"),
-        ("https://ghe.example/api/v3/", "https://ghe.example/api/v3"),
-        ("https://ghe.example/X/", "https://ghe.example/X"),
-    ],
-)
-def test_the_log_is_asked_of_the_api(
-    monkeypatch: pytest.MonkeyPatch, given: str | None, api: str
-) -> None:
-    """GITHUB_API_URL, or api.github.com; its headers; a failure named."""
-    asked: list[urllib.request.Request] = []
+def test_the_log_is_asked_of_the_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The job's own log, with the job's token; a failure named."""
+    asked: list[tuple[str, str, str]] = []
 
-    def refused(request: urllib.request.Request, timeout: int) -> None:
-        asked.append(request)
-        assert timeout == standing.LOG_TIMEOUT
-        raise typed_std.NoAnswerError(request.full_url, "down")
+    def refused(method: str, path: str, *, token: str) -> None:
+        asked.append((method, path, token))
+        raise typed_std.NoAnswerError(path, "down")
 
-    if given is None:
-        monkeypatch.delenv("GITHUB_API_URL", raising=False)
-    else:
-        monkeypatch.setenv("GITHUB_API_URL", given)
     monkeypatch.setenv("GH_TOKEN", BEARER)
-    monkeypatch.setattr(typed_std, "answered", refused)
+    monkeypatch.setattr(github_api, "answered", refused)
     path = f"repos/{REPO}/actions/jobs/7/logs"
     with pytest.raises(standing.StandingIssueError) as failed:
         standing.job_log(REPO, 7)
     assert str(failed.value) == f"GET {path} failed: down"
-    [request] = asked
-    assert request.full_url == f"{api}/{path}"
-    assert dict(request.header_items()) == {
-        "Accept": "application/vnd.github+json",
-        "X-github-api-version": "2022-11-28",
-        "Authorization": f"Bearer {BEARER}",
-    }
-    assert request.unredirected_hdrs == {"Authorization": f"Bearer {BEARER}"}
+    assert asked == [("GET", path, BEARER)]
 
 
 @pytest.mark.parametrize(

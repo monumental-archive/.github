@@ -67,6 +67,7 @@ jobs:
       # adding `contents: read` to release.yml broke the release lab.
       # Saying it here makes the contract a diff rather than a mystery.
       contents: read # checkout of this repo and of the toolbelt
+      actions: write # this repo's cache entries, deleted once replaced
     uses: $/.github/workflows/ci.yml
     secrets:
       # The coverage badge feed (#1331): the canon measures its Python

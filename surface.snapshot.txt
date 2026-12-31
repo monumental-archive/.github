@@ -306,7 +306,7 @@ workflow build-wasm-npm.yml input repro
 workflow build-wasm-npm.yml input version
 workflow build-wasm-npm.yml permissions contents:read
 workflow build-wasm-npm.yml requires version
-workflow ci.yml permissions contents:read
+workflow ci.yml permissions actions:write contents:read
 workflow ci.yml requires
 workflow ci.yml secret codecov-token
 workflow continuous.yml input binary-crate
