@@ -16,6 +16,7 @@
 # Deterministic and offline: it never fetches upstream. Whether the
 # pinned commit or archive really holds these bytes is review's
 # question, asked once when the manifest is written; the gate asks
-# whether the tree has moved since. Skips clean when nothing is tracked under vendor/.
+# whether the tree has moved since. Skips clean when nothing is tracked
+# under vendor/.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." vendored
