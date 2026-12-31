@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Every tracked file under vendor/ matches the upstream commit its PINNED.toml names"
+#MISE description="Every tracked file under vendor/ matches its PINNED.toml, which names an upstream commit or archive"
 #MISE dir="{{cwd}}"
 #MISE extends="cached"
 #MISE sources=["__main__.py", "belt/**", "mise/**", "**/vendor/**", "!@gitignore"]
@@ -11,11 +11,11 @@
 # nothing. Lifted from the one repository that had built it for itself
 # (monumental-archive's check-vendored-pins.sh, one subdirectory, `.md`
 # only) and widened to every tracked file under any vendor/ directory,
-# reading the same PINNED.toml format unchanged.
+# and to work published as an archive, with no commit to name (#3917).
 #
 # Deterministic and offline: it never fetches upstream. Whether the
-# pinned commit really holds these bytes is review's question, asked
-# once when the manifest is written; the gate asks whether the tree has
-# moved since. Skips clean when nothing is tracked under vendor/.
+# pinned commit or archive really holds these bytes is review's
+# question, asked once when the manifest is written; the gate asks
+# whether the tree has moved since. Skips clean when nothing is tracked under vendor/.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." vendored
