@@ -495,6 +495,7 @@ holds the texts, red on any identifier a `REUSE.toml` names without its
 [#3671]: https://github.com/monumental-archive/.github/issues/3671
 [#3808]: https://github.com/monumental-archive/.github/issues/3808
 [#3829]: https://github.com/monumental-archive/.github/issues/3829
+[#3907]: https://github.com/monumental-archive/.github/issues/3907
 
 ### A random test varies everything its boundary takes
 
@@ -741,7 +742,8 @@ platform inside a file that is built stays a survivor, and red. So code
 only one platform builds is a module in a file of its own, behind one
 `#[cfg(...)] mod`, and holds only what that platform's API forces there;
 what decides anything is in code every platform builds, where the leg
-judges it.
+judges it. The weekly run alone says whether a test runs a Rust survivor's
+line, and names it `not covered` where none does ([#3907]).
 
 Rust's mutants are listed before any runner starts (#3175). One job,
 `gate (rust mutants listing)`, counts those on the change's lines and
