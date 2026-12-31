@@ -64,7 +64,7 @@ runs:
     # stele and gh, from the belt of that tree, installed whole (#3459,
     # #3580): mise-action puts each tool on PATH.
     - name: Install the belt
-      uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+      uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
       env:
         MISE_TRUSTED_CONFIG_PATHS: ${{ steps.tree.outputs.path }}
         MISE_LOCKED: "1"
