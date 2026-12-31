@@ -418,7 +418,8 @@ def unheld(tools: str) -> str:
     return (
         f"{TASK}: mise.lock holds no dependency tree for: {tools}\n"
         "  a version pins none of the packages such a tool installs. Run\n"
-        "  `mise lock --upgrade`, then commit each lock it writes and .mise/locks/"
+        "  `mise lock --upgrade`, then `MISE_LOCKED=0 mise run belt -- lock-follow`,"
+        " and commit each lock they write and .mise/locks/"
     )
 
 
@@ -597,8 +598,9 @@ def test_an_environments_lock_is_upgraded_under_its_environment(
             f"{TASK}: mise.pypi.lock holds no dependency tree for: {PIPX_TOOL}",
             "  a version pins none of the packages such a tool installs. Run",
             (
-                "  `MISE_ENV=pypi mise lock --upgrade`, then commit each lock it"
-                " writes and .mise/locks/"
+                "  `MISE_ENV=pypi mise lock --upgrade`, then"
+                " `MISE_LOCKED=0 mise run belt -- lock-follow`, and commit each lock"
+                " they write and .mise/locks/"
             ),
         ],
     )

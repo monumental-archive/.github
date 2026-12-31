@@ -107,6 +107,8 @@ RED = (
     "  each binary leg runs `mise install --locked` on its target's own runner\n"
     "  and fails there, after the tag is minted (#810). Resolve them with:\n"
     "    mise lock --platform macos-x64 node\n"
+    "  then solve each platform for its one fixed machine, not for this one:\n"
+    "    MISE_LOCKED=0 mise run belt -- lock-follow\n"
 )
 
 
@@ -448,7 +450,9 @@ def test_every_missing_platform_gets_its_command(
         " on its target's own runner\n"
         "  and fails there, after the tag is minted (#810). Resolve them with:\n"
         "    mise lock --platform linux-arm64 node\n"
-        "    mise lock --platform macos-x64 node\n",
+        "    mise lock --platform macos-x64 node\n"
+        "  then solve each platform for its one fixed machine, not for this one:\n"
+        "    MISE_LOCKED=0 mise run belt -- lock-follow\n",
         capfd=capfd,
         checked=checked,
     )

@@ -82,6 +82,15 @@ def platforms(locks: Iterable[Path]) -> list[str]:
     })
 
 
+def restore(locks: list[Path], before: Mapping[Path, bytes]) -> None:
+    """Put each lock back to the bytes it had, or take away one that was not there."""
+    for lock in locks:
+        if lock in before:
+            lock.write_bytes(before[lock])
+        else:
+            lock.unlink(missing_ok=True)
+
+
 def write(
     named: list[str],
     locks: list[Path],
@@ -91,8 +100,11 @@ def write(
     """Have mise write the locks, one run for each platform.
 
     `named` are the platforms the locks held before the first run. Where
-    they held none, one run for the platforms mise chooses writes the locks
-    first, and the platforms are the ones it wrote.
+    they held none, one run writes them for the platforms mise chooses. It
+    solves this machine's own for this machine, so it only says which they
+    are: the locks are put back as they were before each platform's run. A
+    lock that names no platform still, since no tool in it has a download
+    of its own, holds nothing solved for a machine, and is kept.
 
     `start` runs a command in an environment, and raises where it fails. The
     environment is `env`, with no variable of the solver's but the
@@ -100,7 +112,10 @@ def write(
     """
     base = {k: v for k, v in env.items() if not k.startswith(OVERRIDE)} | NO_GPU
     if not named:
+        before = {lock: lock.read_bytes() for lock in locks if lock.exists()}
         start(["mise", "lock"], base)
         named = platforms(locks)
+        if named:
+            restore(locks, before)
     for key in named:
         start(["mise", "lock", "--platform", key], base | MACHINES.get(key, {}))

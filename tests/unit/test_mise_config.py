@@ -588,7 +588,8 @@ def test_an_environment_with_no_file_names_it_and_how_to_add_it(
     standing("", ["mise.rust.toml"])
     said = (
         "the tree tracks no mise.go.toml, which holds the go tools: `git add`"
-        " an empty one, run `mise run fix:canon-files`, then `MISE_ENV=go mise lock`"
+        " an empty one, run `mise run fix:canon-files`, then"
+        " `MISE_LOCKED=0 mise run belt -- lock-follow`"
     )
     assert mise_config.untracked("go") == [said]
     assert mise_config.untracked("rust") == []

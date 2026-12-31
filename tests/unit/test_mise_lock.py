@@ -84,20 +84,47 @@ def test_a_platforms_run_holds_its_row_alone(key: str) -> None:
     assert runs == [run(key)]
 
 
-def test_a_tree_never_locked_is_locked_once_then_for_each_platform(
+FIRST = (["mise", "lock"], {"PATH": "/bin"} | NO_GPU)
+
+
+def test_a_tree_never_locked_is_asked_for_its_platforms_then_locked_for_each(
     tmp_path: Path,
 ) -> None:
-    """The first run is for the platforms mise chooses, and names no machine."""
+    """What the first run wrote, for this machine, is gone before the second.
+
+    A lock that was there has its own bytes again, one that was not is taken
+    away, and one the first run did not write is no error.
+    """
+    held, new, never = (tmp_path / f"mise.{name}.lock" for name in ("a", "b", "c"))
+    held.write_bytes(b"# held\r\n")
+    locks = [held, new, never]
+    runs: list[Run] = []
+    seen: list[dict[str, bytes]] = []
+
+    def start(command: list[str], env: dict[str, str]) -> None:
+        runs.append((command, env))
+        seen.append({path.name: path.read_bytes() for path in tmp_path.iterdir()})
+        if command == FIRST[0]:
+            held.write_text(locked("rg", "windows-x64"))
+            new.write_text(locked("rg", "linux-x64"))
+
+    mise_lock.write(mise_lock.platforms(locks), locks, HOST, start)
+    assert runs == [FIRST, run("linux-x64"), run("windows-x64")]
+    assert seen == [{"mise.a.lock": b"# held\r\n"}] * 3
+
+
+def test_a_lock_that_names_no_platform_when_written_is_kept(tmp_path: Path) -> None:
+    """A `cargo:` tool's alone: no run follows that would write it again."""
     lock = tmp_path / "mise.lock"
     runs: list[Run] = []
 
     def start(command: list[str], env: dict[str, str]) -> None:
         runs.append((command, env))
-        lock.write_text(locked("rg", "windows-x64", "linux-x64"))
+        lock.write_text(locked("rg"))
 
-    mise_lock.write(mise_lock.platforms([lock]), [lock], HOST, start)
-    first = (["mise", "lock"], {"PATH": "/bin"} | NO_GPU)
-    assert runs == [first, run("linux-x64"), run("windows-x64")]
+    mise_lock.write([], [lock], HOST, start)
+    assert runs == [FIRST]
+    assert lock.read_text() == locked("rg")
 
 
 def test_a_lock_that_cannot_be_read_is_refused_by_name(tmp_path: Path) -> None:

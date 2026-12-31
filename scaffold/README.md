@@ -172,9 +172,9 @@ it and never will; see the entry below.
   repository copies it once by hand, with the gate stub's commit in place
   of each `<sha>`, since `mise run fix` is the belt's. A file that has no
   marker line is refused, and the refusal prints the line to add. After a
-  change of commit run `mise lock`: the belt's tools are locked in the
-  repository's own `mise.lock`, and a locked run refuses a tool that is
-  not
+  change of commit run `MISE_LOCKED=0 mise run belt -- lock-follow`: the
+  belt's tools are locked in the repository's own `mise.lock`, and a
+  locked run refuses a tool that is not
 
 - `mise.<env>.toml` — one for each kind of work, `rust`, `go`, `python`,
   `typescript`, `sql`, `release`, `fuzz` and `pgrx` (#3460), and `pypi`,
@@ -189,8 +189,8 @@ it and never will; see the entry below.
   `mise.toml` does not: mise installs an environment only for a task that
   names it, and the root config's tools for every task. The repository's
   own tasks name theirs too, in their file's header
-  (`#MISE mise_env="rust"`). `MISE_ENV=<env>,<env> mise lock` writes each
-  one's `mise.<env>.lock`
+  (`#MISE mise_env="rust"`).
+  `MISE_LOCKED=0 mise run belt -- lock-follow` writes each one's `mise.<env>.lock`
 
 - `mise.linux.toml` — written. The template the belt's cached lints
   extend, which mise reads on Linux alone (#3462): there a lint is

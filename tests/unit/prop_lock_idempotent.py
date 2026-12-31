@@ -189,12 +189,16 @@ def ran(drawn: Drawn, dirty: dict[str, str], candidates: str) -> tuple[int, str,
             if held.config:
                 planting[f"{top}/{name.removesuffix('lock')}toml"] = ""
 
+    asked: set[Path] = set()
+
     def mise(call: Call) -> Answer:
         assert call.cwd is not None
         cwd = Path(call.cwd)
         placed = any(path.read_text() == PLACED for path in cwd.glob("mise*.lock"))
-        where = ["--platform", "linux-x64"] if placed else []
+        # A second run is for a platform the first one's locks named.
+        where = ["--platform", "linux-x64"] if placed or cwd in asked else []
         assert call.argv[1:] == ["lock", *where]
+        asked.add(cwd)
         below = cwd.as_posix().rpartition("/tree")[2].partition("/")[2]
         locks, fails = drawn[below or "."]
         trees.write(Path.cwd(), dirty)
@@ -231,6 +235,8 @@ MOVED = Held(
 )
 # And one that names a platform, which mise writes as no lock.
 SPOILED = Held(PLACED, BROKEN, config=True)
+# And one that names no platform until mise has written it.
+NAMED = Held("# one\n", PLACED, config=True)
 
 
 @given(
@@ -243,6 +249,7 @@ SPOILED = Held(PLACED, BROKEN, config=True)
 @example(drawn={"a": ({"mise.lock": OUTSIDE}, "status")}, dirty={}, handed=True)
 @example(drawn={".": ({"mise.lock": MOVED}, "")}, dirty={}, handed=True)
 @example(drawn={".": ({"mise.lock": SPOILED}, "")}, dirty={}, handed=True)
+@example(drawn={".": ({"mise.lock": NAMED}, "")}, dirty={}, handed=True)
 def test_a_lock_is_green_only_as_mise_writes_it(
     *, drawn: Drawn, dirty: dict[str, str], handed: bool
 ) -> None:

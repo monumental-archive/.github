@@ -52,10 +52,10 @@ requires more.
   and its tools are locked in the lock beside each; the gate runs the
   checks that start only the belt's tools from the canon tree of that pin
   and by its locks (#3550). So a repository runs
-  `mise lock` under every environment it has in the change that moves the
-  pin. `mise run belt --
-  <command>` is how a repository's task calls the belt's Python: the
-  name, and the commands repositories call (`measured`), are surface.
+  `MISE_LOCKED=0 mise run belt -- lock-follow`, which writes the lock
+  of every environment it has, in the change that moves the pin.
+  `mise run belt -- <command>` is how a repository's task calls the belt's
+  Python: the name, and the commands repositories call (`measured`), are surface.
 - **Org hooks** (`lefthook/org-hooks.yml`): the hook set and what it
   enforces. Removing a hook is a minor (loosening); a new blocking hook
   is a minor (tightening is the product); renaming in ways that break

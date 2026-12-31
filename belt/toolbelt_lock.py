@@ -279,8 +279,9 @@ def judged(pair: Pair) -> bool:
             [
                 "a version pins none of the packages such a tool installs. Run",
                 (
-                    f"`{upgrade(str(pair.lock))}`, then commit each lock it"
-                    f" writes and {pair.lock.parent / LOCK_TREES}/"
+                    f"`{upgrade(str(pair.lock))}`, then"
+                    f" `{mise_config.WRITE_LOCKS}`, and commit each lock they"
+                    f" write and {pair.lock.parent / LOCK_TREES}/"
                 ),
             ],
         )

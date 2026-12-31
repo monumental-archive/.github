@@ -32,8 +32,9 @@ task_config.includes = [
 # fix:canon-files`, which writes it. Name the environment in the header of
 # each of this repository's own tasks that starts its tools:
 # `#MISE mise_env="rust"`, or `"rust,pgrx"` for two. By hand,
-# `MISE_ENV=rust mise install` installs one, and `MISE_ENV=rust,pgrx mise
-# lock` locks each named, in mise.<env>.lock.
+# `MISE_ENV=rust mise install` installs one, and
+# `MISE_LOCKED=0 mise run belt -- lock-follow` locks each there is, in
+# mise.<env>.lock.
 #
 # A belt task that runs this repository's suite, as a mutation task does,
 # may need an environment its header does not name. Such a task's file says

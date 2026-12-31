@@ -437,6 +437,11 @@ def belt_tasks() -> dict[str, Task]:
     return directory_tasks([p.relative_to(ROOT).as_posix() for p in paths], ROOT)
 
 
+# How a person writes a tree's locks (#3932): MISE_LOCKED=0 since a locked mise
+# starts no task once a pin has moved.
+WRITE_LOCKS = "MISE_LOCKED=0 mise run belt -- lock-follow"
+
+
 def untracked(environment: str) -> list[str]:
     """Say that the tree has no file for an environment, and how it gets one.
 
@@ -452,7 +457,7 @@ def untracked(environment: str) -> list[str]:
     said = (
         f"the tree tracks no {config}, which holds the {environment} tools:"
         " `git add` an empty one, run `mise run fix:canon-files`, then"
-        f" `MISE_ENV={environment} mise lock`"
+        f" `{WRITE_LOCKS}`"
     )
     return [said]
 

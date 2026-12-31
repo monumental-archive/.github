@@ -218,7 +218,8 @@ def lacks(environment: str) -> str:
     return (
         f"the tree tracks no mise.{environment}.toml, which holds the"
         f" {environment} tools: `git add` an empty one, run"
-        f" `mise run fix:canon-files`, then `MISE_ENV={environment} mise lock`"
+        f" `mise run fix:canon-files`, then"
+        " `MISE_LOCKED=0 mise run belt -- lock-follow`"
     )
 
 

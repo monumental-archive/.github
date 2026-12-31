@@ -112,7 +112,8 @@ def main(argv: list[str]) -> int:
                 *wrong,
                 (
                     f"include the belt's tools and tasks at that commit, and"
-                    f" {OWN_TASKS}, and no other tasks; then `mise lock`"
+                    f" {OWN_TASKS}, and no other tasks; then"
+                    f" `{mise_config.WRITE_LOCKS}`"
                 ),
             ],
             annotate=True,
