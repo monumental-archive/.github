@@ -319,14 +319,6 @@ def test_the_runner_of_a_command(line: str, run: tuple[str, str, str]) -> None:
     assert shard_runner.runner(line.split()) == want
 
 
-@pytest.mark.usefixtures("_own_environment")
-def test_a_pytest_command_is_a_module_of_the_environment() -> None:
-    """Under what is named, the command's own arguments first."""
-    rewritten = shard_runner.pytest_command(["pytest", "-q"], "-m", "coverage")
-    module = [sys.executable, "-m", "coverage", "-m", "pytest", "-q"]
-    assert rewritten == [*module, *pytest_run.arguments()]
-
-
 # What runs none of the four, each near one that does.
 NO_RUNNER = [
     pytest.param("python3 -m pytest tests", id="pytest-as-a-module"),
@@ -980,7 +972,7 @@ def test_the_real_pytest_runs_each_file_on_one_shard(
         monkeypatch.setenv("ORG_SHARD", f"{k}/2")
         handed = shard_runner.share(command, k, 2)
         done = subprocess.run(
-            shard_runner.pytest_command(handed.command),
+            pytest_run.command(handed.command),
             env=env(),
             capture_output=True,
             text=True,

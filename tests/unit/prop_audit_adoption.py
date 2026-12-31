@@ -212,7 +212,7 @@ def test_each_red_is_its_own_finding(
     if not optout and not all(full.values()):
         want.append("population gaps:")
     assert heads == [f"{TASK}: {head}" for head in want]
-    checked = sum(4 if repo == CANON else 6 for repo in full)
+    checked = sum(5 if repo == CANON else 6 for repo in full)
     green = (
         f"{TASK}: {len(members)} roster repo(s), {checked} derived obligations,"
         " no silent gaps\n"

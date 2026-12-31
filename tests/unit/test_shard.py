@@ -23,6 +23,7 @@ from belt import (
     findings,
     launcher,
     pytest_env,
+    pytest_run,
     shard,
     shard_runner,
 )
@@ -680,7 +681,7 @@ class Guarded:
         """
         handed = shard_runner.share(PYTEST_RUN, k, n)
         return subprocess.run(
-            shard_runner.pytest_command(handed.command),
+            pytest_run.command(handed.command),
             cwd=self.root,
             env=self.make_env(),
             capture_output=True,

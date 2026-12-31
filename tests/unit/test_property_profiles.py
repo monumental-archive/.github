@@ -5,8 +5,8 @@ a real in-process one that loads the belt's plugin, so the plugin's
 hook judges what that pytest collected. The last row runs a property
 under each profile, one of which keeps an example database (#3671). What the
 plugin reads of a search's record is read here from a database the row wrote
-(#3882), and from one a real search left in test_property_runner.py, which has
-the runner's own rows too.
+(#3882); test_property_runner.py, which has the runner's own rows, reads one
+through the runner, and tests/fuzzer/ one a real search left.
 """
 
 from __future__ import annotations
@@ -15,14 +15,11 @@ import importlib
 import sys
 import types
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pytest
 
 from belt.testing import property_runner
-
-if TYPE_CHECKING:
-    from collections.abc import Generator
+from tests.support.fuzzed import account
 
 GATE_LABEL = property_runner.LABELS["gate"]
 HOLDS = """\
@@ -237,57 +234,6 @@ def test_a_type_alias_of_the_same_annotation_is_not_refused(
     assert (status, err) == (0, ""), out
 
 
-@pytest.fixture
-def plugin(
-    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
-) -> Generator[types.ModuleType]:
-    """Import the plugin itself, for a row to read a record in this process.
-
-    `pytester` puts back the modules it brings. The Hypothesis among them
-    takes the interpreter's one tracing slot, and gives it up as the row ends.
-
-    Yields:
-        The module.
-
-    """
-    del pytester
-    monkeypatch.delitem(sys.modules, property_runner.PLUGIN, raising=False)
-    yield importlib.import_module(property_runner.PLUGIN)
-    sys.modules["hypothesis.internal.branches"].uninstall()
-
-
-def account(choices: tuple[int, ...]) -> dict[str, object]:
-    """Write what HypoFuzz saves of a failing input beside its choices.
-
-    Returns:
-        The observation's fields.
-
-    """
-    return {
-        "type": "test_case",
-        "status": "failed",
-        "status_reason": "AssertionError",
-        "representation": f"test_x{choices}",
-        "arguments": {},
-        "how_generated": "",
-        "features": {},
-        "timing": {},
-        "metadata": {
-            "traceback": None,
-            "reproduction_decorator": None,
-            "predicates": {},
-            "backend": {},
-            "sys_argv": [],
-            "os_getpid": 0,
-            "imported_at": 0.0,
-            "data_status": 3,
-        },
-        "property": "",
-        "run_start": 0.0,
-        "stability": None,
-    }
-
-
 @pytest.mark.parametrize(
     ("whole", "alone", "told"),
     [
@@ -342,7 +288,7 @@ def test_choices_alone_are_told_only_where_no_failure_is_whole(
     memory = importlib.import_module("hypothesis.database").InMemoryExampleDatabase()
     database, key = hypofuzz.HypofuzzDatabase(memory), b"k" * 48
     for state, choices in whole:
-        seen = hypofuzz.Observation.from_dict(account(choices))
+        seen = hypofuzz.Observation.from_dict(account(f"test_x{choices}"))
         database.failures(state=plugin.FailureState[state]).save(key, choices, seen)
     for state, choices in alone:
         database.failures(state=plugin.FailureState[state]).save(key, choices, None)

@@ -139,6 +139,7 @@ RULES = {
     "policy-load": "Load the committed policy document against the pinned stele",
     "prepare-release": "Derive the release plan and write the tree it describes",
     "publish-crates": "Run against the job's environment and working directory",
+    "pytest-run": "Run pytest on the belt's environment, measuring nothing",
     "python-fix": (
         "fix:python: ruff's safe fixes, then its format, over what lint:python reads."
     ),

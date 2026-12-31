@@ -36,7 +36,7 @@
 # The canon's self-* variants and gate.yml satisfy the same
 # obligations under their canonical alternate names, and the canon's
 # own name — read from security/identity.toml — is what spares it the
-# two subjects it has none of (public-api, own-audits; #1858).
+# one subject it has none of (public-api, #1858).
 #
 # The walk is belt/audit_adoption.py (#2191), and it holds the
 # canon-only guard (#2706).

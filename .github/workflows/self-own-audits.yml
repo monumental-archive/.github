@@ -1,0 +1,35 @@
+---
+# The canon's own audit tasks, those of its `mise-tasks/audit/` — this
+# repository running the stub every other repository runs (#1858, #3926).
+#
+# The same file `workflow-templates/own-audits.yml` ships, with the two
+# differences the canon's own deep-tests run has: the `uses:` is local,
+# because the canon calls its own workflow at the running commit rather
+# than pinning a release of itself (the gate.yml and self-mutants.yml
+# convention), and it runs every night. Named `self-own-audits.yml`
+# because `repo-own-audits.yml` is the callee.
+name: own-audits
+
+"on":
+  schedule:
+    # Every night at 07:00 UTC, beside the canon's deep tests: Hypothesis
+    # is updated almost daily, and `audit:real-fuzzer` shows that the belt
+    # still reads what its fuzzer writes.
+    - cron: 0 7 * * *
+  workflow_dispatch: {}
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  own-audits:
+    permissions:
+      contents: read # this repository's contents, read-only
+      issues: write # the callee's report job: its workflow's red-check issue (#1887)
+      actions: read # the callee's report job: the run's job list and job logs (#1887)
+      checks: read # a cancelled leg's annotations
+    uses: $/.github/workflows/repo-own-audits.yml
+...

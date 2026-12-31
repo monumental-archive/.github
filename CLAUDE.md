@@ -179,7 +179,8 @@ shared lives here and nowhere else. Five layers:
    (this repo self-applies it), the crons, one workflow per
    subject (`slsa.yml`, `org-settings.yml`, `pins-and-belt.yml`,
    `badges.yml`, and the `repo-*.yml` subjects the canon calls on
-   itself through `self-*.yml`; #1858, #1884), `self-release.yml`
+   itself through `self-*.yml`, its own audit tasks among them;
+   #1858, #1884, #3926), `self-release.yml`
    (this repo versions itself with its own release machinery via
    local `uses:` — canon tags are what
    every consumer pin, lefthook ref and preset reference resolve to, and

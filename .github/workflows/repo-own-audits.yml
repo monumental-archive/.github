@@ -17,9 +17,8 @@
 #     own-audits:
 #       uses: monumental-archive/.github/.github/workflows/repo-own-audits.yml@<sha> # vX.Y.Z
 #
-# The canon defines no audit task outside its belt, so it has no
-# caller of this. No inputs, by design — zero caller-controlled
-# expansion.
+# The canon calls it at its running commit from self-own-audits.yml.
+# No inputs, by design — zero caller-controlled expansion.
 name: repo-own-audits
 
 "on":
