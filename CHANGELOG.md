@@ -6,6 +6,46 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [9.0.0](https://github.com/monumental-archive/.github/compare/v8.0.1...v9.0.0) - 2026-12-31
+
+### Breaking
+
+- **gate:** the job that calls `ci.yml` has to grant `actions: write` beside `contents: read`. Without it the gate starts no job. `mise run fix:canon-files` writes the grant into the gate stub. ([#3920](https://github.com/monumental-archive/.github/pull/3920))
+- `surface.snapshot.txt`: 1 of the 410 lines v8.0.1 recorded are changed or gone
+
+### Added
+
+- the gate's Python mutation jobs, and the weekly run's, start from what `gate (python mutation build)`, a new job on the push to the default branch, made, where each made every mutant and ran the whole suite first. mutmut now also mutates decorated functions and the methods of nested classes. ([#3885](https://github.com/monumental-archive/.github/pull/3885))
+- `lint:vendored` accepts a `PINNED.toml` that pins a published archive, with `archive` (its http or https address), `sha256` (the archive's own) and `upstream_path`, where there is no repository and commit to name. Before, it was red with `is missing required key 'commit'`. A manifest that has keys of both forms is red. A tracked file under `vendor/` is no longer spell-checked by `lint:typos`, in its name or its text. ([#3923](https://github.com/monumental-archive/.github/pull/3923))
+- **gate:** a push to the default branch deletes the cache entries it has replaced, in a new job of the gate, `gate (cache prune)`, so the entries a pull request restores are no longer ejected to make room for them. ([#3920](https://github.com/monumental-archive/.github/pull/3920))
+
+### Fixed
+
+- `gate (python mutation build)` starts `test:python-mutants`, so it has the tools a repository's `[tasks."test:python-mutants"]` names. Before, it had the `python` environment's alone, and was red where the suite starts another. ([#3895](https://github.com/monumental-archive/.github/pull/3895))
+- In a mutation run of Rust, a quick test that has caught a mutant starts first for every mutant after it. Before, each mutant waited for every quick test named before the one that catches it. ([#3914](https://github.com/monumental-archive/.github/pull/3914))
+- The Python mutation leg runs a newer mutmut. A mutant that raises `KeyboardInterrupt` now counts as killed; it was red. The build on the default branch runs `mutmut prepare` and judges no mutant. ([#3924](https://github.com/monumental-archive/.github/pull/3924))
+- **belt:** `audit:python-fuzz` names a failure once where the search ended while saving its shrunk form. Before, it also named the same failure as an input saved without its account, for the next search to try again. ([#3927](https://github.com/monumental-archive/.github/pull/3927))
+- **mutants:** In the gate, a surviving Rust mutant no longer starts a coverage run, and its doc tests judge the change's lines alone. A survivor no test reaches is named `survived` there, and `not covered` in the weekly run alone. ([#3921](https://github.com/monumental-archive/.github/pull/3921))
+
+### Performance
+
+- Every belt command starts with less work: it no longer loads Python's HTTP modules unless it asks a host, and the launcher builds its argument parser only for a wrong command. ([#3925](https://github.com/monumental-archive/.github/pull/3925))
+
+### Documentation
+
+- run a lane's lints together, not one at a time (#3899) ([#3900](https://github.com/monumental-archive/.github/pull/3900))
+- keep a repository's upstream waits in one issue (#3912) ([#3913](https://github.com/monumental-archive/.github/pull/3913))
+
+### Dependencies
+
+- update monumental-archive/signer to 33dd0f2 ([#3890](https://github.com/monumental-archive/.github/pull/3890))
+- update jdx/mise-action to v5.7.0 ([#3901](https://github.com/monumental-archive/.github/pull/3901))
+- update monumental-archive/signer to 97d9fdf ([#3902](https://github.com/monumental-archive/.github/pull/3902))
+- update hypothesis to ==6.177.4 ([#3903](https://github.com/monumental-archive/.github/pull/3903))
+- update hypothesis to ==6.177.5 ([#3904](https://github.com/monumental-archive/.github/pull/3904))
+- update hypothesis to ==6.178.0 ([#3905](https://github.com/monumental-archive/.github/pull/3905))
+- a job that installs mise tries the download again when github.com answers `403`; before, the first `403` ended the job. ([#3918](https://github.com/monumental-archive/.github/pull/3918))
+
 ## [8.0.1](https://github.com/monumental-archive/.github/compare/v8.0.0...v8.0.1) - 2026-12-30
 
 ### Fixed
