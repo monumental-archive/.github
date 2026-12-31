@@ -58,7 +58,7 @@ honestly blocked on.
 | gitleaks (`aqua:gitleaks/gitleaks`) | Secret scanning at commit depth in the gate (`lint:gitleaks`, full history, `--redact`) |
 | hadolint (`aqua:hadolint/hadolint`) | Dockerfile lint in the gate (`lint:hadolint`), every severity fails (`--failure-threshold style`) |
 | cargo-machete (`github:` backend, upstream sha256s) | Unused Rust dependencies in the gate (`lint:machete`, static) — proven first in a consumer |
-| cargo-nextest (`github:nextest-rs/nextest`, `version_prefix = "cargo-nextest-"`) | The Rust test runner a repository's `test` task runs through `measured`, the one a mutant of a plain package is judged by (#3217), and the one a Rust test task can be sharded on (#2666): its adapter deals each shard its tests by exact filterset (#2664). It runs no doctests, so a Rust repository runs `cargo test --doc` as a task of its own, `test:doc`, through `measured` for the shard refusal (#3094); that task measures no Rust (#3145). Defaults, no retries; a mutant's run alone is given an order, its slowest tests last (#3249) |
+| cargo-nextest (`github:nextest-rs/nextest`, `version_prefix = "cargo-nextest-"`) | The Rust test runner a repository's `test` task runs through `measured`, the one a mutant of a plain package is judged by (#3217), and the one a Rust test task can be sharded on (#2666): its adapter deals each shard its tests by exact filterset (#2664). It runs no doctests, so a Rust repository runs `cargo test --doc` as a task of its own, `test:doc`, through `measured` for the shard refusal (#3094); that task measures no Rust (#3145). Defaults, no retries; a mutant's run alone is given an order, its slowest tests last and a quicker one that has caught a mutant first (#3249, #3898) |
 | Valgrind (`conda:valgrind`, conda-forge's build, a sha256 for every package, no attestation, Linux only) | The instruction count of a command case in `audit:speed` (#3313), in the deep tests, never the gate: `cachegrind`'s "I refs", which repeats run to run where a time does not. A Go program's does not repeat, and on arm64 it crashes under Valgrind as its runtime starts (measured on stele, #3313): such a case is judged by its time alone. Upstream releases source alone, and the runner's package manager would leave it unpinned. Renovate moves the pin through the preset's conda-forge rule (#1743) |
 | cargo-semver-checks (`github:` backend, TOFU checksum) | Public API vs published baseline (`audit:semver` — network, Monday cron, per repo), and vs a pull request's base (`break:check`, the gate's lint leg, #1906) — proven first in a consumer |
 | cargo-mutants (`cargo:` backend, compiled `--locked`, pinned `lazy`) | Rust mutation testing (`audit:mutants`' Rust leg — its own weekly workflow, `repo-mutants.yml`, never the audit; and `test:rust-mutants`, the gate's own job, on the lines a change touches, #2977): no unexplained surviving mutant, never a score; adoption is a tracked `.cargo/mutants.toml`; an equivalent mutant is recorded at its site, `// mutants:equivalent <mutation>: <reason>`, from which the leg derives the exclusion (#1355, #1987) — proven first on release-lab |
@@ -3928,10 +3928,13 @@ of its own, `test:doc`, a dependency of `test`, so it gets its own gate
 row (#2160). It runs through `measured` for the refusal of a sharded run
 (#3094), and measures no Rust (#3145). Enforcement is nextest's defaults
 with no retries: a flaky test stays red. A mutant's run is given one
-thing more (#3249), the order of its tests, in a file handed as
+thing more (#3249, #3898), the order of its tests, in a file handed as
 `--tool-config-file=belt:<file>`, which nextest reads below the
 repository's own `.config/nextest.toml` (the cargo-mutants entry below
-has the figures). Not in the aqua registry (mise:
+has the figures). A test's place is an override's `priority`, from 100,
+started first, to -100. Two overrides may name one test, and the earlier
+in the file decides: given -5 and then 100, it starts last (probed,
+nextest 0.9.154). Not in the aqua registry (mise:
 "no aqua-registry found for nextest-rs/nextest"), and its release tags
 carry the `cargo-nextest-` prefix, so it is pinned through `github:`
 with `version_prefix`, where Renovate reads the prefix (#2491).
@@ -5252,6 +5255,30 @@ whole order (probed on a scratch crate: 0 s of test a mutant where it was 4).
 A block that names a test of a package the mutant's run leaves out is no error
 (probed, nextest 0.9.154). `cargo test`, which judges an extension and runs
 the doc tests, takes no order.
+
+*A test that has caught a mutant starts first* (#3898). The order above moves
+only tests of a second or more: 49 of iiif-server's 2,824. A mutant of its
+`iiif-core`, 2,424 tests, waited 31 to 115 s for the quick ones named before
+the one that catches it, each started through `belt limited`. So a test that
+fails under a mutant is written into the order once, at priority 100. A slow
+test keeps the last place, whose block is the earlier. Probed on a scratch
+crate: 1,200 tests of a function no mutant is in, named to sort first, and one
+test for each of two functions, named to sort last; 22 mutants, cargo-mutants
+27.1.0 with `--in-place`, nextest 0.9.154 with four test threads.
+
+| Run | Tests of a mutant | The 22 mutants |
+| --- | --- | --- |
+| no `belt limited` | 3 s | |
+| `belt limited`, the slow tests last | 28–31 s | 12 min |
+| and a test that caught one first | 31 s for the first mutant of each function, under 1 s for the other twenty | 2 min |
+
+*Rejected for it:* a place by finer time than whole seconds, since where the
+catching test stands has nothing to do with how long it takes; the tests
+nearest the mutated file first, a guess, since cargo-mutants has no map from a
+test to the code it runs; fewer imports in `belt limited`, whose start is
+mostly the standard library's modules; nextest's own time limit for a test in
+its place, which is clock time and caps no memory; and a wrapper in a compiled
+language, since the belt's logic is Python.
 
 Every run, an extension's and the doc tests' too, is built under
 `CARGO_PROFILE_DEV_DEBUG=none` and `CARGO_PROFILE_TEST_DEBUG=none`, over the
