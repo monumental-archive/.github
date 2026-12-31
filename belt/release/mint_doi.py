@@ -41,12 +41,12 @@ from typing import TYPE_CHECKING, NamedTuple, override
 from urllib.parse import quote
 
 from belt import (
+    answers,
     citation,
     decoded,
     findings,
     inputs,
     pinned,
-    typed_std,
     workflow_command,
 )
 
@@ -384,7 +384,7 @@ class Zenodo:
         default_factory=lambda: urllib.request.build_opener(_NoRedirect()),
     )
 
-    def _once(self, ask: Ask) -> typed_std.Answer:
+    def _once(self, ask: Ask) -> answers.Answer:
         """Make one request.
 
         An authenticated one goes through the opener that never
@@ -407,18 +407,18 @@ class Zenodo:
         }
         headers = {name: value for name, value in offered.items() if value is not None}
         try:
-            req = typed_std.request(
+            req = answers.request(
                 ask.url, data=ask.body, headers=headers, method=ask.method
             )
-            return typed_std.answered(
+            return answers.answered(
                 req, timeout=TIMEOUT, opener=self._authed if ask.auth else None
             )
-        except typed_std.NotAResponseError as e:
+        except answers.NotAResponseError as e:
             raise findings.RefusedError(str(e), annotate=True) from None
-        except typed_std.NoAnswerError as e:
+        except answers.NoAnswerError as e:
             raise HttpError(ask.method, ask.url, e.reason) from e
 
-    def _retrying(self, ask: Ask, *, transient_only: bool = False) -> typed_std.Answer:
+    def _retrying(self, ask: Ask, *, transient_only: bool = False) -> answers.Answer:
         """Make a request, retrying as curl `--retry 5` does.
 
         Every answer of 400 or above is retried, as
@@ -453,7 +453,7 @@ class Zenodo:
         return self._once(ask)
 
     @staticmethod
-    def _body(ask: Ask, answer: typed_std.Answer) -> bytes:
+    def _body(ask: Ask, answer: answers.Answer) -> bytes:
         """Take the body of a 2xx answer.
 
         Returns:

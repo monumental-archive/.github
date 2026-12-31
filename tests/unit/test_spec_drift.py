@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, override
 
 import pytest
 
-from belt import findings, launcher, spec_drift, typed_std
+from belt import answers, findings, launcher, spec_drift
 from tests.support import dropping_host
 from tests.support import shared as support
 
@@ -452,12 +452,12 @@ def test_the_fetch_gives_up_after_its_seconds(
     """The fetch is bounded: a page that never answers ends it at FETCH_SECONDS."""
     asked: list[float] = []
 
-    def timed(request: urllib.request.Request, *, timeout: float) -> typed_std.Answer:
+    def timed(request: urllib.request.Request, *, timeout: float) -> answers.Answer:
         asked.append(timeout)
         return answered(request, timeout=timeout)
 
-    answered = typed_std.answered
-    monkeypatch.setattr(typed_std, "answered", timed)
+    answered = answers.answered
+    monkeypatch.setattr(answers, "answered", timed)
     assert planted.run(capfd)[0] == 0
     assert asked == [spec_drift.FETCH_SECONDS]
 

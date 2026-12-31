@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, override
 import pytest
 
 from belt import (
+    answers,
     decoded,
     finding_records,
     findings,
@@ -2430,7 +2431,7 @@ def test_the_log_is_asked_of_the_api(monkeypatch: pytest.MonkeyPatch) -> None:
 
     def refused(method: str, path: str, *, token: str) -> None:
         asked.append((method, path, token))
-        raise typed_std.NoAnswerError(path, "down")
+        raise answers.NoAnswerError(path, "down")
 
     monkeypatch.setenv("GH_TOKEN", BEARER)
     monkeypatch.setattr(github_api, "answered", refused)

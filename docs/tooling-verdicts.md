@@ -3365,12 +3365,12 @@ Proven by running 2.4.1:
   `sys.stdin.read()` and `urlopen`'s answer are each refused, and
   none is without `disallow_any_expr`. That flag is what refuses an
   unvalidated `json.loads` where it is first read (#1604), and mypy
-  has no narrower switch. `belt/typed_std.py` is its cost in belt
-  code: 59 calls (`required` 39, `group` 6, `request` 6, `urlopen` 6,
-  `stdin_text` 1, which lost its caller since and went (#3651),
-  `stdin_bytes` 1), each returning the honest type or
-  refusing by name, and it stays (#2706, section D). No other flag
-  beyond `strict` has a measured site.
+  has no narrower switch. `belt/typed_std.py` and `belt/answers.py`
+  are its cost in belt code: 59 calls (`required` 39, `group` 6,
+  `request` 6, `urlopen` 6, `stdin_text` 1, which lost its caller
+  since and went (#3651), `stdin_bytes` 1), each returning the honest
+  type or refusing by name, and they stay (#2706, section D). No other
+  flag beyond `strict` has a measured site.
 
 **`given`, typed by the belt** (ruled on #1604). Hypothesis types
 `given(...)` as returning `Callable[..., None]`, so on every property

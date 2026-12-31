@@ -333,7 +333,7 @@ BODY: st.SearchStrategy[bytes] = st.sampled_from([
     b"plain\n",
 ]) | st.binary(max_size=20)
 # What the log's host sends: the log, one cut short, a refusal, nothing at all.
-# A redirect is `typed_std.answered`'s to follow or refuse, and its property's
+# A redirect is `answers.answered`'s to follow or refuse, and its property's
 # to draw (#3651).
 LOG: st.SearchStrategy[bytes] = st.one_of(
     prop_http.served(BODY),

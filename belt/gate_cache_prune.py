@@ -50,7 +50,7 @@ import urllib.parse
 from http import HTTPStatus
 from typing import NamedTuple
 
-from belt import decoded, findings, github_api, inputs, typed_std, workflow_command
+from belt import answers, decoded, findings, github_api, inputs, workflow_command
 
 NAME = "gate-cache-prune"
 # The most entries GitHub lists on a page.
@@ -69,7 +69,7 @@ GIB = 2**30
 class UnsuccessfulError(findings.RefusedError):
     """An answer that is no success, with what GitHub said of it."""
 
-    def __init__(self, about: str, answer: typed_std.Answer) -> None:
+    def __init__(self, about: str, answer: answers.Answer) -> None:
         """Say what was asked about, and the status and body that came back."""
         super().__init__(
             f"{about}: GitHub answered HTTP {answer.status}",
@@ -169,7 +169,7 @@ def replaced(held: list[Entry]) -> list[Entry]:
     return [entry for entry in held if kept[entry.replaces] is not entry]
 
 
-def ask(method: str, rest: str, about: str) -> typed_std.Answer:
+def ask(method: str, rest: str, about: str) -> answers.Answer:
     """Make one request of the repository's caches, `rest` the end of its path.
 
     Returns:
@@ -182,7 +182,7 @@ def ask(method: str, rest: str, about: str) -> typed_std.Answer:
     path = f"repos/{inputs.required('GITHUB_REPOSITORY')}/actions/caches{rest}"
     try:
         return github_api.answered(method, path, token=inputs.required("GH_TOKEN"))
-    except typed_std.NoAnswerError as err:
+    except answers.NoAnswerError as err:
         raise findings.RefusedError(f"{about}: {err.reason}") from err
 
 

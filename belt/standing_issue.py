@@ -170,6 +170,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 from belt import (
+    answers,
     decoded,
     finding_records,
     findings,
@@ -670,9 +671,9 @@ def job_log(repo: str, job_id: int) -> str:
         raise StandingIssueError(f"GET {path}: GH_TOKEN is not set")
     try:
         answer = github_api.answered("GET", path, token=token)
-    except typed_std.NotAResponseError as err:
+    except answers.NotAResponseError as err:
         raise StandingIssueError(f"GET {path} failed: {err}") from err
-    except typed_std.NoAnswerError as err:
+    except answers.NoAnswerError as err:
         raise StandingIssueError(f"GET {path} failed: {err.reason}") from err
     if not answer.ok:
         raise StandingIssueError(f"GET {path} answered HTTP {answer.status}")

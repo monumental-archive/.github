@@ -14,23 +14,23 @@ Imported, never run; stdlib only.
 
 import os
 
-from belt import typed_std
+from belt import answers
 
 ANSWER_SECONDS = 60
 
 
-def answered(method: str, path: str, *, token: str) -> typed_std.Answer:
+def answered(method: str, path: str, *, token: str) -> answers.Answer:
     """Ask GitHub's API one thing, and read its whole answer.
 
     What no whole answer came of, and what HTTP cannot ask, are the refusals
-    of `typed_std`.
+    of `answers`.
 
     Returns:
         The answer, whatever its status.
 
     """
     api = (os.environ.get("GITHUB_API_URL") or "https://api.github.com").rstrip("/")
-    request = typed_std.request(
+    request = answers.request(
         f"{api}/{path}",
         headers={
             "Accept": "application/vnd.github+json",  # pragma: no mutate -- urllib's add_header capitalises a header's name, so no request tells its case; the value is asserted by test_github_is_asked_as_its_api_is
@@ -44,4 +44,4 @@ def answered(method: str, path: str, *, token: str) -> typed_std.Answer:
         "Authorization",  # pragma: no mutate -- urllib sends a header's name in title case, whatever case it is given
         f"Bearer {token}",
     )
-    return typed_std.answered(request, timeout=ANSWER_SECONDS)
+    return answers.answered(request, timeout=ANSWER_SECONDS)

@@ -26,7 +26,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, launcher, spec_drift, typed_std
+from belt import answers, decoded, launcher, spec_drift
 from tests.support import answering, git_lists
 from tests.support.prop_json import JSON
 
@@ -106,7 +106,7 @@ def test_every_requirement_row_is_read(before: str, page: list[Row]) -> None:
 class Tree(NamedTuple):
     """What one run of the audit reads."""
 
-    answer: typed_std.Answer | None
+    answer: answers.Answer | None
     page: list[Row]
     pin: list[str]
     source: list[list[str]]
@@ -133,7 +133,7 @@ def trees(draw: st.DrawFn) -> Tree:
     answer = draw(
         st.none()
         | st.builds(
-            typed_std.Answer,
+            answers.Answer,
             st.sampled_from([200, 200, NOT_FOUND]),
             st.just(html),
             st.just("text/html"),
@@ -219,9 +219,9 @@ def test_the_audit_names_each_red_and_no_other(tree: Tree) -> None:
     def git(call: answering.Call) -> answering.Answer:
         return git_lists.listed(call, tree.tracked)
 
-    def answered(asked: urllib.request.Request, *, timeout: float) -> typed_std.Answer:
+    def answered(asked: urllib.request.Request, *, timeout: float) -> answers.Answer:
         if tree.answer is None:
-            raise typed_std.NoAnswerError(asked.full_url, f"none in {timeout} s")
+            raise answers.NoAnswerError(asked.full_url, f"none in {timeout} s")
         return tree.answer
 
     with (
@@ -235,7 +235,7 @@ def test_the_audit_names_each_red_and_no_other(tree: Tree) -> None:
             "".join(f"{x}\n" for x in ["# a", *tree.pin])
         )
         Path(spec_drift.REQUIREMENTS).write_text(requirements(tree))
-        patched.setattr(typed_std, "answered", answered)
+        patched.setattr(answers, "answered", answered)
         status = launcher.ended(lambda: spec_drift.main([]))
     said = [x for x in tools.err.split("\n") if x and not x.startswith("  ")]
     if spec_drift.IDENTITY not in tree.tracked:

@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import (
+    answers,
     decoded,
     findings,
     inputs,
@@ -200,11 +201,11 @@ class Registry:
 
         """
         try:
-            req = typed_std.request(url, data=body, headers=headers, method=method)
-            answer = typed_std.answered(req, timeout=60)
-        except typed_std.NotAResponseError as e:
+            req = answers.request(url, data=body, headers=headers, method=method)
+            answer = answers.answered(req, timeout=60)
+        except answers.NotAResponseError as e:
             raise findings.RefusedError(str(e), annotate=True) from None
-        except typed_std.NoAnswerError as e:
+        except answers.NoAnswerError as e:
             raise findings.RefusedError(
                 f"{method} {url}: {e.reason}", annotate=True
             ) from None

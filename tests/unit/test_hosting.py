@@ -1,7 +1,7 @@
 """tests/support/hosting.py answers as a host on a socket does (#3690).
 
 Each row asks a real server on this machine and the stand-in for the same
-thing, both sending the same bytes, and holds what `typed_std.answered`
+thing, both sending the same bytes, and holds what `answers.answered`
 makes of them alike.
 """
 
@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, override
 
 import pytest
 
-from belt import findings, typed_std
+from belt import answers, findings
 from tests.support import hosting
 
 if TYPE_CHECKING:
@@ -61,7 +61,7 @@ def outcome(url: str) -> object:
 
     """
     try:
-        return typed_std.answered(typed_std.request(url), timeout=5)
+        return answers.answered(answers.request(url), timeout=5)
     except findings.RefusedError as refused:
         return str(refused)
 
@@ -88,10 +88,10 @@ def test_each_request_is_kept_and_a_redirect_is_followed() -> None:
         return OK
 
     with hosting.hosting(host) as asked:
-        request = typed_std.request(
+        request = answers.request(
             "https://a.invalid/x", data=b"d", headers={"X-A": "b: c"}
         )
-        assert typed_std.answered(request, timeout=1).ok
+        assert answers.answered(request, timeout=1).ok
     first, second = asked
     assert (first.origin, first.method, first.target, first.body) == (
         "https://a.invalid:443",
