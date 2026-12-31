@@ -419,10 +419,13 @@ There is no proof ledger.
 - A change a consumer needs in its own files is that repository's own
   issue (one list issue for work fanned across repositories),
   proven by its own pull request.
-- One repository's half of another's change is never an issue that
-  stands alone. It is a sub-issue of one standing list issue per pair of
-  repositories, closed by the pull request that moves the pin. The
-  sub-issue's body is its spec.
+- One repository's half of another's change is a sub-issue of that
+  change's own issue, filed in the repository that makes its half and
+  closed by the pull request that moves the pin. Where a change fans
+  across repositories, its parent is one work order in the repository
+  the change comes from, which holds the decision and closes with the
+  last sub-issue. No repository keeps a standing issue for another's
+  changes. The sub-issue's body is its spec.
 - Upstream issues close on their own merged work; a consumer that goes
   red is a new issue, never a reopen.
 
