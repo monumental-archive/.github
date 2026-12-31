@@ -146,6 +146,16 @@ made it, and two commits of mutmut call themselves one version. So `mutmut`
 prints the sha256 of the belt's `mise/pytest/uv.lock`, which holds mutmut
 by its commit and pytest and its plugins by their hashes. The workflow puts
 it in the key and in the fallback prefix alike, and the commit after it.
+
+A KEY'S LAST PART IS WHAT MOVES WHEN ITS CONTENTS ARE REPLACED (#3908). It is
+the digest of the entry's inputs, or the commit, and everything before the
+last `-` names the thing kept: the row, the platform, the compiler, the mise
+version. On each push to the default branch belt/gate_cache_prune.py takes two
+entries whose keys differ in the last part alone for one thing at two
+contents, and deletes all but the one read last. So a new key, in any
+workflow, ends in that part, whole and with no `-` in it. One that ended in a
+row or a platform would have its rows delete each other's entries, and one
+that named its commit or its run before its end would never be pruned.
 """
 
 import argparse
