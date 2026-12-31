@@ -6,15 +6,24 @@ first, so the old one was read as lately as anything that push saved, and
 outlives an entry with fewer readers that a pull request still needs. Nothing
 else deletes it.
 
-WHAT REPLACES WHAT. Two keys that are the same up to their last `-` name one
-thing at two contents: the last part of a key is the digest of what the entry
-was made from, or the commit (belt/gate_cache_key.py has the law). Of the
-entries of one such set, the one read last is kept, the later made where two
-were read at once, and the rest are deleted. Not the newest: a push that goes
-back to an earlier lock restores the earlier entry exactly and saves nothing,
-and the newest is then the one no run needs. A set whose earlier parts moved,
-as at a compiler's bump, is replaced by nothing: it goes unread, which GitHub
-ejects first. A key with no `-` is a set of its own.
+WHAT REPLACES WHAT. Two keys that differ only in the part that moves name one
+thing at two contents. That part is what follows a key's last `-`: the digest
+of what the entry was made from, or the commit (belt/gate_cache_key.py has the
+law). Of the entries of one such set, the one read last is kept, the later
+made where two were read at once, and the rest are deleted. Not the newest: a
+push that goes back to an earlier lock restores the earlier entry exactly and
+saves nothing, and the newest is then the one no run needs. A set whose
+earlier parts moved, as at a compiler's bump, is replaced by nothing: it goes
+unread, which GitHub ejects first. A key with no `-` is a set of its own.
+
+ANOTHER PARTY'S KEYS are its own to spell, so MOVING says what moves in each
+family that was read, by how its keys begin. CodeQL's default setup saves an
+entry for each language on every push to the default branch, deletes none, and
+ends its key in the commit, the run and the attempt. It restores the newest
+under the key up to its CodeQL version, so the entries that share that much
+are one set (`src/overlay/caching.ts` in github/codeql-action, read at
+6530cf33). A key of a family with any other ending is a set of its own: where
+the party changes its spelling, nothing of its is deleted.
 
 WHOSE ENTRIES. Every one on the ref the run is of, whichever workflow saved
 it. `gate (cache prune)` in ci.yml runs this on a push to the default branch
@@ -35,6 +44,7 @@ Usage:
 
 import argparse
 import datetime as dt
+import re
 import time
 import urllib.parse
 from http import HTTPStatus
@@ -48,6 +58,10 @@ PAGE = 100
 # What GitHub asks a client that makes many deletes to leave between two, or
 # its secondary rate limit refuses them.
 PAUSE_SECONDS = 1
+# What moves in a key when its contents are replaced: by how the keys of
+# another party's family begin, and in every other key.
+MOVING = {"codeql-overlay-base-database-": re.compile(r"-[0-9a-f]{40}-[0-9]+-[0-9]+\Z")}
+LAST_PART = re.compile(r"-[^-]*\Z")
 MIB = 2**20
 GIB = 2**30
 
@@ -73,10 +87,18 @@ class Entry(NamedTuple):
     made: dt.datetime
 
     @property
-    def replaces(self) -> str:
-        """The part of the key it shares with the entries it replaces."""
-        head, dash, _ = self.key.rpartition("-")
-        return head + dash or self.key
+    def replaces(self) -> tuple[str, bool]:
+        """What it shares with the entries it replaces, and whether any part moves.
+
+        Where none does it is the whole key, which another's shared part may
+        spell too: the two are no set.
+        """
+        moving = next(
+            (part for begins, part in MOVING.items() if self.key.startswith(begins)),
+            LAST_PART,
+        )
+        moved = moving.search(self.key)
+        return (self.key[: moved.start()], True) if moved else (self.key, False)
 
 
 def moment(value: object, where: str) -> dt.datetime:

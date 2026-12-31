@@ -7,6 +7,7 @@ a connection answered here), and ends it as the launcher does.
 
 import datetime as dt
 import json
+import string
 import urllib.parse
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, NamedTuple
@@ -203,6 +204,74 @@ def test_a_key_of_one_part_is_a_set_of_its_own(
 ) -> None:
     """Two such keys share nothing, and neither is another's earlier part."""
     held = ["linux", "windows", "linux-aaaa"]
+    forge.holds(*(Held(key, at, at) for at, key in enumerate(held)))
+    assert pruned(capfd)[0] == 0
+    assert forge.keys() == held
+
+
+# CodeQL's keys, whose end is a commit, a run and an attempt.
+CODEQL = "codeql-overlay-base-database-2-d953d79b74456ce0-python-2.27.7"
+OLD, NEW = "a" * 40, string.digits * 4
+
+
+def test_codeqls_entry_read_longer_ago_is_deleted(
+    forge: Forge, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The two differ in the commit, the run and the attempt alone."""
+    old = f"{CODEQL}-{OLD}-52613900425-1"
+    forge.holds(Held(old, 1, 5), Held(f"{CODEQL}-{NEW}-52614582926-12", 6, 6))
+    status, out, _ = pruned(capfd)
+    assert (status, out[0]) == (0, f"{TASK}: deleted {old}, 1.00 MiB")
+    assert forge.keys() == [f"{CODEQL}-{NEW}-52614582926-12"]
+
+
+@pytest.mark.parametrize(
+    "other",
+    [CODEQL.replace("python", "javascript"), CODEQL.replace("2.27.7", "2.28.0")],
+    ids=["language", "version"],
+)
+def test_codeqls_entries_of_two_databases_are_kept(
+    forge: Forge, capfd: pytest.CaptureFixture[str], other: str
+) -> None:
+    """Another language's, and another CodeQL's, though all else is one run's."""
+    held = [f"{CODEQL}-{OLD}-1-1", f"{other}-{OLD}-1-1"]
+    forge.holds(*(Held(key, at, at) for at, key in enumerate(held)))
+    assert pruned(capfd)[0] == 0
+    assert forge.keys() == held
+
+
+@pytest.mark.parametrize(
+    "ending",
+    [
+        "",
+        "-",
+        f"-{OLD}-1",
+        f"-{OLD}-1-x",
+        f"-{OLD}-x-1",
+        f"-{OLD}-1-",
+        f"-{OLD}--1",
+        f"-{OLD[1:]}-1-1",
+        f"-{OLD}a-1-1",
+        f"-{OLD.upper()}-1-1",
+        f"-{OLD}-1-1-x",
+        f"-{OLD}-1-1\n",
+    ],
+)
+def test_codeqls_key_of_another_ending_is_kept(
+    forge: Forge, capfd: pytest.CaptureFixture[str], ending: str
+) -> None:
+    """Whatever stands beside it, read later than it was."""
+    held = [CODEQL + ending, f"{CODEQL}-{NEW}-2-1", f"{CODEQL}-y", f"{CODEQL}-z"]
+    forge.holds(*(Held(key, at, at) for at, key in enumerate(held)))
+    assert pruned(capfd)[0] == 0
+    assert forge.keys() == held
+
+
+def test_another_partys_ending_is_read_in_its_own_keys_alone(
+    forge: Forge, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Any other key parts at its last `-`, however it ends."""
+    held = [f"row-{OLD}-1-1", f"row-{NEW}-2-1"]
     forge.holds(*(Held(key, at, at) for at, key in enumerate(held)))
     assert pruned(capfd)[0] == 0
     assert forge.keys() == held

@@ -1,7 +1,8 @@
 """gate_cache_prune.py's choice and its reading, on listings nobody wrote (#3908).
 
 - V: whatever a ref holds, what is left is one entry of each set of keys that
-  are the same up to their last `-`, and it is the set's last read, the later
+  are the same but for what moves, the last part of a key or the last three
+  of CodeQL's, and it is the set's last read, the later
   made of two read at once; each other entry is asked to be deleted, once.
 - R: whatever a host answers, the listing's request or a delete's, the
   command ends in its account or in one refusal, never a traceback, and
@@ -13,6 +14,7 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import datetime as dt
 import json
+import string
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
@@ -30,10 +32,24 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 TASK = "gate-cache-prune"
+CODEQL = "codeql-overlay-base-database-"
 # Few parts and few times, so sets are shared and times are equal; and any text.
-KEY = st.lists(st.sampled_from(["a", "b", ""]), min_size=1, max_size=3).map(
-    "-".join
-) | st.text(max_size=6)
+# CodeQL's family has its three moving parts, each right or not, and what may
+# stand before or after them.
+KEY = (
+    st.lists(st.sampled_from(["a", "b", ""]), min_size=1, max_size=3).map("-".join)
+    | st.text(max_size=6)
+    | st
+    .tuples(
+        st.sampled_from(["2-go", "2-python", ""]),
+        st.sampled_from(["a" * 40, "0" * 40, "a" * 39, "A" * 40, ""]),
+        st.sampled_from(["1", "2", "\u0661", ""]),
+        st.sampled_from(["1", "2", "x", "1\n"]),
+    )
+    .map("-".join)
+    .map(CODEQL.__add__)
+    | st.sampled_from([CODEQL, f"{CODEQL}2-go", f"{CODEQL}2-go-"])
+)
 TIME = st.integers(0, 3).map(
     lambda second: dt.datetime(2026, 12, 31, 0, 0, second, tzinfo=dt.UTC).isoformat()
 ) | st.datetimes(timezones=st.just(dt.UTC)).map(dt.datetime.isoformat)
@@ -83,17 +99,21 @@ def moment(entry: dict[str, object]) -> tuple[dt.datetime, dt.datetime]:
     return dt.datetime.fromisoformat(read), dt.datetime.fromisoformat(made)
 
 
-def alike(one: str, other: str) -> bool:
-    """Say whether two keys are the same up to the last `-` of each.
+def parted(key: str) -> tuple[str, ...]:
+    """Take what moves off a key, by the definition.
 
     Returns:
-        True where both have one and nothing before it differs, or where
-        they are one key.
+        What is left and a mark that something moved, or the whole key alone.
 
     """
-    if "-" not in one or "-" not in other:
-        return one == other
-    return one.rsplit("-", 1)[0] == other.rsplit("-", 1)[0]
+    if not key.startswith(CODEQL):
+        head, dash, _ = key.rpartition("-")
+        return (head, "moved") if dash else (key,)
+    head, *moved = key.rsplit("-", 3)
+    if [*map(len, moved)][:1] != [40] or not set(moved[0]) <= set("0123456789abcdef"):
+        return (key,)
+    numbers = all(part and set(part) <= set(string.digits) for part in moved[1:])
+    return (head, "moved") if numbers else (key,)
 
 
 @given(st.lists(ENTRY, max_size=8))
@@ -112,7 +132,9 @@ def test_one_entry_of_each_set_is_left(drawn: list[dict[str, object]]) -> None:
     assert len(gone) == len(set(gone))
     left = [entry for entry in held if entry["id"] not in gone]
     for entry in held:
-        (kept,) = [one for one in left if alike(str(one["key"]), str(entry["key"]))]
+        (kept,) = [
+            one for one in left if parted(str(one["key"])) == parted(str(entry["key"]))
+        ]
         assert moment(kept) >= moment(entry)
 
 

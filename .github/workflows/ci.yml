@@ -75,7 +75,8 @@ permissions:
 # read longest ago, and a replaced one was often read by the push that
 # replaced it, so it outlived entries a pull request still needs. The job
 # `gate (cache prune)` runs after every job that saves and keeps, of the
-# entries whose keys differ in their last part alone, the one read last.
+# entries whose keys differ in their last part alone, the one read last. An
+# entry CodeQL's default setup saved is judged too, by what moves in its key.
 # tests/repo/release/test_gate_caches.py holds each cache step in ci.yml and
 # repo-mutants.yml to this.
 env:
@@ -1466,7 +1467,8 @@ jobs:
   # saves one has ended, whatever its result: an entry a red row saved
   # replaces an older one too. `belt gate-cache-prune` says which go and
   # why. It reads every entry of the default branch, so those the weekly
-  # mutation run and the deep tests saved are pruned here as well.
+  # mutation run, the deep tests and CodeQL's default setup saved are pruned
+  # here as well.
   #
   # `actions: write` is this job's alone. It checks out nothing and runs
   # none of the caller's code: the belt is the canon's tree, so nothing a
