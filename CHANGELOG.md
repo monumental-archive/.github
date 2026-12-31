@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [9.0.1](https://github.com/monumental-archive/.github/compare/v9.0.0...v9.0.1) - 2026-12-31
+
+### Fixed
+
+- `belt lock-follow` and `belt canon-bump` write the same mise lock on a Mac and on Linux. A `conda:` tool is solved for one fixed machine (macOS 13.0, glibc 2.28), where a Mac used to lock it for its own macOS. To move a pin by hand, run `MISE_LOCKED=0 mise run belt -- lock-follow` in place of `mise lock`. `mise run fix` rewrites the comment at the head of `mise.toml`. ([#3940](https://github.com/monumental-archive/.github/pull/3940))
+
+### Performance
+
+- a Rust test row and a Go row of the gate start from a build of the default branch's current code: a push to the default branch that changes it saves the row's cache entry again. ([#3935](https://github.com/monumental-archive/.github/pull/3935))
+
+### Documentation
+
+- file a repository's half under the change's own issue (#3930) ([#3931](https://github.com/monumental-archive/.github/pull/3931))
+
+### Dependencies
+
+- update monumental-archive/signer to 960ab68 ([#3937](https://github.com/monumental-archive/.github/pull/3937))
+
 ## [9.0.0](https://github.com/monumental-archive/.github/compare/v8.0.1...v9.0.0) - 2026-12-31
 
 ### Breaking
