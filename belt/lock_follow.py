@@ -18,9 +18,9 @@ No mise.toml tracked is a skip, said so. Else, in the tree itself:
   a locked run refuses the entry. Each is named as the belt pins it: a
   bare `uv` is no name in the config, and mise answers it with the
   newest one;
-- `mise lock`, one run for each platform the locks name
-  (belt/mise_lock.py, #3932), with every environment of the tree in
-  MISE_ENV (`mise.<env>.toml`, tracked), which writes `mise.lock`, each
+- one `mise lock`, solved for one fixed machine (belt/mise_lock.py,
+  #3932), with every environment of the tree in MISE_ENV
+  (`mise.<env>.toml`, tracked), which writes `mise.lock`, each
   `mise.<env>.lock` and the graphs under `.mise/locks/`, and removes
   the graph of a version no config names any more;
 - lint:toolbelt-lock's `check`, since `mise lock` exits 0 on a version
@@ -92,17 +92,13 @@ def relock() -> list[str]:
 
     """
     configs = mise_config.tree_configs()
-    locks = [*map(mise_config.lock_of, configs)]
-    held = [*map(Path, locks)]
-    env = os.environ | {
-        "MISE_LOCKED": "0",
-        "MISE_ENV": toolbelt_lock.environments(configs),
-    }
+    environments = toolbelt_lock.environments(configs)
+    env = os.environ | {"MISE_LOCKED": "0", "MISE_ENV": environments}
     start(["mise", "install", *GRAPH_TOOLS], env)
-    mise_lock.write(mise_lock.platforms(held), held, env, start)
+    mise_lock.write(env, start)
     toolbelt_lock.check(configs)
+    locks = [*map(mise_config.lock_of, configs), selections.LOCK_TREES]
     listing = ["ls-files", "-z", "--modified", "--others", *locks]
-    listing.append(selections.LOCK_TREES)
     return tracked.split(tracked.answer("list the locks that moved", listing))
 
 

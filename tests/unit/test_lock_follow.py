@@ -16,8 +16,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import launcher, lock_follow
-from belt.release.targets import EXIT_UNREADABLE
+from belt import launcher, lock_follow, mise_lock
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -35,11 +34,13 @@ if sys.argv[1] == os.environ.get("STUB_FAILS"):
     sys.exit(3)
 if call == "lock --check" and "STUB_REFUSES" in os.environ:
     sys.exit(os.environ["STUB_REFUSES"])
-if sys.argv[1] == "lock" and call != "lock --check":
+if call == "lock":
+    machine = {k: v for k, v in os.environ.items() if k.startswith("CONDA_")}
+    pathlib.Path(os.environ["STUB_LOG"] + ".machine").write_text(json.dumps(machine))
     for name, text in json.loads(os.environ["STUB_WRITES"]).items():
         path = pathlib.Path(name)
         if text is None:
-            path.unlink(missing_ok=True)
+            path.unlink()
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
@@ -52,21 +53,11 @@ HELD = {
     "mise.go.toml": "",
     "mise.rust.toml": "",
     "sub/mise.sql.toml": "",
-    "mise.lock": "# old\n",
-    "mise.go.lock": "# old go\n",
-    "mise.rust.lock": "# rust\n",
+    "mise.lock": "old\n",
+    "mise.go.lock": "old go\n",
+    "mise.rust.lock": "rust\n",
     OLD_GRAPH: "old graph\n",
 }
-
-
-def locked(platform: str) -> str:
-    """Write a lock that holds one tool, for one platform.
-
-    Returns:
-        The lock's text.
-
-    """
-    return f'[[tools.x]]\nversion = "1"\n[tools.x."platforms.{platform}"]\n'
 
 
 class Tree:
@@ -154,17 +145,17 @@ def test_every_changed_lock_of_the_tree_is_a_candidate(
     """The environment locks and .mise/locks/ included; the removed one listed."""
     tree.plant(HELD)
     status = tree.follow({
-        "mise.lock": "# new\n",
-        "mise.go.lock": "# new go\n",
-        "mise.rust.lock": "# rust\n",
+        "mise.lock": "new\n",
+        "mise.go.lock": "new go\n",
+        "mise.rust.lock": "rust\n",
         NEW_GRAPH: "new graph\n",
         OLD_GRAPH: None,
         "stray.txt": "no lock\n",
     })
     assert status == 0
     assert tree.handed() == {
-        "candidates/mise.lock": "# new\n",
-        "candidates/mise.go.lock": "# new go\n",
+        "candidates/mise.lock": "new\n",
+        "candidates/mise.go.lock": "new go\n",
         f"candidates/{NEW_GRAPH}": "new graph\n",
         "candidates.deleted": f"{OLD_GRAPH}\n",
     }
@@ -181,7 +172,7 @@ def test_a_tree_whose_locks_are_current_writes_nothing(
 ) -> None:
     """Said, and no hand-over is made."""
     tree.plant(HELD)
-    assert tree.follow({"mise.lock": "# old\n"}) == 0
+    assert tree.follow({"mise.lock": "old\n"}) == 0
     assert not tree.candidates.parent.exists()
     assert capfd.readouterr().out == "every lock is current\n"
 
@@ -196,27 +187,13 @@ def test_uv_is_installed_before_the_lock_is_written(tree: Tree) -> None:
     )
 
 
-def test_each_platform_the_locks_name_is_a_run_of_its_own(tree: Tree) -> None:
-    """Those of every lock of the tree, by belt/mise_lock.py's one function."""
-    tree.plant(
-        HELD | {"mise.lock": locked("macos-x64"), "mise.go.lock": locked("linux-x64")}
-    )
+def test_the_locks_are_solved_for_the_fixed_machine(tree: Tree) -> None:
+    """As belt/mise_lock.py has it, never for this machine (#3932)."""
+    tree.monkeypatch.setenv("CONDA_OVERRIDE_OSX", "26.0")
+    tree.plant(HELD)
     assert tree.follow({}) == 0
-    assert tree.log.read_text().splitlines()[1:-2] == [
-        "0 go,rust lock --platform linux-x64",
-        "0 go,rust lock --platform macos-x64",
-    ]
-
-
-def test_a_lock_that_cannot_be_read_is_the_finding(
-    tree: Tree, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Named, with what is wrong in it, and nothing is handed over."""
-    tree.plant(HELD | {"mise.go.lock": "tools = 1\n"})
-    assert tree.follow({}) == EXIT_UNREADABLE
-    said = "lock-follow: mise.go.lock: cannot be read — tools is not an object\n"
-    assert capfd.readouterr().err.startswith(said)
-    assert not tree.candidates.parent.exists()
+    machine = json.loads(tree.log.with_name("log.machine").read_text())
+    assert machine == mise_lock.NONE | mise_lock.SYSTEMS[sys.platform]
 
 
 def test_a_tree_with_no_environment_locks_the_base(tree: Tree) -> None:
@@ -241,8 +218,8 @@ def test_with_no_candidates_directory_the_tree_alone_is_written(tree: Tree) -> N
     """As a bump made by hand runs it."""
     tree.monkeypatch.setenv("LOCK_CANDIDATES", "")
     tree.plant(HELD)
-    assert tree.follow({"mise.lock": "# new\n"}) == 0
-    assert (tree.root / "mise.lock").read_text() == "# new\n"
+    assert tree.follow({"mise.lock": "new\n"}) == 0
+    assert (tree.root / "mise.lock").read_text() == "new\n"
     assert not tree.candidates.parent.exists()
 
 
@@ -259,7 +236,7 @@ def test_a_mise_that_cannot_is_the_finding(
     """Red, naming the call, and nothing is handed over."""
     tree.monkeypatch.setenv("STUB_FAILS", fails)
     tree.plant(HELD)
-    assert tree.follow({"mise.lock": "# new\n"}) == 1
+    assert tree.follow({"mise.lock": "new\n"}) == 1
     assert capfd.readouterr().err == f"lock-follow: {said}\n"
     assert not tree.candidates.parent.exists()
 
@@ -281,7 +258,7 @@ def test_a_lock_mise_would_refuse_is_the_finding(
     said = "  - No lockfile URL found for aqua:x/y@1.0.0 on platform linux-x64"
     tree.monkeypatch.setenv("STUB_REFUSES", said)
     tree.plant(HELD)
-    assert tree.follow({"mise.lock": "# new\n"}) == 1
+    assert tree.follow({"mise.lock": "new\n"}) == 1
     refused = "lock-follow: `mise lock --check` refuses the locks\n"
     assert capfd.readouterr().err == f"{refused}  {said}\n"
     assert not tree.candidates.parent.exists()
@@ -292,7 +269,7 @@ def test_a_git_that_cannot_list_the_locks_is_the_finding(
 ) -> None:
     """The repository broken under the listing: red, and nothing is handed over."""
     tree.plant(HELD)
-    assert tree.follow({"mise.lock": "# new\n", ".git/HEAD": ""}) == 1
+    assert tree.follow({"mise.lock": "new\n", ".git/HEAD": ""}) == 1
     said = "lock-follow: git could not list the locks that moved (exit 128): "
     assert capfd.readouterr().err.startswith(said)
     assert not tree.candidates.parent.exists()

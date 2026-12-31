@@ -213,7 +213,7 @@ def report(
         command = mise_config.lock_command(str(lock), "--platform", key, tools)
         detail.append(f"  {command}")
     detail += [
-        "then solve each platform for its one fixed machine, not for this one:",
+        "then solve them for one fixed machine, not for this one:",
         f"  {mise_config.WRITE_LOCKS}",
     ]
     findings.finding("", f"{lock} lacks platforms the release builds on:", detail)
