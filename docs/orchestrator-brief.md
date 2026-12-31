@@ -530,8 +530,8 @@ Runtime failures, audit reds and discoveries.
   - each block is recorded on the issue as a blocked-by link (`gh issue
     edit <n> --add-blocked-by <m>`), across repositories as within one;
     an issue blocked on a project outside the org wears `kind: upstream`
-    as its only `kind:` label; no title prefix and no other label says
-    either;
+    as its only `kind:` label, and is linked as blocked by the upstream
+    report itself; no title prefix and no other label says either;
   - never write "the owner schedules this" or "on hold": a block is a
     fact about the work, and parking is the owner's to say.
 - A report to an outside project (a bug to GitHub, a registry, an
@@ -539,6 +539,10 @@ Runtime failures, audit reds and discoveries.
   templates first. Where they allow it, file it from the owner's account
   on his word; where they forbid AI-written reports, draft it and he
   sends it.
+- What is worked round while an outside project's correction is
+  awaited is a row of the repository's one `kind: upstream` issue (the
+  triage brief, "Rebuild"), linked as blocked by the report. It is
+  never an issue of its own.
 - List every issue you filed in the batch-completion report, with one
   line each.
 
