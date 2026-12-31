@@ -8,9 +8,10 @@ under `--no-config`, the configured subset otherwise, less any name an
 command-line exclusions to the config's), and a mutation run by writing
 the `outcomes.json` and `missed.txt` the row plants into the `--output`
 directory and exiting with the row's status. `rustc` names a host of the
-row's own. A run with survivors is measured: the stub answers `llvm-cov`
-and `nextest` as cargo-llvm-cov's plugins do, the report the lcov text the
-row plants. Every call is logged, with
+row's own. A run with survivors is checked, the stub answering `check` with
+the dep-info the row plants, and weekly it is measured: the stub answers
+`llvm-cov` and `nextest` as cargo-llvm-cov's plugins do, the report the lcov
+text the row plants. Every call is logged, with
 the ICU mark of the major it was compiled at, and what a mutation run is
 given is logged apart, beside the same mark; a run
 writes a line into the tracked file PLANT_LEFT names, as a tool or a test
@@ -149,17 +150,16 @@ case "$*" in
     [[ $* != *" ${PLANT_BROKEN:-none} "* ]] || exit 101
     ;;
   "nextest run "*)
-    echo "${CARGO_TARGET_DIR}" > "${PLANT_BUILT}"
+    echo "${CARGO_TARGET_DIR}" >> "${PLANT_BUILT}"
     echo "nextest ${debug}" >> "${PLANT_DEBUG}"
     echo "${persistence}" > "${PLANT_PERSISTENCE}"
     [[ -z ${PLANT_UNMEASURED:-} ]] || exit 0
-    mkdir -p "${CARGO_TARGET_DIR}/debug/deps"
-    cp "${PLANT_TESTED}" "${CARGO_TARGET_DIR}/debug/deps/tested.d"
     : > "${LLVM_PROFILE_FILE}"
     exit "${PLANT_TESTS_STATUS:-0}"
     ;;
   "check "*)
     mkdir -p "${CARGO_TARGET_DIR}/debug/deps"
+    echo "${CARGO_TARGET_DIR}" >> "${PLANT_BUILT}"
     printf '%s: %s\\n' "$3" "${RUSTFLAGS:-}" >> "${PLANT_FLAGS}"
     echo "check ${debug}" >> "${PLANT_DEBUG}"
     cp "${PLANT_CHECKED}" "${CARGO_TARGET_DIR}/debug/deps/$3.d"
@@ -255,27 +255,45 @@ def counted(label: str, mutants: int, killed: int, **others: int) -> str:
     """Spell the line that sums a run up, a count not given being zero.
 
     Returns:
-        The line, under the leg's label.
+        The line, under the leg's label; the gate's, whose survivors' lines
+        nothing measured, counts none not covered (#3907).
 
     """
     survived, not_covered, not_built, excluded = (
         others.get(name, 0)
         for name in ("survived", "not_covered", "not_built", "excluded")
     )
+    uncovered = "" if label.startswith(GATED) else f" {not_covered} not covered,"
     return (
         f"{label}: {mutants} mutants, {killed} killed, {survived} survived,"
-        f" {not_covered} not covered, {not_built} not built here, {excluded} excluded"
+        f"{uncovered} {not_built} not built here, {excluded} excluded"
     )
 
 
-def measuring(label: str, name: str = "workspace") -> str:
-    """Spell the line that says one survivor's run is measured (#3175).
+def compiling(label: str, count: int = 1) -> str:
+    """Spell the line that says it is asked which files were built (#3907).
 
     Returns:
         The line, under the leg's label.
 
     """
-    return f"{label}: {name}: measuring which lines its tests run, for 1 survivors"
+    return (
+        f"{label}: workspace: compiling every target, to see which files are"
+        f" built, for {count} survivors"
+    )
+
+
+def measuring(label: str, count: int = 1) -> str:
+    """Spell the line that says the survivors' lines are measured (#3175).
+
+    Returns:
+        The line, under the leg's label.
+
+    """
+    return (
+        f"{label}: workspace: measuring which lines its tests run,"
+        f" for {count} survivors"
+    )
 
 
 def package(
@@ -412,7 +430,6 @@ class Planted:
                 "doc-caught",
                 "doc-timeout",
                 "lcov",
-                "tested",
                 "checked",
                 "flags",
                 "shard",
@@ -441,7 +458,6 @@ class Planted:
             "PLANT_DOC_CAUGHT": str(self.files["doc-caught"]),
             "PLANT_DOC_TIMEOUT": str(self.files["doc-timeout"]),
             "PLANT_LCOV": str(self.files["lcov"]),
-            "PLANT_TESTED": str(self.files["tested"]),
             "PLANT_CHECKED": str(self.files["checked"]),
             "PLANT_FLAGS": str(self.files["flags"]),
             "PLANT_SHARD": str(self.files["shard"]),
@@ -579,8 +595,7 @@ class Planted:
         self.files["missed"].write_text("".join(f"{m}\n" for m in missed or []))
         for name in ("timeout", "doc-caught", "doc-timeout", "lcov"):
             self.files[name].touch()
-        for name in ("tested", "checked"):
-            self.files[name].write_text(dep_info("src/lib.rs"))
+        self.files["checked"].write_text(dep_info("src/lib.rs"))
         self.files["shard"].write_text("".join(f"{m}\n" for m in shard or []))
 
     def enter(self, **env: str) -> None:
@@ -655,6 +670,17 @@ def mutating(log: list[str]) -> list[str]:
     return [call for call in calls(log) if call.startswith("cargo mutants ")]
 
 
+def covering(log: list[str]) -> list[str]:
+    """Keep the calls that measure which lines the tests run.
+
+    Returns:
+        Each start of the tests and of cargo-llvm-cov, none where no line
+        was measured.
+
+    """
+    return [c for c in log if c.startswith(("cargo nextest run ", "cargo llvm-cov "))]
+
+
 def test_no_config_skips_clean_by_name(
     planted: Planted, flushed: Callable[[], support.Flushed]
 ) -> None:
@@ -723,6 +749,7 @@ def test_one_survivor_is_red_with_file_and_line(planted: Planted) -> None:
     assert ran.returncode == 1
     want = [
         f"{LABEL}: mutating workspace (3 mutants, 0 excluded)",
+        compiling(LABEL),
         measuring(LABEL),
         f"{LABEL}: survived: {SURVIVOR}",
         counted(LABEL, 3, 2, survived=1),
@@ -840,14 +867,14 @@ def test_a_survivor_no_test_reaches_is_not_covered(planted: Planted) -> None:
     assert ran.returncode == 1
     assert ran.stdout.splitlines() == [
         f"{LABEL}: mutating workspace (3 mutants, 0 excluded)",
-        measuring(LABEL).replace("1 survivors", "2 survivors"),
+        compiling(LABEL, 2),
+        measuring(LABEL, 2),
         f"{LABEL}: survived: {SURVIVOR}",
         f"{LABEL}: not covered: {NAMES[2]} — add a test that runs this line",
         counted(LABEL, 3, 1, survived=1, not_covered=1),
         limits(LABEL),
     ]
-    after = ran.log[ran.log.index(METADATA, 1) :]
-    assert after.pop() == CHECK
+    after = ran.log[ran.log.index(CHECK) :]
     report = after.pop()
     start = "cargo llvm-cov report --remap-path-prefix --lcov --output-path "
     assert report.startswith(start)
@@ -858,6 +885,7 @@ def test_a_survivor_no_test_reaches_is_not_covered(planted: Planted) -> None:
     ]
     assert (folder / "rust.tsv").read_text() == "1/1\t3\t1\t2\t0\twhole\n"
     assert after == [
+        CHECK,
         METADATA,
         "cargo llvm-cov show-env --sh --remap-path-prefix",
         "cargo llvm-cov clean --workspace",
@@ -868,8 +896,9 @@ def test_a_survivor_no_test_reaches_is_not_covered(planted: Planted) -> None:
     ]
     # Built and kept in the run's own scratch, which goes with the leg.
     assert export.parts[-3:-1] == ("workspace", "coverage")
-    built = Path(planted.files["built"].read_text().strip())
-    assert built.parent.parent == export.parent
+    check, tests = map(Path, planted.files["built"].read_text().splitlines())
+    assert check == export.parent.with_name("built")
+    assert tests.parent.parent == export.parent
     assert "CARGO_TARGET_DIR" not in os.environ
 
 
@@ -899,8 +928,8 @@ def test_a_survivor_is_found_by_its_path_from_the_workspace_root(
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
     source = "src/lib.rs"
-    said = helper.Measurement({source: {12: 3, 20: 0}}, {Path(source).resolve()})
-    monkeypatch.setattr(helper, "measure", lambda _: said)
+    monkeypatch.setattr(helper, "built", lambda _: {Path(source).resolve()})
+    monkeypatch.setattr(helper, "measure", lambda _: {source: {12: 3, 20: 0}})
     run = replace(run_of(tmp_path, {}), target=helper.Target("a", [], {}))
     verdict = helper.Verdict(survived=2)
     helper.class_survivors(verdict, run, [SURVIVOR, NAMES[2]])
@@ -947,6 +976,7 @@ def test_the_doc_tests_judge_what_nextest_leaves(planted: Planted) -> None:
     assert ran.stdout.splitlines() == [
         f"{LABEL}: mutating workspace (3 mutants, 0 excluded)",
         doc_testing(3),
+        compiling(LABEL),
         measuring(LABEL),
         f"{LABEL}: survived: {SURVIVOR}",
         counted(LABEL, 4, 3, survived=1),
@@ -1033,7 +1063,8 @@ def test_a_doc_test_run_that_selects_nothing_takes_no_survivor(
     ran = planted.run_leg(PLANT_STATUS="2", PLANT_DOC_STATUS="0")
     assert ran.returncode == 1
     said = ran.stdout.splitlines()
-    assert said[-4:] == [
+    assert said[-5:] == [
+        compiling(LABEL),
         measuring(LABEL),
         f"{LABEL}: survived: {SURVIVOR}",
         counted(LABEL, 3, 2, survived=1),
@@ -1117,12 +1148,14 @@ def test_a_survivor_in_a_file_the_build_did_not_read_is_not_built_here(
     assert ran.returncode == 0, ran.stderr
     assert ran.stdout.splitlines() == [
         f"{LABEL}: mutating workspace (3 mutants, 0 excluded)",
-        measuring(LABEL),
+        compiling(LABEL),
         f"{LABEL}: not built here: {SERVICE}",
         counted(LABEL, 3, 2, not_built=1),
         limits(LABEL),
     ]
     assert (folder / "rust.tsv").read_text() == "1/1\t3\t2\t0\t0\twhole\n"
+    # No survivor is left to ask a test about (#3907).
+    assert covering(ran.log) == []
 
 
 def test_a_survivor_in_a_file_the_build_read_stays_a_survivor(
@@ -1137,7 +1170,9 @@ def test_a_survivor_in_a_file_the_build_read_stays_a_survivor(
     planted.files["lcov"].write_text(lcov("src/lib.rs", l12=3, l20=0))
     ran = planted.run_leg(PLANT_STATUS="2")
     assert ran.returncode == 1
-    assert ran.stdout.splitlines()[2:-1] == [
+    assert ran.stdout.splitlines()[1:-1] == [
+        compiling(LABEL, 3),
+        measuring(LABEL, 2),
         f"{LABEL}: survived: {SURVIVOR}",
         f"{LABEL}: not covered: {NAMES[2]} — add a test that runs this line",
         f"{LABEL}: not built here: {SERVICE}",
@@ -1148,7 +1183,7 @@ def test_a_survivor_in_a_file_the_build_read_stays_a_survivor(
 def test_a_survivor_in_a_binary_the_manifest_keeps_from_the_tests_stays(
     planted: Planted,
 ) -> None:
-    """The tests' build does not read a `test = false` binary; the check does."""
+    """The check reads a `test = false` binary, which no test's build does."""
     survivor = "src/bin/tool.rs:3:5: replace run -> u32 with 0"
     planted.plant(
         package("alpha", str(planted.tree)), result=outcomes(3, 2, 1), missed=[survivor]
@@ -1156,7 +1191,7 @@ def test_a_survivor_in_a_binary_the_manifest_keeps_from_the_tests_stays(
     planted.files["checked"].write_text(dep_info("src/bin/tool.rs"))
     ran = planted.run_leg(PLANT_STATUS="2")
     assert ran.returncode == 1
-    assert ran.stdout.splitlines()[2:-1] == [
+    assert ran.stdout.splitlines()[3:-1] == [
         f"{LABEL}: survived: {survivor}",
         counted(LABEL, 3, 2, survived=1),
     ]
@@ -1188,7 +1223,7 @@ def test_each_plain_crate_is_checked_as_the_lint_compiles_it(planted: Planted) -
     [
         ({"PLANT_CHECK_STATUS": "101"}, f"{CHECK} exited 101"),
         (
-            {"PLANT_TESTED": os.devnull, "PLANT_CHECKED": os.devnull},
+            {"PLANT_CHECKED": os.devnull},
             "workspace: cargo left no dep-info of the files it built",
         ),
     ],
@@ -1197,14 +1232,15 @@ def test_each_plain_crate_is_checked_as_the_lint_compiles_it(planted: Planted) -
 def test_a_check_that_fails_takes_no_survivor_away(
     planted: Planted, planting: dict[str, str], said: str
 ) -> None:
-    """What was built is not known, so a mutant in any file stands."""
+    """What was built is not known, so a mutant in any file stands, unmeasured."""
     planted.plant(
         package("alpha", str(planted.tree)), result=outcomes(3, 2, 1), missed=[SERVICE]
     )
     ran = planted.run_leg(PLANT_STATUS="2", **planting)
     assert ran.returncode == 1
     assert f"{LABEL}: survived: {SERVICE}" in ran.stdout.splitlines()
-    assert ran.stderr.splitlines()[-1 - len(RED) :] == [f"{LABEL}: {said}", *RED]
+    assert ran.stderr.splitlines() == [f"{LABEL}: {said}", *RED]
+    assert covering(ran.log) == []
 
 
 def test_a_file_is_the_same_by_any_spelling_of_its_path(planted: Planted) -> None:
@@ -1212,8 +1248,7 @@ def test_a_file_is_the_same_by_any_spelling_of_its_path(planted: Planted) -> Non
     planted.plant(
         package("alpha", str(planted.tree)), result=outcomes(3, 2, 1), missed=[SURVIVOR]
     )
-    for name in ("tested", "checked"):
-        planted.files[name].write_text(dep_info("src/bin/../lib.rs"))
+    planted.files["checked"].write_text(dep_info("src/bin/../lib.rs"))
     (planted.tree / "src" / "bin").mkdir(parents=True)
     ran = planted.run_leg(PLANT_STATUS="2")
     assert ran.returncode == 1
@@ -1262,7 +1297,7 @@ def test_a_build_with_no_dep_info_names_nothing(tmp_path: Path) -> None:
 
 
 def test_an_extensions_survivor_is_never_measured(planted: Planted) -> None:
-    """The measurement leaves extensions out, so it is not asked (#1656)."""
+    """The measurement leaves extensions out, and the check does (#1656)."""
     planted.plant(
         package("ext", str(planted.tree), default=["pg18"]),
         result=outcomes(3, 2, 1),
@@ -1272,7 +1307,8 @@ def test_an_extensions_survivor_is_never_measured(planted: Planted) -> None:
     ran = planted.run_leg(PLANT_STATUS="2")
     assert ran.returncode == 1
     assert f"{LABEL}: survived: {SURVIVOR}" in ran.stdout.splitlines()
-    assert not [c for c in ran.log if "nextest" in c or "llvm-cov" in c]
+    assert covering(ran.log) == []
+    assert not [c for c in ran.log if c.startswith("cargo check ")]
 
 
 @pytest.mark.parametrize(
@@ -1286,13 +1322,22 @@ def test_an_extensions_survivor_is_never_measured(planted: Planted) -> None:
 def test_a_failed_measurement_takes_no_survivor_away(
     planted: Planted, planting: dict[str, str], said: str
 ) -> None:
-    """It is a finding beside the survivor, which stands."""
+    """It is a finding beside the survivor, which stands.
+
+    What was built was answered before it, so that answer stands too (#3907).
+    """
     planted.plant(
-        package("alpha", str(planted.tree)), result=outcomes(3, 2, 1), missed=[SURVIVOR]
+        package("alpha", str(planted.tree)),
+        result=outcomes(3, 1, 2),
+        missed=[SURVIVOR, SERVICE],
     )
     ran = planted.run_leg(PLANT_STATUS="2", **planting)
     assert ran.returncode == 1
-    assert f"{LABEL}: survived: {SURVIVOR}" in ran.stdout.splitlines()
+    assert ran.stdout.splitlines()[3:-1] == [
+        f"{LABEL}: survived: {SURVIVOR}",
+        f"{LABEL}: not built here: {SERVICE}",
+        counted(LABEL, 3, 1, survived=1, not_built=1),
+    ]
     assert ran.stderr.splitlines()[-1 - len(RED) :] == [
         f"{LABEL}: cargo nextest run --package alpha --all-features {said}",
         *RED,
@@ -1916,7 +1961,7 @@ def test_the_measurement_builds_no_debug_information(planted: Planted) -> None:
     ran = planted.run_leg(PLANT_STATUS="2", **CALLERS)
     assert f"{LABEL}: survived: {SURVIVOR}" in ran.stdout.splitlines()
     built = planted.files["debug"].read_text()
-    assert built == "nextest none none\ncheck none none\n"
+    assert built == "check none none\nnextest none none\n"
 
 
 def test_a_runner_mutates_the_checkout_itself(planted: Planted) -> None:
@@ -2210,6 +2255,7 @@ def test_shard_runs_its_round_robin_share_and_reports_its_counts(
     assert ran.returncode == 1
     want = [
         f"{LABEL}: mutating workspace, shard 1/4 (2 mutants, 0 excluded)",
+        compiling(LABEL),
         measuring(LABEL),
         f"{LABEL}: survived: {SURVIVOR}",
         counted(f"{LABEL}: shard 1/4", 2, 1, survived=1),
@@ -2366,12 +2412,12 @@ def test_the_gate_hands_cargo_mutants_the_change(gated: Gated) -> None:
     assert ran.stdout.splitlines() == [
         f"{GATED}: judging what changed since {base}",
         f"{GATED}: mutating workspace (1 mutants, 1 excluded)",
-        measuring(GATED),
+        compiling(GATED),
         f"{GATED}: survived: {SURVIVOR}",
         counted(GATED, 1, 0, survived=1, excluded=1),
         limits(GATED),
     ]
-    assert ran.stderr.splitlines()[1] == RED[0].replace(LABEL, GATED)
+    assert ran.stderr.splitlines() == [RED[0].replace(LABEL, GATED), RED[1]]
     assert mutating(ran.log) == [
         "cargo mutants --list --no-config --package alpha --all-features",
         f"cargo mutants --list --no-config --in-diff DIFF {ALPHA}",
@@ -2392,14 +2438,18 @@ def test_the_gate_hands_cargo_mutants_the_change(gated: Gated) -> None:
 
 
 def test_the_doc_tests_run_as_the_first_run_did(gated: Gated) -> None:
-    """In place, under the gate's timeout, and with no shard of the few left."""
+    """In place, under the gate's timeout, and with no shard of the few left.
+
+    It is cut to the change as the first was (#3907): a name filter alone
+    leaves in every deletion of a struct field.
+    """
     gated.change("src/lib.rs", CHANGED, doc_tests=True)
     ran = gated.run_leg("gate", CI="true", **gated.shard_env("1/2"))
     assert ran.stdout.splitlines()[2] == doc_testing(1, GATED).replace(
         "workspace", "workspace, shard 1/2"
     )
     assert mutating(ran.log)[-1] == (
-        f"{RUN} --in-place --timeout 300 {DOC_TESTS}"
+        f"{RUN} --in-place --timeout 300 {DOC_TESTS} --in-diff DIFF"
         r" --re ^src/lib\.rs:12:5: replace answer \-> u32 with 0$"
         " --package alpha --all-features"
     )
@@ -2409,7 +2459,7 @@ def test_the_doc_tests_run_as_the_first_run_did(gated: Gated) -> None:
 def test_doc_tests_that_leave_the_tree_changed_are_red_for_it(gated: Gated) -> None:
     """The tree is held after the second run as after the first (#3158).
 
-    What the two judged is said, and nothing measures the survivor (#3374).
+    What the two judged is said, and nothing is built for the survivor (#3374).
     """
     gated.change("src/lib.rs", CHANGED, doc_tests=True)
     ran = gated.run_leg("gate", CI="true", PLANT_DOC_LEFT="Cargo.toml")
@@ -2418,7 +2468,44 @@ def test_doc_tests_that_leave_the_tree_changed_are_red_for_it(gated: Gated) -> N
         f"{GATED}: left changed after the run:  M Cargo.toml"
     )
     assert f"{GATED}: survived: {SURVIVOR}" in ran.stdout.splitlines()
-    assert measuring(GATED) not in ran.stdout.splitlines()
+    assert compiling(GATED) not in ran.stdout.splitlines()
+
+
+def test_the_gate_asks_of_a_survivor_only_whether_its_file_was_built(
+    gated: Gated,
+) -> None:
+    """One the build read is `survived`, its line unmeasured, and red (#3907).
+
+    The report would count it at zero. The other was not built, and is not red.
+    """
+    gated.change("src/lib.rs", CHANGED)
+    gated.files["missed"].write_text(f"{SURVIVOR}\n{SERVICE}\n")
+    gated.files["outcomes.json"].write_text(json.dumps(outcomes(2, 0, 2)))
+    gated.files["lcov"].write_text(lcov("src/lib.rs", l12=0))
+    ran = gated.run_leg("gate", PLANT_STATUS="2")
+    assert ran.returncode == 1
+    assert ran.stdout.splitlines()[2:-1] == [
+        compiling(GATED, 2),
+        f"{GATED}: survived: {SURVIVOR}",
+        f"{GATED}: not built here: {SERVICE}",
+        counted(GATED, 2, 0, survived=1, not_built=1, excluded=1),
+    ]
+    # The check is the last thing started: no test runs under coverage.
+    assert ran.log[-1] == CHECK
+    assert covering(ran.log) == []
+
+
+def test_a_gate_survivor_the_build_did_not_read_is_green(gated: Gated) -> None:
+    """No survivor is left, so the leg is not red (#3360)."""
+    gated.change("src/lib.rs", CHANGED)
+    gated.files["missed"].write_text(f"{SERVICE}\n")
+    ran = gated.run_leg("gate", PLANT_STATUS="2")
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stdout.splitlines()[2:-1] == [
+        compiling(GATED),
+        f"{GATED}: not built here: {SERVICE}",
+        counted(GATED, 1, 0, not_built=1, excluded=1),
+    ]
 
 
 def test_a_gate_shard_takes_its_share_of_the_change(gated: Gated) -> None:
