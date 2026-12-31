@@ -87,7 +87,7 @@ runs:
     # sigstore/cosign-installer is not. The signing tool arriving through
     # the same gate as every other tool is the point, not a workaround.
     - name: Install mise
-      uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
       with:
         version: 2026.12.22
         cache: false
