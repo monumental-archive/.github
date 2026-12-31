@@ -15,6 +15,8 @@ generated environments and pins:
   is kept exactly where one of them takes it by address and every directory
   named is there (#3820).
 - Judgment (J): the lock mutmut is built from is named by its bytes (#3310).
+- Refusal (R): whatever Go or cargo answers of a package, its files or its
+  directory are read from it, or it is refused (#3934).
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -431,13 +433,48 @@ def test_a_job_built_a_tool_where_mise_keeps_one(runner: Runner) -> None:
 
 @given(RUNNER)
 def test_the_cargo_caches_name_the_compiler_and_the_inputs(runner: Runner) -> None:
-    """Both outputs, or a refusal where one cannot be read."""
+    """Every output, or a refusal where one cannot be read."""
     status, written, _ = runner.step("cargo")
     if runner.wrong in {"cc", "config gone"}:
         assert (status, written) == (1, {})
         return
-    assert (status, set(written)) == (0, {"digest", "inputs"})
+    assert (status, set(written)) == (0, {"digest", "inputs", "content"})
     assert written["digest"] == hashlib.sha256(RUST).hexdigest()
+    assert written["content"] == written["inputs"]
+
+
+@given(
+    JSON
+    | st.fixed_dictionaries(
+        {"Dir": WORD | JSON},
+        optional={"GoFiles": st.lists(WORD), "EmbedFiles": JSON, "Match": JSON},
+    )
+)
+def test_a_packages_files_are_read_or_refused(package: object) -> None:
+    """Every name of every list of files, and of no other field."""
+    try:
+        got = gk.package_files(package)
+    except findings.RefusedError:
+        return
+    assert isinstance(package, dict)
+    names = [n for field in ("GoFiles", "EmbedFiles") for n in package.get(field, [])]
+    assert sorted(got) == sorted(Path(package["Dir"]) / name for name in names)
+
+
+MANIFEST = st.sampled_from(["/w/Cargo.toml", "/w/a/Cargo.toml", "/w/b/c/Cargo.toml"])
+
+
+@given(JSON | st.lists(st.fixed_dictionaries({"manifest_path": MANIFEST | st.none()})))
+def test_the_members_are_read_or_refused(packages: object) -> None:
+    """One directory a package, under the workspace's root."""
+    try:
+        got = gk.member_directories({"workspace_root": "/w", "packages": packages})
+    except findings.RefusedError:
+        return
+    assert isinstance(packages, list)
+    assert [Path("/w", name) for name in got] == [
+        Path(package["manifest_path"]).parent for package in packages
+    ]
 
 
 @given(st.binary(max_size=40))

@@ -9,7 +9,8 @@ the same files, the belt's tools locked among them (#3459). #3460 names
 each row's cache for the row.
 #1864 adds the cargo caches' compiler digest, read from `rustc -vV`;
 #2045 the digest of every other input that decides what the cargo caches
-hold; #3310 the digest of the lock mutmut is built from.
+hold; #3934 the digest of the workspace's own crates; #3310 the digest of
+the lock mutmut is built from.
 """
 
 import hashlib
@@ -1018,10 +1019,10 @@ def test_main_writes_the_digest_of_the_rustc_on_path(
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
     assert gate_cache_key.rustc_digest(RUSTC) == got["digest"]
-    assert {"digest", "inputs"} == set(got)
+    assert {"digest", "inputs", "content"} == set(got)
     assert out == (
         f"gate-cache-key: {got['digest']} for rustc 1.97.1 (6b00bc388 2026-08-05),"
-        f" inputs {got['inputs']}\n"
+        f" content {got['content']}\n"
     )
 
 
@@ -1213,6 +1214,306 @@ def test_an_untracked_manifest_changes_nothing(
     second = launcher.ended(lambda: gate_cache_key.main(CARGO))
     assert (first, second) == (0, 0)
     assert before == cargo.written()
+
+
+# THE OWN CRATES' CODE (#3934), as the real cargo names the crates: two
+# members of a workspace, and a document outside both.
+OWN = ["cargo", "--own-crates"]
+WORKSPACE = {
+    "Cargo.toml": '[workspace]\nresolver = "3"\nmembers = ["crates/a", "crates/b"]\n',
+    "Cargo.lock": "version = 4\n",
+    "README.md": "The workspace.\n",
+    "crates/a/Cargo.toml": '[package]\nname = "a"\nversion = "1.0.0"\n',
+    "crates/a/src/lib.rs": "pub fn a() {}\n",
+    "crates/b/Cargo.toml": '[package]\nname = "b"\nversion = "1.0.0"\n',
+    "crates/b/src/lib.rs": "pub fn b() {}\n",
+}
+
+
+class Named:
+    """The step that names a key, run in a tree of the repository's code."""
+
+    def __init__(
+        self, root: Path, git_env: dict[str, str], files: dict[str, str]
+    ) -> None:
+        """Track `files` under `root`."""
+        self.root = git_tree(root / "workspace", files, git_env)
+        self.out = root / "own-out"
+
+    def write(self, name: str, text: str) -> None:
+        """Write a file of the tree, tracked or not as it was."""
+        (self.root / name).write_text(text)
+
+    def step(self, *args: str) -> dict[str, str]:
+        """Run the step.
+
+        Returns:
+            What it wrote.
+
+        """
+        self.out.write_text("")
+        assert gate_cache_key.main(list(args)) == 0
+        return outputs(self.out.read_text())
+
+
+@pytest.fixture
+def named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env) -> Named:
+    """Stand in a workspace of two members.
+
+    Returns:
+        The workspace.
+
+    """
+    held = Named(tmp_path, env(), WORKSPACE)
+    monkeypatch.chdir(held.root)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(held.out))
+    return held
+
+
+@pytest.mark.usefixtures("machine_pins")
+def test_a_change_to_a_members_file_moves_content(named: Named) -> None:
+    """The defect: a push that changes a crate named the entry before it."""
+    before = named.step(*OWN)
+    named.write("crates/b/src/lib.rs", "pub fn c() {}\n")
+    after = named.step(*OWN)
+    assert before["inputs"] == after["inputs"]
+    assert before["content"] != after["content"]
+
+
+@pytest.mark.usefixtures("machine_pins")
+def test_a_change_outside_every_member_leaves_content(named: Named) -> None:
+    """A document builds nothing, so it saves no entry again."""
+    before = named.step(*OWN)
+    named.write("README.md", "Another text.\n")
+    assert named.step(*OWN) == before
+
+
+@pytest.mark.usefixtures("machine_pins")
+def test_an_untracked_file_in_a_member_leaves_content(named: Named) -> None:
+    """A file CI never checks out is no source."""
+    before = named.step(*OWN)
+    named.write("crates/a/src/scratch.rs", "pub fn s() {}\n")
+    assert named.step(*OWN) == before
+
+
+@pytest.mark.usefixtures("machine_pins")
+def test_content_is_the_inputs_and_the_sources(named: Named) -> None:
+    """An underscore between, and every member's files in one order.
+
+    No hyphen: the prune takes a key's last part, whole, for what moves
+    (#3908).
+    """
+    got = named.step(*OWN)
+    want = hashlib.sha256()
+    for name in sorted(WORKSPACE):
+        if name.startswith("crates/"):
+            content = hashlib.sha256(WORKSPACE[name].encode()).hexdigest()
+            want.update(f"{name}\0{content}\n".encode())
+    assert got["content"] == f"{got['inputs']}_{want.hexdigest()}"
+    assert "-" not in got["content"]
+
+
+@pytest.mark.usefixtures("machine_pins")
+def test_the_sources_are_read_where_the_tree_is(
+    named: Named, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The root is the argument, for cargo and git alike."""
+    here = gate_cache_key.crate_sources(named.root)
+    monkeypatch.chdir(tmp_path)
+    assert gate_cache_key.crate_sources(named.root) == here
+
+
+@pytest.mark.parametrize(
+    ("account", "said"),
+    [
+        ({"packages": []}, "workspace_root is not a string"),
+        ({"workspace_root": "/w"}, "packages is not a list"),
+        ({"workspace_root": "/w", "packages": [1]}, "a package is not an object"),
+        (
+            {"workspace_root": "/w", "packages": [{"name": "a"}]},
+            "a package's manifest_path is not a string",
+        ),
+    ],
+)
+def test_an_account_that_places_no_member_is_refused(
+    account: dict[str, object], said: str
+) -> None:
+    """Never a key over fewer crates than the entry holds."""
+    with pytest.raises(findings.RefusedError) as refused:
+        gate_cache_key.member_directories(account)
+    assert str(refused.value) == said
+
+
+@pytest.mark.usefixtures("machine_pins")
+def test_a_cargo_that_cannot_name_the_workspace_is_a_refusal(named: Named) -> None:
+    """A manifest that is no TOML: cargo's failure, and no key."""
+    named.write("crates/b/Cargo.toml", "[package\n")
+    with pytest.raises(findings.RefusedError, match=r"metadata .* exited 101$"):
+        gate_cache_key.main(OWN)
+    assert not named.out.exists()
+
+
+# THE GO CACHES' KEY (#3934), as the real Go names a module's files: a package
+# with an embedded file and a test, and a document no package names.
+GO = ["go"]
+MODULE = {
+    "go.mod": "module example.org/m\n\ngo 1.21\n",
+    "go.sum": "example.org/x v1.0.0 h1:AAAA=\n",
+    "README.md": "The module.\n",
+    "p/data/x.txt": "embedded\n",
+    "p/other_windows.go": "package p\n",
+    "p/p.go": (
+        'package p\n\nimport _ "embed"\n\n//go:embed data/x.txt\nvar X string\n'
+    ),
+    "p/p_test.go": "package p\n",
+    "q/q.go": "package q\n",
+}
+PACKAGE_FILES = [name for name in MODULE if name not in {"README.md", "go.sum"}]
+
+
+@pytest.fixture
+def module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env) -> Named:
+    """Stand in a module of two packages.
+
+    Returns:
+        The module.
+
+    """
+    held = Named(tmp_path, env(), MODULE)
+    monkeypatch.chdir(held.root)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(held.out))
+    return held
+
+
+@pytest.mark.usefixtures("machine_pins")
+@pytest.mark.parametrize("name", PACKAGE_FILES)
+def test_a_change_to_a_file_go_names_moves_content(module: Named, name: str) -> None:
+    """A package's code, its tests, what it embeds, and the module's file."""
+    before = module.step(*GO)
+    module.write(name, MODULE[name] + "\n")
+    after = module.step(*GO)
+    assert before["inputs"] == after["inputs"]
+    assert before["content"] != after["content"]
+
+
+@pytest.mark.usefixtures("machine_pins")
+def test_a_change_to_a_file_no_package_names_leaves_content(module: Named) -> None:
+    """A document builds nothing, so it saves no entry again."""
+    before = module.step(*GO)
+    module.write("README.md", "Another text.\n")
+    assert module.step(*GO) == before
+
+
+@pytest.mark.usefixtures("machine_pins")
+def test_a_change_to_go_sum_moves_inputs(module: Named) -> None:
+    """Another set of modules is another entry's start."""
+    before = module.step(*GO)
+    module.write("go.sum", "example.org/x v1.1.0 h1:BBBB=\n")
+    after = module.step(*GO)
+    assert before["inputs"] != after["inputs"]
+    assert before["content"].split("_")[1] == after["content"].split("_")[1]
+
+
+@pytest.mark.usefixtures("machine_pins")
+def test_the_go_content_is_the_inputs_and_the_sources(
+    module: Named, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Spelled as cargo's: an underscore between, and no hyphen."""
+    got = module.step(*GO)
+    spelt = {
+        name: f"{name}\0{hashlib.sha256(text.encode()).hexdigest()}\n".encode()
+        for name, text in MODULE.items()
+    }
+    sources = hashlib.sha256(b"".join(spelt[name] for name in sorted(PACKAGE_FILES)))
+    assert got["inputs"] == hashlib.sha256(spelt["go.sum"]).hexdigest()
+    assert got["content"] == f"{got['inputs']}_{sources.hexdigest()}"
+    assert "-" not in got["content"]
+    said = f"gate-cache-key: content {got['content']} for the Go caches\n"
+    assert capfd.readouterr() == (said, "")
+
+
+@pytest.mark.usefixtures("machine_pins")
+def test_a_module_below_the_root_is_read_where_it_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, env: support.Env
+) -> None:
+    """Its go.sum and its packages, each named from the tree's root."""
+    below = {f"tools/{name}": text for name, text in MODULE.items()}
+    held = Named(tmp_path, env(), below)
+    monkeypatch.chdir(held.root)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(held.out))
+    before = held.step(*GO)
+    held.write("tools/go.sum", "")
+    summed = held.step(*GO)
+    held.write("tools/q/q.go", "package q\n\n")
+    after = held.step(*GO)
+    assert before["inputs"] != summed["inputs"] == after["inputs"]
+    assert summed["content"] != after["content"]
+
+
+@pytest.mark.usefixtures("machine_pins")
+def test_a_go_that_cannot_list_the_packages_is_a_refusal(module: Named) -> None:
+    """A `go.mod` that is none: Go's words, and no key."""
+    module.write("go.mod", "not a module\n")
+    with pytest.raises(findings.RefusedError) as refused:
+        gate_cache_key.main(GO)
+    assert str(refused.value) == (
+        f"`go list -find -e -json ./...` exited 1 in {module.root.resolve()}"
+    )
+    said = "\n".join(refused.value.detail)
+    assert "go.mod:1: unknown directive: not" in said
+    assert not module.out.exists()
+
+
+def test_go_is_asked_with_the_proxy_off(
+    cargo: Cargo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whatever the job's own is: the gate is deterministic."""
+    monkeypatch.setenv("GOPROXY", "https://proxy.golang.org")
+    script = """[ "$GOPROXY $*" = "off list -find -e -json ./..." ] || exit 9
+printf '{\\n"Dir": "%s"\\n}\\n{\\n"Dir": "%s"\\n}\\n' "$PWD" "$PWD" """
+    cargo.stub("go", script)
+    monkeypatch.chdir(cargo.tree({"go.mod": MODULE["go.mod"], "go.sum": ""}))
+    assert gate_cache_key.main(GO) == 0
+    assert set(cargo.written()) == {"inputs", "content"}
+
+
+def test_a_file_go_names_that_is_gone_is_refused(
+    cargo: Cargo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No key over fewer files than the entry is built from."""
+    answer = r"""printf '{\n"Dir": "%s", "GoFiles": ["a.go"]\n}\n' "$PWD" """
+    cargo.stub("go", answer)
+    monkeypatch.chdir(cargo.tree({"go.mod": MODULE["go.mod"]}))
+    with pytest.raises(findings.RefusedError, match=r"No such file .*a\.go'$"):
+        gate_cache_key.main(GO)
+    assert not cargo.written()
+
+
+@pytest.mark.parametrize(
+    ("package", "said"),
+    [
+        (1, "a package is not an object"),
+        ({}, "a package's Dir is not a string"),
+        ({"Dir": "/m", "GoFiles": 1}, "GoFiles is not a list"),
+        ({"Dir": "/m", "GoFiles": [1]}, "a name in GoFiles is not a string"),
+    ],
+)
+def test_a_package_described_otherwise_is_refused(package: object, said: str) -> None:
+    """Each part of Go's answer the key is read from."""
+    with pytest.raises(findings.RefusedError) as refused:
+        gate_cache_key.package_files(package)
+    assert str(refused.value) == said
+
+
+def test_without_the_option_content_is_the_inputs(
+    cargo: Cargo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """And cargo is not asked: this one fails whatever it is asked."""
+    cargo.stub("cargo", "exit 9")
+    monkeypatch.chdir(cargo.tree())
+    assert gate_cache_key.main(CARGO) == 0
+    got = cargo.written()
+    assert got["content"] == got["inputs"]
 
 
 def test_no_output_file_is_refused(monkeypatch: pytest.MonkeyPatch, data: Path) -> None:
