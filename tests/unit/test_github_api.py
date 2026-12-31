@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import github_api, typed_std
+from belt import answers, github_api
 from tests.support import hosting
 from tests.support import shared as support
 
@@ -69,10 +69,10 @@ def test_an_answer_is_waited_for_a_minute(monkeypatch: pytest.MonkeyPatch) -> No
     """A host that never answers does not hold the job."""
     waits: list[float] = []
 
-    def answered(_: urllib.request.Request, *, timeout: float) -> typed_std.Answer:
+    def answered(_: urllib.request.Request, *, timeout: float) -> answers.Answer:
         waits.append(timeout)
-        return typed_std.Answer(200, b"", "")
+        return answers.Answer(200, b"", "")
 
-    monkeypatch.setattr(typed_std, "answered", answered)
+    monkeypatch.setattr(answers, "answered", answered)
     github_api.answered("GET", "a", token=TOKEN)
     assert waits == [60]

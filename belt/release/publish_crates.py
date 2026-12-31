@@ -67,13 +67,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
 from belt import (
+    answers,
     cargo_workspace,
     crates_index,
     decoded,
     findings,
     inputs,
     pinned,
-    typed_std,
     workflow_command,
 )
 from belt.release import crates_io_members
@@ -121,14 +121,14 @@ def http(url: str, headers: Mapping[str, str], data: bytes | None = None) -> Res
 
     """
     try:
-        req = typed_std.request(url, data=data, headers=headers)
-        answer = typed_std.answered(
+        req = answers.request(url, data=data, headers=headers)
+        answer = answers.answered(
             req,
             timeout=TIMEOUT,  # pragma: no mutate -- None waits forever where TIMEOUT stops at a minute; no row can wait either out
         )
-    except typed_std.NotAResponseError as e:
+    except answers.NotAResponseError as e:
         raise findings.RefusedError(str(e), annotate=True) from None
-    except typed_std.NoAnswerError:
+    except answers.NoAnswerError:
         return Response(None, b"")
     return Response(answer.status, answer.body)
 

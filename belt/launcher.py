@@ -31,7 +31,7 @@ import argparse
 import importlib
 import importlib.util
 import sys
-from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, NoReturn, Protocol, runtime_checkable
 
 from belt import findings, tracked
 
@@ -56,16 +56,10 @@ class Command(Protocol):
         ...
 
 
-class Args(argparse.Namespace):
-    """The launcher's one argument, typed as parsed."""
-
-    command: str
-
-
 def launch(argv: list[str]) -> int:
     """Run one command's `main` with the rest of the arguments.
 
-    Only the command is the launcher's to parse: everything after it is
+    Only the command is the launcher's to read: everything after it is
     handed to the command's own parser as typed, `--` included.
 
     Returns:
@@ -73,22 +67,27 @@ def launch(argv: list[str]) -> int:
         there is no such command.
 
     """
+    module = found(argv[0]) if argv else None
+    if module is None:
+        no_command(argv[:1])
+    command, *rest = argv
+    sys.argv = [command, *rest]
+    return ended(lambda: module.main(rest))
+
+
+def no_command(argv: list[str]) -> NoReturn:
+    """End a call whose first word, if it has one, names no command.
+
+    The parser is built here alone, so a command that runs pays for none
+    (#3919). It ends the call itself for `--help`, for another flag and
+    for no word at all.
+    """
     parser = argparse.ArgumentParser(
         prog="belt", description="Run one of the belt's commands"
     )
     parser.add_argument("command", help="a module's name, dashes for underscores")
-    command, rest = (
-        parser.parse_args(
-            argv[:1],
-            namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
-        ).command,
-        argv[1:],
-    )
-    module = found(command)
-    if module is None:
-        parser.error(f"unknown command {command!r}")
-    sys.argv = [command, *rest]
-    return ended(lambda: module.main(rest))
+    parser.parse_args(argv)
+    parser.error(f"unknown command {argv[0]!r}")
 
 
 def ended(call: Callable[[], int | None]) -> int:
