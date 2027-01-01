@@ -450,10 +450,10 @@ def test_marked_tasks_on_one_runner_each_share_their_platforms_build(
     plan_state.hold({**CRATE, **task_files(*TASKS)})
     rows = [r for r in plan_state.plan(config) if r["leg"] == "test"]
     assert [
-        (r["job"], r["task"], r["of"], r["platform"], r["slot"], r["archive"])
+        (r["job"], r["task"], r["shard"], r["of"], r["slot"], r["archive"])
         for r in rows
     ] == [
-        (job, task, 1, at, "test-build", f"test-build-{at}")
+        (job, task, 1, 1, "test-build", f"test-build-{at}")
         for at in (X64, ARM)
         for job, task in (("builds", "test:a"), *(("shards", t) for t in TASKS))
     ]
