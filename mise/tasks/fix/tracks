@@ -11,12 +11,9 @@
 # (belt/tracks.py) reads the TOML and renders both halves in process,
 # so neither half runs the other (#82, #764): no hand parsing.
 #
-# Guarded on the DATA IT RENDERS, not on the identity anchor lint:tracks
-# took in #858, because no fixer guards on identity — every one guards
-# on its own subject, the way fix:rust asks for a Cargo.toml and
-# fix:citation for a REUSE.toml. That rule and #738's are not in
-# tension: #738 is about a CHECK going quietly green, and lint:tracks
-# still reds BY NAME on any input missing on the canon. A fixer that
-# declines to write asserts nothing (#860).
+# Canon-only: `belt tracks` asks the canon's identity once, before
+# either half, so this runs exactly where lint:tracks does (#3886). On
+# the canon a missing input is a render that failed, said at 0 (#2496),
+# and lint:tracks reds it by name.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." tracks fix

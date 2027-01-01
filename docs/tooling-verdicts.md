@@ -6800,11 +6800,11 @@ otherwise easy to over-read:
   there and the check prints that exclusion on every run.
 - **Helper inputs the scaffold deliberately does not carry.**
   `REUSE.toml.stub` is declined by the assembly on purpose (its holes
-  are the licence identity only the repo can choose, #214), so
-  `fix:citation` returns at its first guard and #911's three sites were
-  never entered. Its workflows are the six tables of
-  `scaffold/.github/canon.toml`, so no level stub reaches the badge
-  derivation (#905).
+  are the licence identity only the repo can choose, #214), and its
+  workflows are the six tables of `scaffold/.github/canon.toml`, none of
+  which mints a DOI. So `fix:citation` returns at its first guard
+  (#3886) and #911's three sites were never entered, and no level stub
+  reaches the badge derivation (#905).
 - **Shapes a stub cannot have.** A repo with a Cargo workspace whose
   Rust is not yet canonical, a repo with no level stub, a repo whose
   `REUSE.toml` is half-filled — these are states of a real consumer
