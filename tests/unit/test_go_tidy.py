@@ -8,8 +8,6 @@ Each branch's message is asserted whole, and each run read back from
 the log.
 """
 
-import subprocess
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -17,9 +15,11 @@ import pytest
 from belt import go_tidy, launcher
 from tests.support import shared as support
 from tests.support import standins
+from tests.support.go_tree import Tree
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 SH = support.tool("sh")
 TASK = "lint:go-tidy"
@@ -44,38 +44,6 @@ done
 """
 
 
-class Tree:
-    """A planted repository with a `go` of the row's making."""
-
-    def __init__(self, root: Path, bin_dir: Path, *, env: support.Env) -> None:
-        """Hold the tree, its tool directory, and its environment."""
-        self.dir = root
-        self.bin = bin_dir
-        self.env = env(root.parent / "home")
-        self.log = bin_dir / "log"
-
-    def track(self, *names: str) -> None:
-        """Write each file empty and stage it."""
-        for name in names:
-            path = self.dir / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("")
-        add = ["git", "add", "--", *names]
-        subprocess.run(add, cwd=self.dir, env=self.env, check=True)
-
-    def runs(self) -> list[str]:
-        """Read the planted go's log, the tree's top written as `.`.
-
-        Returns:
-            One `directory|arguments` entry per run, in order.
-
-        """
-        if not self.log.exists():
-            return []
-        text = self.log.read_text()
-        return text.replace(str(self.dir), ".").splitlines()
-
-
 @pytest.fixture
 def tree(
     tmp_path: Path,
@@ -90,23 +58,10 @@ def tree(
         The tree; nothing is on its PATH but the row's `go`.
 
     """
-    base = Path(str(tmp_path)).resolve()
-    root = base / "repo"
-    root.mkdir()
-    bin_dir = base / "bin"
-    bin_dir.mkdir()
-    planted = Tree(root, bin_dir, env=env)
-    (bin_dir / "git").symlink_to(support.tool("git"))
-    for name, value in planted.env.items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.setenv("PATH", str(bin_dir))
-    monkeypatch.setenv("TOP", str(root))
-    monkeypatch.delenv("RED_IN", raising=False)
-    monkeypatch.chdir(root)
+    planted = Tree(tmp_path, env=env, monkeypatch=monkeypatch)
     as_task(TASK)
-    subprocess.run(["git", "init", "-q"], cwd=root, env=planted.env, check=True)
     go = GO.format(sh=SH, log=planted.log, diff=DIFF)
-    store.toolchain(bin_dir / "go", go)
+    store.toolchain(planted.bin / "go", go)
     return planted
 
 

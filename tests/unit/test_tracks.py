@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, launcher, tracks
+from belt import findings, identity, launcher, tracks
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -91,8 +91,6 @@ RENDERED = {
         '| L2 | ["pins","checksums"] | null |\n',
     ),
 }
-LINT_SKIPPED = [f"{LINT}: no tracked security/identity.toml, not the canon, skipped"]
-FIX_SKIPPED = [f"{FIX}: no track data, skipped"]
 MISSING = f"{LINT}: on the canon, and input(s) this render reads are missing:"
 NEVER_SKIPS = "  a canon-only check reds on a missing input, never skips (#738)."
 FAILED = "the render failed, nothing written"
@@ -118,18 +116,16 @@ class Planted:
             ["git", *args], cwd=self.tree, env=self.env, capture_output=True, check=True
         )
 
-    def write(self, rel: str, text: str, *, track: bool = True) -> None:
-        """Write one file, tracked unless asked otherwise."""
+    def write(self, rel: str, text: str) -> None:
+        """Write one file, tracked."""
         path = self.tree / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
-        if track:
-            self.git("add", "--", rel)
+        self.git("add", "--", rel)
 
-    def canon(self, *, identity: bool = True) -> None:
-        """Plant the sources, the stale documents and, unless not, the identity."""
-        if identity:
-            self.write(tracks.IDENTITY, "")
+    def canon(self) -> None:
+        """Plant the identity, the sources and the stale documents."""
+        self.write(identity.DECLARATION, "")
         self.write(tracks.LEVELS, LEVELS)
         self.write(tracks.REQUIREMENTS, REQUIREMENTS)
         for rel, marker in DOCS.items():
@@ -163,17 +159,6 @@ def planted(
         monkeypatch.delenv(name, raising=False)
     monkeypatch.chdir(tmp_path)
     return Planted(tmp_path, env)
-
-
-def test_an_untracked_identity_is_not_the_canon(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """An identity on disk that git does not track: lint skips."""
-    planted.write(tracks.IDENTITY, "", track=False)
-    status = tracks.main(["lint"])
-    out, err = capfd.readouterr()
-    assert status == 0, err
-    assert (out.splitlines(), err) == (LINT_SKIPPED, "")
 
 
 @pytest.mark.parametrize(
@@ -269,23 +254,22 @@ def test_rendered_tables_are_ok(
     assert (out.splitlines(), err) == ([f"{LINT}: ok"], "")
 
 
-@pytest.mark.parametrize("tracked", [[], [tracks.LEVELS], [tracks.REQUIREMENTS]])
-def test_fix_skips_without_both_sources(
-    tracked: list[str],
+@pytest.mark.parametrize("half", ["fix", "lint"])
+def test_a_tree_that_is_not_the_canon_is_skipped(
+    half: str,
     planted: Planted,
     capfd: pytest.CaptureFixture[str],
     as_task: Callable[[str], None],
 ) -> None:
-    """The fixer guards on the data it renders, both sources tracked."""
-    as_task(FIX)
-    planted.canon(identity=False)
-    for rel in tracks.INPUTS[:2]:
-        if rel not in tracked:
-            planted.git("rm", "-q", "--cached", "--", rel)
-    status = tracks.main(["fix"])
+    """Both sources tracked and no identity: neither half runs (#3886)."""
+    as_task(f"{half}:tracks")
+    planted.canon()
+    planted.git("rm", "-q", "--cached", "--", identity.DECLARATION)
+    status = tracks.main([half])
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert (out.splitlines(), err) == (FIX_SKIPPED, "")
+    want = f"{half}:tracks: no tracked security/identity.toml, not the canon, skipped\n"
+    assert (out, err) == (want, "")
     assert planted.read("docs/direction.md") == doc("direction")
 
 
@@ -293,7 +277,7 @@ def test_fix_renders_every_table(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The fixer writes each table between its markers, prose untouched."""
-    planted.canon(identity=False)
+    planted.canon()
     status = tracks.main(["fix"])
     out, err = capfd.readouterr()
     assert status == 0, err
@@ -364,7 +348,7 @@ def test_a_source_that_is_not_utf8_is_said_by_the_loader(
 ) -> None:
     """Bytes that are not UTF-8: the loader's refusal, named, at 0."""
     as_task(FIX)
-    planted.canon(identity=False)
+    planted.canon()
     (planted.tree / tracks.LEVELS).write_bytes(b"\xff")
     status = tracks.main(["fix"])
     out, err = capfd.readouterr()
@@ -382,7 +366,7 @@ def test_a_document_that_is_not_utf8_is_said_by_the_loader(
 ) -> None:
     """A document's bytes that are not UTF-8: the loader's refusal, named, at 0."""
     as_task(FIX)
-    planted.canon(identity=False)
+    planted.canon()
     (planted.tree / "docs/build-track.md").write_bytes(b"\xff")
     status = tracks.main(["fix"])
     out, err = capfd.readouterr()
@@ -393,20 +377,22 @@ def test_a_document_that_is_not_utf8_is_said_by_the_loader(
     )
 
 
-def test_a_document_gone_from_disk_is_a_failed_render(
+@pytest.mark.parametrize("gone", ["docs/build-track.md", tracks.LEVELS])
+def test_an_input_gone_from_disk_is_a_failed_render(
+    gone: str,
     planted: Planted,
     capfd: pytest.CaptureFixture[str],
     as_task: Callable[[str], None],
 ) -> None:
     """Tracked but deleted from the tree: fix names the file, at 0."""
     as_task(FIX)
-    planted.canon(identity=False)
-    (planted.tree / "docs/build-track.md").unlink()
+    planted.canon()
+    (planted.tree / gone).unlink()
     status = tracks.main(["fix"])
     out, err = capfd.readouterr()
     assert status == 0
     assert err == ""
-    want = f"{FIX}: {FAILED}: docs/build-track.md: [Errno 2] "
+    want = f"{FIX}: {FAILED}: {gone}: [Errno 2] "
     assert out.startswith(want), out
 
 

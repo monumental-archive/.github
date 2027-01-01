@@ -35,7 +35,6 @@ from belt import (
 from belt.skipped import skipped
 
 NAME = "lint:gate-surface"
-STUB = ".github/workflows/publish.yml"
 
 
 def main(argv: list[str]) -> int:
@@ -52,12 +51,12 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt gate-surface-lint", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    if not tracked.has(STUB):
+    if not tracked.has(gate_surface.STUB):
         return skipped("no publish.yml, nothing is published from here")
     if not selections.selected("cargo-manifests"):
         return skipped("no Cargo.toml tracked")
     surface = rust_task.surface()
-    stub = Path(STUB)
+    stub = Path(gate_surface.STUB)
     found = gate_surface.invariant(stub, publish_stub.publish_calls(stub), surface)
     if found:
         raise findings.RefusedError(

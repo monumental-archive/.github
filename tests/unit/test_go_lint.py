@@ -8,8 +8,6 @@ Each branch's message is asserted whole, and each run's directory and
 cache read back from the log.
 """
 
-import subprocess
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -17,9 +15,11 @@ import pytest
 from belt import findings, go_lint, launcher, tracked
 from tests.support import shared as support
 from tests.support import standins
+from tests.support.go_tree import Tree
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 
 TASK = "lint:go"
@@ -47,39 +47,6 @@ done
 """
 
 
-class Tree:
-    """A planted repository with tools of the row's making."""
-
-    def __init__(self, root: Path, bin_dir: Path, *, env: support.Env) -> None:
-        """Hold the tree, its tool directory, and its environment."""
-        self.dir = root
-        self.bin = bin_dir
-        self.env = env(root.parent / "home")
-        self.log = bin_dir / "log"
-
-    def track(self, *names: str) -> None:
-        """Write each file empty and stage it."""
-        for name in names:
-            path = self.dir / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("")
-        add = ["git", "add", "--", *names]
-        subprocess.run(add, cwd=self.dir, env=self.env, check=True)
-
-    def runs(self) -> list[str]:
-        """Read the planted linter's log, the tree's top written as `.`.
-
-        Returns:
-            One `directory|cache|arguments` entry per run, in order.
-
-        """
-        if not self.log.exists():
-            return []
-        top = str(self.dir.resolve())
-        text = self.log.read_text()
-        return text.replace(top, ".").splitlines()
-
-
 @pytest.fixture
 def tree(
     tmp_path: Path,
@@ -94,23 +61,11 @@ def tree(
         The tree; nothing is on its PATH but the row's tools.
 
     """
-    base = Path(str(tmp_path)).resolve()
-    root = base / "repo"
-    root.mkdir()
-    bin_dir = base / "bin"
-    bin_dir.mkdir()
-    planted = Tree(root, bin_dir, env=env)
-    (bin_dir / "git").symlink_to(support.tool("git"))
-    for name, value in planted.env.items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.setenv("PATH", str(bin_dir))
-    monkeypatch.setenv("TOP", str(root))
+    planted = Tree(tmp_path, env=env, monkeypatch=monkeypatch)
     monkeypatch.setenv("LINT_LOG", str(planted.log))
-    monkeypatch.chdir(root)
     as_task(TASK)
-    subprocess.run(["git", "init", "-q"], cwd=root, env=planted.env, check=True)
-    store.toolchain(bin_dir / "go", GO)
-    store.plant(bin_dir / "golangci-lint", LINTER)
+    store.toolchain(planted.bin / "go", GO)
+    store.plant(planted.bin / "golangci-lint", LINTER)
     planted.track(".golangci.yml")
     return planted
 
@@ -173,12 +128,7 @@ def test_no_config_is_red_before_any_run(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Without .golangci.yml the linter runs five linters, so it never runs."""
-    subprocess.run(
-        ["git", "rm", "-q", "--cached", ".golangci.yml"],
-        cwd=tree.dir,
-        env=tree.env,
-        check=True,
-    )
+    tree.git("rm", "-q", "--cached", ".golangci.yml")
     tree.track("go.mod")
     assert judged(capfd) == (1, "", NO_CONFIG)
     assert tree.runs() == []
@@ -206,12 +156,7 @@ def test_no_linter_and_no_config_are_both_said(
 ) -> None:
     """Two missing inputs are each said, then red once, and nothing runs."""
     (tree.bin / "golangci-lint").unlink()
-    subprocess.run(
-        ["git", "rm", "-q", "--cached", ".golangci.yml"],
-        cwd=tree.dir,
-        env=tree.env,
-        check=True,
-    )
+    tree.git("rm", "-q", "--cached", ".golangci.yml")
     tree.track("go.mod")
     assert judged(capfd) == (1, "", NO_LINTER + lacks() + NO_CONFIG)
 
@@ -221,12 +166,7 @@ def test_the_missing_linter_and_config_raise_one_refusal_each(
 ) -> None:
     """A group of the two refusals, in that order, before any module runs."""
     (tree.bin / "golangci-lint").unlink()
-    subprocess.run(
-        ["git", "rm", "-q", "--cached", ".golangci.yml"],
-        cwd=tree.dir,
-        env=tree.env,
-        check=True,
-    )
+    tree.git("rm", "-q", "--cached", ".golangci.yml")
     tree.track("go.mod")
     with pytest.RaisesGroup(
         findings.RefusedError,
