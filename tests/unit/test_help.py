@@ -86,9 +86,6 @@ RULES = {
         "lint:fuzz-build, and the committed corpus of a cargo-fuzz target (#1889)."
     ),
     "fuzz-search-go": "Run the scheduled Go fuzz search",
-    "gate-cache-prune": (
-        "Delete the cache entries a push to the default branch has replaced (#3908)."
-    ),
     "gate-surface-lint": (
         "lint:gate-surface: every crate the publish path builds is compiled by the\n"
         "gate."
@@ -505,6 +502,17 @@ positional arguments:
 
 options:
   -h, --help            show this help message and exit
+""",
+    "gate-cache-prune": """\
+usage: belt gate-cache-prune [-h] [KEY]
+
+Delete the cache entries a push to the default branch has replaced (#3908).
+
+positional arguments:
+  KEY         the key just saved: delete what it replaced, and nothing else
+
+options:
+  -h, --help  show this help message and exit
 """,
     "gate-config": """\
 usage: belt gate-config [-h] directory

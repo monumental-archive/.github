@@ -2629,11 +2629,8 @@ def test_planted_breaches_are_named() -> None:
         (
             "a job output",
             (
-                "    timeout-minutes: 30\n    env:\n      # The checkout is the one",
-                (
-                    "    timeout-minutes: 30\n    outputs:\n      x: y\n"
-                    "    env:\n      # The checkout is the one"
-                ),
+                "    env:\n      # The checkout is the one",
+                "    outputs:\n      x: y\n    env:\n      # The checkout is the one",
             ),
             "gate: declares a job output, which one leg's result overwrites",
         ),
