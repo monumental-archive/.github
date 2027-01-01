@@ -64,7 +64,7 @@ def test_a_program_is_staged_from_the_real_cargo_s_message(
 def test_the_real_toolchain_answers_for_a_shipped_crate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: support.Track
 ) -> None:
-    """Cargo's own graph is walked, and the toolchain holds its notices (#3446).
+    """Both of cargo's answers are read, and the toolchain holds its notices (#3446).
 
     A target that links no musl asks for no more: it needs no standard
     library of its own installed.

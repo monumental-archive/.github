@@ -1,10 +1,11 @@
-"""What `cargo metadata` prints, drawn: a workspace, its graph and its targets.
+"""What cargo says of a workspace, drawn: its packages, its graph and its builds.
 
 One generator for every property whose code reads cargo's account of a
 workspace (#3688): `WORKSPACES`. A row asks the drawn `Workspace` what is
-true of it (`members`, `defaults`, a package's `majors`, `reached`) and hands
-the code its `document()`, so what a row expects is never read back out of
-the JSON.
+true of it (`members`, `defaults`, a package's `majors`, `reached`, `built`)
+and hands the code its `document()`, which `cargo metadata` prints, or its
+`tree()`, which `cargo tree` does, so what a row expects is never read back
+out of either.
 
 What is drawn is what cargo can print. A package is a member, or another
 party's from a registry. Two may share a name, never a name and a version,
@@ -13,7 +14,9 @@ One member may be at the workspace's root. Each package declares features, a
 `rust-version` or none, where it publishes, a licence expression, a licence
 file, both or neither, and the cargo-fuzz marker or not. It has targets, and
 edges to any packages, cycles among them, of cargo's three kinds, for every
-platform or for one.
+platform or for one. An edge may be off: an optional dependency that a
+feature names weakly and nothing turns on, which cargo locks, and so prints
+in the graph of its metadata, and does not build (#3974).
 
 Of the other fields cargo prints, one module of the belt reads a target's
 `doctest`, and one the keys `[workspace.package]` can give; a row of theirs
@@ -29,12 +32,16 @@ the ordinary suite (`mise run test`) never imports this file.
 import json
 import subprocess
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 from unittest import mock
 
 from hypothesis import given
 from hypothesis import strategies as st
 
 from belt import cargo_workspace
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
 
 ROOT = "/ws"
 REGISTRY = "/home/me/.cargo/registry/src/index"
@@ -56,6 +63,15 @@ PUBLISH = st.sampled_from([None, (), (CRATES_IO,), ("ours",), ("ours", CRATES_IO
 # cargo's kinds of a dependency edge; None is a normal one.
 KINDS: st.SearchStrategy[str | None] = st.sampled_from([None, "build", "dev"])
 PLATFORMS = st.sampled_from([None, "cfg(windows)", "aarch64-apple-darwin"])
+# What `cargo tree` is asked for: a triple, or every one.
+TREE_TARGETS = st.sampled_from([
+    "all",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+])
+# The word `cargo tree -e` takes for each kind, in the order it prints them.
+TREE_EDGES: dict[str, str | None] = {"normal": None, "build": "build", "dev": "dev"}
 # The kinds of one target, as cargo lists them: a library's may be several.
 TARGET_KINDS: st.SearchStrategy[tuple[str, ...]] = st.sampled_from([
     ("bench",),
@@ -81,6 +97,25 @@ class Edge:
     kinds: tuple[str | None, ...]
     # The platform it is for, as its manifest spells it; None for every one.
     target: str | None
+    # Locked, and turned on by no feature.
+    off: bool
+
+    def followed(self, edges: str, target: str) -> bool:
+        """Say whether `cargo tree -e <edges> --target <target>` follows it.
+
+        Returns:
+            True where it is on, of one of the kinds and for the target.
+
+        """
+        there = self.target in {None, target} or (
+            self.target == "cfg(windows)" and "windows" in target
+        )
+        kinds = {TREE_EDGES[word] for word in edges.split(",")}
+        return (
+            not self.off
+            and (there or target == "all")
+            and bool(kinds & set(self.kinds))
+        )
 
 
 @dataclass(frozen=True)
@@ -127,6 +162,13 @@ class Package:
         """Where its Cargo.toml is."""
         above = ROOT if self.member else REGISTRY
         return above if self.directory == "." else f"{above}/{self.directory}"
+
+    @property
+    def line(self) -> str:
+        """The package as `cargo tree` prints it: a registry's with no source."""
+        macro = any("proc-macro" in kinds for _, kinds in self.targets)
+        source = f" ({self.manifest_directory})" if self.member else ""
+        return f"{self.name} v{self.version}{' (proc-macro)' * macro}{source}"
 
     @property
     def majors(self) -> list[int]:
@@ -178,22 +220,73 @@ class Workspace:
         """The workspace's own packages, in cargo's order."""
         return [package for package in self.packages if package.member]
 
-    def reached(self, start: Package, *kinds: str | None) -> set[str]:
-        """Grow what a package reaches by edges of these kinds until it stops.
+    def grown(self, start: set[str], follows: Callable[[Edge], bool]) -> set[str]:
+        """Grow a set of packages by the edges followed until it stops.
 
         Returns:
-            The ids, the package's own left out.
+            The ids, those of the start among them.
 
         """
-        found = {start.id}
+        found = {*start}
         for _ in self.packages:
             found |= {
                 edge.to
                 for package in found
                 for edge in self.edges[package]
-                if set(kinds) & set(edge.kinds)
+                if follows(edge)
             }
+        return found
+
+    def reached(self, start: Package, *kinds: str | None) -> set[str]:
+        """Name what a package reaches in the locked graph by edges of these kinds.
+
+        Returns:
+            The ids, the package's own left out.
+
+        """
+        found = self.grown({start.id}, lambda edge: bool({*kinds} & {*edge.kinds}))
         return found - {start.id}
+
+    def built(self, starts: Sequence[Package], edges: str, target: str) -> set[str]:
+        """Name what cargo builds for these packages, asked as `tree` is.
+
+        Returns:
+            The ids, the packages' own among them.
+
+        """
+        ids = {package.id for package in starts}
+        return self.grown(ids, lambda edge: edge.followed(edges, target))
+
+    def tree(self, starts: Sequence[Package], edges: str, target: str) -> str:
+        """Write what `cargo tree --prefix none --format {p}` prints for packages.
+
+        `edges` and `target` are its `-e` and `--target`. Each package's tree
+        is printed depth first, a blank line between two, and a crate whose
+        dependencies are printed above is marked and printed without them
+        (cargo 1.100.1).
+
+        Returns:
+            The text.
+
+        """
+        held = {package.id: package for package in self.packages}
+        above: set[str] = set()
+
+        def under(package: Package) -> list[str]:
+            on = [
+                held[edge.to]
+                for word in TREE_EDGES
+                if word in edges.split(",")
+                for edge in self.edges[package.id]
+                if edge.followed(word, target)
+            ]
+            if package.id in above:
+                return [f"{package.line}{' (*)' if on else ''}"]
+            above.add(package.id)
+            return [package.line, *(line for each in on for line in under(each))]
+
+        trees = ["".join(f"{line}\n" for line in under(each)) for each in starts]
+        return "\n".join(trees)
 
     def document(self) -> dict[str, object]:
         """Write the workspace as `cargo metadata` prints it, its graph resolved.
@@ -292,7 +385,7 @@ def draw_workspace(draw: st.DrawFn) -> Workspace:
         on = draw(st.lists(st.sampled_from(packages), unique=True, max_size=3))
         kinds = st.lists(KINDS, min_size=1, max_size=3, unique=True).map(tuple)
         edges[package.id] = tuple(
-            Edge(to.id, draw(kinds), draw(PLATFORMS)) for to in on
+            Edge(to.id, draw(kinds), draw(PLATFORMS), draw(st.booleans())) for to in on
         )
     defaults = tuple(p for p in packages if p.member and draw(st.booleans()))
     return Workspace(tuple(packages), edges, defaults)

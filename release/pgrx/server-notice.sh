@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copy PostgreSQL's own notice out of the build container (#3448). pgrx
 # compiles wrappers of the server headers' inline functions into every
-# extension, and PostgreSQL is no crate, so cargo's graph, which names
+# extension, and PostgreSQL is no crate, so cargo's tree, which names
 # the rest of what is compiled in, cannot name it. The headers' own
 # Debian package holds the notice, and it is carried whole. An image may
 # be set to leave documentation out at install, so the file is looked
