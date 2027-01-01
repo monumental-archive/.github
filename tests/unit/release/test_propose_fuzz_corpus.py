@@ -49,6 +49,7 @@ TITLE = "test: add inputs that reach new code"
 CORPUS = "fuzz/corpus/parse_marker"
 SEEDS = "internal/policy/testdata/fuzz/FuzzLoad"
 SUMMARY = "- `parse_marker`: corpus 10% to 11%"
+REPORTED = f"`fuzz-parse-marker`:\n\n{SUMMARY}"
 OPENING = (
     "The scheduled fuzz search kept these inputs (#1897):\n\n"
     "each raised its target's corpus coverage, or crashed it.\n\n"
@@ -346,7 +347,7 @@ def test_what_was_staged_is_planned_with_reads_alone(forge: Forge) -> None:
         f"{CORPUS}/abc": b"raise",
         f"{SEEDS}/crash-f00d": b"go test fuzz v1\n",
     }
-    assert forge.words.read_text() == f"{OPENING}{SUMMARY}\n\n{CLOSING}"
+    assert forge.words.read_text() == f"{OPENING}{REPORTED}\n\n{CLOSING}"
 
 
 def test_a_target_that_reported_replaces_its_directory_and_keeps_its_old_crash_files(
@@ -374,7 +375,7 @@ def test_a_target_that_reported_replaces_its_directory_and_keeps_its_old_crash_f
         f"{CORPUS}/oom-c": b"big",
         f"{CORPUS}/timeout-b": b"slow",
     }
-    assert forge.words.read_text() == f"{OPENING}{SUMMARY}\n\n{CLOSING}"
+    assert forge.words.read_text() == f"{OPENING}{REPORTED}\n\n{CLOSING}"
 
 
 def test_a_target_that_did_not_report_keeps_every_old_file(forge: Forge) -> None:
@@ -391,7 +392,7 @@ def test_a_target_that_did_not_report_keeps_every_old_file(forge: Forge) -> None
         "2 corpus file(s) to propose, every one at a corpus path\n"
     )
     assert forge.words.read_text() == (
-        f"{OPENING}{SUMMARY}\n\n"
+        f"{OPENING}{REPORTED}\n\n"
         "- `FuzzLoad` (fuzz-internal-policy-load): did not report on this run;"
         " what was proposed for it is carried as it was\n\n"
         f"{CLOSING}"
@@ -440,6 +441,30 @@ def test_a_target_whose_every_leg_reported_was_judged_again(forge: Forge) -> Non
     assert forge.planned() == "writes=true\n"
     assert forge.held() == {f"{CORPUS}/new": b"raise"}
     assert "did not report" not in forge.words.read_text()
+
+
+def test_each_leg_s_summary_says_which_leg_wrote_it(forge: Forge) -> None:
+    """Two platforms of one target: what each reached stands under its name."""
+    (forge.summaries / "fuzz-parse-marker.md").unlink()
+    forge.env["FUZZ_TARGETS"] = TWO_LEGS
+    x64, arm = BOTH
+    forge.reports(x64, "- `parse_marker`: corpus 10% to 11%")
+    forge.reports(arm, "- `parse_marker`: corpus 10% to 14%")
+    forge.plant(f"{CORPUS}/new", "raise")
+    assert forge.planned() == "writes=true\n"
+    assert forge.words.read_text() == (
+        f"{OPENING}"
+        f"`{arm}`:\n\n- `parse_marker`: corpus 10% to 14%\n\n"
+        f"`{x64}`:\n\n- `parse_marker`: corpus 10% to 11%\n\n"
+        f"{CLOSING}"
+    )
+
+
+def test_a_leg_s_name_that_is_not_utf_8_is_written_as_its_escape() -> None:
+    """A runner names its file, so the body can be written whatever it names."""
+    none = propose_fuzz_corpus.Ends({}, [], [])
+    said = propose_fuzz_corpus.body({"fuzz-\udcff": "- kept\n"}, none)
+    assert said == f"{OPENING}`fuzz-\\udcff`:\n\n- kept\n\n{CLOSING}"
 
 
 def test_the_proposals_title_passes_a_list_of_own_parts(
@@ -540,7 +565,7 @@ def test_a_directory_no_target_reads_is_dropped_and_the_body_names_each_path(
         "1 corpus file(s) to propose, every one at a corpus path\n"
     )
     assert forge.words.read_text() == (
-        f"{OPENING}{SUMMARY}\n\n"
+        f"{OPENING}{REPORTED}\n\n"
         "Dropped: no target reads these\n\n"
         "- `fuzz/corpus/gone/a`\n"
         "- `fuzz/corpus/gone/crash-b`\n"
@@ -834,9 +859,9 @@ def test_two_staging_runners_and_one_quiet_one_make_one_proposal(
     assert runners.held() == {f"{CORPUS}/abc": b"r", f"{SEEDS}/f1": b"g"}
     assert runners.words.read_text() == (
         f"{OPENING}"
-        "- `go-FuzzLoad`: 1 kept\n"
-        "- `rust-parse_date`: 0 kept\n"
-        "- `rust-parse_marker`: 1 kept\n\n"
+        "`go-FuzzLoad`:\n\n- `go-FuzzLoad`: 1 kept\n\n"
+        "`rust-parse_date`:\n\n- `rust-parse_date`: 0 kept\n\n"
+        "`rust-parse_marker`:\n\n- `rust-parse_marker`: 1 kept\n\n"
         f"{CLOSING}"
     )
 
@@ -863,7 +888,7 @@ def test_a_summary_loses_only_its_trailing_newlines(forge: Forge, summary: str) 
         (forge.summaries / beside).symlink_to(only)
     forge.planned()
     assert forge.words.read_text() == (
-        f"{OPENING}{summary.rstrip(chr(10))}\n\n{CLOSING}"
+        f"{OPENING}`fuzz-parse-marker`:\n\n{summary.rstrip(chr(10))}\n\n{CLOSING}"
     )
 
 

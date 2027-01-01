@@ -239,8 +239,9 @@ def carry(repo: str, carried: Mapping[str, str], candidates: Path) -> None:
 def body(summaries: Mapping[str, str], old: Ends) -> str:
     """Write the pull request's body.
 
-    Every reporting runner's summary, in name order; then each target
-    carried because it did not report, and each path dropped.
+    Every reporting runner's summary under its leg, in name order, since two
+    platforms' summaries of one target name it alike (#3910); then each
+    target carried because it did not report, and each path dropped.
 
     Returns:
         The body.
@@ -249,7 +250,10 @@ def body(summaries: Mapping[str, str], old: Ends) -> str:
     paragraphs = [
         "The scheduled fuzz search kept these inputs (#1897):",
         "each raised its target's corpus coverage, or crashed it.",
-        "".join(summaries.values()).rstrip("\n"),
+        *(
+            f"`{workflow_command.encodable(leg)}`:\n\n{text}".rstrip("\n")
+            for leg, text in summaries.items()
+        ),
         "\n".join(
             f"- `{target.name}` ({', '.join(target.legs)}): did not report on this run;"
             " what was proposed for it is carried as it was"
