@@ -143,7 +143,8 @@ def filled(policy: Table, module: str) -> Table:
     under(settings, ("gofumpt",))["module-path"] = module
     sections = ["standard", "default", f"prefix({module})"]
     under(settings, ("gci",))["sections"] = sections
-    return whole | {"run": {"relative-path-mode": "gomod"}}
+    run = {"relative-path-mode": "gomod", "allow-parallel-runners": True}
+    return whole | {"run": run}
 
 
 @given(FORBID, RULES, ENTRIES, MODULE)
