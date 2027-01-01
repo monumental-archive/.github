@@ -170,7 +170,7 @@ def script(path: str, text: str) -> list[Finding]:
     return [
         Finding(
             path,
-            text.count("\n", 0, hint.start()) + 1,
+            text[: hint.start()].count("\n") + 1,
             f"script: {hint['tool']} ignore",
         )
         for hint in SCRIPT_HINT.finditer(text)
