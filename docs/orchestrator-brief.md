@@ -113,7 +113,7 @@ You stack and a lane builds: a base and a stack are never asked of a
 lane.
 
 - A lane's base is chosen when its pull request is ready. If what it
-  builds on has landed, it takes the landing in (below) and opens on
+  builds on has landed, it rebases onto main (below) and opens on
   main, in no stack; if that is still open, it opens on that branch.
 - Two pull requests are stacked for one of two reasons, and for no
   other: the upper one uses what the lower one adds, or the two
@@ -124,7 +124,7 @@ lane.
   other's>`.
   - Exit 0: no stack. Its base stays what it builds on.
   - Exit 1: the two conflict. Stack it on the other, and send its lane
-    one message, to merge in the branch below.
+    one message, to rebase onto the branch below.
   - Any other exit: the command failed. Put the command right and run
     it again.
 - To stack: set the base (`gh api -X PATCH
@@ -134,17 +134,17 @@ lane.
   `…/stacks/<n>/unstack` to dissolve one.
 - The test is run once for a pair, when the second of the two opens,
   and never again. Of two pull requests that come to conflict after
-  it, the one that lands second merges main in: the merge queue marks
+  it, the one that lands second rebases onto main: the merge queue marks
   it `UNMERGEABLE` ("Review, then merge"), and runs the gate on every
   merged result, so a break with no conflict in the text is red there.
 - A need found after a pull request has opened is stacked in that
-  turn: the base, the join, and one message to the upper lane to merge
-  in the branch below. It is not weighed against a gate that starts
+  turn: the base, the join, and one message to the upper lane to
+  rebase onto the branch below. It is not weighed against a gate that starts
   again or an armed pull request. GitHub refuses to change a stack
   with an armed layer (HTTP 422): disarm, stack, arm again.
 - A stack is one line. Of two lanes on one open branch, one is its
   layer and the other only names it as its base: GitHub moves that one
-  onto main when the branch lands, and its lane takes the landing in
+  onto main when the branch lands, and its lane rebases it onto main
   (below).
 - A pull request that neither uses another's work nor conflicts with
   it is never a layer above it: one red at the bottom holds every
@@ -153,33 +153,30 @@ lane.
   it open on main and need no stack. One a lane needs that nobody
   builds is sent to you, not built: you name its one builder, which
   pushes it as the first commit on its branch, and tell its users only.
-- A stack is brought up to date by merging, as every branch is: main is
-  merged into the bottom layer only, and each layer above merges the
-  layer below it. Main is never merged into a layer above the bottom,
-  because that layer's page then shows main's changes as its own.
-- When a layer lands, GitHub moves the base of the one above onto main.
-  Where it also rebases that branch and force-pushes it, the lane takes
-  the rebased branch before it commits again, with nothing of its own
-  left unpushed. Where it leaves the branch as it is, that branch still
-  holds the landed layer's own commits, and main holds them as one
-  squash commit, so a plain merge of main conflicts on every line the
-  two layers both changed. The lane then takes the landing in, by four
-  merges in this order (the lane prompt has the commands): the landed
-  pull request's last head; main as it was before the squash; the
-  squash itself, keeping the branch's tree (`git merge -s ours`); then
-  main. The first two make the third right: the branch then holds all
-  that the squash holds. Each is a merge commit like any other, and no
-  lane force-pushes (#4024).
+- A stack is kept in one line by rebasing, as every branch is, which
+  is how GitHub keeps one: the bottom layer is rebased onto main, and
+  each layer above onto the layer below it. No branch holds a merge
+  commit, and a layer is never rebased onto main while the layer below
+  it is open. The lane that owns a branch pushes its rebase with
+  `--force-with-lease` (#4024).
+- When a layer lands, GitHub moves the base of the one above onto
+  main, rebases the layers above and force-pushes their branches
+  itself. A lane whose branch GitHub rebased takes the rebased branch
+  before it commits again, with nothing of its own left unpushed.
+  Where GitHub has left a branch as it was, that branch still holds
+  the landed layer's own commits, which main holds as one squash
+  commit: its lane rebases it onto main past them (the lane prompt has
+  the command).
 - Each layer is reviewed on its own diff, and from the bottom up: a
   layer is reviewed, and the stack armed as far as it, once the layer
   below is final. The layers above build meanwhile. A late push to a
-  lower layer is then a merge into work still in hand, and not a second
+  lower layer is then a rebase of work still in hand, and not a second
   review and a second gate of every finished layer above it.
-- A lower layer that moves is no message. A lane merges in what it
+- A lower layer that moves is no message. A lane rebases onto what it
   builds on before each of its own pushes, unasked (the lane prompt).
   You tell a lane once, when the layer below it is final and at which
-  head, and it merges that and pushes; and again only for a merge that
-  conflicts outside its files.
+  head, and it rebases onto that and pushes; and again only for a
+  rebase that conflicts outside its files.
 
 ## Messages
 
@@ -257,7 +254,7 @@ it: do what its next message says, and wait for nobody else.
 
 Your issue is <owner/repo#n>. You build on: <main | the branch of
 lane k | the branch <name>>. Branch from it. When your pull request
-is ready: if that branch has landed, take the landing in (Commits,
+is ready: if that branch has landed, rebase onto main (Commits,
 below) and open on main; if it is still open, open on it. The
 orchestrator sets bases and stacks. You never do.
 
@@ -315,29 +312,26 @@ Heavy runs belong on a runner, never on this machine.
 
 Commits: every commit is SSH-signed and signed off (`git commit -S
 -s`; never type the trailer by hand). Nothing is committed through
-the GitHub API. Bring the branch up to date by merging in what you
-build on, main or the branch of the lane below (a signed, signed-off
-merge commit with a conventional subject), never by a rebase or a
-force-push. Before every push of yours, fetch what you build on and
-merge it in if it has moved: nobody tells you each time it does. The
+the GitHub API. Your branch is one line of your own commits on what
+you build on, main or the branch of the lane below, with no merge
+commit. Bring it up to date by a rebase (`git fetch`, then `git
+rebase -S --fork-point origin/<what you build on>`), and push it with
+`git push --no-verify --force-with-lease`: never a bare `--force`,
+and never to a branch that is not yours. A commit in the rebase that
+is not yours and conflicts is the old form of one below: `git rebase
+--skip`. Before every push of yours, fetch what you build on and
+rebase if it has moved: nobody tells you each time it does. The
 orchestrator tells you once, when the layer below is final.
 
 When the pull request you build on lands, fetch first. If GitHub has
 rebased your branch, take the rebased branch (`git reset --hard
 origin/<your branch>`, with nothing of yours left unpushed), and that
-is all. If it has not, main holds the landed work as one squash
-commit and your branch holds its own commits, so a plain merge of
-main conflicts. Take the landing in by four merges, in this order,
-each a merge commit as above. <n> is the landed pull request:
-  gh api repos/<owner>/<repo>/pulls/<n> -q '.head.sha, .merge_commit_sha'
+is all. If it has not, your branch still holds the landed commits,
+which main holds as one squash commit. Rebase past them, <n> the
+landed pull request, and push:
   git fetch origin main refs/pull/<n>/head
-  git merge <its head>
-  git merge <the squash>^
-  git merge -s ours <the squash>
-  git merge origin/main
-The third keeps your tree, which the first two have made hold all
-that the squash holds. A conflict in the second is a real one, with
-other work on main: resolve it as any merge.
+  gh api repos/<owner>/<repo>/pulls/<n> -q .head.sha
+  git rebase -S --onto origin/main <that head>
 
 The pull request: its title and body are the squash commit. Title
 plus " (#N)" is at most 72 characters; every body line at most 72;
@@ -405,8 +399,8 @@ alone. Another public repository of the org is read from a clone of
 it.
 
 Commits: this machine signs each commit as its own identity, and
-GitHub shows it verified. Commit with `git commit -s`, with no `-S`
-and no identity of your own set: a commit made as anyone else is
+GitHub shows it verified. Commit with `git commit -s`, and rebase,
+with no `-S` and no identity of your own set: a commit made as anyone else is
 unverified. Never create, copy or register a key. The squash commit
 is the owner's, and the merge queue refuses it without his sign-off,
 so the pull request's body ends with this line, after a blank one:
@@ -451,10 +445,11 @@ Ask the user nothing.
   squash commit is the owner's, so the pull request's body ends with
   his `Signed-off-by:` line: without it the merge queue refuses the
   squash, and the pull request's own run does not.
-- A branch is brought up to date by merging in what it builds on, main
-  or the layer below ("Stacks"), never by a rebase that needs a
-  force-push. A force-push needs the owner's word in that lane's
-  session.
+- A branch is one line of commits on what it builds on, main or the
+  layer below ("Stacks"), and is brought up to date by a rebase onto
+  it. The lane that owns the branch pushes the rebase with
+  `--force-with-lease`. No branch holds a merge commit, and nobody
+  force-pushes a branch that is not theirs.
 - The pull request's title and body are the squash commit, and
   `commits:check` holds them to the commit canon, as the lane prompt
   gives it; a fence is hard-wrapped as prose is.
@@ -708,11 +703,12 @@ Runtime failures, audit reds and discoveries.
   pull request drops its arm, and in a stack it drops every layer above
   with it; one arm on the top layer restores them. A pull request in the
   queue shows no arm: read `isInMergeQueue` before re-arming. Re-arm on
-  the lane's message, after reviewing the new commits. When the queue
+  the lane's message, after reviewing the new commits; after a rebase
+  they are what `git range-diff` shows against the head you reviewed. When the queue
   drops one, read the merge-group run before re-arming: a pull request
   that flakes at the head of the queue takes everything behind it down.
   A queue entry marked `UNMERGEABLE` conflicts with one ahead of it: the
-  lane merges main in once that one lands.
+  lane rebases onto main once that one lands.
 - A trivial fix to a pull request under review (a comment, a typo, a
   stray file, a stale reference) goes to the lane, or you make it in a
   local signed commit; anything that changes behaviour goes back to the
@@ -744,8 +740,8 @@ Runtime failures, audit reds and discoveries.
 - Inside a batch a block is "do not merge before", never "do not start
   before" ("Blocks"). GitHub holds that order itself: a layer cannot
   land before the one below, and a pull request based on a branch moves
-  onto main when that branch lands. Its lane takes the landing in
-  ("Stacks"), unasked, so no lane is messaged for a merge.
+  onto main when that branch lands. GitHub rebases it, or its lane
+  does ("Stacks"), unasked, so no lane is messaged for it.
 
 ## Proof economics
 
