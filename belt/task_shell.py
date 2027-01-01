@@ -400,26 +400,26 @@ def is_toml(text: str) -> bool:
     return True
 
 
-def directive(lines: list[str]) -> int:
+def directive(lines: list[str]) -> int | None:
     """Count the lines of the directive the first line opens.
 
     A declaration stands on one. A setting's value may stand on several, each
     opening with the word, as mise reads an array.
 
     Returns:
-        How many; 0 where the line opens none the canon writes, or no line
-        completes its value.
+        How many; None where the line opens none the canon writes, or no
+        line completes its value.
 
     """
     if lines[0].startswith(DECLARATION):
         return 1
     if not KEYED.match(lines[0]):
-        return 0
+        return None
     said = itertools.takewhile(lambda line: line.startswith(WORD), lines)
     texts = itertools.accumulate(
         (line.removeprefix(WORD) for line in said), "{}\n{}".format
     )
-    return next((n for n, text in enumerate(texts, 1) if is_toml(text)), 0)
+    return next((n for n, text in enumerate(texts, 1) if is_toml(text)), None)
 
 
 def misread(source: str) -> list[int]:
@@ -434,7 +434,7 @@ def misread(source: str) -> list[int]:
     at = 0
     while at < len(lines):
         held = directive(lines[at:])
-        if not held and TAKEN.match(lines[at]):
+        if held is None and TAKEN.match(lines[at]):
             found.append(at + 1)
         at += held or 1
     return found
