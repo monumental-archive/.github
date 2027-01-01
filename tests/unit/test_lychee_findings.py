@@ -317,7 +317,7 @@ def test_the_tracked_markdown_is_handed_after_the_delivered_config(
     _out, err = capfd.readouterr()
     assert status == 0, err
     config = str(MISE / "lychee.toml")
-    assert [line.split("\t") for line in adapter.tool.log.read_text().splitlines()] == [
+    assert [line.split("\t") for line in adapter.tool.logged()] == [
         [
             "--format",
             "json",
@@ -343,7 +343,7 @@ def test_no_markdown_tracked_is_the_task_s_skip(
         0,
         (f"{TASK}: no markdown tracked, skipped\n", ""),
     )
-    assert not adapter.tool.log.exists()
+    assert adapter.tool.logged() == []
 
 
 @pytest.mark.parametrize(

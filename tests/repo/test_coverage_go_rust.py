@@ -280,6 +280,18 @@ class RustOneRun(OneRun):
         "STUB_FILES": "crates/core/src/lib.rs:20:18",
     }
 
+    def __init__(
+        self,
+        *,
+        env: support.Env,
+        rustc: support.Rustc,
+        store: standins.Store,
+        track: support.Track,
+    ) -> None:
+        """Hold the planter of the stand-in compiler beside the others."""
+        super().__init__(env=env, store=store, track=track)
+        self.plant_rustc = rustc
+
     def plant(self, base: Path, *, command: str) -> Path:
         """Plant a Rust-shaped tree whose test task counts its runs.
 
@@ -289,6 +301,7 @@ class RustOneRun(OneRun):
         """
         self.store.toolchain(base / "stubs" / "cargo", CARGO)
         self.store.toolchain(base / "stubs" / "rustup", RUSTUP)
+        self.plant_rustc(base / "stubs")
         files = {
             "Cargo.toml": "[workspace]\n",
             ".coverage-floor": floor_of("rust"),
@@ -299,20 +312,18 @@ class RustOneRun(OneRun):
 
 @pytest.fixture
 def rust_one_run(
-    tmp_path: Path,
     env: support.Env,
     rustc: support.Rustc,
     store: standins.Store,
     track: support.Track,
 ) -> RustOneRun:
-    """Give each row its own RustOneRun, the stand-in compiler planted.
+    """Give each row its own RustOneRun.
 
     Returns:
         The row's RustOneRun.
 
     """
-    rustc(tmp_path / "stubs")
-    return RustOneRun(env=env, store=store, track=track)
+    return RustOneRun(env=env, rustc=rustc, store=store, track=track)
 
 
 def calls(base: Path) -> list[str]:

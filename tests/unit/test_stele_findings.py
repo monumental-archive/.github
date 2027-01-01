@@ -349,9 +349,7 @@ def test_arguments_pass_unchanged_after_json(
     status = stele_findings.main(["assert", "evidence", "--", *args])
     _out, err = capfd.readouterr()
     assert status == 0, err
-    assert adapter.tool.log.read_text().splitlines() == [
-        "\t".join(["assert", "evidence", "--json", *args])
-    ]
+    assert adapter.tool.logged() == ["\t".join(["assert", "evidence", "--json", *args])]
 
 
 @pytest.mark.parametrize(

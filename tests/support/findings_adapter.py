@@ -1,8 +1,9 @@
 """Where a command that reads a tool's report into findings runs (#1935, #1955).
 
-The rows of `belt lychee-findings` and `belt stele-findings` stand a stub of
-the tool on PATH and a findings file of their own, as the task that runs the
-command does, and read back the records it appended.
+The rows of `belt arbitre-findings`, `belt lychee-findings` and `belt
+stele-findings` stand a stub of the tool on PATH and a findings file of their
+own, as the task that runs the command does, and read back the records it
+appended. `records` reads any findings file, the writers' own rows' too.
 """
 
 import os
