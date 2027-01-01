@@ -12,7 +12,8 @@ belt/deny_audit.py) in this process, ended as the launcher ends it,
 in a planted git tree with two
 roots: `Cargo.toml`, and `fuzz/Cargo.toml` as its own workspace, each
 with its lock and its deny.toml. cargo, cargo-deny and stele are stubs
-that log their arguments: cargo answers `locate-project` by path; the
+that log their arguments: cargo answers `locate-project` by path, and
+`metadata` with the row's account of the workspace; the
 command starts cargo-deny as `cargo deny` does; cargo-deny refuses the
 root PLANT_DENY_FAILS names and otherwise passes (its advisories scan
 writes JSON to stderr and exits 1, as the real one does for a finding),
@@ -22,6 +23,7 @@ run. Each refusing row asserts its message (#650). What the real
 cargo-deny says of a dead allowance is tests/repo/test_deny_lint.py's.
 """
 
+import functools
 import json
 import os
 import subprocess
@@ -75,6 +77,7 @@ case "$1" in
     esac
     exit 0
     ;;
+  metadata) printf '%s' "$(<"${PLANT_METADATA}")" && exit ;;
 esac
 printf 'cargo %s\\n' "$*" >> "${PLANT_LOG}"
 case "$1" in
@@ -89,6 +92,10 @@ printf '%s\\n' "$(<"$5")" > "${PLANT_LOG}.${3//\\//-}.${5##*/}"
 if [[ $* == *" bans" ]]; then
   echo "planted: bans pass"
   echo "planted: bans pass" >&2
+fi
+if [[ ${5##*/} == "${PLANT_CONFIG_FAILS:-}" ]]; then
+  echo "error: planted: rejected under ${5##*/}"
+  exit 7
 fi
 if [[ $3 == "${PLANT_DENY_FAILS:-}" ]]; then
   echo "error: planted: rejected licence in $3"
@@ -392,6 +399,73 @@ def test_a_stale_skip_tree_in_the_fuzz_file_is_named_with_its_root(
     assert len(variant) == 1, calls
     fuzz = "cargo-deny deny --manifest-path fuzz/Cargo.toml"
     assert variant[0].startswith(fuzz), variant
+
+
+# A workspace with the crate cargo-hakari generates (#3949).
+HACKED = {
+    "Cargo.toml": '[workspace]\nmembers = ["hack"]\n',
+    "Cargo.lock": "# planted\n",
+    "deny.toml": '[[bans.skip-tree]]\ncrate = "cc"\n',
+    ".config/hakari.toml": 'hakari-package = "hack"\n',
+    "hack/Cargo.toml": '[package]\nname = "hack"\n\n### BEGIN HAKARI SECTION\n',
+}
+RULE = f"cargo-deny deny --manifest-path Cargo.toml --config {deny_config.RULE}.toml"
+
+
+def account(planted: Planted) -> None:
+    """Give cargo's account of HACKED's one member."""
+    path = planted.tmp / "metadata.json"
+    package = {
+        "id": "path+file:///w/hack#0.1.0",
+        "name": "hack",
+        "version": "0.1.0",
+        "manifest_path": str(planted.root / "hack" / "Cargo.toml"),
+    }
+    document = {"packages": [package], "workspace_members": [package["id"]]}
+    path.write_text(json.dumps(document))
+    planted.make_env = functools.partial(planted.make_env, PLANT_METADATA=str(path))
+
+
+def test_a_generated_crate_has_the_rule_of_its_own_call(planted: Planted) -> None:
+    """The check, the rule alone, then the skip-tree's: two of them lifted."""
+    account(planted)
+    done, calls = planted.run_task("lint:deny", HACKED)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "lint:deny: skip-tree no longer needed: cc\n" in done.stderr
+    assert [placed(c) for c in calls if c.startswith("cargo-deny ")] == [
+        lint_call("Cargo.toml"),
+        f"{RULE} {GATE} bans",
+        f"{RULE.replace(deny_config.RULE, 'without-0')} {GATE} bans",
+    ]
+    duplicates = [
+        decoded.as_object(
+            decoded.as_object(
+                decoded.toml_file(Path(f"{planted.log}.Cargo.toml.{name}.toml"))[
+                    "bans"
+                ],
+                "bans",
+            )[deny_config.RULE],
+            deny_config.RULE,
+        )["duplicates"]
+        for name in ("deny", deny_config.RULE, "without-0")
+    ]
+    assert duplicates == ["allow", "deny", "allow"]
+
+
+@pytest.mark.parametrize("red", ["deny.toml", f"{deny_config.RULE}.toml"])
+def test_either_call_reds_a_workspace_with_a_generated_crate(
+    planted: Planted, red: str
+) -> None:
+    """Both are made whichever is red, and no skip-tree is judged after one."""
+    account(planted)
+    planted.make_env = functools.partial(planted.make_env, PLANT_CONFIG_FAILS=red)
+    done, calls = planted.run_task("lint:deny", HACKED)
+    assert (done.returncode, done.stderr.count("no longer needed")) == (1, 0)
+    assert f"rejected under {red}" in done.stdout
+    assert [placed(c) for c in calls if c.startswith("cargo-deny ")] == [
+        lint_call("Cargo.toml"),
+        f"{RULE} {GATE} bans",
+    ]
 
 
 def test_a_lock_with_no_manifest_is_red(planted: Planted) -> None:

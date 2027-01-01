@@ -46,6 +46,24 @@ targets, and an empty list of build scripts where the repository lists
 none, since cargo-deny lets every one run with no list. The lists are
 first, so a line cargo-deny names is that line of the repository's file.
 
+**A crate cargo-hakari generates is judged like any other, but for one
+rule, and no list names it (#3949).** The tool writes the crate's
+manifest, with a version and features of its own for each outside package
+the members use, and `[bans.workspace-dependencies]` asks a person to
+write each once, in the workspace's table. So where `.config/hakari.toml`
+is tracked beside a workspace's manifest, `lint:deny` makes two calls. The
+first judges bans, licences and sources over the whole graph, with that
+table's `duplicates` at `"allow"`: a package only the generated manifest
+names, a stale entry or a line written by hand, is judged by its licence,
+its source, its build script and its versions. The second holds that table
+alone, as the policy has it, over the graph without the generated crate.
+The audits take the whole graph. The crate is the one the config's
+`hakari-package` names, and it has to be a member of the workspace whose
+manifest holds the tool's section (`### BEGIN HAKARI SECTION`), or the
+config is refused by name. It ends when a stable cargo has
+`resolver.feature-unification = "workspace"` (rust-lang/cargo#14774): the
+repositories then drop the tool, and the canon this rule.
+
 The targets are derived: the one each platform of the repository's
 `shards.toml` compiles for (x86-64 Linux where it names none), and each
 its `.github/canon.toml` declares for a class it ships. A crate that only

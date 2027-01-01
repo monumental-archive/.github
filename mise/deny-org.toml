@@ -71,7 +71,9 @@ allow-wildcard-paths = true
 
 [bans.workspace-dependencies]
 # A dependency two members share is written once, in the workspace's table,
-# and one no member uses is not there.
+# and one no member uses is not there. Where cargo-hakari generates a member,
+# the belt holds this table in a call of its own without that crate, and
+# writes "allow" for `duplicates` in the other (#3949).
 duplicates = "deny"
 include-path-dependencies = true
 unused = "deny"
