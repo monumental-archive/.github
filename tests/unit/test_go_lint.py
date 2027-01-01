@@ -46,10 +46,12 @@ printf '{"Module": {"Path": "%s"}}' "$module"
 """
 # The planted golangci-lint: log where it ran, its cache and arguments, the
 # config last, and keep that config, a line with no end; then exit 3 in each
-# module RED_IN names, paths from the tree's top.
+# module RED_IN names, paths from the tree's top. It reads a config's format
+# from the ending of its name, as the real one does, and here only JSON's.
 LINTER = """#!/bin/sh
 here=$(pwd -P)
 for config; do :; done
+case "$config" in *.json) ;; *) exit 3 ;; esac
 given="$*"
 printf '%s|%s|%s\\n' "$here" "$GOLANGCI_LINT_CACHE" "${given% "$config"}" >> "$LINT_LOG"
 read -r held < "$config"
