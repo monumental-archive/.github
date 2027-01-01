@@ -102,7 +102,10 @@ CARGO_FUZZ = "#!/usr/bin/env bash\nexit 99\n"
 # with git's variables, to cargo-git.log, and with its release profile,
 # to cargo-profile.log. STUB_CRASH crashes
 # the search of every target, or of STUB_CRASH_ONLY's alone;
-# STUB_QUIET_CRASH prints no line saying what crashed.
+# STUB_QUIET_CRASH prints no line saying what crashed. STUB_SLOW is the
+# seconds one input of the target takes: at the search's `-timeout`, or
+# at libFuzzer's own 1200 where it is given none, the search ends as
+# libFuzzer ends it, in the lines a real one printed (#3909).
 CARGO = """\
 #!/usr/bin/env bash
 echo "$*" >> "${STUB_DIR}/cargo.log"
@@ -145,6 +148,19 @@ case "$1 ${2:-}" in
     echo "#2\tINITED cov: 10 ft: 10 corp: 1/1b"
     echo "#9\tNEW    cov: 12 ft: 12 corp: 2/2b"
     [[ -z ${STUB_SEARCH_FAIL:-} ]] || exit 1
+    limit=1200
+    for arg in "$@"; do
+      case "${arg}" in -timeout=*) limit=${arg#*=} ;; *) ;; esac
+    done
+    if ((${STUB_SLOW:-0} >= limit)); then
+      mkdir -p "fuzz/artifacts/${target}"
+      printf S > "fuzz/artifacts/${target}/timeout-02aa629c"
+      echo "ALARM: working on the last Unit for ${limit} seconds"
+      echo "       and the timeout value is ${limit} (use -timeout=N to change)"
+      echo "==1== ERROR: libFuzzer: timeout after ${limit} seconds"
+      echo "SUMMARY: libFuzzer: timeout"
+      exit 70
+    fi
     if [[ -n ${STUB_CRASH:-} && ${STUB_CRASH_ONLY:-${target}} == "${target}" ]]; then
       mkdir -p "fuzz/artifacts/${target}"
       for name in ${STUB_CRASH}; do
@@ -1022,7 +1038,7 @@ def test_a_crash_is_staged_into_the_corpus_and_the_run_is_red(
     assert result.returncode == 1, result.stdout
     assert search_case.staged() == ["fuzz/corpus/parse_marker/crash-0badc0de"]
     assert (
-        "audit:fuzz: fuzz/corpus/parse_marker/crash-0badc0de: parse_marker crashed"
+        "audit:fuzz: fuzz/corpus/parse_marker/crash-0badc0de: parse_marker failed;"
         in result.stderr
     )
     assert "failing target(s)" not in result.stderr
@@ -1456,10 +1472,10 @@ def test_a_rust_crash_names_its_input_and_quotes_the_panic(
     crash = found[0]
     assert crash["subject"] == "fuzz/corpus/parse_marker/crash-abc"
     assert crash["message"] == (
-        "parse_marker crashed; its input is staged at"
+        "parse_marker failed; its input is staged at"
         " fuzz/corpus/parse_marker/crash-abc for repo-deep-tests.yml to propose;"
         " replay it with: cargo fuzz run parse_marker"
-        " fuzz/artifacts/parse_marker/crash-abc"
+        " fuzz/artifacts/parse_marker/crash-abc -- -timeout=9"
     )
     # Unstamped, from the panic to the SUMMARY line and no further.
     assert detail(crash) == [
@@ -1471,6 +1487,36 @@ def test_a_rust_crash_names_its_input_and_quotes_the_panic(
     panic = "  thread '<unnamed>' panicked at src/lib.rs:7:3:"
     assert panic in search_case.result.stderr
     assert "failing target(s)" not in search_case.result.stderr
+
+
+def test_an_input_past_the_limit_is_kept_as_a_crash_is(search_case: SearchCase) -> None:
+    """Red, its `timeout-` input staged and libFuzzer's words quoted (#3909).
+
+    Before it the search gave no limit, libFuzzer's own is twenty minutes,
+    and a target that slept this long on one input ran clean.
+    """
+    search_case.rust()
+    search_case.env["STUB_SLOW"] = "9"
+    result = search_case.run_task("audit:fuzz")
+    assert result.returncode == 1, result.stdout
+    kept = "fuzz/corpus/parse_marker/timeout-02aa629c"
+    assert search_case.staged() == [kept]
+    assert (search_case.stage / kept).read_bytes() == b"S"
+    assert result.stderr.startswith(
+        f"audit:fuzz: {kept}: parse_marker failed; its input is staged at {kept} for"
+        " repo-deep-tests.yml to propose; replay it with: cargo fuzz run parse_marker"
+        " fuzz/artifacts/parse_marker/timeout-02aa629c -- -timeout=9\n"
+        "  ==1== ERROR: libFuzzer: timeout after 9 seconds\n"
+        "  SUMMARY: libFuzzer: timeout\n"
+    )
+
+
+def test_an_input_under_the_limit_is_no_finding(search_case: SearchCase) -> None:
+    """One second less, and the search runs clean."""
+    search_case.rust()
+    search_case.env["STUB_SLOW"] = "8"
+    result = search_case.run_task("audit:fuzz")
+    assert (result.returncode, search_case.staged()) == (0, []), result.stderr
 
 
 def test_two_rust_crashes_are_two_findings(search_case: SearchCase) -> None:
@@ -2320,7 +2366,7 @@ def test_a_search_with_no_budget_named_runs_five_hours(
     search = next(
         line for line in search_case.log("cargo") if "-max_total_time" in line
     )
-    assert search.endswith("-- -max_total_time=18000"), search
+    assert search.endswith("-- -max_total_time=18000 -timeout=9"), search
     assert (
         f"audit:fuzz: parse_marker for 18000s under AddressSanitizer ({NIGHTLY})"
         in rust.stdout

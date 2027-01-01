@@ -8,7 +8,7 @@ ordered among the others, and a session fixture set up first would read
 the job's environment before it was cleared (probed on pytest 9.2.0,
 #2706).
 
-- THE ENVIRONMENT (#1508, #857, #2886). While the test files are
+- THE ENVIRONMENT (#1508, #857, #2886, #3881). While the test files are
   collected, and again while each test runs, `os.environ` is cleared to
   `support.environment()`: the variables INHERITED names, HOME and a
   git identity. A test file's import, a `parametrize` list, a collection
@@ -19,7 +19,13 @@ the job's environment before it was cleared (probed on pytest 9.2.0,
   test's teardown, never cleared for the whole run: the run's own
   machinery reads the job's variables (coverage reaches the xdist
   workers through one, and mutmut's next pytest run takes its arguments
-  from `PYTEST_ADDOPTS`).
+  from `PYTEST_ADDOPTS`). The search by coverage (`audit:python-fuzz`) is
+  the other runner of these tests: it collects them with pytest, so that
+  hook holds there, and sets up a test's fixtures without the two around
+  it. The autouse session fixture `hermetic` serves it: set up before any
+  other fixture of ours, it gives the same state, and puts back the job's
+  as the search moves to another test. Under pytest the hooks have done
+  both by then, and it changes nothing.
 - THE WORKING DIRECTORY (#1491). A test that changes directory and
   does not change back fails, by name, at its teardown (after its
   fixtures, so `monkeypatch.chdir` has been undone), and the suite's
@@ -119,6 +125,21 @@ def replace_environment(wanted: dict[str, str]) -> None:
     os.environ.update(wanted)
 
 
+def start_clean() -> dict[str, str]:
+    """Give this process the state a test starts in, whichever runner asks.
+
+    What mise named for another test's tree is forgotten with it.
+
+    Returns:
+        The environment it had, to put back.
+
+    """
+    before = dict(os.environ)
+    replace_environment(support.environment())
+    pinned.toolchain.cache_clear()
+    return before
+
+
 def pytest_configure() -> None:
     """Give mise a shims directory of the run's own (#3815)."""
     os.environ["MISE_SHIMS_DIR"] = tempfile.mkdtemp(prefix="mise-shims-")
@@ -158,12 +179,10 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
 
     Runs first, so every fixture the test takes is set up in the
     environment it is given: the variables INHERITED names, HOME and a
-    git identity. What mise named for another test's tree is forgotten.
+    git identity.
     """
     item.stash[DIRECTORY] = str(Path.cwd())
-    item.stash[ENVIRON] = dict(os.environ)
-    replace_environment(support.environment())
-    pinned.toolchain.cache_clear()
+    item.stash[ENVIRON] = start_clean()
 
 
 @pytest.hookimpl(trylast=True)
@@ -188,6 +207,19 @@ def pytest_runtest_teardown(item: pytest.Item) -> None:
             f" (the suite runs from {start}); take monkeypatch.chdir",
             pytrace=False,
         )
+
+
+@pytest.fixture(scope="session", autouse=True)  # ruff: ignore[pytest-fixture-autouse] -- the state every test starts in
+def hermetic() -> Generator[None]:
+    """Start a test clean under the search by coverage, which runs no hook.
+
+    Yields:
+        Nothing: the session's other fixtures and its tests run cleared.
+
+    """
+    before = start_clean()
+    yield
+    replace_environment(before)
 
 
 @pytest.fixture(scope="session")
@@ -227,14 +259,18 @@ def track() -> support.Track:
 
 
 @pytest.fixture(scope="session")
-def store(tmp_path_factory: pytest.TempPathFactory) -> standins.Store:
+def store() -> Generator[standins.Store]:
     """Give a row the session's stand-in programs (#3250).
 
-    Returns:
+    In a directory of Python's own making: the search by coverage has no
+    `tmp_path_factory` to give (#3881).
+
+    Yields:
         The store: `store.toolchain(bins / "cargo", CARGO)`.
 
     """
-    return standins.Store(tmp_path_factory.mktemp("standins"))
+    with tempfile.TemporaryDirectory(prefix="standins-") as folder:
+        yield standins.Store(Path(folder))
 
 
 @pytest.fixture(scope="session")

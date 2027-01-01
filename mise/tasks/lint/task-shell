@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Task shell lives in files of at most 15 lines: no `run` holds shell, every file opens `#!/usr/bin/env bash` then `set -euo pipefail`, and no task runs `mise run` unanswered or sets a variable it loses there"
+#MISE description="Task shell lives in files of at most 15 lines: no `run` holds shell, every file opens `#!/usr/bin/env bash` then `set -euo pipefail`, no task runs `mise run` unanswered or sets a variable it loses there, and no comment opens as a directive"
 #MISE dir="{{cwd}}"
 #MISE extends="cached"
 #MISE sources=["__main__.py", "belt/**", "mise/**", "**/*mise.toml", "**/*mise.*.toml", "**/*mise/**", "**/mise-tasks/**", "!@gitignore"]
@@ -40,6 +40,13 @@
 # What a task runs is read from shfmt's parse, so a `mise run` in a quoted
 # `"$(…)"` is one and the words in a string or a here-document are not. Red
 # on a task file shfmt cannot parse, in its words (#3621).
+#
+# Red on a comment line that mise reads as a directive (#3969): by mise's own
+# pattern, `#`, `//`, `::` or `--`, spaces or none, then the word MISE or the
+# word USAGE, bracketed or not. `#MISE <key>=<value>` and
+# `#USAGE <declaration>` are directives, and pass. mise warns of an invalid
+# usage spec at each start of a task with such a comment, and a comment
+# wraps there by nobody's choice.
 #
 # Red on a body over the ceiling. No list excuses one (#3097), and there
 # is no per-task ignore: where the logic goes is CONTRIBUTING.md's rule.
