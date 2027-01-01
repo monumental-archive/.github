@@ -19,6 +19,18 @@ rebuilt as sealed specs, except a brief the owner asks for (see Briefs).
 No code, no comments and no action until the full read is done and it
 has been discussed with the owner.
 
+A triage session builds nothing. It does not write the fix, and it never
+runs the whole gate over a design: a lane builds the design, and that
+lane's pull request is what the gate judges. A design built and tested
+here would only be built a second time. What a triage session runs is
+what it needs to be sure of a point: a measurement, a probe (step 1),
+or the one check, test or linter the point turns on, each as small as
+the question it answers. Whether a session followed this brief
+is answered from what it asks for: the read done, the noticed list
+given, the cause named, the design decided on a quoted line, the Done
+when runnable. That a design was not built, or not run through the
+gate, is never a failure to follow it.
+
 Read this brief in full before anything else: every section and every
 line, from the canon's main, on the day you are run. This is not
 optional. It is not satisfied by the line you were started with, by a
@@ -131,10 +143,15 @@ when.
   (one per buildable design). Close the brief linking them, or narrow it
   to the questions still open, and say why they stayed open.
 - A `red-check` issue (filed by a scheduled run: titled `red: <job>
-  (<workflow>)` for a red job, or for what a green one found) is the
-  work itself. It is never rebuilt, relabelled or
-  given a second issue beside it: it keeps the labels the machine gave
-  it, and a session pointed at it fixes it, to the Code standard.
+  (<workflow>)` for a red job, or for what a green one found) that the
+  owner hands you is triaged like any other defect: read the run, find
+  the cause, decide the design, and on his word file the sealed work
+  order for the fix, which names the red-check issue. That is the whole
+  answer; do not tell him what a triage session may not touch. The
+  red-check issue itself is the machine's: it is never rebuilt or
+  relabelled, it keeps the labels the machine gave it, and the run that
+  goes green closes it. A session that is not a triage session, pointed
+  at one, fixes it, to the Code standard, with no work order.
 - A `kind: standing` issue is a watch or a recurring sweep: it stays
   open, and is never rebuilt as a work order.
 
@@ -207,16 +224,21 @@ issue's numbers may be stale.
   cargo, a registry), probe the tool: a few commands in a scratch
   directory. Quote the probe in the issue. A design built on what a tool
   is assumed not to do is not decided.
-- Probes that do not depend on each other are started together, as many
-  as the read needs, and the read goes on while they run: a probe waits
-  for another only where it needs that one's result. A tool's
-  documentation is read at the version the repository pins, before the
-  probe is written.
-- Every response a Decided build permits (the form a fix takes, an order
-  of steps, "export it first") is run against the repository's whole
-  gate on a real file before the issue is sealed: every linter, the type
-  checker and the unused-code check, not the one rule the issue is
-  about. A permitted response that another check refuses is not decided.
+- A probe is started the moment a question needs one, in the read or in
+  the discussion, without asking the owner and without being told to.
+  Probes that do not depend on each other are started together, as many
+  as the question needs: a probe waits for another only where it needs
+  that one's result. Nothing waits for a probe. The read goes on while
+  it runs, and so does the discussion: the next issue or group is
+  discussed, and the one the probe decides is settled when it comes
+  back. A tool's documentation is read at the version the repository
+  pins, before the probe is written.
+- A response a Decided build permits (the form a fix takes, an order of
+  steps, "export it first") is decided from the read and the probes.
+  Where one check is in doubt, run that check; the repository's whole
+  gate is never run before the issue is sealed. A response that a check
+  refuses when the lane builds it is a fork, which the lane sends back
+  (step 5).
 - When the same failure has already needed one fix, the next step is not
   a second fix. Stop, name the cause, and decide whether the approach
   can work at all. A third patch to one mechanism is never a decided
@@ -244,6 +266,10 @@ decided design in a few sentences, flagging only true value calls, in
 plain English. File a group only on the owner's explicit word ("file");
 a general go-ahead is not that word. Correcting a fact in an issue you
 already filed needs no word: fix it and say so.
+
+The discussion never stops for a probe. Where a point needs one, start
+it, say so in a line, and go on to the next issue or group; come back
+to the point when the probe has answered, and settle it then.
 
 - Before asking for the word on any group, give a numbered list of
   everything noticed during the read that is not already an issue in

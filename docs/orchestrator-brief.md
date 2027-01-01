@@ -469,7 +469,9 @@ Runtime failures, audit reds and discoveries.
   (<workflow>)` for a red job, or for what a green one found) owns what
   it says. It is the work: no second issue is filed
   beside it, and nobody adds a label to it. A session pointed at it
-  fixes it, to the Code standard: the cause, not the instance.
+  fixes it, to the Code standard: the cause, not the instance. The one
+  issue beside it is the work order a triage session files for its fix,
+  when the owner hands it one (the triage brief, "Briefs").
 - A guard that refused correctly is not a defect; a guard that fired on
   a wrong assumption is judged guard-right, assumption-wrong.
 - A defect that blocks the work (a red main, or one that blocks a lane)
