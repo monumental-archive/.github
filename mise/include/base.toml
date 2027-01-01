@@ -88,7 +88,8 @@ UV_NO_MANAGED_PYTHON = "1"
 UV_PYTHON_DOWNLOADS = "never"
 # THE GATE'S PROPTEST SEED (#1930). A Rust property test (proptest)
 # draws a fresh seed on every run unless told otherwise, and it runs
-# inside each repository's own `test` task, so a gate that leaves it
+# inside each repository's own `test` task, or in the Postgres server a
+# pgrx extension's suite (`test:pgrx`) starts, so a gate that leaves it
 # unset judges different inputs on every run of one commit: measured on
 # edtf, two runs covered 2,192 and then 2,204 lines. proptest reads its
 # seed from PROPTEST_RNG_SEED (from 1.7.0; lint:rust-properties refuses

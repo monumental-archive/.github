@@ -8,28 +8,34 @@ asks for the scheduled job (#2885).
 #1332's and #1549's split, for Rust: a fixed seed in the gate, a drawn
 one on the scheduled run. Unlike Hypothesis and fast-check, proptest
 reads its seed from the environment (`PROPTEST_RNG_SEED`), so the belt
-reaches it where the tests already run, the repository's own `test`
-task: the belt's `[env]` sets the variable from `ORG_PROPERTY_SEED`,
-`1` when that is unset, which is every gate run. The variable arrived
+reaches it where the tests already run, the repository's own `test` task
+and a pgrx extension's suite, `test:pgrx`: the belt's `[env]` sets the
+variable from `ORG_PROPERTY_SEED`, `1` when that is unset, which is every
+gate run. The variable arrived
 in proptest 1.7.0; an older proptest ignores it without a word, so a
 gate holding it would draw a fresh seed on every run. That is the lint.
 The measurements are docs/tooling-verdicts.md's proptest entry.
 
 The audit draws a fresh seed (ORG_PROPERTY_SEED when set), prints it
-before anything runs, and runs the repository's own `test` task under
-it, with the repository's own case counts: a larger PROPTEST_CASES
-aborts a correct test on proptest's fixed reject limit (measured on
-edtf, docs/tooling-verdicts.md). A failure leaves proptest's minimal
-failing input in the log; `ORG_PROPERTY_SEED=<n> mise run test`
-reproduces it and writes proptest's line where the test's place puts
+before anything runs, and runs under it what the gate's test leg runs:
+the repository's own `test` task, then `test:pgrx`, which skips clean
+where there is no extension (#3958). Both run whatever the first ended
+with, and each red one is a finding. The case counts are the
+repository's own: a larger PROPTEST_CASES aborts a correct test on
+proptest's fixed reject limit (measured on edtf,
+docs/tooling-verdicts.md). A failure leaves proptest's minimal failing
+input in the log, and `ORG_PROPERTY_SEED=<n> mise run <the red task>`
+reproduces it. For `test` that run writes proptest's line where the test's place puts
 it: `<file>.proptest-regressions` beside a test under `tests/`,
 `proptest-regressions/<the test's path under src>.txt` at the crate's
 root for a test under `src/`. The line is committed with the fix. It is
 a seed, not the input: every later run of that task, the gate's
 included, replays it first while the test keeps its path and its
 strategy, so an input that has to keep holding is a test of its own. A
-Rust mutation run replays none (belt/mutants_rust.py, #3374). The
-scheduled run never pushes.
+Rust mutation run replays none (belt/mutants_rust.py, #3374). A property
+of an extension runs in the Postgres server, by pgrx's own runner, which
+names proptest no source file and so keeps no line: the log alone has its
+input. The scheduled run never pushes.
 
 The lock files read are every tracked `Cargo.lock` outside a vendor/
 directory, with tomllib (through `decoded`): a `[[package]]` named
@@ -37,11 +43,12 @@ directory, with tomllib (through `decoded`): a `[[package]]` named
 proptest, no `Cargo.lock` tracked among those.
 
     belt rust-properties lint    red on a proptest below 1.7.0
-    belt rust-properties audit   `mise run test` at a drawn seed
+    belt rust-properties audit   `mise run test`, then `mise run
+                                 test:pgrx`, at one drawn seed
 
 Exits 0 when clean or skipped, 1 on a finding or an unreadable lock
 file, 2 on a usage error (a seed proptest would not read), and the
-`test` task's own status when that fails.
+status of the first task that failed.
 """
 
 import argparse
@@ -187,8 +194,8 @@ def lint(label: str, pins: list[tuple[str, str]]) -> int:
 def defines_test_task(pins: list[tuple[str, str]]) -> bool:
     """Say whether a `test` task is there to run the properties.
 
-    They run inside the repository's own `test` task: with none,
-    nothing runs them, and a green audit would say nothing.
+    All but an extension's run inside the repository's own `test` task:
+    with none, nothing runs them, and a green audit would say nothing.
 
     Returns:
         True when mise lists one; False with the reason recorded, no
@@ -207,57 +214,73 @@ def defines_test_task(pins: list[tuple[str, str]]) -> bool:
             f"{files} locks proptest, but the repository defines no test task —",
             [
                 (
-                    "nothing runs its properties; the gate's and this run's"
-                    " seed reach proptest through mise run test"
+                    "nothing runs a property outside a pgrx extension; the"
+                    " gate's and this run's seed reach one through mise run test"
                 )
             ],
         )
     return defined
 
 
-def audit(label: str, pins: list[tuple[str, str]]) -> int:
-    """Run the repository's `test` task at a drawn seed, printed first.
+# What a failing run leaves, by the task that failed: the rest of its finding.
+KEPT = {
+    "test": (
+        "that run writes proptest's line into <file>.proptest-regressions beside a",
+        "test under tests/, or proptest-regressions/<the test's path under src>.txt at",
+        "the crate's root for one under src/; commit that line with the fix: it is a",
+        "seed, and every `test` run, the gate's included, replays it first while the",
+        "test keeps its path and its strategy; an input that has to keep holding is a",
+        "test of its own",
+    ),
+    "test:pgrx": (
+        "pgrx's runner keeps no line of a property's failing input, so the log alone",
+        "has it; an input that has to keep holding is a test of its own",
+    ),
+}
+
+
+def searched(task: str, seed: int) -> int:
+    """Run one test task at the seed; a red one is a finding.
 
     Returns:
-        The `test` task's status; 1 with no `test` task or a mise that
-        cannot list the tasks, said before anything runs. A malformed
-        seed is a refusal.
+        The task's status.
+
+    """
+    # The task asks git about the repository itself, and gives its tests
+    # git's variables naming none (belt/no_repository.py, #3943).
+    status = subprocess.run(
+        ["mise", "run", task],
+        env=os.environ | {"ORG_PROPERTY_SEED": str(seed)},
+    ).returncode
+    if status != 0:
+        findings.finding(
+            "",
+            f"mise run {task} failed at seed {seed}:"
+            f" ORG_PROPERTY_SEED={seed} mise run {task} reproduces it",
+            KEPT[task],
+        )
+    return status
+
+
+def audit(label: str, pins: list[tuple[str, str]]) -> int:
+    """Run what the gate's test leg runs at one drawn seed, printed first.
+
+    The extension's suite runs whatever `test` ended with: which of the
+    two holds is the information. It skips clean where there is none.
+
+    Returns:
+        0 where both pass, else the first red one's status; 1 with no
+        `test` task or a mise that cannot list the tasks, said before
+        anything runs. A malformed seed is a refusal.
 
     """
     seed = property_seed.read(os.environ, SEED_BOUND)
     if not defines_test_task(pins):
         return 1
     workflow_command.say(f"{label}: seed {seed} (reproduce: ORG_PROPERTY_SEED={seed})")
-    # The task asks git about the repository itself, and its `measured` gives
-    # the tests git's variables naming none (belt/no_repository.py, #3943).
-    status = subprocess.run(
-        ["mise", "run", "test"],
-        env=os.environ | {"ORG_PROPERTY_SEED": str(seed)},
-    ).returncode
-    if status != 0:
-        findings.finding(
-            "",
-            f"seed {seed} — ORG_PROPERTY_SEED={seed} mise run test reproduces it and",
-            [
-                (
-                    "writes proptest's line into <file>.proptest-regressions"
-                    " beside a test under tests/,"
-                ),
-                (
-                    "or proptest-regressions/<the test's path under src>.txt at"
-                    " the crate's root for a test under src/;"
-                ),
-                (
-                    "commit that line with the fix: it is a seed, and every"
-                    " `test` run, the gate's included, replays it first"
-                ),
-                (
-                    "while the test keeps its path and its strategy; an input"
-                    " that has to keep holding is a test of its own"
-                ),
-            ],
-        )
-    return status
+    repository = searched("test", seed)
+    extension = searched("test:pgrx", seed)
+    return repository or extension
 
 
 class Args(argparse.Namespace):

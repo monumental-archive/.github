@@ -10,8 +10,8 @@ stood in for:
   at 1.7.0 or above; any text that is no semver is below it.
 - Invariance (V): a run is a skip where every lock reads and none locks
   proptest; `lint` is red on an unreadable lock and on a proptest below the
-  minimum; `audit` starts the `test` task once, at the seed it printed, and
-  ends with that task's status.
+  minimum; `audit` starts the `test` task and then `test:pgrx`, once each, at
+  the seed it printed, and ends with the first red one's status.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -142,13 +142,13 @@ TASK = "lint:drawn"
 
 
 class Mise:
-    """A mise that lists its tasks, and runs one with a drawn status."""
+    """A mise that lists its tasks, and runs each with a drawn status."""
 
-    def __init__(self, tasks: list[str] | None, status: int) -> None:
-        """List these tasks, or fail to; exit `test` with this status."""
+    def __init__(self, tasks: list[str] | None, statuses: dict[str, int]) -> None:
+        """List these tasks, or fail to; exit each run with its status."""
         self.tasks = tasks
-        self.status = status
-        self.seeds: list[str] = []
+        self.statuses = statuses
+        self.runs: list[tuple[str, str]] = []
 
     def __call__(self, call: Call) -> Answer:
         """Answer one command of mise's.
@@ -157,9 +157,10 @@ class Mise:
             How it ends.
 
         """
-        if call.argv == ["mise", "run", "test"]:
-            self.seeds.append(call.env[SEED])
-            return Answer(self.status)
+        if call.argv[:2] == ["mise", "run"]:
+            [task] = call.argv[2:]
+            self.runs.append((task, call.env[SEED]))
+            return Answer(self.statuses[task])
         assert call.argv[:3] == ["mise", "tasks", "ls"]
         if self.tasks is None:
             return Answer(1, err=b"broken")
@@ -173,7 +174,8 @@ class Drawn(NamedTuple):
     locks: dict[str, list[tuple[str, Version]] | bytes | None]
     seed: str | None
     tasks: list[str] | None
-    status: int
+    test: int
+    pgrx: int
 
     def read(self) -> list[Version]:
         """List each proptest a lock of the repository's own holds.
@@ -213,6 +215,7 @@ RUN = st.builds(
     st.none() | st.sampled_from(["7", "-1", "x", str(U64), str(U64 + 1)]),
     st.none() | st.sampled_from([["test"], ["build"], []]),
     st.integers(0, 255),
+    st.integers(0, 255),
 )
 
 
@@ -227,7 +230,7 @@ def ran(profile: str, drawn: Drawn) -> tuple[Ended, Mise]:
         path: lock(content) if isinstance(content, list) else content
         for path, content in drawn.locks.items()
     }
-    mise = Mise(drawn.tasks, drawn.status)
+    mise = Mise(drawn.tasks, {"test": drawn.test, "test:pgrx": drawn.pgrx})
     given_ = {} if drawn.seed is None else {SEED: drawn.seed}
     with trees.standing(files), answering(mise, real=["git"], **given_):
         return ended(TASK, lambda: rust_properties.main([profile])), mise
@@ -242,7 +245,7 @@ def test_lint_is_red_on_a_lock_that_holds_no_seed(drawn: Drawn) -> None:
     assert ("could not be read" in done.err) == drawn.unread()
     assert (rust_properties.SLOW in done.err) == old
     assert ("skipped" in done.out) == (not drawn.read() and not drawn.unread())
-    assert mise.seeds == []
+    assert mise.runs == []
 
 
 LOCKED: dict[str, list[tuple[str, Version]] | bytes | None] = {
@@ -251,21 +254,25 @@ LOCKED: dict[str, list[tuple[str, Version]] | bytes | None] = {
 
 
 @given(RUN)
-@example(Drawn(LOCKED, "x", ["test"], 0))
-@example(Drawn(LOCKED, "7", ["build"], 0))
-@example(Drawn(LOCKED, None, ["test"], 101))
-def test_audit_runs_the_task_at_the_seed_it_says(drawn: Drawn) -> None:
-    """Once, where there is a proptest, a `test` task and a seed to hand on."""
+@example(Drawn(LOCKED, "x", ["test"], 0, 0))
+@example(Drawn(LOCKED, "7", ["build"], 0, 0))
+@example(Drawn(LOCKED, None, ["test"], 101, 3))
+@example(Drawn(LOCKED, None, ["test"], 0, 3))
+def test_audit_runs_both_tasks_at_the_seed_it_says(drawn: Drawn) -> None:
+    """Once each, where there is a proptest, a `test` task and a seed to hand on."""
     done, mise = ran("audit", drawn)
     seeded = drawn.seed is None or (drawn.seed.isdecimal() and int(drawn.seed) <= U64)
     if not drawn.read():
-        assert (done.status, mise.seeds) == (int(drawn.unread()), [])
+        assert (done.status, mise.runs) == (int(drawn.unread()), [])
         return
     if not seeded or "test" not in (drawn.tasks or []):
-        assert (done.status, mise.seeds) == (1 if seeded else 2, [])
+        assert (done.status, mise.runs) == (1 if seeded else 2, [])
         return
-    [seed] = mise.seeds
+    seed = mise.runs[0][1]
+    assert mise.runs == [("test", seed), ("test:pgrx", seed)]
     assert drawn.seed in {None, seed}
     assert f": seed {seed} (reproduce: {SEED}={seed})\n" in done.out
-    assert done.status == (drawn.status or int(drawn.unread()))
-    assert (f"seed {seed} —" in done.err) == (drawn.status != 0)
+    assert done.status == (drawn.test or drawn.pgrx or int(drawn.unread()))
+    for task, status in mise.statuses.items():
+        red = f"{SEED}={seed} mise run {task} reproduces it\n"
+        assert (red in done.err) == (status != 0)

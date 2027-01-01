@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="The repository's own test task at a random proptest seed, printed first (the deep tests, never the gate)"
+#MISE description="The repository's own test task and a pgrx extension's suite at one random proptest seed, printed first (the deep tests, never the gate)"
 #MISE dir="{{cwd}}"
 #MISE mise_env="rust"
 # gate: repository-toolchain
@@ -7,24 +7,27 @@
 # The cron half of #1930, `audit:typescript-properties` in shape: the
 # gate draws proptest's inputs from seed 1 (the belt's `[env]`), this
 # draws a fresh seed, ORG_PROPERTY_SEED when set, prints it before
-# anything runs, and runs `mise run test` under it with the
-# repository's own case counts. Not the gate, because a random seed is
-# not deterministic. Proptest has no naming rule of its own: its seed
-# reaches it where the tests already are, so the properties stay in
-# the run the Rust coverage leg measures.
+# anything runs, and runs `mise run test` and then `mise run test:pgrx`
+# under it, as the gate's test leg runs both (#3958), with the
+# repository's own case counts. Both run whatever the first ended with;
+# the second skips clean where there is no pgrx extension. Not the gate,
+# because a random seed is not deterministic. Proptest has no naming rule
+# of its own: its seed reaches it where the tests already are, so the
+# properties stay in the runs the Rust and pgrx coverage legs measure.
 #
-# WHERE A FINDING LANDS: the log carries the seed and proptest's
-# minimal failing input. `ORG_PROPERTY_SEED=<n> mise run test`
-# reproduces it and writes proptest's own line into
-# `<file>.proptest-regressions` beside a test under `tests/`, or
-# `proptest-regressions/<the test's path under src>.txt` at the crate's
-# root for a test under `src/`. That line is committed with the fix. It
-# is a seed, not the input: every later run of `test`, the gate's
-# included, replays it first while the test keeps its path and its
-# strategy (a Rust mutation run replays none, #3374), so an input that
-# has to keep holding is a test of its own. The cron never pushes. Skips
-# clean, by name, where no tracked Cargo.lock locks proptest; red,
-# naming the lock file, where one does and the repository defines no
-# `test` task.
+# WHERE A FINDING LANDS: the log carries the seed and proptest's minimal
+# failing input, and each finding names the task that failed and the
+# line that reproduces it. `ORG_PROPERTY_SEED=<n> mise run test` writes
+# proptest's own line into `<file>.proptest-regressions` beside a test
+# under `tests/`, or `proptest-regressions/<the test's path under
+# src>.txt` at the crate's root for a test under `src/`. That line is
+# committed with the fix. It is a seed, not the input: every later run
+# of `test`, the gate's included, replays it first while the test keeps
+# its path and its strategy (a Rust mutation run replays none, #3374),
+# so an input that has to keep holding is a test of its own. pgrx's
+# runner keeps no such line, so a red `test:pgrx` has its input in the
+# log alone. The cron never pushes. Skips clean, by name, where no
+# tracked Cargo.lock locks proptest; red, naming the lock file, where
+# one does and the repository defines no `test` task.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." rust-properties audit
