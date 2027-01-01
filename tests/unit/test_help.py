@@ -18,6 +18,9 @@ from belt import launcher
 
 # A command with no argument, and the sentence its help gives.
 RULES = {
+    "agreement": (
+        "lint:agreement: each author of a change accepted the contributor agreement."
+    ),
     "actions-fix": (
         "fix:actions: arbitre writes the fixes it has, and pins every `uses:`."
     ),

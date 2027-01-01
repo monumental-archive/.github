@@ -1060,8 +1060,10 @@ def test_no_values_file_is_refused(tree: Tree) -> None:
         ('default-branch = "main"\n', "workflows is not an object"),
         (
             f"x = 1\ny = 2\n{EMPTY}",
-            "x is no key of it: it holds default-branch and workflows",
+            "x is no key of it: it holds default-branch, agreement and workflows",
         ),
+        (f"agreement = true\n{EMPTY}", "agreement is not a string"),
+        (f'agreement = "\\u0000"\n{EMPTY}', "agreement is not a path"),
         (
             f'{EMPTY}"ci.yml" = "main"\n',
             'workflows."ci.yml" is not an object',

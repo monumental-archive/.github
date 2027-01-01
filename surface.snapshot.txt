@@ -106,6 +106,7 @@ task fix:tracks
 task fix:yaml
 task lint-platform:rust
 task lint:actions
+task lint:agreement
 task lint:audit-scheduled
 task lint:badges
 task lint:bash-portability

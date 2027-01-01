@@ -238,6 +238,51 @@ As above, with a `[workflows."continuous.yml"]` table in
 environment.
 That is the whole wiring.
 
+### Taking contributions under an agreement
+
+The sign-off alone is the default, and a repository on it does nothing
+here. One that also needs a contributor agreement (#3906) takes it up in
+one pull request, all of it the holder's own commits, the holder being
+whom the agreement is made with:
+
+1. Write the agreement as `CLA.md` at the root. Its text is the
+   repository's, read by a lawyer before anyone relies on it.
+
+2. Name it in `.github/canon.toml`, above the tables:
+   `agreement = "CLA.md"`.
+
+3. Write `CLA-SIGNERS.md`, its table opened by the holder's row, whose
+   name alone ends in a space and `(holder)`. The hash is the agreement's
+   own, as `openssl dgst -sha256 -r CLA.md` prints it:
+
+   ```markdown
+   # Who has accepted the contributor agreement
+
+   | Name | Email | Date | SHA-256 of the agreement |
+   |---|---|---|---|
+   | Ada Lovelace (holder) | <ada@example.org> | 2027-01-31 | `<hash>` |
+   ```
+
+   Keep the table last in the file, so that a contributor's row can be
+   added at its end.
+
+From then on `lint:agreement` holds every pull request's authors to the
+record. Contributors add their own rows, by the two commands in
+`CONTRIBUTING.md`, "Contributor agreement". What a pull request is held
+to is the base's: its key, its `CLA.md`, its record and its holder, so
+none of them can be rewritten by the change they judge. The record only
+grows, and a row lost or changed is red on the merge queue's run too,
+whoever did it. A squash's author is whoever opened the pull request, so
+the queue judges no author. A push and a clone hold the record's form
+alone.
+
+To change the agreement, the holder changes `CLA.md` and adds a row of
+their own for the new text below the others, by the same two commands and
+with no `(holder)`; the first row stays as it is. To take the agreement
+away, the holder removes `agreement` from `.github/canon.toml`, and the
+two files may go with it. Either is one pull request with no one else's
+commits. After a change, everyone else is asked again at their next one.
+
 ### Registries, first time only
 
 - **crates.io**: first publish of each crate is manual

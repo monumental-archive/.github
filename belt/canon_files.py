@@ -7,8 +7,10 @@ is fix:canon-files, `lint` is lint:canon-files. Nobody edits the canon's
 part of a file in a repository.
 
 The values are one tracked file, `.github/canon.toml`: the default
-branch's name, and a table for each workflow the repository runs, named
-for its master and holding the inputs the workflow passes. One that does
+branch's name; the file of its contributor agreement, where it takes
+contributions under one (#3906), which lint:agreement reads and no master
+does; and a table for each workflow the repository runs, named for its
+master and holding the inputs the workflow passes. One that does
 not decode, names a workflow with no master, gives a workflow an input
 the shared workflow it calls does not declare, or lacks one that it
 requires, is refused by name. The shared workflow is the canon's, read
@@ -151,9 +153,11 @@ SECTION = re.compile(r"^## Code standard$(?:\n(?!##? ).*)*\n?", re.MULTILINE)
 
 @dataclass(frozen=True)
 class Values:
-    """What the repository tells the masters."""
+    """What the repository tells the canon."""
 
     branch: str
+    # The contributor agreement's file; None where the sign-off is all it asks.
+    agreement: Path | None
     # A master's file name to the inputs its workflow passes.
     workflows: dict[str, dict[str, object]]
 
@@ -194,6 +198,38 @@ def values() -> Values:
         raise decoded.UndecodableError(str(err), subject=VALUES) from None
 
 
+def agreement(document: bytes) -> Path | None:
+    """Read the one value lint:agreement asks for, from any commit's values file.
+
+    The rest is left unread: an older commit's tables are held to the
+    masters of its own pin, and not to these.
+
+    Returns:
+        The contributor agreement's file; None where it names none.
+
+    Raises:
+        decoded.UndecodableError: it does not decode, or the value is no
+            path; the subject is the file.
+
+    """
+    try:
+        return _agreement(decoded.load_toml(document))
+    except decoded.UndecodableError as err:
+        raise decoded.UndecodableError(str(err), subject=VALUES) from None
+
+
+def _agreement(table: dict[str, object]) -> Path | None:
+    """Narrow the contributor agreement's key.
+
+    Returns:
+        The path it names; None where there is no such key.
+
+    """
+    if "agreement" not in table:
+        return None
+    return decoded.as_path(table["agreement"], "agreement")
+
+
 def _values(table: dict[str, object]) -> Values:
     """Narrow the values file's table.
 
@@ -201,18 +237,21 @@ def _values(table: dict[str, object]) -> Values:
         The values it holds.
 
     Raises:
-        decoded.UndecodableError: a key that is not one of its two.
+        decoded.UndecodableError: a key that is not one of its three, or a
+            value that is none of its key's.
 
     """
     for key in table:
-        if key not in {"default-branch", "workflows"}:
+        if key not in {"default-branch", "agreement", "workflows"}:
             raise decoded.UndecodableError(
-                f"{key} is no key of it: it holds default-branch and workflows"
+                f"{key} is no key of it: it holds default-branch, agreement and"
+                " workflows"
             )
     known = masters()
     tables = decoded.as_object(table.get("workflows"), "workflows")
     return Values(
         branch=decoded.as_str(table.get("default-branch"), "default-branch"),
+        agreement=_agreement(table),
         workflows={name: _inputs(name, tables[name], known) for name in tables},
     )
 

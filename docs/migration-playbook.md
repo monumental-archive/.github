@@ -157,6 +157,12 @@ a fresh session **started in the target repo's checkout**.
       canon is 0BSD). `lint:licence` reddens the gate until this is
       done, so a repo cannot be brought into conformance without it.
 
+- [ ] **Keep the footing it takes contributions on** (#3906). The
+      sign-off alone is the default. A repo that took them under a
+      contributor agreement, as one under a copyleft licence may have to,
+      keeps the agreement and its record of who accepted
+      (`docs/runbook.md`, "Taking contributions under an agreement").
+
 - [ ] Convert the existing task runner to mise tasks: every Taskfile (or
       Makefile/script) target becomes a task or is deliberately dropped,
       with the mapping recorded in the migration PR body. Repo-specific

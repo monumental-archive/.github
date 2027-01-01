@@ -925,6 +925,10 @@ required on that one.
 By contributing, you agree that your contributions are licensed under the
 repository's existing license.
 
+A repository takes contributions on one of two footings. Every one asks
+for the sign-off below, and for most that is all. A repository whose
+`CLA.md` exists asks for your acceptance of that agreement as well.
+
 ### Developer Certificate of Origin
 
 Every commit must carry a sign-off asserting you have the right to submit
@@ -946,3 +950,36 @@ git rebase --signoff origin/main
 
 Automation signs off too — the release commit and Renovate both add the
 trailer — so there is no exemption list to fall out of date.
+
+### Contributor agreement
+
+The sign-off says you may submit the work under the repository's license.
+It grants no other terms. A repository that needs more has a contributor
+agreement, `CLA.md` at its root, and a record of who accepted it,
+`CLA-SIGNERS.md` ([#3906]). Where there is no `CLA.md`, skip this section.
+
+Read `CLA.md`. To accept it, add your own row to the record, in a commit
+of your own, in your first pull request:
+
+```bash
+printf '| %s | <%s> | %s | `%s` |\n' "$(git config user.name)" \
+  "$(git config user.email)" "$(date +%F)" \
+  "$(openssl dgst -sha256 -r CLA.md | cut -c 1-64)" >> CLA-SIGNERS.md
+git commit -s -m "docs: accept the contributor agreement" CLA-SIGNERS.md
+```
+
+The row holds your name, the email of your commits, the date, and the
+SHA-256 of the agreement as you accepted it. On a pull request the gate
+(`lint:agreement`) asks that the author of every commit has a row for
+`CLA.md` as it is there, and that each row was added by a commit of the
+person it names, so nobody accepts for you. You do it once. When the
+agreement changes, your next pull request adds a row for the new text, by
+the same two commands.
+
+The record only grows. No row is changed or removed, by anyone, yours by
+you included: a row with a mistake in it stays, and a right one follows it.
+Only the holder, whom the record's first row names, changes the agreement
+or takes it away. The release commit, the organisation's proposal commits
+and Renovate need no row: they author no work of their own.
+
+[#3906]: https://github.com/monumental-archive/.github/issues/3906

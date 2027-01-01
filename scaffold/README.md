@@ -14,7 +14,8 @@ their marker line, `CLAUDE.md`'s code-standard section,
 workflow the repository runs, and a first `renovate.json`, held after
 that only to extend the org preset (#3884).
 What a repository tells them is `.github/canon.toml`, copied from here
-once and then its own: the default branch's name, and a table for each
+once and then its own: the default branch's name, the file of its
+contributor agreement where it has one (#3906), and a table for each
 workflow, named for its file in `workflow-templates/` and holding the
 inputs it passes. `docs/runbook.md`, "Wiring in a repository", step 1 is
 the order.
@@ -334,6 +335,11 @@ root, the matching text in `LICENSES/<SPDX-ID>.txt`, and fill
 `REUSE.toml`'s `SPDX-License-Identifier`. With no licence the default
 is all rights reserved — the opposite of publishing anything — and
 `lint:licence` in the belt reddens the gate until the choice is made.
+
+**No contributor agreement is here (#3906).** The text of one is the
+repository's, as its licence is. A repository that takes contributions
+under one follows `docs/runbook.md`, "Taking contributions under an
+agreement".
 
 - `.bestpractices.json` — OpenSSF Best Practices pre-fill (#347). The
   badge app reads this file from the repo root and proposes answers, so

@@ -78,8 +78,9 @@ public:
   licence headers, commit shape, tests — is the CI gate's job, not the
   reviewer's, and a red gate ends the review.
 - **What makes a change acceptable**: a green gate, resolved review
-  threads (enforced by ruleset), a DCO sign-off on every commit, and a
-  PR title/body fit to become the permanent squash commit.
+  threads (enforced by ruleset), a DCO sign-off on every commit, each
+  author's acceptance of the contributor agreement where the repository
+  has one, and a PR title/body fit to become the permanent squash commit.
 - With one maintainer, maintainer-authored changes are reviewed by the
   gate and by the maintainer's own pass, not by a second human. That is
   a recorded limitation (the same headcount wall as above), and the
