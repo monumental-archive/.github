@@ -4,17 +4,13 @@ tests/unit/test_canon_assert.py and its tests/repo twin import them from
 here: a helper two suites need lives in tests/support.
 """
 
-import json
-import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 from belt import stele_findings
+from tests.support.stele_tree import SteleTree
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    import pytest
 
     from tests.support import shared as support
     from tests.support import standins
@@ -22,15 +18,6 @@ if TYPE_CHECKING:
 
 TASK = "audit:attestations"
 OWNER = "planted-org"
-STUB = """\
-import os, sys
-with open(os.environ["STUB_LOG"], "a") as log:
-    log.write("\\t".join(sys.argv[1:]) + "\\n")
-print("stub stele: walking", file=sys.stderr)
-with open(os.environ["STUB_DOC"]) as doc:
-    sys.stdout.write(doc.read())
-sys.exit(int(os.environ["STUB_RC"]))
-"""
 PASS: dict[str, object] = {
     "target": "assert evidence",
     "subject": OWNER,
@@ -67,66 +54,13 @@ SEVERAL = "on the canon, and input(s) this leg reads are missing:"
 NEVER_SKIPS = "  a canon-only audit reds on a missing input, never skips (#738)."
 
 
-class Planted:
-    """A planted git tree, and a stub stele first on PATH."""
+class Planted(SteleTree):
+    """A planted git tree of the org's, and a stub stele that answers PASS."""
 
     def __init__(
-        self,
-        tmp_path: Path,
-        *,
-        env: support.Env,
-        store: standins.Store,
+        self, tmp_path: Path, *, env: support.Env, store: standins.Store
     ) -> None:
-        """Plant an empty tree and the stub, which answers PASS."""
-        self.tree = tmp_path / "tree"
-        self.tree.mkdir()
-        self.bin = tmp_path / "bin"
-        store.plant(self.bin / "stele", f"#!{sys.executable}\n{STUB}")
-        self.log = self.bin / "log"
-        self.doc = self.bin / "doc.json"
-        base = env(
-            MISE_TASK_NAME=TASK,
-            GITHUB_REPOSITORY_OWNER=OWNER,
-            STUB_LOG=str(self.log),
-            STUB_DOC=str(self.doc),
-        )
-        self.env = base | {"PATH": f"{self.bin}:{base.get('PATH', '')}"}
+        """Plant an empty tree and the stub, under the org's name."""
+        super().__init__(tmp_path, TASK, env=env, store=store)
+        self.env["GITHUB_REPOSITORY_OWNER"] = OWNER
         self.answer(PASS, 0)
-        self.git("init", "-q")
-
-    def answer(self, doc: dict[str, object], status: int) -> None:
-        """Set what the stub prints and exits with."""
-        self.doc.write_text(json.dumps(doc))
-        self.env["STUB_RC"] = str(status)
-
-    def git(self, *args: str) -> None:
-        """Run git in the planted tree."""
-        subprocess.run(
-            ["git", *args], cwd=self.tree, env=self.env, capture_output=True, check=True
-        )
-
-    def plant(self, *rels: str, track: bool = True) -> None:
-        """Write each file, tracked unless asked otherwise."""
-        for rel in rels:
-            path = self.tree / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("{}\n")
-            if track:
-                self.git("add", "--", rel)
-
-    def logged(self) -> list[str]:
-        """Read the stub's argument log.
-
-        Returns:
-            One line per call, its arguments tab-joined.
-
-        """
-        if not self.log.exists():
-            return []
-        return self.log.read_text().splitlines()
-
-    def enter(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Stand in the planted tree as the command's main meets it."""
-        for name, value in self.env.items():
-            monkeypatch.setenv(name, value)
-        monkeypatch.chdir(self.tree)

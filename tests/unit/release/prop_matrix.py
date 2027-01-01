@@ -19,6 +19,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import sys
 import tempfile
 from pathlib import Path
 
@@ -26,9 +27,9 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded
+from belt import decoded, workflow_command
 from belt.release import matrix, targets
-from tests.support.ended import Ended, ended
+from tests.support.ended import ended
 from tests.support.workflow_command import runner_in
 
 CLASS = st.sampled_from(sorted(targets.TARGETS))
@@ -85,6 +86,23 @@ def spaced(data: st.DataObject, fields: list[str]) -> str:
     return text
 
 
+def planned(*argv: str) -> tuple[int, str, str]:
+    """Run matrix.py as a job's step does, for one example.
+
+    Returns:
+        Its status, the outputs it gave the step, and its standard error.
+
+    """
+    with (
+        pytest.MonkeyPatch.context() as patched,
+        tempfile.TemporaryDirectory() as files,
+    ):
+        runner = runner_in(Path(files), patched)
+        patched.setattr(sys, "argv", ["matrix.py"])
+        said = ended("", lambda: matrix.main([*argv]))
+        return said.status, runner.outputs(), said.err
+
+
 def expected(stdout: str) -> list[object]:
     """Read the `expected=` output.
 
@@ -98,22 +116,6 @@ def expected(stdout: str) -> list[object]:
     )
 
 
-def planned(argv: list[str]) -> tuple[Ended, str]:
-    """End the command as a step of a job.
-
-    Returns:
-        How it ended, and the step outputs it wrote.
-
-    """
-    with (
-        pytest.MonkeyPatch.context() as patched,
-        tempfile.TemporaryDirectory() as files,
-    ):
-        runner = runner_in(Path(files), patched)
-        said = ended("matrix.py", lambda: matrix.main(argv))
-        return said, runner.outputs()
-
-
 # V: spaces, a tail and order move nothing but the order of legs.
 @given(CLASS, st.data())
 def test_targets(cls: str, data: st.DataObject) -> None:
@@ -122,16 +124,16 @@ def test_targets(cls: str, data: st.DataObject) -> None:
     fields = data.draw(st.permutations(runners)).copy()
     fields = fields[: data.draw(st.integers(1, len(fields)))]
     request = spaced(data, fields)
-    said, out = planned(["targets", cls, "--", request])
-    assert said.status == 0, said
+    code, out, err = planned("targets", cls, "--", request)
+    assert code == 0, err
     assert expected(out) == fields
 
 
 @given(st.lists(MAJOR, min_size=1, max_size=5, unique=True), st.data())
 def test_majors(majors: list[str], data: st.DataObject) -> None:
     """Every requested major is a cell, in the order requested."""
-    said, out = planned(["pgrx-images", "--", spaced(data, majors)])
-    assert said.status == 0, said
+    code, out, err = planned("pgrx-images", "--", spaced(data, majors))
+    assert code == 0, err
     assert expected(out) == majors
 
 
@@ -140,6 +142,7 @@ def test_majors(majors: list[str], data: st.DataObject) -> None:
 @example("go-binary", "linux-386", None)
 @example("go-binary", "-=", None)
 @example("go-binary", "-:", None)
+@example("go-binary", "\ud800", None)
 def test_unknown_target(cls: str, stranger: str, data: st.DataObject | None) -> None:
     """Known fields around it do not hide it."""
     runners, hint = targets.TARGETS[cls]
@@ -147,10 +150,12 @@ def test_unknown_target(cls: str, stranger: str, data: st.DataObject | None) -> 
     before = data.draw(st.lists(st.sampled_from(known), max_size=2)) if data else []
     after = data.draw(st.lists(st.sampled_from(known), max_size=2)) if data else []
     request = ",".join([*before, stranger, *after])
-    said, out = planned(["targets", cls, "--", request])
-    assert (said, out) == (
-        Ended(1, "", f"::error::matrix.py: unknown target {stranger}; {hint}\n"),
+    code, out, err = planned("targets", cls, "--", request)
+    named = workflow_command.encodable(stranger)
+    assert (code, out, err) == (
+        1,
         "",
+        f"::error::matrix.py: unknown target {named}; {hint}\n",
     )
 
 
@@ -159,10 +164,12 @@ def test_a_major_that_is_not_a_number(stranger: str, data: st.DataObject) -> Non
     """A field that is not ASCII digits is refused by name."""
     before = data.draw(st.lists(MAJOR, max_size=2, unique=True))
     request = ",".join([*before, stranger])
-    said, out = planned(["pgrx-images", "--", request])
-    assert (said, out) == (
-        Ended(1, "", f"::error::matrix.py: {stranger} is not a PG major\n"),
+    code, out, err = planned("pgrx-images", "--", request)
+    named = workflow_command.encodable(stranger)
+    assert (code, out, err) == (
+        1,
         "",
+        f"::error::matrix.py: {named} is not a PG major\n",
     )
 
 
@@ -172,10 +179,10 @@ def test_plans_or_refuses(cls: str | None, request: str) -> None:
     """Exit 0 with outputs, or 1 with one error and no output."""
     # The workflows pass the caller's text after `--`, so no request is an option.
     argv = ["targets", cls, "--", request] if cls else ["pgrx-images", "--", request]
-    said, out = planned(argv)
-    if said.status == 0:
+    code, out, err = planned(*argv)
+    if code == 0:
         assert out.startswith("matrix="), out
     else:
-        assert (said.status, said.out, out) == (1, "", "")
-        assert said.err.startswith("::error::matrix.py: "), said
-        assert said.err.count("::error::") == 1, said
+        assert (code, out) == (1, "")
+        assert err.startswith("::error::matrix.py: "), err
+        assert err.count("::error::") == 1, err

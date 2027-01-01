@@ -65,6 +65,8 @@ And these are asked for by name, in every suite:
 - `mutants_leg` and `mutants_gate`: the Python mutation leg's two
   tasks, each stepping into a planted repository, the second with its
   change's base committed (#2698);
+- `tsc_projects`: a tracked tree of TypeScript projects, stood in as
+  `lint:tsconfig-dials` (#699), which both suites' rows judge;
 - `session_tree` and `outer_stops`: a tool that leaves processes behind,
   and what a stop does outside a session (#3143, #3173);
 - `storage` and `plugin`: a directory of the row's own with a search's empty
@@ -100,7 +102,7 @@ pytest.register_assert_rewrite("tests.support")
 
 from belt import pinned, session, tool_run
 from belt.testing import property_runner
-from tests.support import sessions, standins
+from tests.support import sessions, standins, tsconfig_dials
 from tests.support import shared as support
 from tests.support.workflow_command import Runner, runner_in
 
@@ -443,6 +445,31 @@ def mutants_gate(
             subprocess.run(["git", *args], env=support.environment(), check=True)
 
     return enter
+
+
+@pytest.fixture
+def tsc_projects(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    as_task: Callable[[str], None],
+    track: support.Track,
+) -> Callable[[dict[str, str]], None]:
+    """Stand a row in a tracked tree of its files, as lint:tsconfig-dials does.
+
+    Returns:
+        A function that plants and tracks `files`, then steps in.
+
+    """
+
+    def plant(files: dict[str, str]) -> None:
+        as_task(tsconfig_dials.TASK)
+        for name, text in files.items():
+            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / name).write_text(text)
+        track(tmp_path)
+        monkeypatch.chdir(tmp_path)
+
+    return plant
 
 
 @pytest.fixture

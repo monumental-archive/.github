@@ -11,7 +11,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings, step_output
+from belt import findings, step_output, workflow_command
 from tests.support.ended import captured
 
 NAMES = ("facts", "epoch")
@@ -29,6 +29,7 @@ LINES = st.lists(
 @given(LINES)
 @example(["facts=a", "facts=b"])
 @example([""])
+@example(["\ud800"])
 def test_each_named_line_is_one_output(lines: list[str]) -> None:
     """Read against a reading of each line by itself."""
     text = "".join(f"{line}\n" for line in lines)
@@ -46,5 +47,5 @@ def test_each_named_line_is_one_output(lines: list[str]) -> None:
         return
     got = captured(lambda: step_output.named(text, NAMES))
     rest = [line for line in lines if not line.startswith(("facts=", "epoch="))]
-    assert got.out == "".join(f"{line}\n" for line in rest)
+    assert got.out == "".join(f"{workflow_command.encodable(x)}\n" for x in rest)
     assert [*got.returned.items()] == taken

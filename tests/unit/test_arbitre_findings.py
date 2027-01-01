@@ -32,7 +32,6 @@ are refused by name. With no file tracked, the command skips.
 import base64
 import json
 import os
-import sys
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
@@ -40,9 +39,11 @@ from typing import TYPE_CHECKING, override
 
 import pytest
 
-from belt import arbitre, arbitre_findings, decoded, findings, launcher, tool_run
+from belt import arbitre, arbitre_findings, findings, launcher, tool_run
 from belt.tree import ROOT
 from tests.support import shared as support
+from tests.support.findings_adapter import Adapter, records
+from tests.support.stub_tool import PROGRAM, StubTool
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -164,31 +165,6 @@ QUOTED_RECORDS: list[dict[str, object]] = [
 ]
 SAID = "warning: a line of arbitre's own"
 
-STUB = """\
-import os, sys
-with open(os.environ["STUB_LOG"], "a") as log:
-    log.write("\\t".join([*sys.argv[1:], os.environ["SHELLCHECK_OPTS"]]) + "\\n")
-print("warning: a line of arbitre's own", file=sys.stderr)
-with open(os.environ["STUB_DOC"]) as doc:
-    sys.stdout.write(doc.read())
-sys.exit(int(os.environ["STUB_RC"]))
-"""
-
-
-def records(file: Path) -> list[dict[str, object]]:
-    """Read every record appended to a findings file.
-
-    Returns:
-        The records, in order; none when the file was not written.
-
-    """
-    if not file.exists():
-        return []
-    return [
-        decoded.as_object(decoded.load_json(line), "a record")
-        for line in file.read_bytes().splitlines()
-    ]
-
 
 def refused(file: Path, stderr: str, subject: str = "") -> None:
     """Hold a refusal to one record: its own, none of the report's (#1934)."""
@@ -199,93 +175,38 @@ def refused(file: Path, stderr: str, subject: str = "") -> None:
     assert f"{at}{got[0]['message']}\n" in stderr
 
 
-class Stubbed:
-    """A stub arbitre on PATH, its log, the findings file."""
+class Arbitre(Adapter):
+    """The adapter over a stub arbitre, in a tree tracking the workflow."""
 
     def __init__(
-        self,
-        tmp_path: Path,
-        *,
-        env: support.Env,
-        track: support.Track,
-        store: standins.Store,
+        self, tmp_path: Path, track: support.Track, *, env: support.Env, tool: StubTool
     ) -> None:
-        """Lay out the stub, its log, the findings file and the tracked workflow."""
-        self.make_env = env
+        """Lay out the tracked workflow beside the stub."""
+        super().__init__(tmp_path, TASK, env=env, tool=tool)
         self.track = track
-        self.dir = tmp_path
-        self.bin = self.dir / "bin"
-        store.plant(self.bin / "arbitre", f"#!{sys.executable}\n{STUB}")
-        self.log = self.dir / "arbitre.log"
-        self.doc = self.dir / "doc.json"
-        self.file = self.dir / "findings" / "job.jsonl"
-        (self.dir / ".github" / "workflows").mkdir(parents=True)
+        (self.dir / WORKFLOW).parent.mkdir(parents=True)
         (self.dir / WORKFLOW).write_text(SOURCE)
         track(self.dir)
 
+    @override
     def enter(self, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> None:
-        """Stand in the row's directory as a task runs the adapter, under `env`."""
-        for name, value in env.items():
-            monkeypatch.setenv(name, value)
+        """Give the command the token it refuses to start without."""
+        super().enter(monkeypatch, env)
         monkeypatch.setenv("GH_TOKEN", "none")
-        monkeypatch.chdir(self.dir)
-
-    def stub_env(self, document: str, status: int, path: str | None) -> dict[str, str]:
-        """Give a run the stub's answer and the findings file.
-
-        Returns:
-            The environment.
-
-        """
-        self.doc.write_text(document)
-        return self.make_env(
-            PATH=path or f"{self.bin}{os.pathsep}{os.environ['PATH']}",
-            ORG_FINDINGS=str(self.file),
-            MISE_TASK_NAME=TASK,
-            STUB_LOG=str(self.log),
-            STUB_DOC=str(self.doc),
-            STUB_RC=str(status),
-        )
-
-
-@pytest.fixture
-def stubbed(
-    tmp_path: Path, env: support.Env, track: support.Track, store: standins.Store
-) -> Stubbed:
-    """Give each row its own Stubbed.
-
-    Returns:
-        The row's Stubbed.
-
-    """
-    return Stubbed(tmp_path, env=env, track=track, store=store)
-
-
-class Adapter(Stubbed):
-    """The adapter over a stub arbitre."""
-
-    def answer(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        document: str,
-        status: int,
-        path: str | None = None,
-    ) -> None:
-        """Have the stub answer `document` and `status` when the adapter runs."""
-        self.enter(monkeypatch, self.stub_env(document, status, path))
 
 
 @pytest.fixture
 def adapter(
     tmp_path: Path, env: support.Env, track: support.Track, store: standins.Store
-) -> Adapter:
-    """Give each row its own Adapter.
+) -> Arbitre:
+    """Give each row its own Arbitre.
 
     Returns:
-        The row's Adapter.
+        The row's Arbitre.
 
     """
-    return Adapter(tmp_path, env=env, track=track, store=store)
+    tool = StubTool(tmp_path, "arbitre", SAID, store)
+    return Arbitre(tmp_path, track, env=env, tool=tool)
 
 
 def run() -> int:
@@ -299,7 +220,7 @@ def run() -> int:
 
 
 def test_the_quoted_report_is_two_records(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Arbitre, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The real run's log: two records, the lines in the detail, its 1."""
     adapter.answer(monkeypatch, QUOTED, arbitre.REPORTED)
@@ -320,7 +241,7 @@ def test_the_quoted_report_is_two_records(
 
 
 def test_a_clean_report_records_nothing(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Arbitre, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No results: no record, arbitre's 0."""
     adapter.answer(monkeypatch, sarif(), 0)
@@ -332,7 +253,7 @@ def test_a_clean_report_records_nothing(
 
 
 def test_another_sarif_version_is_refused_by_name(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Arbitre, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """SARIF 2.2: refused, both versions named, exit 1, its one record."""
     adapter.answer(monkeypatch, sarif(version="2.2.0"), 0)
@@ -345,7 +266,7 @@ def test_another_sarif_version_is_refused_by_name(
 
 
 def test_an_unknown_shape_is_refused_by_name(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Arbitre, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A log with no `runs`: refused by name, exit 1, its one record."""
     adapter.answer(monkeypatch, '{"version": "2.1.0"}', arbitre.REPORTED)
@@ -361,7 +282,7 @@ def test_an_unknown_shape_is_refused_by_name(
 
 
 def test_output_that_is_not_json_is_refused_by_name(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Arbitre, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A human report: refused with arbitre's status, exit 1."""
     adapter.answer(monkeypatch, "ERROR failed to handle a line\n", arbitre.REPORTED)
@@ -373,7 +294,7 @@ def test_output_that_is_not_json_is_refused_by_name(
 
 
 def test_a_malformed_result_records_none(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Arbitre, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """One result with no location: refused, none of the report's recorded."""
     bad = result("ref-version-mismatch", MISMATCH, 6) | {"locations": []}
@@ -433,10 +354,10 @@ WRONG_FIELDS: list[tuple[object, str]] = [
 
 @pytest.mark.parametrize(("item", "message"), WRONG_FIELDS)
 def test_each_wrong_field_is_refused_by_its_path(
-    stubbed: Stubbed, monkeypatch: pytest.MonkeyPatch, item: object, message: str
+    adapter: Arbitre, monkeypatch: pytest.MonkeyPatch, item: object, message: str
 ) -> None:
     """Every field of a result, wrongly shaped: the refusal names where."""
-    monkeypatch.chdir(stubbed.dir)
+    monkeypatch.chdir(adapter.dir)
     with pytest.raises(arbitre_findings.NotAReportError) as refused:
         arbitre_findings.read_report(sarif(item).encode())
     assert str(refused.value) == f"the output is not arbitre's report: {message}"
@@ -459,7 +380,7 @@ def test_each_wrong_log_is_refused_by_its_path(doc: object, message: str) -> Non
 
 
 def test_a_day_later_leaves_the_message(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Arbitre, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The age in the text moves: the message is unchanged."""
     later = COOLDOWN.replace("2 days ago", "3 days ago")
@@ -476,7 +397,7 @@ def test_a_day_later_leaves_the_message(
 
 
 def test_a_missing_file_is_refused_by_name(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Arbitre, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A result naming a file that is not there: refused, 1, its one record."""
     (adapter.dir / WORKFLOW).unlink()
@@ -493,7 +414,7 @@ def test_a_missing_file_is_refused_by_name(
 
 
 def test_a_uri_is_read_as_the_file_it_names(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Arbitre, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The pinned arbitre's own report, of a name its URI has to encode."""
     named = ".github/workflows/a b%20é#.yml"
@@ -520,7 +441,7 @@ def test_a_uri_of_bytes_that_are_not_utf8_names_their_file() -> None:
 
 
 def test_a_file_that_is_not_utf8_is_refused_by_name(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Arbitre, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A result naming a file that is not UTF-8: decoded's refusal, by name."""
     (adapter.dir / WORKFLOW).write_bytes(b"jobs: \xff\n")
@@ -539,7 +460,7 @@ def test_a_file_that_is_not_utf8_is_refused_by_name(
 @pytest.mark.parametrize("ends", ["\r", "\x85", "\u2028", "\u2029"])
 def test_a_line_end_git_does_not_count_is_refused_by_name(
     ends: str,
-    adapter: Adapter,
+    adapter: Arbitre,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -558,7 +479,7 @@ def test_a_line_end_git_does_not_count_is_refused_by_name(
 
 
 def test_a_line_past_the_end_is_refused_by_name(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Arbitre, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A result past the file's last line: refused, 1, its one record."""
     adapter.answer(
@@ -574,7 +495,7 @@ def test_a_line_past_the_end_is_refused_by_name(
 
 
 def test_a_run_that_did_not_finish_is_refused_after_its_findings(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Arbitre, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A 3 from arbitre: what it found is recorded, then that it judged not all."""
     adapter.answer(monkeypatch, QUOTED, UNFINISHED)
@@ -589,12 +510,19 @@ def test_a_run_that_did_not_finish_is_refused_after_its_findings(
 
 
 def test_the_audit_selects_no_rules(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Arbitre,
+    store: standins.Store,
+    monkeypatch: pytest.MonkeyPatch,
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """One command line: the whole delivered config, online, SARIF (#3579).
 
-    shellcheck is told where the canon tree is, as in the gate.
+    shellcheck is told where the canon tree is, as in the gate: the stub is
+    started with what it is told as one argument more, which it logs.
     """
+    store.plant(adapter.tool.bin / "stub", PROGRAM)
+    told = '#!/bin/sh\nexec stub "$@" "$SHELLCHECK_OPTS"\n'
+    store.plant(adapter.tool.bin / "arbitre", told)
     (adapter.dir / "x").mkdir()
     (adapter.dir / "x" / "action.yml").write_text("runs: {}\n")
     adapter.track(adapter.dir)
@@ -602,7 +530,7 @@ def test_the_audit_selects_no_rules(
     status = run()
     _out, err = capfd.readouterr()
     assert status == 0, err
-    assert adapter.log.read_text().splitlines() == [
+    assert adapter.tool.logged() == [
         "\t".join([
             *arbitre.COMMAND[1:],
             "--online=strict",
@@ -636,7 +564,7 @@ def test_no_action_file_is_skipped_by_name(
 @pytest.mark.parametrize("token", [None, ""])
 def test_no_token_is_refused_before_arbitre_starts(
     token: str | None,
-    adapter: Adapter,
+    adapter: Arbitre,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -654,11 +582,11 @@ def test_no_token_is_refused_before_arbitre_starts(
         "  too few to judge every action; refusing to start",
     ]
     refused(adapter.file, err)
-    assert not adapter.log.exists()
+    assert adapter.tool.logged() == []
 
 
 def test_no_arbitre_is_refused_by_name(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Arbitre, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No arbitre on PATH: refused by name, exit 127, its one record."""
     adapter.answer(
@@ -694,7 +622,7 @@ def test_no_arbitre_is_refused_where_it_is_found(tmp_path: Path) -> None:
 
 
 def test_a_report_not_read_here_is_refused_with_arbitre_s_status(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch
+    adapter: Arbitre, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The refusal carries arbitre's status in its words, and the status 1."""
     adapter.answer(monkeypatch, '{"version": "2.1.0"}', arbitre.REPORTED)
@@ -707,7 +635,7 @@ def test_a_report_not_read_here_is_refused_with_arbitre_s_status(
 
 
 def test_the_pinned_arbitre_s_report_is_read(
-    adapter: Adapter,
+    adapter: Arbitre,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
@@ -736,7 +664,7 @@ def test_the_pinned_arbitre_s_report_is_read(
 
 
 def test_the_pinned_arbitre_without_github_is_never_green(
-    adapter: Adapter,
+    adapter: Arbitre,
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
@@ -901,7 +829,7 @@ def judged(file: Path) -> set[tuple[str, str]]:
 
 
 def test_the_config_exempts_its_own_pins_and_no_other(
-    adapter: Adapter,
+    adapter: Arbitre,
     env: support.Env,
     github: tuple[str, dict[str, object]],
     monkeypatch: pytest.MonkeyPatch,
@@ -934,7 +862,7 @@ def test_the_config_exempts_its_own_pins_and_no_other(
 
 
 def test_a_call_into_another_repository_is_held_to_its_workflow(
-    adapter: Adapter,
+    adapter: Arbitre,
     env: support.Env,
     github: tuple[str, dict[str, object]],
     monkeypatch: pytest.MonkeyPatch,
