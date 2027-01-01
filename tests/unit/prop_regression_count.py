@@ -181,17 +181,18 @@ class Edit:
 
 
 @pytest.fixture(scope="module")
-def repos(tmp_path_factory: pytest.TempPathFactory) -> dict[str, histories.History]:
+def repos() -> Generator[dict[str, histories.History]]:
     """Make one repository of each object format.
 
-    Returns:
+    Yields:
         Each repository, by its format.
 
     """
-    return {
-        name: histories.History(tmp_path_factory.mktemp(name), object_format=name)
-        for name in EMPTY_TREES
-    }
+    with tempfile.TemporaryDirectory() as made:
+        yield {
+            name: histories.History(Path(made) / name, object_format=name)
+            for name in EMPTY_TREES
+        }
 
 
 # A name starts `f` and a directory `d`, so no file is a directory too.

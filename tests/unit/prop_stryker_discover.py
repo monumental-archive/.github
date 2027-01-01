@@ -18,6 +18,7 @@ import io
 import json
 import re
 import tempfile
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -32,7 +33,7 @@ from tests.support.prop_damaged import broken
 from tests.support.prop_json import JSON
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from collections.abc import Generator
 
     from belt.stryker_discover import Listing, Mutant
 
@@ -178,14 +179,15 @@ def test_any_bytes_are_an_answer_or_a_refusal(received: bytes) -> None:
 
 
 @pytest.fixture(scope="module")
-def server(tmp_path_factory: pytest.TempPathFactory, store: standins.Store) -> Path:
+def server(store: standins.Store) -> Generator[Path]:
     """Plant a server that answers with the file beside it.
 
-    Returns:
+    Yields:
         Its path.
 
     """
-    return store.plant(tmp_path_factory.mktemp("server") / "stryker", SERVER)
+    with tempfile.TemporaryDirectory() as made:
+        yield store.plant(Path(made) / "stryker", SERVER)
 
 
 @given(first=OBJECT, second=OBJECT, refused=st.booleans())

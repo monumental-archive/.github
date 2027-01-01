@@ -4,21 +4,25 @@ Each row plants a test with pytester and runs it in this process, with
 a planted conftest that takes the three hooks from tests/conftest.py,
 so the row sees each do its work: the environment cleared for a test
 and for its file's import, and given back after; the working directory
-held. One takes the run's two as well: the shims directory, the same for
-the whole run and gone after it (#3815). The `flushed` fixture's rows
-run in this process: a line printed with `flush=True` is kept, one
-printed bare is not, and the stand-in is standard output only while the
-row runs.
+held. One takes the fixture `hermetic` in their place, as the runner that
+runs no hook around a test does (#3881). One takes the run's two as well:
+the shims directory, the same for the whole run and gone after it (#3815).
+The `flushed` fixture's rows run in this process: a line printed with
+`flush=True` is kept, one printed bare is not, and the stand-in is standard
+output only while the row runs.
 """
 
 from __future__ import annotations
 
+import functools
 import os
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+
+from belt import pinned
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -34,6 +38,8 @@ from tests.conftest import (
     pytest_runtest_teardown,
 )
 """
+# The one means a runner that runs no hook around a test has (#3881).
+FIXTURE_CONFTEST = "from tests.conftest import hermetic\n"
 RUN_CONFTEST = f"""\
 {CONFTEST}
 from tests.conftest import pytest_configure, pytest_unconfigure
@@ -85,6 +91,47 @@ def test_without_the_hooks_the_variable_would_reach_it(
         monkeypatch.setenv(name, str(pytester.path / "leaked"))
     result = pytester.runpytest_inprocess()
     result.assert_outcomes(failed=1)
+
+
+def test_without_the_hooks_the_fixture_clears_what_every_fixture_sees(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Before another session fixture is set up, and until the last is gone.
+
+    What mise named for another test's tree is forgotten with it, and the
+    job's environment is back when the session ends (#3881).
+    """
+    pytester.makepyfile(
+        test_reads="""
+        import os
+
+        import pytest
+
+        from belt import pinned
+
+        PLANTED = {"GIT_DIR", "GIT_INDEX_FILE", "ORG_PLANTED_BY_THE_JOB"}
+
+
+        @pytest.fixture(scope="session", autouse=True)
+        def a_fixture():
+            assert not PLANTED & set(os.environ)
+            yield
+            assert not PLANTED & set(os.environ)
+
+
+        def test_reads():
+            assert not PLANTED & set(os.environ)
+            assert pinned.toolchain.cache_info().currsize == 0
+        """
+    )
+    pytester.makeconftest(FIXTURE_CONFTEST)
+    monkeypatch.setattr(pinned, "toolchain", functools.cache(str.upper))
+    pinned.toolchain("cargo")
+    for name in PLANTED:
+        monkeypatch.setenv(name, "leaked")
+    result = pytester.runpytest_inprocess()
+    result.assert_outcomes(passed=1)
+    assert [os.environ[name] for name in PLANTED] == ["leaked"] * len(PLANTED)
 
 
 @pytest.mark.parametrize(
