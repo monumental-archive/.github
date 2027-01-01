@@ -642,12 +642,13 @@ def test_a_fuzzer_that_never_ends_is_ended_and_its_record_read(
 ) -> None:
     """At its budget nothing it started is left, and what it recorded is read.
 
-    It was given the tree on its path and this run's storage directory, and
-    none of the belt's own variables. The search's first line is out before it.
+    It was given the tree on its path, this run's storage directory and the
+    job's findings file. The search's first line is out before it.
     """
     body = f"{STARTS}{REACHES}{SPENT}"
     monkeypatch.setattr(property_runner, "fuzzer", lambda _: [tool.tool(body)])
-    monkeypatch.setenv("ORG_FINDINGS", str(tool.folder / "findings"))
+    kept = str(tool.folder / "findings")
+    monkeypatch.setenv("ORG_FINDINGS", kept)
     stub = Pytest((0, []))
     labelled("fuzz")
     out = flushed()
@@ -657,8 +658,19 @@ def test_a_fuzzer_that_never_ends_is_ended_and_its_record_read(
     assert Path(f"{tool.pids}.env").read_text().splitlines() == [
         str(ROOT),
         os.environ[property_runner.STORAGE],
-        "unset",
+        kept,
     ]
+
+
+def test_the_search_is_given_the_process_s_environment_and_the_tree(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No name is taken out, one of the belt's own included (#3881)."""
+    monkeypatch.setenv("ORG_FINDINGS", "kept")
+    monkeypatch.setenv("PYTHONPATH", "/elsewhere")
+    want = dict(os.environ) | {"PYTHONPATH": str(ROOT)}
+    assert property_runner.environment() == want
+    assert want["ORG_FINDINGS"] == "kept"
 
 
 def test_a_fuzzer_that_ends_by_itself_gives_its_status(tool: sessions.Tree) -> None:
