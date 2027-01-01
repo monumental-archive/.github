@@ -223,6 +223,11 @@ the default, and its block. A batch has six lanes at most.
   it by the session id the note gives. A turn GitHub began (Auto-fix)
   sends no note: read the lane's session when its pull request shows
   a push you did not ask for.
+- A cloud lane does not hold its machine for a long run. Where its
+  issue's Done when names a post-merge run that is a search or a
+  mutation run (the deep tests, the mutation workflow), you dispatch
+  it after the merge and quote it on the issue. Any other post-merge
+  run is the lane's, as for a lane on this machine.
 - No agents: no background agent and no subagent fan-out, by you or by a
   lane.
 - One lane per session, one issue per lane, one pull request per issue.
@@ -399,6 +404,11 @@ Reporting: you cannot message the orchestrator. Your report, a fork,
 a blocker or a new defect is the last message of your turn, in your
 own session, and you end the turn there: the orchestrator reads it.
 Ask the user nothing.
+
+After the merge: a post-merge run that is a search or a mutation run
+(the deep tests, the mutation workflow) is the orchestrator's, which
+dispatches it and quotes it: this machine does not wait hours for a
+run. Any other you dispatch, wait for and quote on the issue.
 ```
 
 - A pull request from a lane whose report does not say it has read
