@@ -6,6 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [9.0.3](https://github.com/monumental-archive/.github/compare/v9.0.2...v9.0.3) - 2027-01-01
+
+### Dependencies
+
+- update monumental-archive/signer to 8ecd039 ([#3947](https://github.com/monumental-archive/.github/pull/3947))
+
 ## [9.0.2](https://github.com/monumental-archive/.github/compare/v9.0.1...v9.0.2) - 2027-01-01
 
 ### Fixed
