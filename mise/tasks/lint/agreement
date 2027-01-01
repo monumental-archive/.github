@@ -5,7 +5,9 @@
 # The sign-off (lint:dco) is the one footing a repository takes
 # contributions on, unless `agreement` in its .github/canon.toml names a
 # contributor agreement's file (#3906). Then each author has a row in
-# CLA-SIGNERS.md, added by their own commit. belt/agreement.py has the
-# rule. It reads commits, so it is not cached.
+# CLA-SIGNERS.md, added by their own commit, no row is ever changed or
+# removed, and the key and the agreement are the holder's to change: all
+# of it read from the change's base. belt/agreement.py has the rule. It
+# reads commits, so it is not cached.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." agreement

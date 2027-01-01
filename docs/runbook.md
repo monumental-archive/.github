@@ -267,14 +267,20 @@ whom the agreement is made with:
 
 From then on `lint:agreement` holds every pull request's authors to the
 record. Contributors add their own rows, by the two commands in
-`CONTRIBUTING.md`, "Contributor agreement". On the merge queue's run, on a
-push and in a clone it holds the record's form alone, because a squash's
-author is whoever opened the pull request.
+`CONTRIBUTING.md`, "Contributor agreement". What a pull request is held
+to is the base's: its key, its `CLA.md`, its record and its holder, so
+none of them can be rewritten by the change they judge. The record only
+grows, and a row lost or changed is red on the merge queue's run too,
+whoever did it. A squash's author is whoever opened the pull request, so
+the queue judges no author. A push and a clone hold the record's form
+alone.
 
 To change the agreement, the holder changes `CLA.md` and adds a row of
-their own for the new text, or replaces the hash and the date in their
-first, in one pull request with no one else's commits. Everyone else is
-asked again at their next one.
+their own for the new text below the others, by the same two commands and
+with no `(holder)`; the first row stays as it is. To take the agreement
+away, the holder removes `agreement` from `.github/canon.toml`, and the
+two files may go with it. Either is one pull request with no one else's
+commits. After a change, everyone else is asked again at their next one.
 
 ### Registries, first time only
 

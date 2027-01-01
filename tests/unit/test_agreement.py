@@ -2,7 +2,8 @@
 
 Each row makes a history, stands in it as a run of the gate does, and calls
 the command's `main`; each finding is asserted whole. A pull request's run
-sits on GitHub's merge of it, and a merge group's on a squash.
+sits on GitHub's merge of it, and a merge group's on a squash; each has a
+base, and what stands on that base is what the change is held to.
 """
 
 import hashlib
@@ -13,7 +14,6 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import agreement, launcher
-from belt.skipped import Skip
 from tests.support import histories
 
 if TYPE_CHECKING:
@@ -31,8 +31,11 @@ PROPOSE = "374778355+monumental-archive-propose[bot]@users.noreply.github.com"
 TEXT = "I agree.\n"
 NEWER = "I agree, and more.\n"
 KEYED = 'default-branch = "main"\nagreement = "CLA.md"\n\n[workflows]\n'
+UNKEYED = 'default-branch = "main"\n\n[workflows]\n'
+TAKEN = f"{TASK}: the agreement is taken away, and no one is held to it\n"
 TABLE = "# Who has accepted\n\n| Name | Email | Date | SHA-256 |\n|---|---|---|---|\n"
 SELF = "  a row is added by the person it names, in their own commit\n"
+BEHIND = "  add it, or merge the base branch in where it is there already\n"
 WHOLE = "  | <name> | <email> | <YYYY-MM-DD> | `SHA-256 of the agreement` |\n"
 
 
@@ -71,6 +74,34 @@ def asked(email: str, text: str = TEXT) -> str:
     )
 
 
+def retaken(subject: str, change: str, *others: str) -> str:
+    """Word the finding for a change to the footing that is not the holder's.
+
+    Returns:
+        Its line.
+
+    """
+    return (
+        f"{TASK}: {subject}: {change}, which is the holder's alone to do: {HOLDER}"
+        f" is the holder, and {', '.join(others)} wrote commits of this change\n"
+    )
+
+
+def lost(*rows: str) -> str:
+    """Word the finding for rows of the base's that are not there as they were.
+
+    Returns:
+        Its lines.
+
+    """
+    return (
+        f"{TASK}: {RECORD}: a row of the base's is changed or removed, and the"
+        " record only grows\n"
+        "  put it back as it was; a right one may follow it:\n"
+        + "".join(f"  {line}" for line in rows)
+    )
+
+
 def tree(signers: str, text: str = TEXT) -> dict[str, str]:
     """Write the files of a repository under an agreement.
 
@@ -92,19 +123,24 @@ class Repo:
         self.patch = patch
         self.capfd = capfd
 
-    def stand(self, head: str, event: str | None, files: Mapping[str, str]) -> None:
-        """Check a commit out, as far as the command reads the disk."""
-        self.history.refs({"HEAD": head})
-        self.history.track(head)
-        if VALUES in files:
-            path = self.history.root / VALUES
-            path.parent.mkdir(exist_ok=True)
-            path.write_text(files[VALUES])
-        if event is not None:
-            named = self.history.root / ".git" / "event.json"
-            named.write_text(json.dumps({event: {"base": {"ref": "main"}}}))
-            self.patch.setenv("GITHUB_EVENT_NAME", event)
-            self.patch.setenv("GITHUB_EVENT_PATH", str(named))
+    def stand(self, head: str, event: str | None, base: str) -> None:
+        """Check a commit out, on a run of `event` whose base is `base`."""
+        self.history.refs({"HEAD": head, "refs/remotes/origin/main": base})
+        if event is None:
+            return
+        queued = {
+            "base_sha": base,
+            "head_sha": head,
+            "head_ref": "refs/heads/gh-readonly-queue/main/pr-1-" + base,
+        }
+        happened = {
+            "pull_request": {"base": {"ref": "main"}},
+            "merge_group": queued,
+        }
+        named = self.history.root / ".git" / "event.json"
+        named.write_text(json.dumps(happened))
+        self.patch.setenv("GITHUB_EVENT_NAME", event)
+        self.patch.setenv("GITHUB_EVENT_PATH", str(named))
 
     def pull(
         self,
@@ -126,15 +162,24 @@ class Repo:
         root, *ids, head = self.history.commit(
             histories.Commit(files=base), *commits, merge
         )
-        self.history.refs({"refs/remotes/origin/main": root})
-        self.stand(head, "pull_request", files)
+        self.stand(head, "pull_request", root)
         return [sha[:8] for sha in ids]
 
-    def squash(self, files: Mapping[str, str], event: str | None) -> None:
-        """Stand on a commit GitHub wrote, by an author no row names."""
-        made = histories.Commit(files=files, email=b"web@example.invalid")
-        (head,) = self.history.commit(made)
-        self.stand(head, event, files)
+    def squash(
+        self,
+        files: Mapping[str, str],
+        event: str | None,
+        base: Mapping[str, str] | None = None,
+    ) -> None:
+        """Stand on a commit GitHub wrote, by an author no row names.
+
+        `base` is what it landed on, the same tree where none is given.
+        """
+        root, head = self.history.commit(
+            histories.Commit(files=files if base is None else base),
+            histories.Commit(files=files, parents=(0,), email=b"web@example.invalid"),
+        )
+        self.stand(head, event, root)
 
     def judged(self) -> tuple[int, str, str]:
         """Run the command, ended as the launcher ends it.
@@ -212,14 +257,6 @@ def test_a_row_added_for_another_is_red(repo: Repo) -> None:
     assert repo.judged() == (1, "", f"{TASK}: {RECORD}: {said}\n{SELF}")
 
 
-def test_a_row_changed_is_a_row_added(repo: Repo) -> None:
-    """Another person's name is theirs to write."""
-    renamed = tree(record(row(ADA, name="Another"), row(BOB)))
-    (sha,) = repo.pull(tree(record(row(ADA), row(BOB))), (BOB, renamed))
-    said = f"{sha} adds the row of {ADA}, and its author is {BOB}"
-    assert repo.judged() == (1, "", f"{TASK}: {RECORD}: {said}\n{SELF}")
-
-
 def test_a_row_of_an_earlier_text_is_red(repo: Repo) -> None:
     """The agreement changed after it was accepted, so it asks again."""
     base = tree(record(row(ADA), text=NEWER), NEWER)
@@ -269,8 +306,7 @@ def test_a_row_a_squash_left_is_trusted(repo: Repo) -> None:
         histories.Commit(files=files, parents=(1,), email=ADA.encode()),
         histories.Commit(files=files, parents=(1, 2)),
     )
-    repo.history.refs({"refs/remotes/origin/main": squash})
-    repo.stand(merge, "pull_request", files)
+    repo.stand(merge, "pull_request", squash)
     assert repo.judged() == held(2, 1)
 
 
@@ -286,8 +322,7 @@ def test_rows_a_merge_of_main_brings_are_no_ones(repo: Repo) -> None:
         histories.Commit(files=both, parents=(2, 1), email=author),
         histories.Commit(files=both, parents=(1, 3)),
     )
-    repo.history.refs({"refs/remotes/origin/main": main})
-    repo.stand(merge, "pull_request", both)
+    repo.stand(merge, "pull_request", main)
     assert repo.judged() == held(3, 2)
 
 
@@ -298,50 +333,205 @@ def test_a_row_mended_by_its_person_is_held(repo: Repo) -> None:
     assert repo.judged() == held(2, 2)
 
 
+def accepting_again() -> dict[str, str]:
+    """Write the tree of a holder who changed the agreement.
+
+    Returns:
+        Its files: a row of theirs for the new text, below the others.
+
+    """
+    return tree(record(row(ADA), row(HOLDER, NEWER)), NEWER)
+
+
 def test_the_holder_changes_the_agreement(repo: Repo) -> None:
-    """And accepts it again in the same pull request."""
-    newer = tree(record(text=NEWER), NEWER)
-    repo.pull(tree(record()), (HOLDER, newer))
-    assert repo.judged() == held(1, 1)
+    """And accepts the new text like anyone else, by a row below."""
+    repo.pull(tree(record(row(ADA))), (HOLDER, accepting_again()))
+    assert repo.judged() == held(3, 1)
 
 
-def test_a_changed_agreement_is_the_holders_alone(repo: Repo) -> None:
-    """Anyone else's commit beside the change is red, whoever made it."""
-    signed = tree(record(row(ADA, NEWER), text=NEWER), NEWER)
-    newer = tree(record(text=NEWER), NEWER)
-    repo.pull(tree(record()), (HOLDER, newer), (ADA, signed))
-    said = (
-        "changed by a pull request that is not its holder's alone:"
-        f" {HOLDER} is the holder, and {ADA} wrote commits of it"
+def test_a_holder_who_changes_the_agreement_accepts_it_again(repo: Repo) -> None:
+    """The first row names the earlier text, and is not enough."""
+    (sha,) = repo.pull(tree(record()), (HOLDER, tree(record(), NEWER)))
+    said = f"the row of {HOLDER}, the author of {sha}, accepts another text of CLA.md"
+    assert repo.judged() == (
+        1,
+        "",
+        f"{TASK}: {RECORD}: {said}\n{asked(HOLDER, NEWER)}",
     )
-    assert repo.judged() == (1, "", f"{TASK}: CLA.md: {said}\n")
 
 
-def test_the_holder_is_the_bases(repo: Repo) -> None:
-    """A pull request that names itself the holder is not, and both are named."""
-    usurped = TABLE + row(ADA, NEWER, "Ada (holder)") + row(BOB, NEWER)
-    first = tree(TABLE + row(ADA, NEWER, "Ada (holder)"), NEWER)
-    repo.pull(tree(record()), (ADA, first), (BOB, tree(usurped, NEWER)))
+@pytest.mark.parametrize("other", [ADA, RENOVATE])
+def test_a_changed_agreement_is_the_holders_alone(other: str, repo: Repo) -> None:
+    """Every commit is theirs, whoever made the change, automation's among them."""
+    newer = accepting_again()
+    repo.pull(tree(record(row(ADA))), (HOLDER, newer), (other, newer))
+    assert repo.judged() == (1, "", retaken("CLA.md", "is changed", other))
+
+
+def test_a_changed_agreement_lands_by_the_queue(repo: Repo) -> None:
+    """Its run can ask no author who changed it, and the pull request's did."""
+    repo.squash(accepting_again(), "merge_group", tree(record(row(ADA))))
+    assert repo.judged() == (0, f"{TASK}: 3 row(s) of {RECORD} are whole\n", "")
+
+
+def test_an_agreement_removed_is_the_holders_to_remove(repo: Repo) -> None:
+    """The key still names it, and the finding is for who took it away."""
+    base = tree(record(row(ADA)))
+    repo.pull(base, (ADA, {VALUES: KEYED, RECORD: base[RECORD]}))
+    assert repo.judged() == (1, "", retaken("CLA.md", "is removed", ADA))
+
+
+def test_the_key_is_the_holders_to_move(repo: Repo) -> None:
+    """To another file, the one it named as it was."""
+    base = tree(record(row(ADA)))
+    moved = {**base, VALUES: KEYED.replace("CLA.md", "B.md"), "B.md": TEXT}
+    change = "names B.md in place of the agreement CLA.md"
+    repo.pull(base, (ADA, moved))
+    assert repo.judged() == (1, "", retaken(VALUES, change, ADA))
+
+
+def test_a_key_the_holder_moves_is_followed(repo: Repo) -> None:
+    """The authors are held to the file it names now."""
+    base = tree(record())
+    moved = {
+        VALUES: KEYED.replace("CLA.md", "B.md"),
+        "B.md": NEWER,
+        RECORD: record(row(HOLDER, NEWER)),
+    }
+    repo.pull(base, (HOLDER, moved))
+    assert repo.judged() == held(2, 1)
+
+
+UNSET = "no longer names the agreement CLA.md"
+
+
+def test_a_key_unset_by_another_is_red(repo: Repo) -> None:
+    """The lint does not skip for a key the pull request took away."""
+    base = tree(record(row(ADA), row(BOB)))
+    unset = {**base, VALUES: UNKEYED}
+    repo.pull(base, (ADA, unset), (BOB, unset), (ADA, unset))
+    assert repo.judged() == (1, "", retaken(VALUES, UNSET, BOB, ADA))
+
+
+@pytest.mark.parametrize("left", [{VALUES: UNKEYED}, {}], ids=["key", "values file"])
+def test_a_key_unset_with_its_files_is_red(left: dict[str, str], repo: Repo) -> None:
+    """Both changes are named."""
+    repo.pull(tree(record(row(ADA))), (ADA, left))
+    said = retaken(VALUES, UNSET, ADA) + retaken("CLA.md", "is removed", ADA)
+    assert repo.judged() == (1, "", said)
+
+
+@pytest.mark.parametrize(
+    "left", [[], ["CLA.md", RECORD]], ids=["with its files", "alone"]
+)
+@pytest.mark.parametrize("event", ["pull_request", "merge_group"])
+def test_a_key_the_holder_unsets_is_green(
+    event: str, left: list[str], repo: Repo
+) -> None:
+    """And on the queue's run of it, where no author can be asked."""
+    base = tree(record(row(ADA)))
+    unset = {VALUES: UNKEYED, **{name: base[name] for name in left}}
+    if event == "pull_request":
+        repo.pull(base, (HOLDER, unset))
+    else:
+        repo.squash(unset, event, base)
+    assert repo.judged() == (0, TAKEN, "")
+
+
+def test_a_holder_replaced_is_red(repo: Repo) -> None:
+    """Nobody writes themself in over the first row."""
+    usurped = tree(TABLE + row(ADA, name="Ada (holder)"))
+    repo.pull(tree(record()), (ADA, usurped))
+    first = row(HOLDER, name="The Holder (holder)")
+    assert repo.judged() == (1, "", lost(first))
+
+
+@pytest.mark.parametrize("author", [ADA, HOLDER])
+def test_a_row_removed_is_red(author: str, repo: Repo) -> None:
+    """Whoever removes it, and every one is named."""
+    base = tree(record(row(ADA), row(BOB)))
+    repo.pull(base, (author, tree(record())))
+    assert repo.judged() == (1, "", lost(row(ADA), row(BOB)))
+
+
+@pytest.mark.parametrize("author", [ADA, BOB, HOLDER])
+def test_a_row_changed_is_red(author: str, repo: Repo) -> None:
+    """Its own person is no exception."""
+    renamed = tree(record(row(ADA, name="Another"), row(BOB)))
+    repo.pull(tree(record(row(ADA), row(BOB))), (author, renamed))
+    assert repo.judged() == (1, "", lost(row(ADA)))
+
+
+def test_a_row_removed_is_red_in_the_queue(repo: Repo) -> None:
+    """The rule asks no author."""
+    repo.squash(tree(record()), "merge_group", tree(record(row(ADA))))
+    assert repo.judged() == (1, "", lost(row(ADA)))
+
+
+def test_a_record_removed_is_red(repo: Repo) -> None:
+    """While the key stands, every row of it is gone."""
+    base = tree(record())
+    repo.pull(base, (HOLDER, {VALUES: KEYED, "CLA.md": TEXT}))
+    assert repo.judged() == (1, "", lost(row(HOLDER, name="The Holder (holder)")))
+
+
+@pytest.mark.parametrize("event", ["pull_request", "merge_group"])
+def test_the_first_row_stays_the_first(event: str, repo: Repo) -> None:
+    """A row goes below the others, never above the holder's."""
+    first = row(HOLDER, name="The Holder (holder)")
+    above, base = tree(TABLE + row(ADA) + first), tree(record())
+    if event == "pull_request":
+        repo.pull(base, (ADA, above))
+    else:
+        repo.squash(above, event, base)
     said = (
-        "changed by a pull request that is not its holder's alone:"
-        f" {HOLDER} is the holder, and {BOB}, {ADA} wrote commits of it"
+        f"{TASK}: {RECORD}: the base's first row is no longer the first\n"
+        f"  add a row below the others:\n  {first}"
     )
-    assert repo.judged() == (1, "", f"{TASK}: CLA.md: {said}\n")
+    assert repo.judged() == (1, "", said)
 
 
 def test_an_agreement_is_taken_up_by_its_holder(repo: Repo) -> None:
-    """The base has no record, so the head's names the holder."""
+    """The base has no footing, so the head's names the holder."""
     repo.pull({}, (HOLDER, tree(record())))
     assert repo.judged() == held(1, 1)
 
 
-def test_an_agreement_is_taken_up_by_no_one_else(repo: Repo) -> None:
-    """The one the head's record names is who may bring it."""
-    signed = tree(record(row(ADA)))
-    repo.pull({}, (HOLDER, tree(record())), (ADA, signed))
-    status, _, err = repo.judged()
-    assert (status, err.count("\n")) == (1, 1)
-    assert err.endswith(f"{HOLDER} is the holder, and {ADA} wrote commits of it\n")
+def test_an_agreement_is_taken_up_for_no_one_else(repo: Repo) -> None:
+    """The first row is added by the person it names."""
+    (sha,) = repo.pull({VALUES: UNKEYED}, (ADA, tree(record(row(ADA)))))
+    said = f"{sha} adds the row of {HOLDER}, and its author is {ADA}"
+    assert repo.judged() == (1, "", f"{TASK}: {RECORD}: {said}\n{SELF}")
+
+
+def test_a_first_row_older_than_the_key_is_red(repo: Repo) -> None:
+    """It was written while nothing held who wrote it."""
+    signed = tree(record())
+    repo.pull({**signed, VALUES: UNKEYED}, (HOLDER, signed))
+    said = "its first row was there before the agreement was named"
+    how = "  the holder adds it, in a commit of this pull request\n"
+    assert repo.judged() == (1, "", f"{TASK}: {RECORD}: {said}\n{how}")
+
+
+def test_a_base_that_names_no_holder_has_no_footing(repo: Repo) -> None:
+    """A key with no record is taken up like none at all."""
+    signed = tree(record())
+    repo.pull({VALUES: KEYED, "CLA.md": "Draft.\n"}, (HOLDER, signed))
+    assert repo.judged() == held(1, 1)
+
+
+def test_a_branch_cut_before_the_agreement_is_told_to_merge(repo: Repo) -> None:
+    """The merge has the files, and the head its author is judged at does not."""
+    files = tree(record())
+    _, main, _, merge = repo.history.commit(
+        histories.Commit(),
+        histories.Commit(files=files, parents=(0,)),
+        histories.Commit(parents=(0,), email=ADA.encode()),
+        histories.Commit(files=files, parents=(1, 2)),
+    )
+    repo.stand(merge, "pull_request", main)
+    said = "names the agreement CLA.md, which is not in the change's head"
+    assert repo.judged() == (1, "", f"{TASK}: {VALUES}: {said}\n{BEHIND}")
 
 
 def test_an_agreement_the_base_changed_is_not_the_pull_requests(repo: Repo) -> None:
@@ -354,8 +544,7 @@ def test_an_agreement_the_base_changed_is_not_the_pull_requests(repo: Repo) -> N
         histories.Commit(files=old, parents=(0,), email=ADA.encode()),
         histories.Commit(files=newer, parents=(1, 2)),
     )
-    repo.history.refs({"refs/remotes/origin/main": main})
-    repo.stand(merge, "pull_request", newer)
+    repo.stand(merge, "pull_request", main)
     assert repo.judged() == held(2, 1)
 
 
@@ -384,7 +573,7 @@ def test_no_author_is_judged_off_a_pull_request(event: str | None, repo: Repo) -
 )
 def test_a_line_that_lacks_a_field_is_red(line: str, repo: Repo) -> None:
     """On the queue's run too, by its number and its text."""
-    repo.squash(tree(record(f"{line}\n", row(BOB))), "merge_group")
+    repo.squash(tree(record(f"{line}\n", row(BOB))), "merge_group", {})
     said = f"line 6 is not a row of four whole fields: {line}"
     assert repo.judged() == (1, "", f"{TASK}: {RECORD}: {said}\n{WHOLE}")
 
@@ -428,7 +617,7 @@ def test_a_file_that_is_not_there_is_red(gone: str, said: str, repo: Repo) -> No
     files = tree(record())
     del files[gone]
     repo.squash(files, "push")
-    assert repo.judged() == (1, "", f"{TASK}: {said}\n")
+    assert repo.judged() == (1, "", f"{TASK}: {said}\n{BEHIND}")
 
 
 def test_a_directory_is_no_agreement(repo: Repo) -> None:
@@ -437,24 +626,37 @@ def test_a_directory_is_no_agreement(repo: Repo) -> None:
     del files["CLA.md"]
     repo.squash({**files, "CLA.md/en.md": TEXT}, "push")
     said = "names the agreement CLA.md, which is not in the change's head"
-    assert repo.judged() == (1, "", f"{TASK}: {VALUES}: {said}\n")
+    assert repo.judged() == (1, "", f"{TASK}: {VALUES}: {said}\n{BEHIND}")
+
+
+@pytest.mark.parametrize("files", [{}, {VALUES: UNKEYED}], ids=["no file", "no key"])
+@pytest.mark.parametrize("event", ["pull_request", "merge_group", None])
+def test_a_repository_on_the_sign_off_alone_is_skipped(
+    event: str | None, files: dict[str, str], repo: Repo
+) -> None:
+    """The command says it has nothing to run."""
+    repo.squash(files, event)
+    if event == "pull_request":
+        repo.pull(files, (ADA, files))
+    said = f"{TASK}: no agreement named in {VALUES}, skipped\n"
+    assert repo.judged() == (0, said, "")
+
+
+def test_a_repository_with_no_commit_is_skipped(repo: Repo) -> None:
+    """There is nothing to read a footing from."""
+    assert repo.judged() == (0, f"{TASK}: no commit yet, skipped\n", "")
 
 
 @pytest.mark.parametrize(
-    ("files", "why"),
+    ("values", "said"),
     [
-        ({}, f"no {VALUES} tracked"),
-        (
-            {VALUES: 'default-branch = "main"\n\n[workflows]\n'},
-            f"{VALUES} names no agreement",
-        ),
+        ("agreement = 1\n", "agreement is not a string"),
+        ("agreement = \n", "Invalid value (at line 1, column 13)"),
     ],
-    ids=["no values", "no key"],
 )
-def test_a_repository_on_the_sign_off_alone_is_skipped(
-    files: dict[str, str], why: str, repo: Repo
+def test_a_key_that_names_no_path_is_refused(
+    values: str, said: str, repo: Repo
 ) -> None:
-    """Its first step finds nothing to run, and the command says so."""
-    repo.pull(files, (ADA, files))
-    assert agreement.named() == Skip(why)
-    assert repo.judged() == (0, f"{TASK}: {why}, skipped\n", "")
+    """By the values file's name."""
+    repo.squash({VALUES: values}, "push")
+    assert repo.judged() == (1, "", f"{TASK}: {VALUES}: {said}\n")

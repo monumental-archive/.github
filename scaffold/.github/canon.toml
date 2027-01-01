@@ -14,7 +14,8 @@
 #     agreement = "CLA.md"
 #
 # Then CLA-SIGNERS.md records who accepted it, and lint:agreement holds
-# every pull request's authors to it.
+# every pull request's authors to it. Once it is on the default branch, only
+# the agreement's holder changes this key.
 default-branch = "main"
 
 [workflows."ci.yml"]

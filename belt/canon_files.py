@@ -198,6 +198,38 @@ def values() -> Values:
         raise decoded.UndecodableError(str(err), subject=VALUES) from None
 
 
+def agreement(document: bytes) -> Path | None:
+    """Read the one value lint:agreement asks for, from any commit's values file.
+
+    The rest is left unread: an older commit's tables are held to the
+    masters of its own pin, and not to these.
+
+    Returns:
+        The contributor agreement's file; None where it names none.
+
+    Raises:
+        decoded.UndecodableError: it does not decode, or the value is no
+            path; the subject is the file.
+
+    """
+    try:
+        return _agreement(decoded.load_toml(document))
+    except decoded.UndecodableError as err:
+        raise decoded.UndecodableError(str(err), subject=VALUES) from None
+
+
+def _agreement(table: dict[str, object]) -> Path | None:
+    """Narrow the contributor agreement's key.
+
+    Returns:
+        The path it names; None where there is no such key.
+
+    """
+    if "agreement" not in table:
+        return None
+    return decoded.as_path(table["agreement"], "agreement")
+
+
 def _values(table: dict[str, object]) -> Values:
     """Narrow the values file's table.
 
@@ -219,11 +251,7 @@ def _values(table: dict[str, object]) -> Values:
     tables = decoded.as_object(table.get("workflows"), "workflows")
     return Values(
         branch=decoded.as_str(table.get("default-branch"), "default-branch"),
-        agreement=(
-            decoded.as_path(table["agreement"], "agreement")
-            if "agreement" in table
-            else None
-        ),
+        agreement=_agreement(table),
         workflows={name: _inputs(name, tables[name], known) for name in tables},
     )
 
