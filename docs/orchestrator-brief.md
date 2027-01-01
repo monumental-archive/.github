@@ -333,10 +333,10 @@ landed pull request, and push:
 The pull request: its title and body are the squash commit. Title
 plus " (#N)" is at most 72 characters; every body line at most 72;
 `Closes #N`; a `Release-Note:` footer where a user sees the change;
-the attribution line; any `BREAKING CHANGE:` footer last. The body
-has a "Flaws found" section: what the findings showed about the code,
-what you fixed beyond the listed sites, each site you left and why,
-what you sent on, and each guard you added or reshaped with its test.
+any `BREAKING CHANGE:` footer last. The body has a "Flaws found"
+section: what the findings showed about the code, what you fixed
+beyond the listed sites, each site you left and why, what you sent on,
+and each guard you added or reshaped with its test.
 No gate time and no speed figure goes in the body: a measurement goes
 on the issue, from more than one run. Right after opening it, turn
 Auto-fix on, then report. What you add once it is open (a probe, a

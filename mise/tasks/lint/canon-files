@@ -31,8 +31,9 @@
 #
 # The canon's own tree, known by its tracked identity (#738), holds the
 # masters. There this holds the files the canon takes too, its mise config
-# and Claude Code's settings (#4022), and what each workflow master passes to the shared workflow it calls,
-# and to each canon action it uses, as the same tree has them (#3579).
+# and Claude Code's settings (#4022), and what each workflow master passes
+# to the shared workflow it calls, and to each canon action it uses, as the
+# same tree has them (#3579).
 # Deterministic: tracked files, the belt's own tree and yq.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." canon-files lint

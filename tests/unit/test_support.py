@@ -242,16 +242,23 @@ def test_a_sealed_file_is_refused_to_the_row(
 def test_a_path_is_sealed_for_a_block_and_given_back(
     given: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """What it had, also where the block raises."""
+    """No permission unless one is named, and what it had after."""
     monkeypatch.setattr(os, "geteuid", lambda: 501)
     with machine.sealed(given):
         assert held(given) == 0
     assert held(given) == 0o644
-    with (
-        pytest.raises(LookupError, match=r"^the row's$"),
-        machine.sealed(given, 0o400),
-    ):
-        raise LookupError("the row's" if held(given) == 0o400 else "not sealed")
+    with machine.sealed(given, 0o400):
+        assert held(given) == 0o400
+    assert held(given) == 0o644
+
+
+def test_a_path_is_given_back_where_the_block_raises(
+    given: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The row's own error is what is raised."""
+    monkeypatch.setattr(os, "geteuid", lambda: 501)
+    with pytest.raises(LookupError, match=r"^the row's$"), machine.sealed(given):
+        raise LookupError("the row's")
     assert held(given) == 0o644
 
 
