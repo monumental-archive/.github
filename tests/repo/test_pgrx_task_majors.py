@@ -367,7 +367,7 @@ def test_lint_msrv_registers_every_extensions_major(
         # The pins once, then each of the tree's workspaces (#2011).
         "mise ls rust --json",
         f"cargo fetch --locked {at}",
-        # The whole graph, resolved with the gate's features (#1850).
+        # Every package the lock holds, for what each declares (#1850).
         f"cargo metadata --format-version 1 --locked {at} --all-features",
         "surface",
         (

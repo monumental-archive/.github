@@ -27,6 +27,29 @@
     biome's form.
   - `none.json`, `check-none.json`: `biome ci package-lock.json` and
     `biome check --write package-lock.json`; each ended 1.
+- `cargo-1.100.1-edges/` and `cargo-1.100.1-weak-feature/`, 2027-01-01
+  (#4000): what cargo 1.100.1 prints for two scratch workspaces, on macOS
+  arm64, as `tests/unit/test_msrv_plan.py` reads it, unedited beyond the
+  scratch directory's path, written `/scratch`, and the whitespace biome
+  formats JSON to. A `<member>.txt` is `cargo tree --locked -e
+  normal,build --target all --prefix none --format {p} -p <member>@0.1.0
+  --manifest-path Cargo.toml <features>`, and `metadata.json` is `cargo
+  metadata --format-version 1 --locked --manifest-path Cargo.toml
+  <features>`.
+  Each crate outside a workspace's members is in its `exclude`.
+  - `cargo-1.100.1-edges/`, under `--all-features`: twelve members, and ten
+    crates they depend on. `app` has a
+    dependency of every kind, and each other member one kind: `tool` a dev
+    one, `transits` one that has a dependency, `renames` a renamed one,
+    `opts` an optional one, `lacks` one that declares no `rust-version`,
+    `windows` one under `cfg(windows)`, `builds` a build one, `both` one
+    that is normal and dev, `reaches` the member `tool`, `holds` the crate
+    `via`, and `relays` the member `holds`.
+  - `cargo-1.100.1-weak-feature/`: the members `app` and `other`, which
+    does not publish, and the crate `dep`, at `rust-version = "1.99"`.
+    `app` depends on `other`, and optionally on `dep`; its feature `f` is
+    `dep?/x` and its feature `use` is `dep:dep`. `f/` is under
+    `--features f` and `use/` under `--features use`.
 - `cargo-deny-0.22.3-std-replacements/`, 2026-12-26 (#3279): what
   `cargo-deny deny --manifest-path Cargo.toml --config <file> --format
   json check bans` writes to stderr, cargo-deny 0.22.3, the config

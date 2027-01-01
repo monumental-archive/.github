@@ -7,26 +7,28 @@ moved away from the promise — because "the declared minimum and the pinned
 toolchain agree" is a claim that looks identical whether it was tested or
 assumed.
 
-Mutation-checked: every guard below was broken in turn and the rows that
-cover it observed to fail — three, one, three, one and five red rows for
-the five mutations named in the class docstrings, so a reader can repeat
-rather than trust this line. A check that admits the wrong toolchain looks
-exactly like a check that works.
+What a member is built with is read from what real cargo printed
+(`tests/testdata/SOURCE.md`), by the belt's own reader of it.
 """
 
 import json
 import re
 import tempfile
+from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import pytest
 
-from belt import decoded, findings, gate_surface, msrv_plan
+from belt import cargo_workspace, decoded, findings, gate_surface, msrv_plan
 from belt.tree import MISE
+from tests.support.answering import Answer, Call, answering
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+
+    # What each member is built with, by its spec.
+    type Tree = Callable[[str], Counter[tuple[str, str]]]
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:msrv"
@@ -71,28 +73,52 @@ def private(name: str, promise: str | None = None) -> dict[str, object]:
 
 def metadata(
     *packages: dict[str, object],
-    foreign: dict[str, object] | None = None,
-    nodes: list[dict[str, object]] | None = None,
     extra: tuple[dict[str, object], ...] = (),
 ) -> dict[str, object]:
     """Build a cargo metadata document whose members are the packages given.
 
     Returns:
-        The document, optionally carrying packages that are NOT workspace
-        members — dependencies cargo also reports — and a resolve graph:
-        the nodes given, or one per package with no edges.
+        The document, with the packages given as `extra` beside them:
+        dependencies, which cargo also reports and are not members.
 
     """
-    listed = [*packages, *extra]
-    if foreign is not None:
-        listed.append(foreign)
     return {
         "workspace_members": [pkg["id"] for pkg in packages],
-        "packages": listed,
-        "resolve": {
-            "nodes": nodes if nodes is not None else [node(p) for p in listed],
-        },
+        "packages": [*packages, *extra],
     }
+
+
+def listed(*packages: dict[str, object]) -> Counter[tuple[str, str]]:
+    """List packages as cargo_workspace.tree does.
+
+    Returns:
+        Each package's name and version, and how many are of it.
+
+    """
+    return Counter((str(pkg["name"]), str(pkg["version"])) for pkg in packages)
+
+
+def inputs_of(
+    doc: dict[str, object],
+    listing: bytes = b"[]",
+    floor: Path = Path(),
+    tree: Tree | None = None,
+) -> msrv_plan.Inputs:
+    """Hand a workspace to the plan.
+
+    `tree` says what each member is built with: every package of the
+    document where a row gives none.
+
+    Returns:
+        The plan's inputs, the workspace's manifest the root's.
+
+    """
+
+    def everything(_spec: str) -> Counter[tuple[str, str]]:
+        packages = decoded.as_array(doc.get("packages"), "packages")
+        return listed(*(decoded.as_object(pkg, "package") for pkg in packages))
+
+    return msrv_plan.Inputs(doc, tree or everything, listing, floor, "w/Cargo.toml")
 
 
 def dependency(
@@ -110,43 +136,6 @@ def dependency(
         "version": version,
         "rust_version": promise,
     }
-
-
-def edge(
-    pkg: dict[str, object],
-    *kinds: str | None,
-    target: str | None = None,
-    name: str | None = None,
-) -> dict[str, object]:
-    """Build one resolve edge in the shape cargo 1.97.1 gives.
-
-    Measured on a scratch workspace with path dependencies of every kind:
-    a normal edge's kind is null, a build edge's "build", a dev edge's
-    "dev"; a `[target.'cfg(windows)'.dependencies]` entry carries its cfg
-    in `target`; a renamed dependency's `name` is the rename, with
-    hyphens as underscores, and only `pkg` says which package it is; and a
-    dependency declared under two kinds is ONE edge with two `dep_kinds`.
-
-    Returns:
-        The edge, one `dep_kinds` entry per kind given (normal if none).
-
-    """
-    said = kinds or (None,)
-    return {
-        "name": name or str(pkg["name"]).replace("-", "_"),
-        "pkg": pkg["id"],
-        "dep_kinds": [{"kind": kind, "target": target} for kind in said],
-    }
-
-
-def node(pkg: dict[str, object], *deps: dict[str, object]) -> dict[str, object]:
-    """Build one resolve node.
-
-    Returns:
-        The node for pkg, with the edges given.
-
-    """
-    return {"id": pkg["id"], "deps": list(deps)}
 
 
 def floor_file(debian: str) -> Path:
@@ -194,19 +183,18 @@ def typed(packages: list[dict[str, object]]) -> list[msrv_plan.Package]:
     return [msrv_plan.package(p, decoded.as_str(p["name"], "name")) for p in packages]
 
 
-def two_minimums() -> dict[str, object]:
+def two_minimums() -> tuple[dict[str, object], Tree]:
     """Build a workspace whose two members derive two different minimums.
 
     Returns:
         `a` at the pin rows' floor, and `b` at 1.90 because a dependency
-        it reaches declares 1.90.
+        it is built with declares 1.90; and what each is built with.
 
     """
     a, b = member("a", "1.82"), member("b", "1.90")
     needs = dependency("needs", "1.90")
-    return metadata(
-        a, b, foreign=needs, nodes=[node(a), node(b, edge(needs)), node(needs)]
-    )
+    built = {"a@1.3.1": listed(a), "b@1.3.1": listed(b, needs)}
+    return metadata(a, b, extra=(needs,)), built.__getitem__
 
 
 # Reading a bare version. Mutation: accept any length of parts.
@@ -266,12 +254,7 @@ def test_a_dependency_is_not_a_member() -> None:
     """Every dependency has a rust-version; none is this repo's promise."""
     doc = metadata(
         member("edtf-core", "1.82"),
-        foreign={
-            "id": "registry+serde#1.0.229",
-            "name": "serde",
-            "version": "1.0.229",
-            "rust_version": "1.31",
-        },
+        extra=(dependency("serde", "1.31", "1.0.229"),),
     )
     assert [pkg.name for pkg in msrv_plan.members(doc)] == ["edtf-core"]
 
@@ -381,6 +364,7 @@ class Planner(Protocol):
         *,
         extensions: Sequence[tuple[gate_surface.Crate, int]] = ...,
         floor: str = ...,
+        tree: Tree | None = ...,
     ) -> msrv_plan.Plan:
         """Plan one workspace."""
         ...
@@ -403,9 +387,10 @@ def plan() -> Planner:
         *,
         extensions: Sequence[tuple[gate_surface.Crate, int]] = (),
         floor: str = PIN_ROWS_FLOOR,
+        tree: Tree | None = None,
     ) -> msrv_plan.Plan:
         text = json.dumps(listing).encode() if listing is not None else b"{"
-        inputs = msrv_plan.Inputs(doc, text, floor_file(floor), "")
+        inputs = inputs_of(doc, text, floor_file(floor), tree)
         return msrv_plan.checks(inputs, extensions)
 
     return planned
@@ -423,7 +408,7 @@ def extension(name: str, major: int) -> tuple[gate_surface.Crate, int]:
 
 
 def plain(toolchain: str, *specs: str) -> msrv_plan.Check:
-    """Name one check compiled with the gate's own features.
+    """Name one check compiled with every feature on.
 
     Returns:
         The check.
@@ -515,7 +500,8 @@ def test_a_harness_alone_at_its_minimum_plans_one_check(plan: Planner) -> None:
 
 def test_two_minimums_plan_two_checks(plan: Planner) -> None:
     """Each at its own pin; neither verified by the other's toolchain."""
-    planned = plan(two_minimums(), [pin("1.82.0"), pin("1.90.0")])
+    doc, tree = two_minimums()
+    planned = plan(doc, [pin("1.82.0"), pin("1.90.0")], tree=tree)
     want = (plain("1.82.0", "a@1.3.1"), plain("1.90.0", "b@1.3.1"))
     assert planned == msrv_plan.Plan(want)
 
@@ -524,8 +510,9 @@ def test_one_uncovered_minimum_reds_the_whole_plan(
     capfd: pytest.CaptureFixture[str], plan: Planner
 ) -> None:
     """A partial plan would compile half a promise and report success."""
+    doc, tree = two_minimums()
     with pytest.raises(findings.RefusedError) as refused:
-        plan(two_minimums(), [pin("1.82.0")])
+        plan(doc, [pin("1.82.0")], tree=tree)
     refused.value.write()
     assert not capfd.readouterr().out
 
@@ -563,7 +550,7 @@ def test_a_declaration_this_cannot_compare_is_red(
         plan(metadata(member("a", "stable")), [pin("1.97.1")])
     refused.value.write()
     said = (
-        f"{TASK}: a declared minimum this check cannot compare\n"
+        f"{TASK}: w/Cargo.toml: a declared minimum this check cannot compare\n"
         '  a@1.3.1 declares rust-version = "stable", which is not a bare version'
         " this check can pin a toolchain to\n"
     )
@@ -574,7 +561,7 @@ def test_a_root_is_the_subject_of_each_finding_about_its_members(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """#2011: the rule, the pins, the unreadable and the failed name it."""
-    fuzz = "fuzz/Cargo.toml"
+    root = "w/Cargo.toml"
     rows = {
         "a minimum is undeclared": (metadata(member("a")), [pin("1.82.0")]),
         "the declared minimum and the pinned toolchain disagree": (
@@ -588,15 +575,15 @@ def test_a_root_is_the_subject_of_each_finding_about_its_members(
     }
     floor = floor_file(PIN_ROWS_FLOOR)
     for said, (doc, listing) in rows.items():
-        inputs = msrv_plan.Inputs(doc, json.dumps(listing).encode(), floor, fuzz)
+        inputs = inputs_of(doc, json.dumps(listing).encode(), floor)
         with pytest.raises(findings.RefusedError) as refused:
             msrv_plan.checks(inputs, ())
         refused.value.write()
         err = capfd.readouterr().err
-        assert err.startswith(f"{TASK}: {fuzz}: {said}"), err
-    msrv_plan.compile_failed(fuzz, "1.85.0", ["a@1", "b@2"])
+        assert err.startswith(f"{TASK}: {root}: {said}"), err
+    msrv_plan.compile_failed(root, "1.85.0", ["a@1", "b@2"])
     remedy = (
-        f"{TASK}: {fuzz}: a@1 b@2 failed to compile at 1.85.0,\n"
+        f"{TASK}: {root}: a@1 b@2 failed to compile at 1.85.0,\n"
         "  the rust-version the rule derives\n"
         "  the crate may not raise it: the number is the higher of Debian\n"
         "  stable's rustc and the highest rust-version its normal and build\n"
@@ -659,196 +646,138 @@ def test_a_toolchain_listing_that_is_not_json_is_red(
     assert capfd.readouterr() == ("", said)
 
 
-# The workspace the edge filter was measured on (#1850): cargo 1.97.1's
-# `cargo metadata --format-version 1 --locked --all-features` over two
-# members and path dependencies of every kind, reproduced here edge for
-# edge. Each dependency declares a different number, so the derived one
-# says which edge was followed.
+# A floor below what every recorded crate declares, so the derived number
+# is always a dependency's and says which the member is built with.
+LOW = msrv_plan.Floor((1, 60, 0), "1.60.0+dfsg1-1")
+THE_FLOOR = "1.60: the floor: Debian stable's rustc is 1.60.0+dfsg1-1"
+# What real cargo printed (testdata/SOURCE.md).
+RECORDED = Path(__file__).parents[1] / "testdata"
+EDGES = "cargo-1.100.1-edges"
+WEAK = "cargo-1.100.1-weak-feature"
+
+
+def derived(inputs: msrv_plan.Inputs, name: str, floor: msrv_plan.Floor = LOW) -> str:
+    """Derive one member of a workspace, none of which declares its number.
+
+    Returns:
+        The number the rule derives for the member named, and why, as its
+        finding says them.
+
+    """
+    workspace = msrv_plan.members(inputs.metadata)
+    found = msrv_plan.derivations(inputs, workspace, floor)
+    (line,) = (line for line in found if line.startswith(f"{name}@"))
+    return line.partition("; the rule derives ")[2]
+
+
+def recorded(directory: str) -> msrv_plan.Inputs:
+    """Read a workspace from what real cargo printed for it.
+
+    Returns:
+        The plan's inputs, each member's listing read by the belt's own
+        reader of `cargo tree`.
+
+    """
+    at = RECORDED / directory
+
+    def cargo(call: Call) -> Answer:
+        name = call.after("-p").removesuffix("@0.1.0")
+        return Answer(out=(at / f"{name}.txt").read_bytes())
+
+    def tree(spec: str) -> Counter[tuple[str, str]]:
+        with answering(cargo):
+            return cargo_workspace.tree([spec], "normal,build", "all")
+
+    document = decoded.load_json((at / "metadata.json").read_bytes())
+    return inputs_of(decoded.as_object(document, "cargo metadata"), tree=tree)
+
+
+def test_a_crate_no_build_of_the_member_compiles_raises_no_number() -> None:
+    """`dep` declares 1.99, and counts only where a feature turns it on (#4000).
+
+    cargo 1.100.1: `cargo metadata --format-version 1 --locked
+    --manifest-path Cargo.toml --features f`, and `cargo tree --locked -e
+    normal,build --target all --prefix none --format {p} -p app@0.1.0
+    --manifest-path Cargo.toml --features f`; then both
+    under `--features use`. The feature `f` is `dep?/x`, and `use` is
+    `dep:dep`. The locked graph has the edge from `app` to `dep` in both.
+    """
+    assert derived(recorded(f"{WEAK}/f"), "app") == THE_FLOOR
+    assert derived(recorded(f"{WEAK}/use"), "app") == "1.99: `dep 0.1.0` requires it"
+
+
+@pytest.mark.parametrize(
+    ("name", "want"),
+    [
+        pytest.param("app", "1.90: `winonly 0.3.0` requires it", id="every kind"),
+        pytest.param("windows", "1.90: `winonly 0.3.0` requires it", id="a platform's"),
+        pytest.param("tool", THE_FLOOR, id="dev only"),
+        pytest.param("renames", "1.80: `renamed 2.1.0` requires it", id="renamed"),
+        pytest.param(
+            "opts", "1.88: `optional 0.5.0` requires it", id="optional and on"
+        ),
+        pytest.param("builds", "1.86: `builder 0.9.0` requires it", id="build"),
+        pytest.param("transits", "1.87: `deep 0.1.0` requires it", id="transitive"),
+        pytest.param("both", "1.99: `devonly 4.0.0` requires it", id="normal and dev"),
+        pytest.param("lacks", THE_FLOOR, id="one that declares nothing"),
+        pytest.param("reaches", THE_FLOOR, id="a member, whose own is 1.85"),
+        pytest.param("relays", "1.95: `via 1.0.0` requires it", id="a member's own"),
+    ],
+)
+def test_each_kind_of_dependency_counts_where_a_build_compiles_it(
+    name: str, want: str
+) -> None:
+    """Each crate of the recorded workspace declares a number of its own.
+
+    So the derived one says which the member is built with. A renamed
+    dependency is the package it is, a platform's is part of the promise
+    to its users, a build script is compiled by the consumer's toolchain
+    too, and a dev dependency, with what it needs, is no promise. A member
+    reached through another lends its dependencies and never its number.
+    """
+    assert derived(recorded(EDGES), name) == want
+
+
 APP = member("app", "1.85", "0.1.0")
-TOOL = member("tool", "1.85", "0.1.0")
-PLAIN = dependency("plain", "1.70")
-DEEP = dependency("deep", "1.87", "0.1.0")
-RENAMED = dependency("renamed", "1.80", "2.1.0")
-OPTIONAL = dependency("optional", "1.88", "0.5.0")
-UNDECLARED = dependency("undeclared", None, "0.2.0")
-WINONLY = dependency("winonly", "1.90", "0.3.0")
-BUILDER = dependency("builder", "1.86", "0.9.0")
-DEVONLY = dependency("devonly", "1.99", "4.0.0")
-SHAPES = (PLAIN, DEEP, RENAMED, OPTIONAL, UNDECLARED, WINONLY, BUILDER, DEVONLY)
-APP_EDGES = {
-    "plain": edge(PLAIN),
-    "renamed": edge(RENAMED, name="other_name"),
-    "optional": edge(OPTIONAL),
-    "undeclared": edge(UNDECLARED),
-    "tool": edge(TOOL),
-    "winonly": edge(WINONLY, target="cfg(windows)"),
-    "builder": edge(BUILDER, "build"),
-    "devonly": edge(DEVONLY, "dev"),
-}
-# A floor below every dependency above, so the derived number is always
-# a dependency's and says which edge was followed.
-LOW = ((1, 60, 0), "1.60.0+dfsg1-1")
-
-
-def shapes(
-    *keep: str,
-    tool: tuple[dict[str, object], ...] = (),
-    more: tuple[dict[str, object], ...] = (),
-    devonly: tuple[dict[str, object], ...] = (),
-) -> dict[str, object]:
-    """Build the measured workspace with only some of app's edges.
-
-    Returns:
-        The metadata document: app keeps the named edges (all when none
-        are named); tool has its dev edge and the edges given; devonly has
-        the edges given; `more` are further non-member packages.
-
-    """
-    chosen = [e for k, e in APP_EDGES.items() if not keep or k in keep]
-    nodes = [
-        node(APP, *chosen),
-        node(TOOL, edge(DEVONLY, "dev"), *tool),
-        node(PLAIN, edge(DEEP)),
-        node(DEVONLY, *devonly),
-        *(node(p) for p in (*SHAPES, *more) if p["name"] not in {"plain", "devonly"}),
-    ]
-    return metadata(APP, TOOL, nodes=nodes, extra=(*SHAPES, *more))
-
-
-def derived(
-    doc: dict[str, object], name: str, floor: msrv_plan.Floor | None = None
-) -> msrv_plan.Derived:
-    """Derive one member of a document the way the check does.
-
-    Returns:
-        What the rule derives for the member named.
-
-    """
-    workspace = msrv_plan.members(doc)
-    packages, edges = msrv_plan.graph(doc)
-    ours = {pkg.id for pkg in workspace}
-    outside = {i: p for i, p in packages.items() if i not in ours}
-    start = next(pkg.id for pkg in workspace if pkg.name == name)
-    return msrv_plan.derive(start, outside, edges, floor or msrv_plan.Floor(*LOW))
-
-
-# Which edges the derivation follows, on the measured shapes.
-#
-# Mutations, each observed red: follow dev edges (four rows), follow
-# only untargeted edges (two), key edges by `name` rather than `pkg`
-# (ten here, one in RuleTest, one in MainTest), stop at the first hop
-# (two).
-def test_every_kind_together_derives_the_highest_followed() -> None:
-    """The measured workspace: winonly's 1.90, never devonly's 1.99."""
-    got = derived(shapes(), "app")
-    assert (got.version, got.written) == ((1, 90, 0), "1.90")
-    assert got.reason == "`winonly 0.3.0` requires it"
-
-
-def test_a_target_specific_dependency_counts() -> None:
-    """A cfg(windows) dependency is part of the promise to Windows users."""
-    assert derived(shapes("winonly"), "app").version == (1, 90, 0)
-
-
-def test_a_dev_only_dependency_does_not_count() -> None:
-    """Tool's one dependency is dev: nothing is reached, the floor holds."""
-    got = derived(shapes(), "tool")
-    assert got.version == (1, 60, 0)
-    assert "the floor" in got.reason
-
-
-def test_a_dev_edge_is_not_walked_through() -> None:
-    """What a dev dependency needs is no more the promise than it is."""
-    heavy = dependency("heavy", "1.98")
-    doc = shapes("devonly", more=(heavy,), devonly=(edge(heavy),))
-    assert derived(doc, "app").version == (1, 60, 0)
-
-
-def test_a_renamed_dependency_counts_as_the_package_it_is() -> None:
-    """`other_name` is only the extern name; the finding names renamed."""
-    got = derived(shapes("renamed"), "app")
-    assert got.reason == "`renamed 2.1.0` requires it"
-
-
-def test_an_optional_dependency_the_features_enable_counts() -> None:
-    """--all-features put the edge in the graph, so it is followed."""
-    assert derived(shapes("optional"), "app").version == (1, 88, 0)
-
-
-def test_a_build_dependency_counts() -> None:
-    """A build script is compiled by the consumer's toolchain too."""
-    assert derived(shapes("builder"), "app").version == (1, 86, 0)
-
-
-def test_a_transitive_dependency_counts() -> None:
-    """Plain declares 1.70 and reaches deep at 1.87."""
-    got = derived(shapes("plain"), "app")
-    assert got.reason == "`deep 0.1.0` requires it"
-
-
-def test_an_edge_both_dev_and_normal_counts() -> None:
-    """Cargo gives one edge two kinds; the normal one decides."""
-    both = edge(DEVONLY, "dev", None)
-    doc = metadata(APP, foreign=DEVONLY, nodes=[node(APP, both), node(DEVONLY)])
-    assert derived(doc, "app").version == (1, 99, 0)
-
-
-def test_an_undeclared_dependency_moves_nothing() -> None:
-    """A dependency that declares nothing is held back by the compile."""
-    assert derived(shapes("undeclared"), "app").version == (1, 60, 0)
-
-
-def test_a_member_contributes_its_dependencies_not_its_number() -> None:
-    """The member app reaches tool, whose own 1.85 is no dependency's."""
-    assert derived(shapes("tool"), "app").version == (1, 60, 0)
-    via = dependency("via", "1.95")
-    raised = shapes("tool", tool=(edge(via),), more=(via,))
-    assert derived(raised, "app").version == (1, 95, 0)
 
 
 def test_a_tie_names_the_same_dependency_every_run() -> None:
     """Two at the highest number: the lower name, whatever the order."""
     one, two = dependency("zeta", "1.90"), dependency("alpha", "1.90")
     for order in ((one, two), (two, one)):
-        doc = metadata(
-            APP,
-            nodes=[node(APP, *(edge(d) for d in order)), node(one), node(two)],
-            extra=order,
-        )
-        got = derived(doc, "app").reason
-        assert got == "`alpha 1.0.0` requires it"
+        got = derived(inputs_of(metadata(APP, extra=order)), "app")
+        assert got == "1.90: `alpha 1.0.0` requires it"
 
 
 def test_the_floor_wins_a_tie_with_a_dependency() -> None:
     """The floor holds the number whatever the dependency says."""
-    doc = metadata(APP, foreign=PLAIN, nodes=[node(APP, edge(PLAIN)), node(PLAIN)])
+    doc = metadata(APP, extra=(dependency("plain", "1.70"),))
     floor = msrv_plan.Floor((1, 70, 0), "1.70.0+dfsg1-1")
-    assert "the floor" in derived(doc, "app", floor).reason
-
-
-def test_a_kind_cargo_did_not_have_is_refused() -> None:
-    """Following or dropping it unseen would move every number."""
-    doc = metadata(
-        APP, foreign=PLAIN, nodes=[node(APP, edge(PLAIN, "proc")), node(PLAIN)]
-    )
-    with pytest.raises(decoded.UndecodableError, match="'proc' is not one"):
-        msrv_plan.graph(doc)
-
-
-def test_an_edge_with_no_kinds_is_refused() -> None:
-    """Pre-1.41 cargo gave none; this cannot tell what it is."""
-    bare = {"name": "plain", "pkg": PLAIN["id"], "dep_kinds": []}
-    doc = metadata(APP, foreign=PLAIN, nodes=[node(APP, bare), node(PLAIN)])
-    with pytest.raises(decoded.UndecodableError, match="dep_kinds is empty"):
-        msrv_plan.graph(doc)
+    want = "1.70: the floor: Debian stable's rustc is 1.70.0+dfsg1-1"
+    assert derived(inputs_of(doc), "app", floor) == want
 
 
 def test_a_reached_declaration_that_is_not_a_version_is_refused() -> None:
     """Cargo would not have accepted it; guessing would move the number."""
-    odd = dependency("odd", "1.x")
-    doc = metadata(APP, foreign=odd, nodes=[node(APP, edge(odd)), node(odd)])
-    with pytest.raises(decoded.UndecodableError, match=re.escape("odd 1.0.0 declares")):
-        derived(doc, "app")
+    doc = metadata(APP, extra=(dependency("odd", "1.x"),))
+    with pytest.raises(decoded.UndecodableError) as refused:
+        derived(inputs_of(doc), "app")
+    assert str(refused.value) == (
+        'odd 1.0.0 declares rust-version "1.x", which is not a bare version'
+    )
+
+
+def test_a_member_that_does_not_publish_is_never_asked_about() -> None:
+    """Nothing is derived for it, so cargo is asked of the publisher alone."""
+    asked: list[str] = []
+
+    def tree(spec: str) -> Counter[tuple[str, str]]:
+        asked.append(spec)
+        return Counter()
+
+    inputs = inputs_of(metadata(private("fuzz"), member("a")), tree=tree)
+    msrv_plan.derivations(inputs, msrv_plan.members(inputs.metadata), LOW)
+    assert asked == ["a@1.3.1"]
 
 
 # Reading the floor file.
@@ -904,15 +833,13 @@ def test_the_canon_floor_file_reads() -> None:
 
 
 def converted(promise: str, *deps: dict[str, object]) -> dict[str, object]:
-    """Build one member reaching each dependency given directly.
+    """Build one member and the dependencies it is built with.
 
     Returns:
         The metadata document.
 
     """
-    core = member("edtf-core", promise, "1.3.5")
-    nodes = [node(core, *(edge(d) for d in deps)), *(node(d) for d in deps)]
-    return metadata(core, nodes=nodes, extra=deps)
+    return metadata(member("edtf-core", promise, "1.3.5"), extra=deps)
 
 
 SERDE = dependency("serde_derive", "1.71", "1.0.228")
@@ -921,12 +848,6 @@ PGRX = dependency("pgrx", "1.96", "0.19.3")
 
 
 # The promise is exactly the derived number (#1850).
-#
-# Mutations, each observed red: hold the promise to at least the
-# derived number rather than exactly (one row), drop the floor term
-# (three here, one in EdgeFilterTest), drop the dependency term (one
-# here, nine in EdgeFilterTest, one in MainTest), count a reached
-# member's own number (one).
 
 
 def test_promise_below_the_floor_is_a_finding(
@@ -964,11 +885,6 @@ def test_promise_raised_by_a_dependency_passes_and_names_it(
     """lab-pg: 1.96 because pgrx 0.19.3 declares it, and says so."""
     planned = plan(converted("1.96", SERDE, PGRX), [pin("1.96.0")], floor=TRIXIE)
     assert planned == msrv_plan.Plan((plain("1.96.0", "edtf-core@1.3.5"),))
-    floor = msrv_plan.Floor((1, 85, 0), TRIXIE)
-    assert (
-        derived(converted("1.96", SERDE, PGRX), "edtf-core", floor).reason
-        == "`pgrx 0.19.3` requires it"
-    )
     with pytest.raises(findings.RefusedError) as refused:
         plan(converted("1.85", SERDE, PGRX), [pin("1.85.0")], floor=TRIXIE)
     refused.value.write()
@@ -1015,13 +931,7 @@ def test_a_member_declaring_nothing_is_red_at_the_floor(
     capfd: pytest.CaptureFixture[str], plan: Planner
 ) -> None:
     """#1909: leaving the field out is not a way to make no promise."""
-    core, app = member("edtf-core", "1.85", "1.3.5"), member("app")
-    doc = metadata(
-        core,
-        app,
-        nodes=[node(core, edge(SERDE)), node(app, edge(SERDE)), node(SERDE)],
-        extra=(SERDE,),
-    )
+    doc = metadata(member("edtf-core", "1.85", "1.3.5"), member("app"), extra=(SERDE,))
     with pytest.raises(findings.RefusedError) as refused:
         plan(doc, [pin("1.85.0")], floor=TRIXIE)
     refused.value.write()
@@ -1095,7 +1005,10 @@ def test_a_member_that_does_not_publish_and_declares_a_minimum_is_a_finding(
     out, err = capfd.readouterr()
     assert not out
     assert err.splitlines()[:2] == [
-        f"{TASK}: a minimum is undeclared or differs from the one the rule derives",
+        (
+            f"{TASK}: w/Cargo.toml: a minimum is undeclared or differs from the one"
+            " the rule derives"
+        ),
         (
             "  fuzz@1.3.1 declares rust-version 1.85 and does not publish: it promises"
             " a minimum to nobody; remove the line"
@@ -1136,8 +1049,7 @@ def test_a_member_reached_through_another_lends_no_number(
     declares more than the floor, so it is the one finding: were its
     own number counted, app would derive 1.99 and be a second.
     """
-    app, ext = member("app", "1.85"), member("ext", "1.99")
-    doc = metadata(app, ext, nodes=[node(app, edge(ext)), node(ext)])
+    doc = metadata(member("app", "1.85"), member("ext", "1.99"))
     with pytest.raises(findings.RefusedError) as refused:
         plan(doc, [pin("1.85.0")], floor=TRIXIE)
     refused.value.write()
@@ -1145,19 +1057,6 @@ def test_a_member_reached_through_another_lends_no_number(
     assert not out
     assert "ext@1.3.1 declares rust-version 1.99; the rule derives" in err
     assert "app@" not in err
-
-
-def test_metadata_without_a_resolve_graph_is_red(
-    capfd: pytest.CaptureFixture[str], plan: Planner
-) -> None:
-    """`--no-deps` metadata would derive every number as the floor."""
-    doc = converted("1.85")
-    doc.pop("resolve")
-    with pytest.raises(findings.RefusedError) as refused:
-        plan(doc, [pin("1.85.0")], floor=TRIXIE)
-    refused.value.write()
-    err = capfd.readouterr().err
-    assert "no resolve graph" in err
 
 
 def test_an_unreadable_floor_file_is_red_and_named(
@@ -1171,88 +1070,27 @@ def test_an_unreadable_floor_file_is_red_and_named(
     assert re.search(r": /\S+: debian_stable_rustc = .* is not a Debian", err), err
 
 
+ODD = dependency("odd", "1.70")
+
+
 @pytest.mark.parametrize(
     ("doc", "said"),
     [
         ([], "cargo metadata is not an object"),
         ({"packages": 1}, "packages is not a list"),
         ({"packages": [{}, 1]}, "packages[0].name is not a string"),
-        ({"packages": [PLAIN, 1]}, "packages[1] is not an object"),
-        ({"packages": [PLAIN | {"version": 1}]}, "packages[0].version is not a string"),
-        ({"packages": [PLAIN | {"id": None}]}, "packages[0].id is not a string"),
-        (
-            {"packages": [PLAIN]},
-            "no resolve graph: the dependencies were not read (--no-deps?)",
-        ),
-        ({"resolve": 1}, "resolve is not an object"),
-        ({"resolve": {}}, "resolve.nodes is not a list"),
-        ({"resolve": {"nodes": [node(PLAIN), 1]}}, "resolve.nodes[1] is not an object"),
-        ({"resolve": {"nodes": [{}]}}, "resolve.nodes[0].id is not a string"),
-        ({"resolve": {"nodes": [{"id": "x"}]}}, "resolve.nodes[0].deps is not a list"),
-        (
-            {"resolve": {"nodes": [{"id": "x", "deps": [edge(DEEP), 1]}]}},
-            "resolve.nodes[0].deps[1] is not an object",
-        ),
-        (
-            {"resolve": {"nodes": [node(PLAIN, {})]}},
-            "resolve.nodes[0].deps[0].dep_kinds is not a list",
-        ),
-        (
-            {"resolve": {"nodes": [node(PLAIN, {"dep_kinds": [{"kind": None}, 1]})]}},
-            "resolve.nodes[0].deps[0].dep_kinds[1] is not an object",
-        ),
-        (
-            {"resolve": {"nodes": [node(PLAIN, {"dep_kinds": [{"kind": None}]})]}},
-            "resolve.nodes[0].deps[0].pkg is not a string",
-        ),
-    ],
-)
-def test_a_graph_of_the_wrong_shape_is_refused_by_where(doc: object, said: str) -> None:
-    """Every field the graph reads is named where it is not cargo's shape.
-
-    A package carries its id: the graph is keyed by it (cargo always
-    writes one), so one without an id is refused, never keyed "".
-    """
-    with pytest.raises(decoded.UndecodableError) as refused:
-        msrv_plan.graph(doc)
-    assert str(refused.value) == said
-
-
-@pytest.mark.parametrize(
-    ("doc", "said"),
-    [
-        ([], "cargo metadata is not an object"),
-        ({"packages": 1}, "packages is not a list"),
+        ({"packages": [ODD, 1]}, "packages[1] is not an object"),
+        ({"packages": [ODD | {"version": 1}]}, "packages[0].version is not a string"),
+        ({"packages": [ODD | {"id": None}]}, "packages[0].id is not a string"),
     ],
 )
 def test_members_of_the_wrong_shape_are_refused_by_where(
     doc: object, said: str
 ) -> None:
-    """The members are read from the same packages, named the same way."""
+    """Every field read of a package is named where it is not cargo's shape."""
     with pytest.raises(decoded.UndecodableError) as refused:
         msrv_plan.members(doc)
     assert str(refused.value) == said
-
-
-def test_a_dev_only_edge_is_not_followed() -> None:
-    """No kind normal or build: the edge is no part of the promise."""
-    assert msrv_plan.followed(edge(DEVONLY, "dev"), "e") is False
-    assert msrv_plan.followed(edge(DEVONLY, "dev", "build"), "e") is True
-
-
-@pytest.mark.parametrize(
-    ("edges", "want"),
-    [
-        ({"a": ["b"]}, {"b"}),
-        ({"a": ["b"], "b": ["a", "c"], "c": ["b"]}, {"b", "c"}),
-        ({"z": ["y"]}, set()),
-    ],
-)
-def test_the_walk_reaches_each_package_once_and_never_its_start(
-    edges: dict[str, list[str]], want: set[str]
-) -> None:
-    """A cycle ends; a package with no node of its own has no edges."""
-    assert msrv_plan.reached("a", edges) == want
 
 
 def test_an_entry_with_no_version_reads_as_none() -> None:
@@ -1341,7 +1179,7 @@ def test_the_rule_finding_says_how_the_number_is_derived(
     """Each member that differs, then the remedy, under the manifest."""
     doc = converted("1.82", SERDE)
     with pytest.raises(findings.RefusedError) as refused:
-        msrv_plan.rule(doc, msrv_plan.members(doc), floor_file(TRIXIE), "w/Cargo.toml")
+        msrv_plan.rule(inputs_of(doc, floor=floor_file(TRIXIE)), msrv_plan.members(doc))
     refused.value.write()
     said = (
         f"{TASK}: w/Cargo.toml: a minimum is undeclared or differs from the one"
@@ -1365,23 +1203,22 @@ def test_the_rule_finding_says_how_the_number_is_derived(
 def test_the_rule_names_what_it_could_not_read(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """The floor file by its path and why; the graph as cargo metadata."""
-    doc = converted("1.85")
+    """The floor file by its path and why; a declaration as cargo metadata."""
+    doc = converted("1.85", dependency("odd", "1.x"))
     floor = floor_file("1.85")
     with pytest.raises(findings.RefusedError) as refused:
-        msrv_plan.rule(doc, msrv_plan.members(doc), floor, "w")
+        msrv_plan.rule(inputs_of(doc, floor=floor), msrv_plan.members(doc))
     refused.value.write()
     said = (
         f'{TASK}: {floor}: debian_stable_rustc = "1.85" is not'
         " a Debian rustc package version\n"
     )
     assert capfd.readouterr() == ("", said)
-    doc.pop("resolve")
     with pytest.raises(findings.RefusedError) as refused:
-        msrv_plan.rule(doc, msrv_plan.members(doc), floor_file(TRIXIE), "w")
+        msrv_plan.rule(inputs_of(doc, floor=floor_file(TRIXIE)), msrv_plan.members(doc))
     refused.value.write()
     said = (
-        f"{TASK}: cargo metadata: no resolve graph: the dependencies were not"
-        " read (--no-deps?)\n"
+        f'{TASK}: cargo metadata: odd 1.0.0 declares rust-version "1.x", which is'
+        " not a bare version\n"
     )
     assert capfd.readouterr() == ("", said)

@@ -1,0 +1,192 @@
+{
+  "packages": [
+    {
+      "name": "app",
+      "version": "0.1.0",
+      "id": "path+file:///scratch/app#0.1.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [
+        {
+          "name": "dep",
+          "source": null,
+          "req": "*",
+          "kind": null,
+          "rename": null,
+          "optional": true,
+          "uses_default_features": true,
+          "features": [],
+          "target": null,
+          "registry": null,
+          "path": "/scratch/dep"
+        },
+        {
+          "name": "other",
+          "source": null,
+          "req": "*",
+          "kind": null,
+          "rename": null,
+          "optional": false,
+          "uses_default_features": true,
+          "features": [],
+          "target": null,
+          "registry": null,
+          "path": "/scratch/other"
+        }
+      ],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "app",
+          "src_path": "/scratch/app/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": { "f": ["dep?/x"], "use": ["dep:dep"] },
+      "manifest_path": "/scratch/app/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": null
+    },
+    {
+      "name": "dep",
+      "version": "0.1.0",
+      "id": "path+file:///scratch/dep#0.1.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "dep",
+          "src_path": "/scratch/dep/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": { "x": [] },
+      "manifest_path": "/scratch/dep/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": "1.99"
+    },
+    {
+      "name": "other",
+      "version": "0.1.0",
+      "id": "path+file:///scratch/other#0.1.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "other",
+          "src_path": "/scratch/other/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": {},
+      "manifest_path": "/scratch/other/Cargo.toml",
+      "metadata": null,
+      "publish": [],
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": null
+    }
+  ],
+  "workspace_members": [
+    "path+file:///scratch/app#0.1.0",
+    "path+file:///scratch/other#0.1.0"
+  ],
+  "workspace_default_members": [
+    "path+file:///scratch/app#0.1.0",
+    "path+file:///scratch/other#0.1.0"
+  ],
+  "resolve": {
+    "nodes": [
+      {
+        "id": "path+file:///scratch/app#0.1.0",
+        "dependencies": [
+          "path+file:///scratch/dep#0.1.0",
+          "path+file:///scratch/other#0.1.0"
+        ],
+        "deps": [
+          {
+            "name": "dep",
+            "pkg": "path+file:///scratch/dep#0.1.0",
+            "dep_kinds": [{ "kind": null, "target": null }]
+          },
+          {
+            "name": "other",
+            "pkg": "path+file:///scratch/other#0.1.0",
+            "dep_kinds": [{ "kind": null, "target": null }]
+          }
+        ],
+        "features": ["f"]
+      },
+      {
+        "id": "path+file:///scratch/dep#0.1.0",
+        "dependencies": [],
+        "deps": [],
+        "features": ["x"]
+      },
+      {
+        "id": "path+file:///scratch/other#0.1.0",
+        "dependencies": [],
+        "deps": [],
+        "features": []
+      }
+    ],
+    "root": null
+  },
+  "target_directory": "/scratch/target",
+  "build_directory": "/scratch/target",
+  "version": 1,
+  "workspace_root": "/scratch",
+  "metadata": null
+}

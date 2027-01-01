@@ -60,10 +60,10 @@ from belt.cargo_env import NO_DEBUG
 from belt.colour import COLOUR
 from belt.release import caller_pins
 from belt.rust_task import (
+    ALL_FEATURES,
     PIN,
     at_major,
     built_as,
-    features,
     has,
     installed_components,
     pgrx_pairs,
@@ -406,7 +406,6 @@ def lint_members(root: str, crates: list[Crate], flags: list[str]) -> Population
 
     """
     seen = Population()
-    words = features()
     for crate in crates:
         name = crate.name
         if crate.kind == "pgrx":
@@ -421,7 +420,7 @@ def lint_members(root: str, crates: list[Crate], flags: list[str]) -> Population
                 crate.spec,
                 "--no-deps",
                 "--all-targets",
-                *words,
+                ALL_FEATURES,
                 "--locked",
                 "--keep-going",
                 "--manifest-path",
@@ -495,24 +494,6 @@ def verdict(seen: Population, root: str) -> int:
         stay in `seen` for the task's one `red:` finding.
 
     """
-    # A bare `--features NAME` means different things to the two shapes:
-    # cargo accepts a name held by ANY member when one pass covers the
-    # workspace, and rejects it for a member that lacks it when each
-    # crate gets its own pass (measured, both). Each finding below reads
-    # the passes' output alone, so each is said (#2500).
-    lacked = any("does not contain this feature" in line for line in seen.output)
-    if lacked:
-        findings.finding(
-            root,
-            "CLIPPY_FEATURES names a feature some crate in this workspace lacks",
-            [
-                (
-                    "every crate is linted as its own package (#726),"
-                    " so the value has to be one"
-                ),
-                "each member accepts — --all-features, or --no-default-features",
-            ],
-        )
     # A name that is no lint sets no level. rustc only warns of one in a
     # manifest's table, which cargo passes ahead of `-D warnings`, and
     # clippy exits 0, so this finding is what makes it red (#3236).
@@ -535,7 +516,7 @@ def verdict(seen: Population, root: str) -> int:
         workflow_command.say(
             f"{said} pgrx extension(s), linted by lint:pg-clippy:{named}"
         )
-    return 1 if lacked or unheld else seen.status
+    return 1 if unheld else seen.status
 
 
 def lint(manifests: list[str]) -> int:
@@ -727,7 +708,7 @@ def fix_harness(root: str, crate: Crate, flags: list[str]) -> int:
         crate.name,
         "--no-deps",
         "--all-targets",
-        *features(),
+        ALL_FEATURES,
         "--locked",
         "--manifest-path",
         root,
@@ -885,7 +866,7 @@ def fix_workspace(
         "--allow-dirty",
         "--workspace",
         *excludes,
-        *features(),
+        ALL_FEATURES,
         "--locked",
         "--manifest-path",
         root,

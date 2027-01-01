@@ -1209,14 +1209,27 @@ def test_each_plain_crate_is_checked_as_the_lint_compiles_it(planted: Planted) -
         result=outcomes(3, 2, 1),
         missed=[SURVIVOR],
     )
-    ran = planted.run_leg(PLANT_STATUS="2", CLIPPY_FEATURES="--features one")
+    ran = planted.run_leg(PLANT_STATUS="2")
     assert [c for c in ran.log if c.startswith("cargo check ")] == [
-        f"cargo check -p {spec} --all-targets --features one --locked"
+        f"cargo check -p {spec} --all-targets --all-features --locked"
         for spec in ("alpha@1.0.0", "alpha-fuzz@1.0.0")
     ]
     assert planted.files["flags"].read_text().splitlines() == [
         "alpha@1.0.0: ",
         "alpha-fuzz@1.0.0: --cfg fuzzing",
+    ]
+
+
+def test_every_feature_is_on_whatever_the_environment_names(planted: Planted) -> None:
+    """CLIPPY_FEATURES, which once named the features, is not read (#4000)."""
+    planted.plant(
+        package("alpha", str(planted.tree)),
+        result=outcomes(3, 2, 1),
+        missed=[SURVIVOR],
+    )
+    ran = planted.run_leg(PLANT_STATUS="2", CLIPPY_FEATURES="--features one")
+    assert [c for c in ran.log if c.startswith("cargo check ")] == [
+        "cargo check -p alpha@1.0.0 --all-targets --all-features --locked"
     ]
 
 

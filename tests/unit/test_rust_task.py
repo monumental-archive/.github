@@ -182,16 +182,6 @@ def planted(
 
 
 @pytest.mark.usefixtures("planted")
-def test_features_are_clippy_features_else_all() -> None:
-    """CLIPPY_FEATURES split into words; --all-features unset or empty."""
-    assert rust_task.features() == ["--all-features"]
-    os.environ["CLIPPY_FEATURES"] = ""
-    assert rust_task.features() == ["--all-features"]
-    os.environ["CLIPPY_FEATURES"] = "--features  a,b\t--locked"
-    assert rust_task.features() == ["--features", "a,b", "--locked"]
-
-
-@pytest.mark.usefixtures("planted")
 def test_run_returns_the_status_and_passes_the_environment() -> None:
     """The command's own status, under the environment it was given."""
     assert rust_task.run(["bash", "-c", f"exit {FAILED}"]) == FAILED

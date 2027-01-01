@@ -1,0 +1,1439 @@
+{
+  "packages": [
+    {
+      "name": "app",
+      "version": "0.1.0",
+      "id": "path+file:///scratch/app#0.1.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [
+        {
+          "name": "optional",
+          "source": null,
+          "req": "*",
+          "kind": null,
+          "rename": null,
+          "optional": true,
+          "uses_default_features": true,
+          "features": [],
+          "target": null,
+          "registry": null,
+          "path": "/scratch/optional"
+        },
+        {
+          "name": "renamed",
+          "source": null,
+          "req": "*",
+          "kind": null,
+          "rename": "other_name",
+          "optional": false,
+          "uses_default_features": true,
+          "features": [],
+          "target": null,
+          "registry": null,
+          "path": "/scratch/renamed"
+        },
+        {
+          "name": "plain",
+          "source": null,
+          "req": "*",
+          "kind": null,
+          "rename": null,
+          "optional": false,
+          "uses_default_features": true,
+          "features": [],
+          "target": null,
+          "registry": null,
+          "path": "/scratch/plain"
+        },
+        {
+          "name": "tool",
+          "source": null,
+          "req": "*",
+          "kind": null,
+          "rename": null,
+          "optional": false,
+          "uses_default_features": true,
+          "features": [],
+          "target": null,
+          "registry": null,
+          "path": "/scratch/tool"
+        },
+        {
+          "name": "undeclared",
+          "source": null,
+          "req": "*",
+          "kind": null,
+          "rename": null,
+          "optional": false,
+          "uses_default_features": true,
+          "features": [],
+          "target": null,
+          "registry": null,
+          "path": "/scratch/undeclared"
+        },
+        {
+          "name": "devonly",
+          "source": null,
+          "req": "*",
+          "kind": "dev",
+          "rename": null,
+          "optional": false,
+          "uses_default_features": true,
+          "features": [],
+          "target": null,
+          "registry": null,
+          "path": "/scratch/devonly"
+        },
+        {
+          "name": "builder",
+          "source": null,
+          "req": "*",
+          "kind": "build",
+          "rename": null,
+          "optional": false,
+          "uses_default_features": true,
+          "features": [],
+          "target": null,
+          "registry": null,
+          "path": "/scratch/builder"
+        },
+        {
+          "name": "winonly",
+          "source": null,
+          "req": "*",
+          "kind": null,
+          "rename": null,
+          "optional": false,
+          "uses_default_features": true,
+          "features": [],
+          "target": "cfg(windows)",
+          "registry": null,
+          "path": "/scratch/winonly"
+        }
+      ],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "app",
+          "src_path": "/scratch/app/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        },
+        {
+          "kind": ["custom-build"],
+          "crate_types": ["bin"],
+          "name": "build-script-build",
+          "src_path": "/scratch/app/build.rs",
+          "edition": "2021",
+          "doc": false,
+          "doctest": false,
+          "test": false
+        }
+      ],
+      "features": { "optional": ["dep:optional"] },
+      "manifest_path": "/scratch/app/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": "1.85"
+    },
+    {
+      "name": "both",
+      "version": "0.1.0",
+      "id": "path+file:///scratch/both#0.1.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [
+        {
+          "name": "devonly",
+          "source": null,
+          "req": "*",
+          "kind": null,
+          "rename": null,
+          "optional": false,
+          "uses_default_features": true,
+          "features": [],
+          "target": null,
+          "registry": null,
+          "path": "/scratch/devonly"
+        },
+        {
+          "name": "devonly",
+          "source": null,
+          "req": "*",
+          "kind": "dev",
+          "rename": null,
+          "optional": false,
+          "uses_default_features": true,
+          "features": [],
+          "target": null,
+          "registry": null,
+          "path": "/scratch/devonly"
+        }
+      ],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "both",
+          "src_path": "/scratch/both/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": {},
+      "manifest_path": "/scratch/both/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": "1.85"
+    },
+    {
+      "name": "builder",
+      "version": "0.9.0",
+      "id": "path+file:///scratch/builder#0.9.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "builder",
+          "src_path": "/scratch/builder/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": {},
+      "manifest_path": "/scratch/builder/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": "1.86"
+    },
+    {
+      "name": "builds",
+      "version": "0.1.0",
+      "id": "path+file:///scratch/builds#0.1.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [
+        {
+          "name": "builder",
+          "source": null,
+          "req": "*",
+          "kind": "build",
+          "rename": null,
+          "optional": false,
+          "uses_default_features": true,
+          "features": [],
+          "target": null,
+          "registry": null,
+          "path": "/scratch/builder"
+        }
+      ],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "builds",
+          "src_path": "/scratch/builds/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        },
+        {
+          "kind": ["custom-build"],
+          "crate_types": ["bin"],
+          "name": "build-script-build",
+          "src_path": "/scratch/builds/build.rs",
+          "edition": "2021",
+          "doc": false,
+          "doctest": false,
+          "test": false
+        }
+      ],
+      "features": {},
+      "manifest_path": "/scratch/builds/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": "1.85"
+    },
+    {
+      "name": "deep",
+      "version": "0.1.0",
+      "id": "path+file:///scratch/deep#0.1.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "deep",
+          "src_path": "/scratch/deep/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": {},
+      "manifest_path": "/scratch/deep/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": "1.87"
+    },
+    {
+      "name": "devonly",
+      "version": "4.0.0",
+      "id": "path+file:///scratch/devonly#4.0.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [
+        {
+          "name": "heavy",
+          "source": null,
+          "req": "*",
+          "kind": null,
+          "rename": null,
+          "optional": false,
+          "uses_default_features": true,
+          "features": [],
+          "target": null,
+          "registry": null,
+          "path": "/scratch/heavy"
+        }
+      ],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "devonly",
+          "src_path": "/scratch/devonly/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": {},
+      "manifest_path": "/scratch/devonly/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": "1.99"
+    },
+    {
+      "name": "heavy",
+      "version": "1.0.0",
+      "id": "path+file:///scratch/heavy#1.0.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "heavy",
+          "src_path": "/scratch/heavy/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": {},
+      "manifest_path": "/scratch/heavy/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": "1.98"
+    },
+    {
+      "name": "holds",
+      "version": "0.1.0",
+      "id": "path+file:///scratch/holds#0.1.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [
+        {
+          "name": "via",
+          "source": null,
+          "req": "*",
+          "kind": null,
+          "rename": null,
+          "optional": false,
+          "uses_default_features": true,
+          "features": [],
+          "target": null,
+          "registry": null,
+          "path": "/scratch/via"
+        }
+      ],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "holds",
+          "src_path": "/scratch/holds/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": {},
+      "manifest_path": "/scratch/holds/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": "1.85"
+    },
+    {
+      "name": "lacks",
+      "version": "0.1.0",
+      "id": "path+file:///scratch/lacks#0.1.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [
+        {
+          "name": "undeclared",
+          "source": null,
+          "req": "*",
+          "kind": null,
+          "rename": null,
+          "optional": false,
+          "uses_default_features": true,
+          "features": [],
+          "target": null,
+          "registry": null,
+          "path": "/scratch/undeclared"
+        }
+      ],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "lacks",
+          "src_path": "/scratch/lacks/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": {},
+      "manifest_path": "/scratch/lacks/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": "1.85"
+    },
+    {
+      "name": "optional",
+      "version": "0.5.0",
+      "id": "path+file:///scratch/optional#0.5.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "optional",
+          "src_path": "/scratch/optional/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": {},
+      "manifest_path": "/scratch/optional/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": "1.88"
+    },
+    {
+      "name": "opts",
+      "version": "0.1.0",
+      "id": "path+file:///scratch/opts#0.1.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [
+        {
+          "name": "optional",
+          "source": null,
+          "req": "*",
+          "kind": null,
+          "rename": null,
+          "optional": true,
+          "uses_default_features": true,
+          "features": [],
+          "target": null,
+          "registry": null,
+          "path": "/scratch/optional"
+        }
+      ],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "opts",
+          "src_path": "/scratch/opts/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": { "optional": ["dep:optional"] },
+      "manifest_path": "/scratch/opts/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": "1.85"
+    },
+    {
+      "name": "plain",
+      "version": "1.0.0",
+      "id": "path+file:///scratch/plain#1.0.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [
+        {
+          "name": "deep",
+          "source": null,
+          "req": "*",
+          "kind": null,
+          "rename": null,
+          "optional": false,
+          "uses_default_features": true,
+          "features": [],
+          "target": null,
+          "registry": null,
+          "path": "/scratch/deep"
+        }
+      ],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "plain",
+          "src_path": "/scratch/plain/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": {},
+      "manifest_path": "/scratch/plain/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": "1.70"
+    },
+    {
+      "name": "reaches",
+      "version": "0.1.0",
+      "id": "path+file:///scratch/reaches#0.1.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [
+        {
+          "name": "tool",
+          "source": null,
+          "req": "*",
+          "kind": null,
+          "rename": null,
+          "optional": false,
+          "uses_default_features": true,
+          "features": [],
+          "target": null,
+          "registry": null,
+          "path": "/scratch/tool"
+        }
+      ],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "reaches",
+          "src_path": "/scratch/reaches/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": {},
+      "manifest_path": "/scratch/reaches/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": "1.85"
+    },
+    {
+      "name": "relays",
+      "version": "0.1.0",
+      "id": "path+file:///scratch/relays#0.1.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [
+        {
+          "name": "holds",
+          "source": null,
+          "req": "*",
+          "kind": null,
+          "rename": null,
+          "optional": false,
+          "uses_default_features": true,
+          "features": [],
+          "target": null,
+          "registry": null,
+          "path": "/scratch/holds"
+        }
+      ],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "relays",
+          "src_path": "/scratch/relays/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": {},
+      "manifest_path": "/scratch/relays/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": "1.85"
+    },
+    {
+      "name": "renamed",
+      "version": "2.1.0",
+      "id": "path+file:///scratch/renamed#2.1.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "renamed",
+          "src_path": "/scratch/renamed/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": {},
+      "manifest_path": "/scratch/renamed/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": "1.80"
+    },
+    {
+      "name": "renames",
+      "version": "0.1.0",
+      "id": "path+file:///scratch/renames#0.1.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [
+        {
+          "name": "renamed",
+          "source": null,
+          "req": "*",
+          "kind": null,
+          "rename": "other_name",
+          "optional": false,
+          "uses_default_features": true,
+          "features": [],
+          "target": null,
+          "registry": null,
+          "path": "/scratch/renamed"
+        }
+      ],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "renames",
+          "src_path": "/scratch/renames/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": {},
+      "manifest_path": "/scratch/renames/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": "1.85"
+    },
+    {
+      "name": "tool",
+      "version": "0.1.0",
+      "id": "path+file:///scratch/tool#0.1.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [
+        {
+          "name": "devonly",
+          "source": null,
+          "req": "*",
+          "kind": "dev",
+          "rename": null,
+          "optional": false,
+          "uses_default_features": true,
+          "features": [],
+          "target": null,
+          "registry": null,
+          "path": "/scratch/devonly"
+        }
+      ],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "tool",
+          "src_path": "/scratch/tool/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": {},
+      "manifest_path": "/scratch/tool/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": "1.85"
+    },
+    {
+      "name": "transits",
+      "version": "0.1.0",
+      "id": "path+file:///scratch/transits#0.1.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [
+        {
+          "name": "plain",
+          "source": null,
+          "req": "*",
+          "kind": null,
+          "rename": null,
+          "optional": false,
+          "uses_default_features": true,
+          "features": [],
+          "target": null,
+          "registry": null,
+          "path": "/scratch/plain"
+        }
+      ],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "transits",
+          "src_path": "/scratch/transits/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": {},
+      "manifest_path": "/scratch/transits/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": "1.85"
+    },
+    {
+      "name": "undeclared",
+      "version": "0.2.0",
+      "id": "path+file:///scratch/undeclared#0.2.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "undeclared",
+          "src_path": "/scratch/undeclared/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": {},
+      "manifest_path": "/scratch/undeclared/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": null
+    },
+    {
+      "name": "via",
+      "version": "1.0.0",
+      "id": "path+file:///scratch/via#1.0.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "via",
+          "src_path": "/scratch/via/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": {},
+      "manifest_path": "/scratch/via/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": "1.95"
+    },
+    {
+      "name": "windows",
+      "version": "0.1.0",
+      "id": "path+file:///scratch/windows#0.1.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [
+        {
+          "name": "winonly",
+          "source": null,
+          "req": "*",
+          "kind": null,
+          "rename": null,
+          "optional": false,
+          "uses_default_features": true,
+          "features": [],
+          "target": "cfg(windows)",
+          "registry": null,
+          "path": "/scratch/winonly"
+        }
+      ],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "windows",
+          "src_path": "/scratch/windows/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": {},
+      "manifest_path": "/scratch/windows/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": "1.85"
+    },
+    {
+      "name": "winonly",
+      "version": "0.3.0",
+      "id": "path+file:///scratch/winonly#0.3.0",
+      "license": null,
+      "license_file": null,
+      "description": null,
+      "source": null,
+      "dependencies": [],
+      "targets": [
+        {
+          "kind": ["lib"],
+          "crate_types": ["lib"],
+          "name": "winonly",
+          "src_path": "/scratch/winonly/src/lib.rs",
+          "edition": "2021",
+          "doc": true,
+          "doctest": true,
+          "test": true
+        }
+      ],
+      "features": {},
+      "manifest_path": "/scratch/winonly/Cargo.toml",
+      "metadata": null,
+      "publish": null,
+      "authors": [],
+      "categories": [],
+      "keywords": [],
+      "readme": null,
+      "repository": null,
+      "homepage": null,
+      "documentation": null,
+      "edition": "2021",
+      "links": null,
+      "default_run": null,
+      "rust_version": "1.90"
+    }
+  ],
+  "workspace_members": [
+    "path+file:///scratch/app#0.1.0",
+    "path+file:///scratch/tool#0.1.0",
+    "path+file:///scratch/transits#0.1.0",
+    "path+file:///scratch/renames#0.1.0",
+    "path+file:///scratch/opts#0.1.0",
+    "path+file:///scratch/lacks#0.1.0",
+    "path+file:///scratch/windows#0.1.0",
+    "path+file:///scratch/builds#0.1.0",
+    "path+file:///scratch/both#0.1.0",
+    "path+file:///scratch/reaches#0.1.0",
+    "path+file:///scratch/holds#0.1.0",
+    "path+file:///scratch/relays#0.1.0"
+  ],
+  "workspace_default_members": [
+    "path+file:///scratch/app#0.1.0",
+    "path+file:///scratch/tool#0.1.0",
+    "path+file:///scratch/transits#0.1.0",
+    "path+file:///scratch/renames#0.1.0",
+    "path+file:///scratch/opts#0.1.0",
+    "path+file:///scratch/lacks#0.1.0",
+    "path+file:///scratch/windows#0.1.0",
+    "path+file:///scratch/builds#0.1.0",
+    "path+file:///scratch/both#0.1.0",
+    "path+file:///scratch/reaches#0.1.0",
+    "path+file:///scratch/holds#0.1.0",
+    "path+file:///scratch/relays#0.1.0"
+  ],
+  "resolve": {
+    "nodes": [
+      {
+        "id": "path+file:///scratch/app#0.1.0",
+        "dependencies": [
+          "path+file:///scratch/builder#0.9.0",
+          "path+file:///scratch/devonly#4.0.0",
+          "path+file:///scratch/optional#0.5.0",
+          "path+file:///scratch/plain#1.0.0",
+          "path+file:///scratch/renamed#2.1.0",
+          "path+file:///scratch/tool#0.1.0",
+          "path+file:///scratch/undeclared#0.2.0",
+          "path+file:///scratch/winonly#0.3.0"
+        ],
+        "deps": [
+          {
+            "name": "builder",
+            "pkg": "path+file:///scratch/builder#0.9.0",
+            "dep_kinds": [{ "kind": "build", "target": null }]
+          },
+          {
+            "name": "devonly",
+            "pkg": "path+file:///scratch/devonly#4.0.0",
+            "dep_kinds": [{ "kind": "dev", "target": null }]
+          },
+          {
+            "name": "optional",
+            "pkg": "path+file:///scratch/optional#0.5.0",
+            "dep_kinds": [{ "kind": null, "target": null }]
+          },
+          {
+            "name": "plain",
+            "pkg": "path+file:///scratch/plain#1.0.0",
+            "dep_kinds": [{ "kind": null, "target": null }]
+          },
+          {
+            "name": "other_name",
+            "pkg": "path+file:///scratch/renamed#2.1.0",
+            "dep_kinds": [{ "kind": null, "target": null }]
+          },
+          {
+            "name": "tool",
+            "pkg": "path+file:///scratch/tool#0.1.0",
+            "dep_kinds": [{ "kind": null, "target": null }]
+          },
+          {
+            "name": "undeclared",
+            "pkg": "path+file:///scratch/undeclared#0.2.0",
+            "dep_kinds": [{ "kind": null, "target": null }]
+          },
+          {
+            "name": "winonly",
+            "pkg": "path+file:///scratch/winonly#0.3.0",
+            "dep_kinds": [{ "kind": null, "target": "cfg(windows)" }]
+          }
+        ],
+        "features": ["optional"]
+      },
+      {
+        "id": "path+file:///scratch/both#0.1.0",
+        "dependencies": ["path+file:///scratch/devonly#4.0.0"],
+        "deps": [
+          {
+            "name": "devonly",
+            "pkg": "path+file:///scratch/devonly#4.0.0",
+            "dep_kinds": [
+              { "kind": null, "target": null },
+              { "kind": "dev", "target": null }
+            ]
+          }
+        ],
+        "features": []
+      },
+      {
+        "id": "path+file:///scratch/builder#0.9.0",
+        "dependencies": [],
+        "deps": [],
+        "features": []
+      },
+      {
+        "id": "path+file:///scratch/builds#0.1.0",
+        "dependencies": ["path+file:///scratch/builder#0.9.0"],
+        "deps": [
+          {
+            "name": "builder",
+            "pkg": "path+file:///scratch/builder#0.9.0",
+            "dep_kinds": [{ "kind": "build", "target": null }]
+          }
+        ],
+        "features": []
+      },
+      {
+        "id": "path+file:///scratch/deep#0.1.0",
+        "dependencies": [],
+        "deps": [],
+        "features": []
+      },
+      {
+        "id": "path+file:///scratch/devonly#4.0.0",
+        "dependencies": ["path+file:///scratch/heavy#1.0.0"],
+        "deps": [
+          {
+            "name": "heavy",
+            "pkg": "path+file:///scratch/heavy#1.0.0",
+            "dep_kinds": [{ "kind": null, "target": null }]
+          }
+        ],
+        "features": []
+      },
+      {
+        "id": "path+file:///scratch/heavy#1.0.0",
+        "dependencies": [],
+        "deps": [],
+        "features": []
+      },
+      {
+        "id": "path+file:///scratch/holds#0.1.0",
+        "dependencies": ["path+file:///scratch/via#1.0.0"],
+        "deps": [
+          {
+            "name": "via",
+            "pkg": "path+file:///scratch/via#1.0.0",
+            "dep_kinds": [{ "kind": null, "target": null }]
+          }
+        ],
+        "features": []
+      },
+      {
+        "id": "path+file:///scratch/lacks#0.1.0",
+        "dependencies": ["path+file:///scratch/undeclared#0.2.0"],
+        "deps": [
+          {
+            "name": "undeclared",
+            "pkg": "path+file:///scratch/undeclared#0.2.0",
+            "dep_kinds": [{ "kind": null, "target": null }]
+          }
+        ],
+        "features": []
+      },
+      {
+        "id": "path+file:///scratch/optional#0.5.0",
+        "dependencies": [],
+        "deps": [],
+        "features": []
+      },
+      {
+        "id": "path+file:///scratch/opts#0.1.0",
+        "dependencies": ["path+file:///scratch/optional#0.5.0"],
+        "deps": [
+          {
+            "name": "optional",
+            "pkg": "path+file:///scratch/optional#0.5.0",
+            "dep_kinds": [{ "kind": null, "target": null }]
+          }
+        ],
+        "features": ["optional"]
+      },
+      {
+        "id": "path+file:///scratch/plain#1.0.0",
+        "dependencies": ["path+file:///scratch/deep#0.1.0"],
+        "deps": [
+          {
+            "name": "deep",
+            "pkg": "path+file:///scratch/deep#0.1.0",
+            "dep_kinds": [{ "kind": null, "target": null }]
+          }
+        ],
+        "features": []
+      },
+      {
+        "id": "path+file:///scratch/reaches#0.1.0",
+        "dependencies": ["path+file:///scratch/tool#0.1.0"],
+        "deps": [
+          {
+            "name": "tool",
+            "pkg": "path+file:///scratch/tool#0.1.0",
+            "dep_kinds": [{ "kind": null, "target": null }]
+          }
+        ],
+        "features": []
+      },
+      {
+        "id": "path+file:///scratch/relays#0.1.0",
+        "dependencies": ["path+file:///scratch/holds#0.1.0"],
+        "deps": [
+          {
+            "name": "holds",
+            "pkg": "path+file:///scratch/holds#0.1.0",
+            "dep_kinds": [{ "kind": null, "target": null }]
+          }
+        ],
+        "features": []
+      },
+      {
+        "id": "path+file:///scratch/renamed#2.1.0",
+        "dependencies": [],
+        "deps": [],
+        "features": []
+      },
+      {
+        "id": "path+file:///scratch/renames#0.1.0",
+        "dependencies": ["path+file:///scratch/renamed#2.1.0"],
+        "deps": [
+          {
+            "name": "other_name",
+            "pkg": "path+file:///scratch/renamed#2.1.0",
+            "dep_kinds": [{ "kind": null, "target": null }]
+          }
+        ],
+        "features": []
+      },
+      {
+        "id": "path+file:///scratch/tool#0.1.0",
+        "dependencies": ["path+file:///scratch/devonly#4.0.0"],
+        "deps": [
+          {
+            "name": "devonly",
+            "pkg": "path+file:///scratch/devonly#4.0.0",
+            "dep_kinds": [{ "kind": "dev", "target": null }]
+          }
+        ],
+        "features": []
+      },
+      {
+        "id": "path+file:///scratch/transits#0.1.0",
+        "dependencies": ["path+file:///scratch/plain#1.0.0"],
+        "deps": [
+          {
+            "name": "plain",
+            "pkg": "path+file:///scratch/plain#1.0.0",
+            "dep_kinds": [{ "kind": null, "target": null }]
+          }
+        ],
+        "features": []
+      },
+      {
+        "id": "path+file:///scratch/undeclared#0.2.0",
+        "dependencies": [],
+        "deps": [],
+        "features": []
+      },
+      {
+        "id": "path+file:///scratch/via#1.0.0",
+        "dependencies": [],
+        "deps": [],
+        "features": []
+      },
+      {
+        "id": "path+file:///scratch/windows#0.1.0",
+        "dependencies": ["path+file:///scratch/winonly#0.3.0"],
+        "deps": [
+          {
+            "name": "winonly",
+            "pkg": "path+file:///scratch/winonly#0.3.0",
+            "dep_kinds": [{ "kind": null, "target": "cfg(windows)" }]
+          }
+        ],
+        "features": []
+      },
+      {
+        "id": "path+file:///scratch/winonly#0.3.0",
+        "dependencies": [],
+        "deps": [],
+        "features": []
+      }
+    ],
+    "root": null
+  },
+  "target_directory": "/scratch/target",
+  "build_directory": "/scratch/target",
+  "version": 1,
+  "workspace_root": "/scratch",
+  "metadata": null
+}
