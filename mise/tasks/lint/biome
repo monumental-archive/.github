@@ -527,11 +527,10 @@
 # nothing in the file to suppress. Those are biome's `allow`: they
 # outlive their reason silently and widen to hide new findings, the
 # defect #1857 closed for Rust. `belt/biome_suppressions.py` reads the
-# same tracked list biome is handed, comments only — the form in a
-# string, a template literal or a regex is not a suppression — and
-# names each file and line. The remedy is a one-line `biome-ignore`
-# above the finding, which expires, or a config change where the rule
-# is wrong for a class of file (#2116, #2117).
+# same tracked list biome is handed and names each line that holds one
+# of the three, in a comment or not (#3863). The remedy is a one-line
+# `biome-ignore` above the finding, which expires, or a config change
+# where the rule is wrong for a class of file (#2116, #2117).
 #
 # WHAT READS A PACKAGE, `lint:biome-types` JUDGES (#3550, #3610). This task
 # starts tools the belt pins and nothing else, so the gate runs it before a

@@ -2851,8 +2851,12 @@ monumental-archive one file-wide `noUnresolvedImports` ignore
 suppressed nothing for three months, and its twin hid a finding under
 a false reason. `lint:biome` now refuses all three forms before biome
 runs: `belt/biome_suppressions.py` reads the tracked list biome is
-handed, comments only — the form in a string, a template literal or a
-regex is not a suppression — and names each file and line. The answer
+handed and names each line that holds one of the three. It looks for no
+comment (#3863): that takes the language's parser, and a reader written
+by hand passed over comments biome honours, below a backtick in JSX text
+or in a regex after a parenthesis. So the words are refused in a string,
+a template literal and a regex too, where biome passes over them, and
+such text is written so that the line does not hold them. The answer
 is a one-line `biome-ignore` above the line the finding lands on,
 which expires, or a config change where the rule is wrong for a class
 of file (this entry's #2116 route, and #2117's test-glob override). So

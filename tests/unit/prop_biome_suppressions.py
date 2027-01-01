@@ -1,14 +1,11 @@
-"""biome_suppressions.py's lexers, on sources nobody wrote down.
+"""biome_suppressions.py's check, on sources nobody wrote down.
 
 The properties of `test_biome_suppressions.py`'s fixed rows (#3658):
 
-- Invariance (V): over a source drawn from comments, and from strings,
-  templates, regexes and divisions that hold a comment's marks,
-  `script_comments` and `plain_comments` read exactly the comments, each
-  at its line, and `wide_ignores` names exactly the ones that open with a
-  wide form.
-- Invariance (V): over any text of a language's own marks, every comment
-  read is in the text, at the line it is given, and every scan ends.
+- Invariance (V): a file is refused exactly where a line of it holds a wide
+  form, for any text around the words (#3863); a longer word and the
+  one-line form are none, and a character that ends a line for Python's own
+  split and not for git moves no line.
 - Refusal (R): the command names each wide ignore in the files piped to
   it, and each file that is not UTF-8, all in one run; a path gone from
   the tree is passed over.
@@ -18,8 +15,6 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import io
-from pathlib import Path
-from typing import override
 
 import pytest
 from hypothesis import example, given
@@ -30,167 +25,63 @@ from tests.support import trees
 from tests.support.ended import ended
 
 TASK = "lint:biome"
-FORM = st.sampled_from([
-    "biome-ignore-all",
-    "biome-ignore-start",
-    "biome-ignore-end",
-])
-Comments = list[tuple[int, str]]
+FORMS = ["biome-ignore-all", "biome-ignore-start", "biome-ignore-end"]
+# Words that are no wide form, or are one with more behind it.
+OTHERS = ["", "biome-ignore", "biome-ignore-", "biome-ignore-allx", "biome-ignore-end-"]
+# What may stand around the words: no letter and no `-`, so that no text here
+# holds or breaks a form, and every mark that opens or closes a literal or a
+# comment in a language biome reads.
+AROUND = st.text("/*#'\"`\\<>{}()$; \t\f\x85\u2028\r", max_size=12)
+# A line: the text before the words, the words, the text after.
+type Line = tuple[str, str, str]
+LINES = st.lists(st.tuples(AROUND, st.sampled_from(FORMS + OTHERS), AROUND), max_size=8)
+IN_A_STRING: list[Line] = [("", "", ""), ('"', "biome-ignore-all", '"')]
 
 
-class Shape:
-    """A piece of source, its comments and its wide ignores by offset."""
-
-    def __init__(self, text: str, comments: Comments, wide: list[int]) -> None:
-        """Take the text with `@` for the form: each comment, each ignore's line."""
-        self.text = text
-        self.comments = comments
-        self.wide = wide
-
-    @override
-    def __repr__(self) -> str:
-        """Show the text, for Hypothesis's report of a failing example."""
-        return f"Shape({self.text!r})"
-
-
-LINE = Shape("// @ x", [(0, " @ x")], [0])
-BLOCK = Shape("/* @ */", [(0, " @ ")], [0])
-DOC = Shape("/**\n * a\n * @ b\n */", [(0, "*\n * a\n * @ b\n ")], [2])
-# Characters that end a line for Python's own split, and none for git.
-UNENDED = Shape("/* \f\x85\u2028\r */", [(0, " \f\x85\u2028\r ")], [])
-LATER = Shape("/* see @ */", [(0, " see @ ")], [])
-LONGER = Shape("/* @-x */", [(0, " @-x ")], [])
-NARROW = Shape("/* biome-ignore a: b */", [(0, " biome-ignore a: b ")], [])
-CODE = [
-    Shape("a = '/* @ */';", [], []),
-    Shape("a = '\\'// @';", [], []),
-    Shape('a = "// @\\\n// @";', [], []),
-    Shape("a = 'open\n/* @ */;", [(1, " @ ")], [1]),
-    Shape("a = `\n// @ $ \\` \\${ /* @ */`;", [], []),
-    Shape("a = `${b /* @ */}// @`;", [(0, " @ ")], [0]),
-    Shape("a = `${{b: {}} /* @ */}// @`;", [(0, " @ ")], [0]),
-    Shape("a = `${`// @`}\n${1}`; // @", [(1, " @")], [1]),
-    Shape("a = /[/*] @ \\//;", [], []),
-    Shape("return /'/; /* @ */", [(0, " @ ")], [0]),
-    Shape("a = b / c; /* @ */ d / e;", [(0, " @ ")], [0]),
-    Shape("a = (b) / '/* @ */' / c[0] / 2;", [], []),
-    Shape("if (a) { b } /* @ */", [(0, " @ ")], [0]),
-]
-SCRIPT = [LINE, BLOCK, DOC, UNENDED, LATER, LONGER, NARROW, *CODE]
-JSON = [
-    LINE,
-    BLOCK,
-    DOC,
-    UNENDED,
-    LATER,
-    NARROW,
-    Shape('{"a": "// @ \\" /* @ */"}', [], []),
-]
-CSS = [
-    BLOCK,
-    DOC,
-    UNENDED,
-    LATER,
-    Shape("a { b: '/* @ */' }", [], []),
-    Shape('a { b: "/* @ */" }', [], []),
-]
-GRAPHQL = [
-    Shape("# @ x", [(0, " @ x")], [0]),
-    Shape("# see @", [(0, " see @")], []),
-    Shape("# \f\x85\u2028\r;", [(0, " \f\x85\u2028\r;")], []),
-    Shape('"""\n# @\n"""', [], []),
-    Shape('a(b: "# @")', [], []),
-]
-LANGUAGES = {
-    ".ts": SCRIPT,
-    ".JSX": SCRIPT,
-    ".jsonc": JSON,
-    ".css": CSS,
-    ".gql": GRAPHQL,
-}
-SOURCE = st.sampled_from(sorted(LANGUAGES)).flatmap(
-    lambda suffix: st.tuples(
-        st.just(suffix), st.lists(st.sampled_from(LANGUAGES[suffix]), max_size=6)
-    )
-)
-
-
-def written(shapes: list[Shape], form: str) -> tuple[str, Comments, Comments]:
-    """Write the shapes, a line break after each.
+def written(drawn: list[Line]) -> tuple[str, list[tuple[int, str]]]:
+    """Write the lines, each ended by a newline.
 
     Returns:
-        The source, its comments, and its wide ignores.
+        The source, and the line and form of each wide ignore in it.
 
     """
-    text = ""
-    comments: Comments = []
-    wide: Comments = []
-    for shape in shapes:
-        line = text.count("\n") + 1
-        text += shape.text.replace("@", form) + "\n"
-        comments += [
-            (line + at, said.replace("@", form)) for at, said in shape.comments
-        ]
-        wide += [(line + at, form) for at in shape.wide]
-    return text, comments, wide
+    text = "".join(f"{before}{words}{after}\n" for before, words, after in drawn)
+    wide = [
+        (number, words)
+        for number, (_, words, _) in enumerate(drawn, start=1)
+        if words in FORMS
+    ]
+    return text, wide
 
 
-@given(SOURCE, FORM)
-@example((".ts", SCRIPT), "biome-ignore-all")
-@example((".jsonc", JSON), "biome-ignore-all")
-@example((".css", CSS), "biome-ignore-all")
-@example((".gql", GRAPHQL), "biome-ignore-all")
-def test_exactly_the_comments_and_the_wide_ignores(
-    drawn: tuple[str, list[Shape]], form: str
-) -> None:
-    """Never the text of a string, a template or a regex."""
-    suffix, shapes = drawn
-    text, comments, wide = written(shapes, form)
-    path = Path(f"a{suffix}")
-    assert bs.comments(path, text) == comments
-    assert bs.wide_ignores(path, text) == wide
-    assert bs.wide_ignores(Path("a.txt"), text) == []
+@given(LINES)
+@example(IN_A_STRING)
+def test_a_line_is_refused_exactly_where_it_holds_a_form(drawn: list[Line]) -> None:
+    """Whatever the words stand in, and nothing where there are none."""
+    text, wide = written(drawn)
+    assert bs.wide_ignores(text) == wide
 
 
 @given(
-    st.sampled_from(sorted(LANGUAGES)),
-    st.text("/*#'\"`\\${}[]() \n\f\u2028\rab", max_size=60),
+    st.lists(st.one_of(LINES, st.sampled_from(["gone", "not UTF-8"])), max_size=4),
 )
-@example(".ts", "/*")
-@example(".ts", "`${`")
-def test_every_comment_read_is_where_it_is_said(suffix: str, text: str) -> None:
-    """Whatever is left open, the scan ends and says nothing untrue."""
-    for line, said in bs.comments(Path(f"a{suffix}"), text):
-        assert "\n".join(text.split("\n")[line - 1 :]).find(said) >= 0
-
-
-@given(
-    st.lists(
-        st.one_of(SOURCE, st.sampled_from(["gone", "not UTF-8"])),
-        max_size=4,
-    ),
-    FORM,
-)
-@example(["gone", "not UTF-8", (".ts", [LINE])], "biome-ignore-all")
-def test_every_path_is_judged_in_one_run(
-    drawn: list[tuple[str, list[Shape]] | str], form: str
-) -> None:
+@example(["gone", "not UTF-8", IN_A_STRING])
+def test_every_path_is_judged_in_one_run(drawn: list[list[Line] | str]) -> None:
     """A refusal hides no other file's; what is no file is passed over."""
     files: dict[str, bytes] = {}
     names: list[str] = []
     expected: list[str] = []
     unread: list[str] = []
     for at, each in enumerate(drawn):
-        if isinstance(each, tuple):
-            text, _, wide = written(each[1], form)
-            names.append(f"{at}{each[0]}")
-            files[names[-1]] = text.encode()
-            expected += [f"  {names[-1]}:{line}: {said}" for line, said in wide]
-            continue
-        names.append(f"{at}.ts")
-        if each == "not UTF-8":
-            files[f"{at}.ts"] = b"// biome-ignore-all\xff"
-            unread.append(f"{TASK}: {at}.ts: not UTF-8: byte 19 cannot be decoded")
+        name = f"{at}.ts"
+        names.append(name)
+        if isinstance(each, list):
+            text, wide = written(each)
+            files[name] = text.encode()
+            expected += [f"  {name}:{line}: {form}" for line, form in wide]
+        elif each == "not UTF-8":
+            files[name] = b"// biome-ignore-all\xff"
+            unread.append(f"{TASK}: {name}: not UTF-8: byte 19 cannot be decoded")
     piped = io.StringIO("".join(f"{name}\0" for name in names))
     with trees.standing(files), pytest.MonkeyPatch.context() as patched:
         patched.setattr("sys.stdin", piped)

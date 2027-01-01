@@ -10,16 +10,24 @@ Reads the tracked files of those languages, outside `vendor/` (#1986),
 and reports, per finding, the file, the line and the rule. A tree that
 tracks none skips clean (#2706). Exits 1 on any finding.
 
-How each language is read, so that a marker quoted in a string (a test
-fixture's text) is not a finding:
+How each language is read:
 
-- Python: its comments, by belt/python_source.py. A file that does not
+- Python: its comments, by belt/python_source.py, so a marker quoted in a
+  string (a test fixture's text) is not a finding. A file that does not
   tokenize is read by the line.
 - Rust: its attributes, `#[...]` or `#![...]`, by belt/rust_source.py,
   without the comments and literals inside them, so one is found wherever
   it stands and however it is laid out, on the line it opens (#3838).
-- TypeScript, JavaScript and Go: by the line, a comment on it, after the
-  text quoted on it is removed.
+- TypeScript and JavaScript: the whole text, as it is, since a hint's words
+  may stand on two lines of one comment. A finding is on the line its words
+  start on.
+- Go: by the line, as it is. Neither of its markers spans two.
+
+The belt has no parser to tell a comment in a script or in Go from a
+string, a regex or JSX text, and a reader written by hand loses a marker
+the tool obeys (#3863). So a marker's words are a finding there wherever
+they stand, and text that is no marker is written so that the file does
+not hold them.
 """
 
 import argparse
@@ -92,27 +100,17 @@ RUST_RULES = (
         ),
     ),
 )
-SCRIPT_RULES = (
-    Rule("script: istanbul ignore", re.compile(r"(?://|/\*)\s*istanbul\s+ignore\b")),
-    Rule("script: c8 ignore", re.compile(r"(?://|/\*)\s*c8\s+ignore\b")),
-    Rule("script: v8 ignore", re.compile(r"(?://|/\*)\s*v8\s+ignore\b")),
-    Rule(
-        "script: node:coverage ignore",
-        re.compile(r"(?://|/\*)\s*node:coverage\s+ignore\b"),
-    ),
-)
+# A hint, by the tool it names. U+FEFF is white space to JavaScript's `\s`,
+# which the tools read it by, and not to Python's.
+SCRIPT_HINT = re.compile(r"(?P<tool>istanbul|c8|v8|node:coverage)[\s\ufeff]+ignore\b")
+# A build constraint is a line of its own to Go, which opens at its `//`.
 GO_RULES = (
     Rule(
         "go: build constraint on coverage",
         re.compile(r"^\s*//\s*(?:go:build|\+build)\b.*\bcoverage\b"),
     ),
-    Rule("go: coverage:ignore", re.compile(r"//\s*coverage:ignore\b")),
+    Rule("go: coverage:ignore", re.compile(r"coverage:ignore\b")),
 )
-
-# Quoted text on one line: double, single and backtick quotes, with
-# backslash escapes. Removed before a line is matched, so a marker in a
-# string is not a marker.
-QUOTED = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`(?:\\.|[^`\\])*`')
 
 
 class Finding(NamedTuple):
@@ -153,14 +151,30 @@ def named(
 
 
 def by_line(path: str, text: str, rules: tuple[Rule, ...]) -> list[Finding]:
-    """Match every line, quoted text removed.
+    """Match every line as it is.
 
     Returns:
         The findings, in line order.
 
     """
-    bare = (QUOTED.sub('""', line) for line in decoded.lines(text))
-    return named(path, rules, enumerate(bare, start=1))
+    return named(path, rules, enumerate(decoded.lines(text), start=1))
+
+
+def script(path: str, text: str) -> list[Finding]:
+    """Match a script's whole text, as it is.
+
+    Returns:
+        A finding for each hint, on the line it starts on, in order.
+
+    """
+    return [
+        Finding(
+            path,
+            text[: hint.start()].count("\n") + 1,
+            f"script: {hint['tool']} ignore",
+        )
+        for hint in SCRIPT_HINT.finditer(text)
+    ]
 
 
 def python(path: str, text: str) -> list[Finding]:
@@ -202,7 +216,7 @@ def scan(path: str) -> list[Finding]:
     if suffix in RUST:
         return rust(path, text)
     if suffix in SCRIPT:
-        return by_line(path, text, SCRIPT_RULES)
+        return script(path, text)
     if suffix in GO:
         return by_line(path, text, GO_RULES)
     return []
@@ -233,6 +247,8 @@ def main(argv: list[str]) -> int:
                 'The testing standard forbids them (CONTRIBUTING.md, "No number',
                 'can be bought"): an excluded line is a bought number. Test the',
                 "code, or delete code no test can reach. There is no allow-list.",
+                "Where the words in a script or in Go are no marker, write the",
+                "text so that the file does not hold them.",
             ],
         )
         return 1
