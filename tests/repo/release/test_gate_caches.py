@@ -127,6 +127,7 @@ from tests.support import shared as support
 from tests.support.workflow_command import read_back
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
     from tests.support import standins
@@ -2900,7 +2901,7 @@ def deletes(step: Step) -> bool:
     return field(step, "run") in DELETE_RUNS
 
 
-def given_token(given: dict[str, object]) -> bool:
+def given_token(given: Mapping[str, object]) -> bool:
     """Say whether a step, or an `env`, names the job's token.
 
     Returns:
