@@ -233,7 +233,7 @@ def test_a_refused_value_is_quoted_as_the_file_holds_it(
 ) -> None:
     """The refusal's words are found by a search of the file (#3872)."""
     claim = f'"react": {written}'
-    document = json.loads(f'{{"linter": {{"domains": {{{claim}}}}}}}')
+    document = decoded.load_json(f'{{"linter": {{"domains": {{{claim}}}}}}}'.encode())
     assert check(document, domains, admissible=False) == [
         (
             f'{claim} — the only value a repository may write is "all"; '
