@@ -1873,7 +1873,9 @@ page says `starmap` is the slower form since Python 3.12, and the tree's
 two sites are a form a reviewer could choose; the twelve
 `suspicious-*-import` rules are audit prompts like `S404`, with no site
 in the tree that meets one; `compare-to-empty-string` keeps the scope
-of #2602; `pytest-fixture-autouse` stays (owner, 2026-12-10).
+of #2602; `pytest-fixture-autouse` stays (owner, 2026-12-10). Its one
+suppression is on `hermetic` in `tests/conftest.py` (#3881), which gives
+every test its starting state under the search that runs no hook.
 `tests/unit/test_ruff_config.py` plants an autouse fixture, red by name.
 Ruff is pre-1.0 and its **minor versions may change lint results
 deliberately** (rules promoted to stable, behaviour changed).
@@ -2031,7 +2033,10 @@ The settings below are not preferences:
   `prop_*.py`, for the same reason as `PLC1901`, and stays on
   everywhere else; `tests/repo/test_python_types.py` holds a test file
   with `== 4` clean and an autouse fixture red. `pytest-fixture-autouse`
-  stays on: what a test depends on is in its signature.
+  stays on: what a test depends on is in its signature. One fixture,
+  `hermetic` in `tests/conftest.py`, suppresses it on its own line (#3881):
+  a state every test starts in, asked for or not, is no one signature's to
+  say.
 
 - **mypy's `disallow_any_expr` and `disallow_any_decorated` are off
   for the test package** (#2706, the owner's word 2026-12-10), one
@@ -5673,8 +5678,12 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
     loads a profile of its own with no database, and the fuzzer then
     refuses to start, so the belt's `fuzz` profile names one.
   - **It runs none of pytest's hooks around a test**, only its fixtures.
-    A repository whose hook clears the job's environment does not have it
-    cleared here, so the belt takes its own variables out first.
+    So what a test starts in is given by a fixture where the search is to
+    see it too (#3881): the canon's is an autouse session fixture, set up
+    before any other. The search itself runs in the job's environment, with
+    no list of names taken out. Nor has it pytest's `tmp_path_factory` or a
+    `request` to give a test: a property takes neither, and a fixture a
+    property takes makes its directory with `tempfile`.
   - **So the search is three steps** in `belt/testing/property_runner.py`:
     start the fuzzer over the files on every core, end its session at
     `FUZZ_SECONDS`, and read its record. The record is the verdict. A
