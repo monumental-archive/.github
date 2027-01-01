@@ -101,6 +101,12 @@ written for two moments: wiring a repository in, and a release going wrong.
    mise-pinned toolchain — which is why the build inputs column is not
    empty for this class and once wrongly was (#775).
 
+   A `wasm-npm` crate holds a smoke file, `tests/smoke.mjs` under its
+   `crate-dir`, or the class refuses it before the build (#3962). The
+   release runs the file on the package installed from the packed tarball,
+   and the repository's gate runs the same file on the one it builds.
+   [release.md](release.md) has what it is given.
+
    Every image's Dockerfile copies in the licence texts it owes, under
    `/usr/share/licenses/<repository>/`, or the class refuses the image
    (#3449). [release.md](release.md) has the lines to copy.

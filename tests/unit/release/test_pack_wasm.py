@@ -13,7 +13,8 @@ A row can make it write an empty file, write nothing and print nothing,
 name a tarball it never wrote, or fail.
 
 `notices.fill` is a stand-in that writes `LICENCES` and keeps what it was
-asked for; its own rows are test_notices.py's. The stub `cargo` prints
+asked for; its own rows are test_notices.py's. So is `wasm_smoke.run`,
+whose rows are test_wasm_smoke.py's. The stub `cargo` prints
 the metadata the crate's package name is read from.
 """
 
@@ -31,7 +32,7 @@ from typing import TYPE_CHECKING, Protocol
 import pytest
 
 from belt import archives, findings, launcher
-from belt.release import notices, notices_rust, pack_wasm
+from belt.release import notices, notices_rust, pack_wasm, wasm_smoke
 from tests.unit.release import texts
 
 if TYPE_CHECKING:
@@ -99,6 +100,7 @@ cat "${STUB_META}"
 """
 
 FILL_FAILED = 101
+SMOKE_FAILED = 3
 
 
 @pytest.fixture
@@ -131,12 +133,16 @@ class Run:
 
 @dataclass
 class Packing:
-    """One package laid out: where the helper writes and logs."""
+    """One package laid out: where the helper writes and logs.
+
+    `smokes` holds what each smoke was given, the tarball's digest first.
+    """
 
     npm_log: Path
     outputs: Path
     pkg: Path
     fills: list[tuple[object, notices.Shipment, Path]]
+    smokes: list[tuple[str, str, str]]
 
     def ran(self, status: int, said: tuple[str, str]) -> Run:
         """Read what the helper's run did.
@@ -200,12 +206,20 @@ def pack(
             shutil.copytree(licences, stage, dirs_exist_ok=True)
 
         monkeypatch.setattr(notices, "fill", fill)
+        smokes: list[tuple[str, str, str]] = []
+
+        def smoke(packed: Path, package: str, crate_dir: str) -> None:
+            digest = hashlib.sha256(packed.read_bytes()).hexdigest()
+            smokes.append((digest, package, crate_dir))
+
+        monkeypatch.setattr(wasm_smoke, "run", smoke)
         log, outputs = tmp / "npm.log", tmp / "github_output"
         outputs.touch()
         environ = env(
             PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}",
             UNTRUSTED_VERSION=VERSION,
             UNTRUSTED_CRATE_DIR="crates/edtf-wasm",
+            REPRO="false",
             GITHUB_REPOSITORY=REPO,
             GITHUB_OUTPUT=str(outputs),
             STUB_LOG=str(log),
@@ -217,7 +231,7 @@ def pack(
             monkeypatch.setenv(name, value)
         monkeypatch.chdir(work)
         monkeypatch.setattr(sys, "argv", [COMMAND])
-        return Packing(log, outputs, pkg, fills)
+        return Packing(log, outputs, pkg, fills, smokes)
 
     return lay_out
 
@@ -315,6 +329,46 @@ def test_the_package_is_filled_for_the_crate_and_its_target(pack: Pack) -> None:
         (notices_rust.rust, shipment, Path("crates/edtf-wasm/pkg"))
     ]
     assert pack_wasm.shipments("crates/edtf-wasm") == [shipment]
+
+
+def test_the_package_that_ships_is_the_one_run(
+    capfd: pytest.CaptureFixture[str], pack: Pack
+) -> None:
+    """The smoke is given the tarball, its package's name and the crate."""
+    packing = pack(package(name="@scope/edtf-wasm"))
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert run.returncode == 0, run.stdout + run.stderr
+    digest = run.stdout.split()[0]
+    assert packing.smokes == [(digest, "@scope/edtf-wasm", "crates/edtf-wasm")]
+
+
+def test_a_smoke_file_that_fails_ends_the_step_before_the_outputs(
+    capfd: pytest.CaptureFixture[str], pack: Pack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No output names a tarball whose package failed, so none is signed (#3962)."""
+    packing = pack(package())
+
+    def smoke(*_: object) -> None:
+        raise subprocess.CalledProcessError(SMOKE_FAILED, ["node"])
+
+    monkeypatch.setattr(wasm_smoke, "run", smoke)
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert (run.returncode, run.stdout, run.outputs) == (SMOKE_FAILED, "", "")
+
+
+def test_the_rebuild_leg_runs_no_smoke_file(
+    capfd: pytest.CaptureFixture[str], pack: Pack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It proves bytes: the package is packed and hashed, and not run."""
+    packing = pack(package())
+    monkeypatch.setenv("REPRO", "true")
+    status = launcher.ended(lambda: pack_wasm.main([]))
+    run = packing.ran(status, capfd.readouterr())
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert packing.smokes == []
+    assert run.outputs.startswith(f"subjects={run.stdout}")
 
 
 def test_a_tool_that_fails_the_fill_fails_the_step_with_its_status(
@@ -578,7 +632,7 @@ def test_a_version_that_is_not_the_tags_raises_its_refusal() -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["UNTRUSTED_CRATE_DIR", "UNTRUSTED_VERSION", "GITHUB_REPOSITORY"]
+    "name", ["UNTRUSTED_CRATE_DIR", "UNTRUSTED_VERSION", "REPRO", "GITHUB_REPOSITORY"]
 )
 def test_an_input_not_set_is_refused(
     pack: Pack, name: str, monkeypatch: pytest.MonkeyPatch

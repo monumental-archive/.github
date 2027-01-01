@@ -209,6 +209,7 @@ RULES = {
         "Refuse a pull request that changes more than one VEX decision (#1603)."
     ),
     "wasm-inventory-plan": "Emit the wasm-npm inventory plan",
+    "wasm-smoke": "Require the smoke file a wasm-npm release runs",
     "workflow-shell": (
         "lint:workflow-shell: a `run:` block holds at most 15 lines (#1352)."
     ),

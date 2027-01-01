@@ -7,10 +7,11 @@ ship, with no re-pack in between to drift.
 
 Run from the workspace root after `wasm-pack build`, with
 UNTRUSTED_CRATE_DIR (the crate whose pkg/ wasm-pack wrote),
-UNTRUSTED_VERSION (the tag's version), GITHUB_REPOSITORY and
-GITHUB_OUTPUT. Writes dist/<tarball> and the step's outputs: `subjects`
-(the sha256 manifest), `package` (name@version) and `registry-subjects`
-(one tarball, one leg, `package`).
+UNTRUSTED_VERSION (the tag's version), REPRO (`true` on the rebuild leg
+of the repro gate), GITHUB_REPOSITORY and GITHUB_OUTPUT. Writes
+dist/<tarball> and the step's outputs: `subjects` (the sha256 manifest),
+`package` (name@version) and `registry-subjects` (one tarball, one leg,
+`package`).
 
 THE REPOSITORY IS THE CALLER'S. npm's provenance validation (E422)
 requires package.json's repository to match the caller repository, and
@@ -26,6 +27,12 @@ list before the pack. What is judged is the tarball, since it
 is what ships: a licence file of pkg/ that it lacks is refused by its
 path.
 
+THE PACKAGE IS RUN (#3962). `belt/release/wasm_smoke.py` installs the
+tarball and runs the crate's smoke file on it, and a file that ends
+non-zero ends the step before any output names the tarball. The rebuild
+leg runs nothing: it proves bytes, and the first build has proved what
+they do.
+
 Exit status: 0 packed, 1 refused, else the failing tool's own status.
 """
 
@@ -38,7 +45,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from belt import archives, decoded, findings, inputs, pinned, workflow_command
-from belt.release import notices, notices_rust, targets, wasm_inventory_plan
+from belt.release import (
+    notices,
+    notices_rust,
+    targets,
+    wasm_inventory_plan,
+    wasm_smoke,
+)
 
 # The directories of licence texts the package carries beside its code.
 NOTICES = (notices.OWN, notices.THIRD_PARTY)
@@ -218,10 +231,11 @@ def shipments(crate_dir: str) -> list[notices.Shipment]:
 
 
 def pack() -> dict[str, str]:
-    """Check the package, fill in its licence texts, pack it and hash the tarball.
+    """Check the package, fill in its licence texts, pack it, run it and hash it.
 
     An input not set is the reader's refusal, and a licence text that
-    cannot be given is `notices.fill`'s.
+    cannot be given is `notices.fill`'s. A smoke file that ends non-zero
+    raises, having said why.
 
     Returns:
         The step's outputs.
@@ -239,6 +253,7 @@ def pack() -> dict[str, str]:
     document = read_document(package_json)
     manifest = read_manifest(document)
     version = inputs.required("UNTRUSTED_VERSION")
+    repro = inputs.required("REPRO")
     check(manifest, version, inputs.required("GITHUB_REPOSITORY"))
     (shipment,) = shipments(crate_dir)
     notices.fill(notices_rust.rust, shipment, pkg)
@@ -248,6 +263,8 @@ def pack() -> dict[str, str]:
     if not packed.is_file() or packed.stat().st_size == 0:
         raise findings.RefusedError("npm pack produced nothing", annotate=True)
     check_notices(pkg, packed)
+    if repro != "true":
+        wasm_smoke.run(packed, manifest.name, crate_dir)
     line = f"{hashlib.sha256(packed.read_bytes()).hexdigest()}  {tarball}"
     workflow_command.say(line)
     # registry-subjects: one tarball, one leg, the same digest the signer
