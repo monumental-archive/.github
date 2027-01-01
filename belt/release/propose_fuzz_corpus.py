@@ -149,8 +149,8 @@ def corpora(matrix: str) -> dict[str, Target]:
             directory = fuzz_search.go_corpus(package, name)
         else:
             directory = fuzz_search.rust_corpus(name)
-        held = found.get(directory, Target(name, ()))
-        found[directory] = Target(name, (*held.legs, leg))
+        legs = found[directory].legs if directory in found else ()
+        found[directory] = Target(name, (*legs, leg))
     return found
 
 
