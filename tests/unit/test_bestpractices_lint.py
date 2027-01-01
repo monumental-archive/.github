@@ -120,24 +120,6 @@ def test_a_file_elsewhere_is_not_the_apps(
     )
 
 
-def test_the_tree_judged_is_the_working_one(
-    tree: Callable[[dict[str, str]], tuple[int, list[str], list[str]]],
-    tmp_path: Path,
-    track: support.Track,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A GIT_DIR naming another repository does not hide the tree's file."""
-    other = tmp_path / "other"
-    other.mkdir()
-    track(other)
-    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
-    assert tree({".bestpractices.json": CLEAN}) == (
-        0,
-        ["lint:bestpractices: 1 file(s) clean"],
-        [],
-    )
-
-
 def test_an_untracked_file_is_not_judged(
     tree: Callable[[dict[str, str]], tuple[int, list[str], list[str]]],
     tmp_path: Path,

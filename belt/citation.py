@@ -132,7 +132,7 @@ def minting() -> list[str]:
 
     """
     found: list[str] = []
-    for workflow in selections.selected("workflows", root=Path.cwd()):
+    for workflow in selections.selected("workflows"):
         try:
             calls = publish_stub.publish_calls(Path(workflow))
         except decoded.UndecodableError as err:
@@ -338,7 +338,7 @@ def derive() -> Render:
         version="0.0.0",
         released=last_commit_date(),
     )
-    if tracked.has(OUT, root=Path.cwd()):
+    if tracked.has(OUT):
         kept = keep(decoded.text_file(Path(OUT)), kept)
     return Render(render(licence, person, repo_url, kept), licence, person)
 
@@ -362,7 +362,7 @@ def main(argv: list[str]) -> int:
         return skipped("no mint-doi request")
     # Asked of git, never the directory: an untracked file is not the
     # tree's (#2013).
-    if not tracked.has("REUSE.toml", root=Path.cwd()):
+    if not tracked.has("REUSE.toml"):
         workflow_command.say(f"{CALLER}: no REUSE.toml, nothing to derive from")
         return 0
     try:

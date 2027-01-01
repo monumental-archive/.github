@@ -57,10 +57,10 @@ from belt import (
     project_licence,
     selections,
     stele_findings,
+    tracked,
     workflow_command,
     workflow_yaml,
 )
-from belt import tracked as git_tracked
 from belt.project_licence import UnderivedError
 from belt.publish_stub import inner, publish_calls
 from belt.skipped import skipped
@@ -100,16 +100,6 @@ ESCAPES = (
     ("(", "%28"),
     (")", "%29"),
 )
-
-
-def has(path: str) -> bool:
-    """Say whether git tracks `path` in the working directory's tree.
-
-    Returns:
-        Whether it is tracked, on disk or not.
-
-    """
-    return git_tracked.has(path, root=Path.cwd())
 
 
 def read(path: str) -> str:
@@ -203,7 +193,7 @@ class States:
             Its lines; none when it is untracked.
 
         """
-        text = read(STATES) if has(STATES) else ""
+        text = read(STATES) if tracked.has(STATES) else ""
         lines: list[tuple[str, str]] = []
         for line in decoded.lines(text):
             words = line.split(None, 1)
@@ -475,7 +465,7 @@ def coverage(tree: Tree, refused: list[UnderivedError]) -> list[str]:
         The shield, or none with no floor or when refused.
 
     """
-    if not has(".coverage-floor"):
+    if not tracked.has(".coverage-floor"):
         return []
     if not any("codecov-token" in call.secrets for call in tree.calls()):
         refused.append(
@@ -768,7 +758,7 @@ def statics(tree: Tree, refused: list[UnderivedError]) -> list[str]:
         except decoded.UndecodableError as error:
             refused.append(UnderivedError(str(error)))
             continue
-        if not has(path):
+        if not tracked.has(path):
             refused.append(
                 UnderivedError(
                     f"static shield '{claim}' names {path}, which is not a tracked"
@@ -819,7 +809,7 @@ def derive() -> list[str]:
 
     """
     config = project_licence.reuse()
-    workflows = selections.files("workflows", root=Path.cwd())
+    workflows = selections.files("workflows")
     made = {path: calls(path) for path in workflows}
     refused: list[UnderivedError] = []
     tree = Tree(
@@ -836,7 +826,7 @@ def derive() -> list[str]:
     lines = gate(tree) + scorecard(tree) + levels(tree)
     lines += bestpractices(tree) + reuse_shield(tree) + licence(config, refused)
     lines += coverage(tree, refused)
-    cited = has("CITATION.cff")
+    cited = tracked.has("CITATION.cff")
     lines += doi(tree, cited=cited) + release(tree)
     published: list[str] = []
     try:
@@ -873,7 +863,7 @@ def unadopted(text: str) -> str:
         The skip's reason, given README.md's text; "" where adopted.
 
     """
-    if not (has(README) and has(REUSE)):
+    if not (tracked.has(README) and tracked.has(REUSE)):
         return "no README or REUSE.toml"
     if BEGIN not in text:
         return "no badges:begin marker, machinery not adopted here yet"

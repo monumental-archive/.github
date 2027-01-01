@@ -145,9 +145,8 @@ def licence(config: dict[str, object]) -> str:
         names = sorted(set(expressions(config)))
     except UndecodableError as error:
         raise findings.RefusedError(str(error), subject="REUSE.toml") from error
-    # A declaration counts when the repository tracks it (#2013); the
-    # tree is the working directory's, whatever GIT_DIR a hook carries.
+    # A declaration counts when the repository tracks it (#2013).
     states = pathlib.Path(".badge-states")
-    tracked_states = tracked.has(str(states), root=pathlib.Path.cwd())
+    tracked_states = tracked.has(str(states))
     declaration = declared(text_file(states)) if tracked_states else ""
     return decide(names, declaration)

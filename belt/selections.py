@@ -49,6 +49,8 @@ A module that builds a list of its own passes those pathspecs itself.
 `selected` is the names git holds, for a check that judges a named set and
 refuses a file that is gone. `files` is the same selection as the files to
 read (`tracked.files`, #3704), for a fixer or a lint of what files hold.
+Each takes a `root` for another tree than the run's, as belt/tracked.py
+says, and none for the run's own.
 
 A task that names particular workflows (`build-*.yml`, `publish.yml`) is
 not selecting "the workflows" and names its own.

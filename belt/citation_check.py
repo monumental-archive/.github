@@ -80,8 +80,7 @@ def main(argv: list[str]) -> int:
     minting = citation.minting()
     # Asked of git, never the directory: an untracked file is not the
     # tree's (#2013).
-    here = Path.cwd()
-    cited = tracked.has(citation.OUT, root=here)
+    cited = tracked.has(citation.OUT)
     if not minting:
         if cited:
             raise findings.RefusedError(
@@ -100,7 +99,7 @@ def main(argv: list[str]) -> int:
                 "run fix:citation (REUSE.toml is the source), commit the render",
             ],
         )
-    if not tracked.has("REUSE.toml", root=here):
+    if not tracked.has("REUSE.toml"):
         raise findings.RefusedError(
             "CITATION.cff exists but REUSE.toml (its source of truth) does not"
         )

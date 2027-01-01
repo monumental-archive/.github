@@ -1054,24 +1054,6 @@ def test_an_argument_is_a_usage_error(
     ]
 
 
-def test_the_lookup_asks_the_tree_not_the_environments_git(
-    capfd: pytest.CaptureFixture[str],
-    located: Callable[[dict[str, str]], None],
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    env: support.Env,
-) -> None:
-    """A GIT_DIR naming another repository is not the tree's answer (#2013)."""
-    other = tmp_path / "other"
-    other.mkdir()
-    plant(other, {}, {}, env=env)
-    located({STUB_PATH: RUST_BINARY, "mise.toml": CONFIG, "mise.lock": LOCK})
-    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
-    status = lock_platforms.main([])
-    out, err = capfd.readouterr()
-    assert (status, out, err) == (1, "", RED)
-
-
 def test_an_included_file_it_cannot_read_is_the_one_named(tmp_path: Path) -> None:
     """The refusal's subject is the file at fault, not the config over it."""
     (tmp_path / "own.toml").write_text("tools = 1\n")

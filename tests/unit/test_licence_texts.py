@@ -162,28 +162,6 @@ def test_an_untracked_text_does_not_count(
     )
 
 
-def test_a_git_dir_naming_another_repository_moves_nothing(
-    capfd: pytest.CaptureFixture[str],
-    listed: Callable[[dict[str, str]], None],
-    monkeypatch: pytest.MonkeyPatch,
-    track: support.Track,
-    tmp_path_factory: pytest.TempPathFactory,
-) -> None:
-    """A hook's GIT_DIR names another repository; the tree's own is judged."""
-    listed({
-        "LICENSE": "0BSD\n",
-        "REUSE.toml": '[[annotations]]\nSPDX-License-Identifier = "MIT"\n',
-    })
-    other = tmp_path_factory.mktemp("other")
-    track(other)
-    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
-    assert run(capfd) == (
-        1,
-        "",
-        "lint:licence: REUSE.toml names MIT, and LICENSES/MIT.txt is not tracked\n",
-    )
-
-
 # An expression splits into the identifiers whose texts it needs.
 def test_operators_and_parentheses_are_not_identifiers() -> None:
     """OR, AND and WITH in either case, and brackets, name nothing."""

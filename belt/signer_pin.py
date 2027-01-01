@@ -117,7 +117,7 @@ def judge(canon: str, signer: str, texts: dict[str, list[str]]) -> int:
         )
     # Asked of git, never the directory: an untracked copy is no
     # second statement (#2013).
-    if tracked.has(PIN_FILE, root=Path.cwd()):
+    if tracked.has(PIN_FILE):
         findings.finding(
             "",
             f"{PIN_FILE} exists — the second copy of the signer identity was"
@@ -187,7 +187,7 @@ def main(argv: list[str]) -> int:
         prog="belt signer-pin",
         description="Check the signer references in every tracked workflow",
     ).parse_args(argv)
-    workflows = selections.selected("workflows", root=Path.cwd())
+    workflows = selections.selected("workflows")
     if not workflows:
         return skipped("no workflows")
     canon = identity.repository()

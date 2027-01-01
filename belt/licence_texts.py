@@ -144,10 +144,9 @@ def main(argv: list[str]) -> int:
         prog="belt licence-texts",
         description="Judge the tree's licence and its texts",
     ).parse_args(argv)
-    here = pathlib.Path.cwd()
-    if not tracked.tracked(root=here):
+    if not tracked.tracked():
         return skipped("no tracked files")
-    if not tracked.tracked(*LICENCES, root=here):
+    if not tracked.tracked(*LICENCES):
         raise findings.RefusedError(
             "no tracked LICENSE or LICENSES/ — every repo carries its own licence"
             " (#214)",
@@ -158,7 +157,7 @@ def main(argv: list[str]) -> int:
                 )
             ],
         )
-    out = missing(here, tracked.tracked(VENDOR, root=here))
+    out = missing(pathlib.Path(), tracked.tracked(VENDOR))
     if out:
         raise ExceptionGroup(
             "lint:licence is red", [findings.RefusedError(m) for m in out]

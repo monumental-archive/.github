@@ -188,14 +188,14 @@ def cited_runs(texts: list[str], owner: str) -> list[str]:
     return sorted({m.group(0) for text in texts for m in run.finditer(text)})
 
 
-def undocumented(top: Path) -> findings.RefusedError:
+def undocumented() -> findings.RefusedError:
     """Say why docs/ holds no tracked markdown.
 
     Returns:
         The refusal: docs/ is missing, or none of its files is markdown.
 
     """
-    if not tracked.tracked("docs", root=top):
+    if not tracked.tracked("docs"):
         return findings.RefusedError(
             "on the canon, and the input this leg walks is missing: docs/",
             ["a canon-only audit reds on a missing input, never skips (#738)."],
@@ -231,7 +231,7 @@ def unresolved(
     return fail, len(pairs), len(runs)
 
 
-def started(top: Path, net: Reads | None) -> tuple[list[str], Reads, str]:
+def started(net: Reads | None) -> tuple[list[str], Reads, str]:
     """Read docs/ and reach the org the environment names.
 
     Every input that is missing is said, all at once (#2706): docs/, each
@@ -245,12 +245,12 @@ def started(top: Path, net: Reads | None) -> tuple[list[str], Reads, str]:
         ExceptionGroup: of a findings.RefusedError per missing input.
 
     """
-    docs = tracked.tracked("docs/*.md", root=top)
-    missing = [] if docs else [undocumented(top)]
+    docs = tracked.tracked("docs/*.md")
+    missing = [] if docs else [undocumented()]
     texts: list[str] = []
     for doc in docs:
         try:
-            texts.append((top / doc).read_bytes().decode(errors="replace"))
+            texts.append(Path(doc).read_bytes().decode(errors="replace"))
         except OSError as err:
             said = f"cannot be read: {err.strerror}"
             missing.append(findings.RefusedError(said, subject=doc))
@@ -264,7 +264,7 @@ def started(top: Path, net: Reads | None) -> tuple[list[str], Reads, str]:
     raise ExceptionGroup("audit:citations cannot start", missing)
 
 
-def main(argv: list[str], *, net: Reads | None = None, top: Path | None = None) -> int:
+def main(argv: list[str], *, net: Reads | None = None) -> int:
     """Resolve docs/'s citations.
 
     Returns:
@@ -278,10 +278,9 @@ def main(argv: list[str], *, net: Reads | None = None, top: Path | None = None) 
     argparse.ArgumentParser(
         prog="belt citations", description="Resolve docs/'s citations"
     ).parse_args(argv)
-    top = top or Path.cwd()
-    if not tracked.has(IDENTITY, root=top):
+    if not tracked.has(IDENTITY):
         return skipped(f"no tracked {IDENTITY}, not the canon")
-    texts, net, owner = started(top, net)
+    texts, net, owner = started(net)
     repos = net.org_repos(owner)
     if repos is None:
         raise findings.RefusedError(

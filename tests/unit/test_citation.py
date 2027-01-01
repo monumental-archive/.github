@@ -15,7 +15,7 @@ GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
 
 import datetime as dt
-import subprocess
+import shutil
 import time
 from typing import TYPE_CHECKING
 
@@ -603,20 +603,21 @@ def test_the_author_ends_at_the_first_address(
     assert repo.cff() == rendered()
 
 
-def test_a_git_dir_naming_another_repository_moves_nothing(
-    capfd: pytest.CaptureFixture[str],
-    repo: Repo,
-    tmp_path_factory: pytest.TempPathFactory,
-    monkeypatch: pytest.MonkeyPatch,
+def test_the_index_git_named_for_the_run_says_what_is_tracked(
+    capfd: pytest.CaptureFixture[str], repo: Repo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A hook's GIT_DIR naming another repository moves nothing (#2013)."""
+    """A commit that leaves CITATION.cff out keeps none of its fields (#4019).
+
+    git hands a `pre-commit` hook that commit's index in GIT_INDEX_FILE;
+    the repository's own still holds the file.
+    """
     repo.plant({"REUSE.toml": SOURCES, "CITATION.cff": "title: Kept\n"})
-    other = tmp_path_factory.mktemp("other")
-    subprocess.run(["git", "init", "-q"], cwd=other, env=repo.env, check=True)
-    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
-    monkeypatch.setattr(clock, "now", lambda: NOW)
+    index = repo.root / ".git" / "next-index"
+    shutil.copyfile(repo.root / ".git" / "index", index)
+    repo.git("rm", "-q", "--cached", "CITATION.cff", GIT_INDEX_FILE=str(index))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(index))
     assert run(capfd) == (0, ok_line(), [])
-    assert repo.cff() == rendered(title="Kept", released="2026-03-04")
+    assert repo.cff() == rendered()
 
 
 # The reader, beside the render it reads (#3099).
