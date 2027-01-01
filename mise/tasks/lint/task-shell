@@ -41,10 +41,12 @@
 # `"$(…)"` is one and the words in a string or a here-document are not. Red
 # on a task file shfmt cannot parse, in its words (#3621).
 #
-# Red on a comment line that mise reads as a directive (#3969): any that
-# opens with `#` or `//`, spaces or none, then the word, bracketed or not,
-# and is not `#MISE <key>=<value>`. mise warns of an invalid usage spec at
-# each start of such a task, and a comment wraps there by nobody's choice.
+# Red on a comment line that mise reads as a directive (#3969): by mise's own
+# pattern, `#`, `//`, `::` or `--`, spaces or none, then the word MISE or the
+# word USAGE, bracketed or not. `#MISE <key>=<value>` and
+# `#USAGE <declaration>` are directives, and pass. mise warns of an invalid
+# usage spec at each start of a task with such a comment, and a comment
+# wraps there by nobody's choice.
 #
 # Red on a body over the ceiling. No list excuses one (#3097), and there
 # is no per-task ignore: where the logic goes is CONTRIBUTING.md's rule.

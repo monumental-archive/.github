@@ -26,7 +26,9 @@ And no comment opens as a directive (#3969). mise takes a line for one by how
 it opens, whatever follows the word, so a comment that wraps in front of
 `MISE_TASK_DIR` has mise warn of an invalid usage spec whenever the task
 starts. This is a guard too: the shape is mise's, and where a comment wraps
-is nobody's decision. A directive is written one way, `#MISE <key>=<value>`.
+is nobody's decision. A directive is written with its word directly after the
+`#`, `#MISE <key>=<value>` or `#USAGE <declaration>`, which no comment's wrap
+makes: a comment is written with a space there.
 
 What a task runs is read from shfmt's parse (belt/shell_tree.py), so a file
 shfmt cannot parse is red in its words.
@@ -70,10 +72,12 @@ SHEBANG = "#!/usr/bin/env bash"
 # counted, so a leading one is not counted either; anywhere else it is
 # a line like any other.
 STRICT = "set -euo pipefail"
-# A line mise takes for a directive, as its `scan_usage_comments`
-# (src/task/usage_script.rs, 2026.12.22) does: by how it opens alone.
-TAKEN = re.compile(r"(?:#|//)\s*(?:MISE|\[MISE\])")
-# How the canon writes one: this word, then a key and its value in TOML.
+# A line mise takes for a directive, by how it opens alone: the pattern of
+# `scan_usage_comments` in mise's src/task/usage_script.rs, at 2026.12.22.
+TAKEN = re.compile(r"^(?:#|//|::|--)\s*(?:(USAGE|MISE)|\[(USAGE|MISE)\])(.*)$")
+# How the canon writes the two kinds. What a declaration of a task's arguments
+# says is mise's to judge; a setting is a key and its value in TOML.
+DECLARATION = "#USAGE "
 WORD = "#MISE "
 KEYED = re.compile(WORD + r"""[\w"'][^=]*=""")
 # The commands that run the command given them: `mise run` behind one is run.
@@ -399,14 +403,16 @@ def is_toml(text: str) -> bool:
 def directive(lines: list[str]) -> int:
     """Count the lines of the directive the first line opens.
 
-    A value may stand on several, each opening with the word, as mise reads
-    an array.
+    A declaration stands on one. A setting's value may stand on several, each
+    opening with the word, as mise reads an array.
 
     Returns:
         How many; 0 where the line opens none the canon writes, or no line
         completes its value.
 
     """
+    if lines[0].startswith(DECLARATION):
+        return 1
     if not KEYED.match(lines[0]):
         return 0
     said = itertools.takewhile(lambda line: line.startswith(WORD), lines)
@@ -446,7 +452,8 @@ def undirected(sources: dict[Path, str]) -> list[str]:
     return [
         f"{file}:{line}: mise reads this line as a directive, by how it opens, and"
         " warns where it is none. Wrap the comment so that no line opens with that"
-        f" word; a directive is written `{WORD}<key>=<value>`"
+        f" word; a directive is written `{WORD}<key>=<value>` or"
+        f" `{DECLARATION}<declaration>`"
         for file, source in sources.items()
         for line in misread(source)
     ]

@@ -1158,7 +1158,7 @@ def test_a_task_file_that_is_no_file_is_passed_over() -> None:
 STRAY = (
     ": mise reads this line as a directive, by how it opens, and warns where it is"
     " none. Wrap the comment so that no line opens with that word; a directive is"
-    " written `#MISE <key>=<value>`\n"
+    " written `#MISE <key>=<value>` or `#USAGE <declaration>`\n"
 )
 
 
@@ -1172,6 +1172,12 @@ STRAY = (
         "#  MISE names it",
         "# MISERY names it",
         "#MISE_TASK names it",
+        "# USAGE names it",
+        "# [USAGE] names it",
+        "::MISE names it",
+        "--MISE names it",
+        "#USAGE",
+        "#[USAGE] flag '-f'",
         "#\tMISE names it",
         "#MISE names it",
         "#MISE",
@@ -1200,6 +1206,8 @@ def test_a_comment_mise_reads_as_a_directive_is_red_by_line(
         pytest.param('#MISE env={ X = "1" }\n#MISE hide=true', id="two"),
         pytest.param('#MISE tools."a:b".version="1"', id="a dotted key"),
         pytest.param('#MISE "depends"=[\n#MISE   "x",\n#MISE ]', id="several lines"),
+        pytest.param("#USAGE flag '-f'", id="a declaration"),
+        pytest.param("#USAGE names it", id="a declaration mise is to judge"),
         pytest.param("# The MISE_TASK_DIR\n# `MISE_TASK_DIR`", id="not at the start"),
         pytest.param("# [MISE names it\n## MISE\n # MISE", id="what mise passes over"),
     ],
@@ -1223,6 +1231,7 @@ def test_a_directive_as_the_canon_writes_it_is_clean(
         pytest.param(["#MISE a=", "#MISE b=1", "# MISE"], [1, 3], id="no value"),
         pytest.param(["#MISE a=[", "#MISE ]", "#MISE ]"], [3], id="closed twice"),
         pytest.param(["true", "//MISE", "", "# MISE"], [2, 4], id="each line"),
+        pytest.param(["#USAGE a", "# USAGE"], [2], id="after a declaration"),
     ],
 )
 def test_each_misread_line_is_found(lines: list[str], found: list[int]) -> None:

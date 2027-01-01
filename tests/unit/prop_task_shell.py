@@ -22,6 +22,7 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import contextlib
+import re
 
 from hypothesis import assume, example, given
 from hypothesis import strategies as st
@@ -148,11 +149,16 @@ def test_any_other_first_line_does_not_open(first: str, rest: list[str]) -> None
 
 # A line's text: no newline, which would end it.
 SAYING = st.text(st.characters(exclude_characters="\n", codec="utf-8"), max_size=20)
-TAKEN = st.from_regex(r"(#|//)[ \t]{0,3}(MISE|\[MISE\])", fullmatch=True)
+TAKEN = st.from_regex(
+    r"(#|//|::|--)[ \t]{0,3}(MISE|USAGE|\[MISE\]|\[USAGE\])", fullmatch=True
+)
 CLEAR = st.sampled_from(["# a ", "# `MISE", "## MISE", " # MISE", "# [MISE ", "true #"])
 
 
-@given(st.data(), st.lists(st.sampled_from(["taken", "clear", "directive", "array"])))
+@given(
+    st.data(),
+    st.lists(st.sampled_from(["taken", "clear", "directive", "array", "usage"])),
+)
 def test_a_comment_is_misread_by_how_it_opens(
     data: st.DataObject, kinds: list[str]
 ) -> None:
@@ -162,11 +168,13 @@ def test_a_comment_is_misread_by_how_it_opens(
     for kind in kinds:
         if kind == "taken":
             lines.append(data.draw(TAKEN) + " " + data.draw(SAYING))
-            # The one line of these that the canon writes is a directive.
-            assume(not task_shell.KEYED.match(lines[-1]))
+            # Either of these is how the canon writes a directive.
+            assume(not re.match(r"#USAGE |#MISE .*=", lines[-1]))
             expected.append(len(lines))
         elif kind == "clear":
             lines.append(data.draw(CLEAR) + data.draw(SAYING))
+        elif kind == "usage":
+            lines.append("#USAGE " + data.draw(SAYING))
         elif kind == "array":
             items = data.draw(st.lists(st.text(max_size=5), max_size=3))
             said = [f"#MISE   {prop_toml.string(item)}," for item in items]

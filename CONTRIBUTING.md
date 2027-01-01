@@ -185,9 +185,10 @@ executable form:
    line after that, comments and blank lines aside, is
    `set -euo pipefail` (#3114). A description, `depends`, `env` or a
    `lock` is a `#MISE` line between the two. mise takes any line that
-   opens `# MISE` for such a line, whatever follows, so a comment that
-   wraps in front of a name like `MISE_TASK_DIR` is red too (#3969):
-   wrap it elsewhere, or quote the name.
+   opens `# MISE` or `# USAGE` for a directive, whatever follows, so a
+   comment that wraps in front of a name like `MISE_TASK_DIR` is red too
+   (#3969): wrap it elsewhere, or quote the name. A directive has its
+   word directly after the `#`.
    No list excuses a task file over it. Where the logic goes, for a
    block or a body:
    - a block that **judges or emits SLSA evidence** moves to stele,
