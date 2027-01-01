@@ -6,6 +6,35 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [13.0.0](https://github.com/monumental-archive/.github/compare/v12.0.0...v13.0.0) - 2027-01-01
+
+### Breaking
+
+- `lint:canon-files` is red until a repository tracks `.claude/settings.json`, which takes away the line Claude Code adds to a pull request's description. In the pull request that takes this version, run `mise run fix:canon-files` and `git add` the file. A setting of one person's goes in `.claude/settings.local.json`. ([#4026](https://github.com/monumental-archive/.github/pull/4026))
+
+### Added
+
+- **gate:** a test task whose file says `# gate: platform-build` runs from one build on each platform, shared with every other task that says so and with the Rust test tasks on several shards. Each such task compiled its own and kept its own cargo cache. All of them name the same cargo options and set the same values on the command, and one that differs in either is red with both shown. ([#4020](https://github.com/monumental-archive/.github/pull/4020))
+
+### Changed
+
+- ask git about a belt command's own tree with no root ([#4021](https://github.com/monumental-archive/.github/pull/4021))
+
+### Fixed
+
+- a Rust release's `THIRD-PARTY-LICENSES/` no longer names an optional dependency that a feature names weakly (`dep?/feature`) and nothing turns on. `lint:notices` and the release no longer refuse a change because such a crate ships no licence file. A tracked `THIRD-PARTY-LICENSES/<name>@<version>/` for one can be deleted. ([#4006](https://github.com/monumental-archive/.github/pull/4006))
+- `lint:reuse` and `lint:trivy` no longer need `rsync` on the machine. Without it they ended `rsync: No such file or directory`, status 127, and on macOS they were red on a tracked link that names nothing. A tracked file missing from disk is now named in one line, `lint:trivy: gone.txt: could not be copied: No such file or directory`, with status 1 where it was 23. ([#4009](https://github.com/monumental-archive/.github/pull/4009))
+- `lint:msrv` takes a crate's `rust-version` from the crates a build of it compiles. Before, a dependency that was locked but turned on by no feature could raise the number the lint asks for. The Rust tasks no longer read `CLIPPY_FEATURES`: every crate but a pgrx extension is compiled with `--all-features`. ([#4008](https://github.com/monumental-archive/.github/pull/4008))
+- `lint:reuse` and `lint:trivy` leave out a tracked file that is gone from disk. A deletion not yet committed turned both red, `lint:trivy: gone.txt: could not be copied: No such file or directory`. `audit:go-fuzz` gives the system's reason for a file it cannot copy. ([#4015](https://github.com/monumental-archive/.github/pull/4015))
+- name what a test's machine lacks, and hide the pr footer ([#4026](https://github.com/monumental-archive/.github/pull/4026))
+- **belt:** `lint:go` and `fix:go` no longer fail while another golangci-lint runs on the same machine. Where golangci-lint could not judge a module (a timeout, no Go file), `lint:go` now says `golangci-lint exited 5: it could not judge every file, and says why above`, where it said `findings above — run fix:go`. ([#4003](https://github.com/monumental-archive/.github/pull/4003))
+- **belt:** `lint:python`, `lint:python-types`, `lint:markdown` and `lint:sql` no longer report findings where their tool could not judge. With a config rumdl cannot read, `lint:markdown` now says `rumdl exited 2: it could not judge every file, and says why above` and ends with 2, where it said `findings above — run fix:markdown` and ended with 1. ([#4004](https://github.com/monumental-archive/.github/pull/4004))
+
+### Documentation
+
+- give a cloud lane its text and let no lane wait on a run ([#4002](https://github.com/monumental-archive/.github/pull/4002))
+- keep stacks by rebase and chain lanes by need alone ([#4025](https://github.com/monumental-archive/.github/pull/4025))
+
 ## [12.0.0](https://github.com/monumental-archive/.github/compare/v11.0.0...v12.0.0) - 2027-01-01
 
 ### Breaking
