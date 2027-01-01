@@ -409,17 +409,103 @@ def test_a_split_nextest_task_plans_a_build_row_a_platform(plan_state: Plan) -> 
     plan_state.hold(CRATE)
     rows = plan_state.plan(files)
     assert packed_rows(rows) == [
-        ("builds", "test build", f"test-build-{X64}-0", True),
-        ("shards", "test 1/2", f"test-build-{X64}-0", False),
-        ("shards", "test 2/2", f"test-build-{X64}-0", False),
-        ("builds", f"test build on {ARM}", f"test-build-{ARM}-0", True),
-        ("shards", f"test 1/2 on {ARM}", f"test-build-{ARM}-0", False),
-        ("shards", f"test 2/2 on {ARM}", f"test-build-{ARM}-0", False),
+        ("builds", "test build", f"test-build-{X64}", True),
+        ("shards", "test 1/2", f"test-build-{X64}", False),
+        ("shards", "test 2/2", f"test-build-{X64}", False),
+        ("builds", f"test build on {ARM}", f"test-build-{ARM}", True),
+        ("shards", f"test 1/2 on {ARM}", f"test-build-{ARM}", False),
+        ("shards", f"test 2/2 on {ARM}", f"test-build-{ARM}", False),
     ]
-    # It compiles what the task does on one runner, and keeps that cache,
-    # which each of its shards restores.
-    assert [r["slot"] for r in rows if r["leg"] == "test"] == ["test-test-1"] * 6
+    # One cache of the build on each platform, which each of its shards names.
+    assert [r["slot"] for r in rows if r["leg"] == "test"] == ["test-build"] * 6
     assert not [r for r in rows if r["leg"] == "test" and r["job"] == "legs"]
+
+
+# Three test tasks, each a file, and the line that packs one (#4014).
+MARK = "# gate: platform-build\n"
+SUITE = '[tasks.test]\ndepends = ["test:a", "test:b", "test:c"]\n'
+TASKS = ("test:a", "test:b", "test:c")
+
+
+def task_files(*marked: str) -> dict[str, str]:
+    """Write TASKS as files of a repository's own, these of them marked.
+
+    Returns:
+        Each file's text, by its path.
+
+    """
+    return {
+        f"mise-tasks/{name.replace(':', '/')}": (
+            f"#!/usr/bin/env bash\n{MARK if name in marked else ''}x\n"
+        )
+        for name in TASKS
+    }
+
+
+def test_marked_tasks_on_one_runner_each_share_their_platforms_build(
+    plan_state: Plan,
+) -> None:
+    """Three on two platforms: one build row each, every task a shard of it (#4014)."""
+    config = [*plan_state.plant(SUITE, file=BOTH), *task_files()]
+    plan_state.hold({**CRATE, **task_files(*TASKS)})
+    rows = [r for r in plan_state.plan(config) if r["leg"] == "test"]
+    assert [
+        (r["job"], r["task"], r["of"], r["platform"], r["slot"], r["archive"])
+        for r in rows
+    ] == [
+        (job, task, 1, at, "test-build", f"test-build-{at}")
+        for at in (X64, ARM)
+        for job, task in (("builds", "test:a"), *(("shards", t) for t in TASKS))
+    ]
+    assert [r["label"] for r in rows[:4]] == ["test build", *TASKS]
+    assert [r["label"] for r in rows if r["first"]] == [
+        "test build",
+        f"test build on {ARM}",
+    ]
+    plan_state.hold(task_files())
+    plain = [r for r in plan_state.plan(config) if r["leg"] == "test"]
+    assert [(r["job"], r["task"], r["platform"], r["slot"]) for r in plain] == [
+        ("legs", task, at, f"test-{task}-1") for at in (X64, ARM) for task in TASKS
+    ]
+
+
+def test_a_marked_task_shares_the_build_of_a_split_one(plan_state: Plan) -> None:
+    """One build on the platform for both, made by the first of them (#4014).
+
+    The task before them compiles its own, and is the leg's first row.
+    """
+    files = [*plan_state.plant(SUITE, '[test]\n"test:b" = 2\n'), *task_files()]
+    plan_state.hold({**CRATE, **task_files("test:c")})
+    rows = [r for r in plan_state.plan(files) if r["leg"] == "test"]
+    assert [(r["job"], r["label"], r["task"], r["slot"]) for r in rows] == [
+        ("legs", "test:a", "test:a", "test-test:a-1"),
+        ("builds", "test build", "test:b", "test-build"),
+        ("shards", "test:b 1/2", "test:b", "test-build"),
+        ("shards", "test:b 2/2", "test:b", "test-build"),
+        ("shards", "test:c", "test:c", "test-build"),
+    ]
+    assert [r["first"] for r in rows] == [True, False, False, False, False]
+
+
+def test_a_marked_task_needs_no_count_and_no_crate_at_the_root(
+    plan_state: Plan,
+) -> None:
+    """Its line alone packs it: what it runs is asked where its build is."""
+    files = [*plan_state.plant(SUITE), *task_files()]
+    plan_state.hold(task_files("test:b"))
+    assert packed_rows(plan_state.plan(files)) == [
+        ("builds", "test build", f"test-build-{X64}", False),
+        ("shards", "test:b", f"test-build-{X64}", False),
+    ]
+
+
+def test_a_marked_task_that_is_the_whole_leg_is_ci_test(plan_state: Plan) -> None:
+    """One row in all: there is no other to share a build with."""
+    files = [*plan_state.plant(""), "mise-tasks/test"]
+    plan_state.hold({**CRATE, "mise-tasks/test": f"#!/usr/bin/env bash\n{MARK}"})
+    rows = plan_state.plan(files)
+    assert packed_rows(rows) == []
+    assert [r["task"] for r in rows if r["leg"] == "test"] == ["ci:test"]
 
 
 def test_an_unsplit_one_plans_none(plan_state: Plan) -> None:
@@ -433,17 +519,6 @@ def test_a_split_task_in_a_tree_with_no_crate_plans_no_build(plan_state: Plan) -
     """There is no Rust to build: its shards are the gate job's, as before."""
     files = plan_state.plant(THREE, '[test]\n"test:py" = 2\n')
     assert packed_rows(plan_state.plan(files)) == []
-
-
-def test_two_split_tasks_on_one_platform_have_a_build_each(plan_state: Plan) -> None:
-    """Each its own, told apart by the task's place; the first is the leg's."""
-    files = plan_state.plant(THREE, '[test]\n"test:py" = 2\n"test:ts" = 2\n')
-    plan_state.hold(CRATE)
-    builds = [r for r in packed_rows(plan_state.plan(files)) if r[0] == "builds"]
-    assert builds == [
-        ("builds", "test:py build", f"test-build-{X64}-0", True),
-        ("builds", "test:ts build", f"test-build-{X64}-2", False),
-    ]
 
 
 def test_the_plan_marks_each_legs_first_row(plan_state: Plan) -> None:
@@ -1028,6 +1103,14 @@ def test_the_plan_reads_the_belts_own_tasks(
             ["run", "test", "test", "1", "1", ""],
             (
                 "belt gate-shard run: error: argument FIRST: invalid choice: ''"
+                " (choose from 'true', 'false')"
+            ),
+        ),
+        (["build", "", "true"], "belt gate-shard: error: the task is empty"),
+        (
+            ["build", "test", "1"],
+            (
+                "belt gate-shard build: error: argument FIRST: invalid choice: '1'"
                 " (choose from 'true', 'false')"
             ),
         ),
@@ -1616,7 +1699,7 @@ def test_a_packed_tasks_rows_are_a_call_a_platform(
         "properties",
     ]
     assert (said["packed"], said["split"], said["test-split"]) == ("true",) * 3
-    assert said["test-slot"] == "test-test-1"
+    assert said["test-slot"] == "test-build"
 
 
 def test_no_variable_plans_the_defaults(
@@ -2294,7 +2377,13 @@ def test_a_union_handed_no_rows_is_refused(monkeypatch: pytest.MonkeyPatch) -> N
     assert said == ["ORG_GATE_ROWS is not set: the plan job's rows output"] * 2
 
 
+@pytest.mark.parametrize(
+    "argv",
+    [["run", "test", "ci:test", "1", "1", "true"], ["build", "test:a", "true"]],
+    ids=["a row", "a build"],
+)
 def test_no_mise_on_path_is_named(
+    argv: list[str],
     gate: Gate,
     tmp_path: Path,
     as_task: Callable[[str], None],
@@ -2303,12 +2392,7 @@ def test_no_mise_on_path_is_named(
     """A row cannot run without mise: one finding under the task, exit 1."""
     as_task("gate")
     gate.monkeypatch.setenv("PATH", str(tmp_path / "empty"))
-    assert (
-        launcher.ended(
-            lambda: gate_shard.main(["run", "test", "ci:test", "1", "1", "true"])
-        )
-        == 1
-    )
+    assert launcher.ended(lambda: gate_shard.main(argv)) == 1
     assert capfd.readouterr().err == "gate: mise is not on PATH\n"
 
 
@@ -2805,6 +2889,21 @@ def test_the_first_test_row_runs_test_pgrx_beside_its_task(
     assert gate.calls() == ["1/1|run test:py ::: test:pgrx"]
 
 
+@pytest.mark.parametrize(
+    ("first", "ran"),
+    [("true", "run test:py ::: test:pgrx"), ("false", "run test:py")],
+)
+def test_the_build_row_runs_its_task_under_no_shards_name(
+    first: str, ran: str, gate: Gate, track: support.Track
+) -> None:
+    """What tells it from a packed task's one row, which is 1/1 (#4014)."""
+    gate.plant({"mise.toml": THREE}, track)
+    gate.monkeypatch.setenv(shard.VARIABLE, "1/1")
+    argv = ["build", "test:py", first]
+    assert launcher.ended(lambda: gate_shard.main(argv)) == 0
+    assert gate.calls() == [f"|{ran}"]
+
+
 def test_a_later_row_runs_its_task_alone(gate: Gate, track: support.Track) -> None:
     """test:ts is not the first row: its task alone, its shard handed over."""
     gate.plant({"mise.toml": THREE}, track)
@@ -2840,7 +2939,7 @@ def test_a_first_row_mise_disagrees_with_is_red(
         f" {WHERE}\n"
     )
     with pytest.RaisesGroup(findings.RefusedError) as caught:
-        gate_shard.run_row("test", "test:py", 1, 1, first=True)
+        gate_shard.run_row("test", "test:py", "1/1", first=True)
     assert caught.value.message == "the plan and mise disagree"
     assert gate.calls() == []
 
@@ -3043,7 +3142,7 @@ def test_side_by_side_runs_that_pass_export_after(
     """`test`'s own first row is two runs: both pass, and its report is rendered."""
     seen = plant_export(gate, track)
     gate.plant({"mise.toml": OWN_RUN}, track)
-    assert gate_shard.run_row("test", "test", 1, 1, first=True) == 0
+    assert gate_shard.run_row("test", "test", "1/1", first=True) == 0
     assert gate.calls() == [
         "1/1|run --skip-deps test",
         "1/1|run build ::: test:pgrx",

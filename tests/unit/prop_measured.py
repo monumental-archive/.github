@@ -246,6 +246,8 @@ class Tree:
         return Answer()
 
 
+# The packed build's name; the run's directory and it are under the tree.
+PACKED = "packed.tar.zst"
 MANIFESTS = frozenset({"go.mod", "Cargo.toml", "pnpm-lock.yaml"})
 TREES = st.builds(
     Tree,
@@ -260,7 +262,7 @@ TREES = st.builds(
         {
             "ORG_COVERAGE_RUN": st.sampled_from(["run", "run", "run", ""]),
             shard.VARIABLE: st.sampled_from(["", "", "", "1/1", "1/2", "2/1"]),
-            shard.ARCHIVE: st.sampled_from(["", "", "", "/packed.tar.zst"]),
+            shard.ARCHIVE: st.sampled_from(["", "", "", PACKED]),
             "MISE_TASK_NAME": st.sampled_from(["test:unit", "test:unit", ""]),
         },
         optional={
@@ -308,6 +310,17 @@ def measures_in(tree: Tree, env: dict[str, str]) -> bool:
     return tree.floor and bool(env.get("ORG_COVERAGE_RUN")) and platform == "linux-x64"
 
 
+def is_shard(env: dict[str, str]) -> bool:
+    """Say whether a command is handed its share.
+
+    Returns:
+        True for one of two, and for the whole where a build is named.
+
+    """
+    named = env.get(shard.VARIABLE)
+    return named == "1/2" or (named == "1/1" and bool(env.get(shard.ARCHIVE)))
+
+
 def refusals(tree: Tree, name: str, env: dict[str, str]) -> list[str]:
     """Name why a command is refused here, `env` its environment.
 
@@ -315,10 +328,9 @@ def refusals(tree: Tree, name: str, env: dict[str, str]) -> list[str]:
         The start of each refusal that holds.
 
     """
-    named = env.get(shard.VARIABLE, "")
-    sharded = named == "1/2"
+    sharded = is_shard(env)
     out: list[str] = []
-    if named == "2/1":
+    if env.get(shard.VARIABLE) == "2/1":
         out.append("ORG_SHARD='2/1' is not a shard")
     if not sharded and env.get(shard.ARCHIVE) and name != "nextest":
         out.append("is no `cargo nextest run`")
@@ -351,7 +363,7 @@ def became(tree: Tree, root: Path, command: list[str]) -> Became | str:
 
     """
     followed: list[Path] = []
-    env = {k: str(root / v) if v == "run" else v for k, v in tree.env.items()}
+    env = {k: str(root / v) if v in {"run", PACKED} else v for k, v in tree.env.items()}
     with (
         pytest.MonkeyPatch.context() as patched,
         answering(lambda call: tree.answer(call, root), **env) as tools,
@@ -454,7 +466,7 @@ def test_a_command_is_measured_refused_or_left_as_it_is(
         return
     assert why == []
     leg = legs_of(tree, name, env)
-    sharded = env[shard.VARIABLE] == "1/2"
+    sharded = is_shard(env)
     assert done.followed == ([Path("/times")] if sharded else [])
     if sharded:
         assert done.argv == SHARED.command
@@ -483,8 +495,10 @@ def held_environment(
     """Hold what a command runs under: what was set, and each leg's own."""
     assert got.items() >= (NO_DEBUG | INCREMENTAL | NO_REPOSITORY).items()
     merged = {"GOFLAGS", "GOCOVERDIR", "RUSTC_WRAPPER", "ORG_PLPGSQL_COVERAGE"}
-    for name in env.keys() - merged - {coverage_run.VARIABLE}:
+    for name in env.keys() - merged - {coverage_run.VARIABLE, shard.ARCHIVE}:
         assert got[name] == env[name]
+    archive = str(run.parent / PACKED) if env[shard.ARCHIVE] else ""
+    assert got[shard.ARCHIVE] == archive
     assert (measured.GO_COVER in got.get("GOFLAGS", "")) == ("go" in leg)
     assert got.get("GOFLAGS", "").startswith(env.get("GOFLAGS", ""))
     assert (got.get("GOCOVERDIR") == str(run / "go")) == ("go" in leg)

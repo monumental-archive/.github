@@ -1,4 +1,4 @@
-"""A split Rust test task is built once, and its shards run that build (#3384).
+"""A platform's test build is made once, and its shards run it (#3384, #4014).
 
 The real cargo, nextest and cargo-llvm-cov on a scratch crate, `measured`
 started as a task starts it: once as the gate's build row, which packs the
@@ -103,15 +103,15 @@ class Packed:
         assert done.returncode == 0, done.stderr
         return done.stderr
 
-    def shard(self, k: int, *words: str) -> str:
-        """Run shard k of 2 on a runner of its own: the checkout, and no build.
+    def shard(self, k: int, *words: str, of: int = 2) -> str:
+        """Run shard k on a runner of its own: the checkout, and no build.
 
         Returns:
             What it said.
 
         """
         shutil.rmtree(self.tree / "target")
-        return self.task(f"shard-{k}", *words, ORG_SHARD=f"{k}/2")
+        return self.task(f"shard-{k}", *words, ORG_SHARD=f"{k}/{of}")
 
 
 @pytest.mark.parametrize("floor", [True, False], ids=["measured", "no floor"])
@@ -135,3 +135,13 @@ def test_a_test_that_starts_its_packages_program_passes_from_the_archive(
     """The path the build wrote into the test is where the program is put back."""
     said = Packed(row, floor=True).shard(1, "-E", "binary(program)")
     assert "1 test run: 1 passed" in said
+
+
+@pytest.mark.usefixtures("machine_pins")
+def test_a_task_on_one_runner_runs_all_its_tests_from_the_archive(
+    row: Measured,
+) -> None:
+    """Named 1/1, it packs nothing and starts no compiler (#4014)."""
+    said = Packed(row, floor=True).shard(1, of=1)
+    assert "Compiling" not in said
+    assert "3 tests run: 3 passed" in said

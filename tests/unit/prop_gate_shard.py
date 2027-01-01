@@ -346,6 +346,7 @@ def standing(
 
     with tempfile.TemporaryDirectory() as scratch, chdir(scratch):
         for name, text in held.items():
+            Path(name).parent.mkdir(parents=True, exist_ok=True)
             Path(name).write_text(text)
         with (
             answering(answer, **env) as tools,
@@ -430,14 +431,18 @@ class Repository:
     crate: bool
     # The property tasks that have a file to run.
     properties: set[str]
+    # The suites that are files, each of which says it runs from its
+    # platform's build (#4014).
+    marked: frozenset[str] = frozenset()
 
     @property
     def tasks(self) -> dict[str, Table]:
-        """Write its tasks, as `[tasks]` holds them."""
+        """Write its tasks, as `[tasks]` holds them: those that are no file."""
         line: Table = {"run": "x"} if self.own else {}
         # A dependency ends at its first space, so a pattern names a name with one.
-        wants = [re.sub(r"\s.*", "*", name) for name in self.suites]
-        return {"test": {"depends": wants, **line}, **self.suites}
+        wants = [re.sub(r"\s.*", "*", name) for name in {*self.suites, *self.marked}]
+        written = {n: suite for n, suite in self.suites.items() if n not in self.marked}
+        return {"test": {"depends": wants, **line}, **written}
 
     @property
     def files(self) -> dict[str, str]:
@@ -446,6 +451,9 @@ class Repository:
         found = {"Cargo.toml": "", "mise.rust.toml": ""} if self.crate else {}
         for task in self.properties:
             found |= PROPERTY[task]
+        for task in self.marked:
+            path = f"mise-tasks/{task.replace(':', '/')}"
+            found[path] = f"#!x\n{mise_config.PLATFORM_BUILD}\n"
         if self.platforms is not None:
             named: Table = {"platforms": self.platforms}
             found[gate_table.FILE] = prop_toml.written(named)
@@ -454,7 +462,8 @@ class Repository:
     @property
     def running(self) -> list[str]:
         """Name the tasks of the test leg that run something."""
-        return [name for name, task in self.tasks.items() if "run" in task]
+        written = [name for name, task in self.tasks.items() if "run" in task]
+        return [*written, *self.marked]
 
     def named(self, leg: str) -> Table:
         """Read the counts it names for a leg's tasks.
@@ -511,6 +520,7 @@ REPOSITORY = st.builds(
     platforms=PLATFORMS,
     crate=st.booleans(),
     properties=st.sets(st.sampled_from([*PROPERTY])),
+    marked=st.frozensets(st.sampled_from(["test:a", "test:b"])),
 )
 
 
@@ -534,10 +544,20 @@ PACKED = Repository(
     crate=True,
     properties=set(PROPERTY),
 )
+MARKED = Repository(
+    {"test:b": {"run": "x"}},
+    own=True,
+    counts={"test": {"test:b": 2}},
+    platforms=[X64, ARM],
+    crate=True,
+    properties=set(),
+    marked=frozenset({"test:a"}),
+)
 
 
 @given(REPOSITORY)
 @example(PACKED)
+@example(MARKED)
 def test_a_plan_runs_every_task_whole_on_every_platform(tree: Repository) -> None:
     """Each task's shards 1 to n where its leg runs, and no other row."""
     done, said = planned(tree)
@@ -566,6 +586,7 @@ def test_a_plan_runs_every_task_whole_on_every_platform(tree: Repository) -> Non
 
 @given(REPOSITORY.filter(lambda tree: not tree.refused()))
 @example(PACKED)
+@example(MARKED)
 def test_a_plans_rows_are_in_one_matrix_each(tree: Repository) -> None:
     """A packed task's in its platform's call, with one build; the rest in `legs`."""
     _, said = planned(tree)
@@ -574,12 +595,20 @@ def test_a_plans_rows_are_in_one_matrix_each(tree: Repository) -> None:
     builds = [row for call in calls for row in rows_of(call["builds"])]
     legs = rows_of(said["legs"])
     assert sorted(map(str, [*legs, *shards])) == sorted(map(str, rows_of(said["rows"])))
-    assert {(row["task"], row["platform"]) for row in builds} == {
-        (task, at)
+    packed = {
+        task
         for task, n in tree.shares("test").items()
-        for at in tree.where
-        if tree.crate and n > 1
+        if task in tree.marked or (tree.crate and n > 1)
     }
+    assert {(row["task"], row["platform"]) for row in shards} == {
+        (task, at) for task in packed for at in tree.where
+    }
+    # One build a platform, by its first packed task, and its caches' name.
+    assert sorted((str(row["task"]), str(row["platform"])) for row in builds) == sorted(
+        (min(packed), at) for at in tree.where if packed
+    )
+    shared = {(row["platform"], row["slot"], row["archive"]) for row in builds}
+    assert {(r["platform"], r["slot"], r["archive"]) for r in shards} == shared
     # Each that compiles keeps its own caches, and mise is held to once a leg.
     compiling = [*legs, *builds]
     slots = collections.Counter((row["platform"], row["slot"]) for row in compiling)
@@ -1054,6 +1083,11 @@ LINE = st.one_of(
     st.tuples(st.sampled_from(["plan", "deal", "union", "run", ""])),
     st.tuples(st.sampled_from(["deal", "belt-lints"]), NUMBER, NUMBER),
     st.tuples(
+        st.just("build"),
+        st.sampled_from(["test:a", ""]),
+        st.sampled_from(["true", "false", "1"]),
+    ),
+    st.tuples(
         st.just("run"),
         st.sampled_from(["lint", "test", "build"]),
         st.sampled_from(["ci:lint", "test:a", gate_shard.CLIPPY, ""]),
@@ -1086,6 +1120,8 @@ def is_line(line: tuple[str, ...]) -> bool:
             return True
         case ("deal", n, k) | ("belt-lints", k, n):
             return is_shard(k, n)
+        case ("build", task, "true" | "false"):
+            return bool(task)
         case ("run", "test", task, k, n, "true" | "false"):
             return bool(task) and is_shard(k, n)
         case ("run", "lint", task, k, n, "true" | "false"):

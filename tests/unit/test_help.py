@@ -622,17 +622,18 @@ options:
   -h, --help  show this help message and exit
 """,
     "gate-shard": """\
-usage: belt gate-shard [-h] {plan,union,deal,belt-lints,run} ...
+usage: belt gate-shard [-h] {plan,union,deal,belt-lints,run,build} ...
 
 Plan the gate's runners, and run one
 
 positional arguments:
-  {plan,union,deal,belt-lints,run}
+  {plan,union,deal,belt-lints,run,build}
     plan                write the plan to GITHUB_OUTPUT
     union               hold every shard's share
     deal                print each lint shard's hand
     belt-lints          run a shard's lints of belt tools
     run                 run one row
+    build               pack a platform's test build
 
 options:
   -h, --help            show this help message and exit
@@ -643,6 +644,16 @@ usage: belt gate-shard belt-lints [-h] SHARD OF
 positional arguments:
   SHARD
   OF
+
+options:
+  -h, --help  show this help message and exit
+""",
+    "gate-shard build": """\
+usage: belt gate-shard build [-h] task FIRST
+
+positional arguments:
+  task
+  FIRST
 
 options:
   -h, --help  show this help message and exit

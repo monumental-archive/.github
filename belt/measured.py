@@ -35,12 +35,14 @@ before this process becomes go: it copies go's output to this
 process's standard output byte for byte and times each package from
 go's own summary lines (`belt shard-times go`).
 
-A BUILD PACKED FOR ITS SHARDS (#3384): with ORG_SHARD_ARCHIVE naming a
-file and no shard named, a nextest run is not run: `cargo nextest archive`
-builds it, measured as the run would be, and packs it there. Any other
-command is refused, since the shards would have nothing to run. A shard
-the variable is named to runs its share from that file and builds
-nothing.
+A BUILD PACKED FOR ITS PLATFORM'S TEST TASKS (#3384, #4014): with
+ORG_SHARD_ARCHIVE naming a file and ORG_SHARD no shard, a nextest run is
+not run: `cargo nextest archive` builds it, measured as the run would be,
+and packs it there, and the cargo options it was built with are written
+beside it. A run handed both variables, 1/1 included, runs its share from
+that file and builds nothing, once its own cargo options are found to be
+those. Any command but a nextest run is refused in either place, since
+there is no build of it to pack.
 
 A PYTEST RUN'S ENVIRONMENT LAST (#2498): a pytest run (`pytest …`),
 floor or none, stays as the repository wrote it until it is run, then
@@ -591,7 +593,8 @@ def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path |
         reader writes, for a sharded `go test` whose row records.
 
     """
-    named = shard.read()
+    archive = env.get(shard.ARCHIVE)
+    named = shard.given() if archive else shard.read()
     into = measuring(env)
     if into is not None and tracked.has("Cargo.toml", root=Path(into[1])):
         measure_rust(command, env, into[0])
@@ -600,7 +603,7 @@ def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path |
         handed = shard_runner.share(command, *named, env)
         command, reader = handed.command, handed.reader
         env |= handed.env
-    elif archive := env.get(shard.ARCHIVE):
+    elif archive:
         command = shard_runner.pack(command, archive)
     if into is not None:
         command = measure(command, env, *into)

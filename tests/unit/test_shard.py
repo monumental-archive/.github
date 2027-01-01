@@ -327,6 +327,19 @@ def test_the_reader_names_a_shard_other_than_one_of_one(
     assert shard.read() == want
 
 
+@pytest.mark.parametrize(
+    ("raw", "want"), [(None, None), ("", None), ("1/1", (1, 1)), ("2/3", (2, 3))]
+)
+def test_a_whole_tasks_name_is_told_from_none(
+    raw: str | None, want: tuple[int, int] | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """1/1 is a name: a packed task's one row, where no name is its build (#4014)."""
+    monkeypatch.delenv("ORG_SHARD", raising=False)
+    if raw is not None:
+        monkeypatch.setenv("ORG_SHARD", raw)
+    assert shard.given() == want
+
+
 class Reported:
     """A row's environment for `report`: where it writes, and what."""
 
