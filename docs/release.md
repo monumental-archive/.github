@@ -1317,9 +1317,15 @@ against, to `THIRD-PARTY-LICENSES/postgresql@<package version>/copyright`
 (`release/pgrx/server-notice.sh`), and refuses the build where the
 package left none. What is compiled
 in is cargo's own answer (`belt/release/notices_rust.py`):
-`cargo metadata --locked` for the leg's target, walked over normal
-dependencies from the packages shipped. A crate only a build script or a
-test needs is not in the binary. The standard library's notices are the
+`cargo tree --locked` for the leg's target and the build's features, over
+normal dependencies from the packages shipped. A crate only a build script
+or a test needs is not in the binary. What each crate is comes from
+`cargo metadata`, and the graph that prints decides nothing: it is the one
+cargo locks, which keeps an optional dependency that is off where a feature
+names it weakly (`dep?/feature`), and no artifact holds that crate (#3974).
+Two crates of one name and version are carried where both are built, and
+where only some of them are the release is refused, since cargo does not
+tell which. The standard library's notices are the
 toolchain's `COPYRIGHT-library.html`. A `*-linux-musl` binary links musl
 in, from the toolchain's own `libc.a`, and no file of the toolchain holds
 musl's notice (#3612). So the canon holds it, one file a version, as

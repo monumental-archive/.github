@@ -18,6 +18,14 @@ CARGO_METADATA = """#!/usr/bin/env bash
 cat "${STUB_METADATA}"
 """
 
+# A `cargo` asked for more than that: it appends its arguments, a line a
+# call, to ${STUB_LOG}, and prints the file of ${STUB_CARGO} that its
+# subcommand names.
+CARGO_ANSWERS = """#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "${STUB_LOG}"
+cat "${STUB_CARGO}/$1"
+"""
+
 # A `stele release-plan`: it keeps its arguments, NUL-separated, in
 # ${STUB_STELE_LOG}, and writes ${STUB_PLAN} to --out, or refuses as
 # stele does when that is unset.

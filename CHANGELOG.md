@@ -6,6 +6,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [12.0.0](https://github.com/monumental-archive/.github/compare/v11.0.0...v12.0.0) - 2027-01-01
+
+### Breaking
+
+- a Go module's `.golangci.yml` holds its own bans alone: `linters.settings.forbidigo.forbid`, `linters.settings.depguard.rules` and `linters.exclusions.rules` for `forbidigo`. `lint:go` refuses any other key by name: delete it. The policy is the canon's `mise/golangci-org.yml`. ([#3991](https://github.com/monumental-archive/.github/pull/3991))
+- **release:** a `wasm-npm` release is refused before the build where the repository does not pin `wasm-bindgen` and `binaryen` in its mise config. Add both, for example as `github:wasm-bindgen/wasm-bindgen`, at the version `Cargo.lock` holds for the crate, and `github:WebAssembly/binaryen`, and pin the crate exactly in its manifest (`wasm-bindgen = "=<version>"`). ([#3984](https://github.com/monumental-archive/.github/pull/3984))
+
+### Added
+
+- `lint:go` and `fix:go` run on the org's policy with no `.golangci.yml` in the repository. A module's own file adds its own bans to it. ([#3991](https://github.com/monumental-archive/.github/pull/3991))
+- **audit:** a repository's own audits and its fuzz search run on every Linux platform its `shards.toml` names, each row named for its platform where there are several. Before, they ran on x86-64 alone. ([#3992](https://github.com/monumental-archive/.github/pull/3992))
+- **gate:** a repository can take contributions under a contributor agreement. Name its file as `agreement` in `.github/canon.toml`, and `lint:agreement` holds each pull request's authors to a row of their own in `CLA-SIGNERS.md`. A repository that sets no such key is unchanged. ([#3994](https://github.com/monumental-archive/.github/pull/3994))
+- **release:** a `wasm-npm` release builds with the `wasm-bindgen` and `wasm-opt` the repository pins, and wasm-pack downloads neither. A `wasm-bindgen` at another version than the crate's in `Cargo.lock` ends the build. ([#3984](https://github.com/monumental-archive/.github/pull/3984))
+
+### Fixed
+
+- `mise run fix` no longer writes a CITATION.cff into a repository whose publish workflow does not pass `mint-doi: true`; `fix:citation` says `no mint-doi request, skipped`. Where such a repository tracks a CITATION.cff, `lint:citation` is now red and says to delete it. ([#3988](https://github.com/monumental-archive/.github/pull/3988))
+- `lint:biome` refuses every line that holds `biome-ignore-all`, `biome-ignore-start` or `biome-ignore-end`, and `lint:coverage-exclusions` every place a script or a Go file holds a coverage hint's words, such as `v8 ignore`, on one line or over two. Some such comments passed before, as one below a backtick in JSX text did. The words in a string, a template or a regex are now refused too: write that text so that the file does not hold them. ([#3982](https://github.com/monumental-archive/.github/pull/3982))
+- The belt refuses a URL that is `http` or `https` alone, by name. It used to build a request to `http://` or `https://`. ([#3998](https://github.com/monumental-archive/.github/pull/3998))
+- **audit:** `audit:fuzz` reports an input that takes nine seconds or more, and keeps it for the corpus as it keeps a crash. Before, an input was reported as slow only after twenty minutes. The finding now reads "<target> failed", where it read "<target> crashed". ([#3997](https://github.com/monumental-archive/.github/pull/3997))
+- **belt:** `lint:task-shell` is red on a comment line that mise reads as a directive, such as `# MISE_TASK_DIR names it`, and names the file and the line. A pgrx job's log no longer opens with `invalid usage spec in task file`. ([#3987](https://github.com/monumental-archive/.github/pull/3987))
+- **biome:** `lint:biome` quotes a domain value it refuses as `biome.json` holds it: `"react": true` is no longer shown as `"react": "True"`. ([#3979](https://github.com/monumental-archive/.github/pull/3979))
+- **biome:** `lint:biome` no longer reports `noNodejsModules` on the `tests/smoke.mjs` of a crate the publish stub ships as `wasm-npm`. No tsconfig and no `biome-ignore` is needed for it. ([#3986](https://github.com/monumental-archive/.github/pull/3986))
+- **gate:** A gate run is no longer red because a push to the default branch replaced the stored shard times while the run's shards were starting. Every shard of a run takes the times from the run's own artifact, `shard-times`. ([#3985](https://github.com/monumental-archive/.github/pull/3985))
+- **python-fuzz:** start each searched test clean of the job ([#3996](https://github.com/monumental-archive/.github/pull/3996))
+- **standing-issue:** a red-check issue shows every whole last line of a log that fits its limit. A failing step whose last line is over 12,000 characters shows that line's end. Before, it showed only `(1 earlier lines not shown)`. ([#3981](https://github.com/monumental-archive/.github/pull/3981))
+
 ## [11.0.0](https://github.com/monumental-archive/.github/compare/v10.0.0...v11.0.0) - 2027-01-01
 
 ### Breaking

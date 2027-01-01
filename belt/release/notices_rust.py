@@ -3,9 +3,12 @@
 The Rust half of belt/release/notices.py: `rust`, handed to its `fill`,
 and `owed`, the part of it the repository's tracked files decide.
 
-What is compiled in is cargo's own answer: `cargo metadata` for the
-target, from the lock as it is and with the build's features, walked over
-normal dependencies from the packages shipped. The workspace's own crates
+What is compiled in is cargo's own answer: `cargo tree` for the target, from
+the lock as it is and with the build's features, lists the packages shipped
+and every crate they reach by normal dependencies. What each crate is, its
+manifest and its licence, is `cargo metadata`'s. The graph that prints too is
+the locked one, and holds optional dependencies that are off and so are in
+no artifact (belt/cargo_workspace.py, #3974). The workspace's own crates
 are the repository's, under its `LICENSES/`; each other one's files are
 carried. One that is not from crates.io has its source in its directory's
 name: cargo builds two crates of one name and version into one program
@@ -37,6 +40,7 @@ from belt import (
 from belt.release import notices
 
 if TYPE_CHECKING:
+    from collections import Counter
     from pathlib import Path
 
 # What cargo calls crates.io, whichever protocol it reads it by.
@@ -48,7 +52,7 @@ VERSION = re.compile(r"(?<![ -~])\d+\.\d+\.\d+(?=\0)")
 
 
 class Crate(NamedTuple):
-    """A crate of cargo's graph: what is read of its manifest, and where it is."""
+    """A crate of cargo's metadata: what its manifest says, and where it is."""
 
     id: str
     name: str
@@ -108,32 +112,14 @@ def crate(value: object, where: str) -> Crate:
     )
 
 
-def linked(value: object, where: str) -> tuple[str, list[str]]:
-    """Read one node of cargo's resolved graph, `where` naming it.
+def compiled_in(
+    document: dict[str, object], packages: list[str], listed: Counter[tuple[str, str]]
+) -> Compiled:
+    """Take the crates compiled into the packages shipped out of cargo's metadata.
 
-    Returns:
-        A crate's id, and the id of each it has as a normal dependency:
-        a build script's and a test's are not in what it builds.
-
-    """
-    node = decoded.as_object(value, where)
-    normal = []
-    for i, item in enumerate(decoded.as_array(node.get("deps"), f"{where}.deps")):
-        at = f"{where}.deps[{i}]"
-        dep = decoded.as_object(item, at)
-        kinds = decoded.as_array(dep.get("dep_kinds"), f"{at}.dep_kinds")
-        if any(
-            decoded.as_object(kind, f"{at}.dep_kinds[{k}]").get("kind") is None
-            for k, kind in enumerate(kinds)
-        ):
-            normal.append(decoded.as_str(dep.get("pkg"), f"{at}.pkg"))
-    return decoded.as_str(node.get("id"), f"{where}.id"), normal
-
-
-def compiled_in(document: dict[str, object], packages: list[str]) -> Compiled:
-    """Walk cargo's resolved graph from the packages shipped.
-
-    Metadata that is not the shape cargo prints is the reader's refusal.
+    `listed` is what `cargo tree` prints for them. Metadata that is not the
+    shape cargo prints is the reader's refusal, and two crates cargo does
+    not tell apart are `cargo_workspace.built`'s.
 
     Returns:
         The crates compiled into them, themselves included, split into
@@ -143,26 +129,16 @@ def compiled_in(document: dict[str, object], packages: list[str]) -> Compiled:
         findings.RefusedError: the workspace has no package by a name.
 
     """
-    listed = decoded.as_array(document.get("packages"), "packages")
-    crates = [crate(p, f"packages[{i}]") for i, p in enumerate(listed)]
+    held = decoded.as_array(document.get("packages"), "packages")
+    crates = [crate(p, f"packages[{i}]") for i, p in enumerate(held)]
     members = decoded.as_array(document.get("workspace_members"), "workspace_members")
-    resolve = decoded.as_object(document.get("resolve"), "resolve")
-    nodes = decoded.as_array(resolve.get("nodes"), "resolve.nodes")
-    graph = dict(linked(n, f"resolve.nodes[{i}]") for i, n in enumerate(nodes))
-    ours = {c.name: c.id for c in crates if c.id in members}
+    ours = {c.name for c in crates if c.id in members}
     for name in packages:
         if name not in ours:
             raise findings.RefusedError(
                 f"the workspace has no package {name}", annotate=True
             )
-    waiting = [ours[name] for name in packages]
-    reached: set[str] = set()
-    while waiting:
-        found = waiting.pop()
-        if found not in reached:
-            reached.add(found)
-            waiting += graph[found]
-    inside = [c for c in crates if c.id in reached]
+    inside = cargo_workspace.built(crates, listed)
     return Compiled(
         [c for c in inside if c.id in members],
         [c for c in inside if c.id not in members],
@@ -225,21 +201,30 @@ def owed(shipment: notices.Shipment, directory: Path) -> None:
     """Write what the crates compiled into packages of the workspace here owe.
 
     `cargo metadata` fetches the source of every crate the target needs,
-    so a machine that builds for another can answer. The licences are
-    every crate's, the repository's own with them; cargo allowed
-    `MIT/Apache-2.0` for `OR` once.
+    so a machine that builds for another can answer, as `cargo tree` can.
+    The licences are every crate's, the repository's own with them; cargo
+    allowed `MIT/Apache-2.0` for `OR` once.
 
     Raises:
         findings.RefusedError: metadata that is not the shape cargo
             prints, by the reader's reason.
 
     """
-    asked = ["--format-version", "1", "--locked", "--filter-platform", shipment.target]
-    if shipment.features:
-        asked += ["--no-default-features", "--features", shipment.features]
-    document = cargo_workspace.metadata(asked)
+    features = (
+        ["--no-default-features", "--features", shipment.features]
+        if shipment.features
+        else []
+    )
+    document = cargo_workspace.metadata([
+        *("--format-version", "1", "--locked"),
+        *("--filter-platform", shipment.target),
+        *features,
+    ])
+    listed = cargo_workspace.tree(
+        shipment.packages, "normal", shipment.target, features
+    )
     try:
-        compiled = compiled_in(document, shipment.packages)
+        compiled = compiled_in(document, shipment.packages, listed)
     except decoded.UndecodableError as err:
         raise findings.RefusedError(f"cargo metadata: {err}", annotate=True) from err
     packages = [

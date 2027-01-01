@@ -791,29 +791,20 @@ def test_a_staged_rust_archive_holds_both_licence_directories(
         "license": "MIT",
         "targets": [],
     }
-    kinds = [{"kind": None, "target": None}]
-    document = workspace(tool) | {
-        "packages": [tool, library],
-        "resolve": {
-            "nodes": [
-                {
-                    "id": tool["id"],
-                    "deps": [{"pkg": "library-id", "dep_kinds": kinds}],
-                },
-                {"id": "library-id", "deps": []},
-            ]
-        },
-    }
-    (tmp_path / "metadata.json").write_text(json.dumps(document))
+    answers = tmp_path / "answers"
+    answers.mkdir()
+    document = workspace(tool) | {"packages": [tool, library]}
+    (answers / "metadata").write_text(json.dumps(document))
+    (answers / "tree").write_text(f"tool v1.0.0 ({work})\nlibrary v2.0.0\n")
     release = work / "target" / GNU / "release"
     (tmp_path / "messages").write_text(messages(release, "tool tool-admin"))
-    store.toolchain(bins / "cargo", stubs.CARGO_METADATA)
+    store.toolchain(bins / "cargo", stubs.CARGO_ANSWERS)
     store.plant(bins / "cargo-auditable", AUDITABLE_STUB)
     store.toolchain(bins / "rustup", LOGGER_STUB)
     store.toolchain(bins / "rustc", RUSTC_STUB)
     given = {
         "PATH": f"{bins}{os.pathsep}{os.environ['PATH']}",
-        "STUB_METADATA": str(tmp_path / "metadata.json"),
+        "STUB_CARGO": str(answers),
         "STUB_LOG": str(tmp_path / "log"),
         "STUB_ENV": str(tmp_path / "env"),
         "STUB_BINS": "tool tool-admin",

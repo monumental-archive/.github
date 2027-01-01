@@ -62,7 +62,7 @@ def declared(tables: dict[str, Inputs]) -> Found:
 
         def answer(call: Call) -> Answer:
             is_go = call.program == "go"
-            return Answer(out=b"example.com/a\n") if is_go else rows.tools(root)
+            return Answer(out=b"example.com/a\n") if is_go else rows.tools(call, root)
 
         patched.setattr(workflow_yaml, "document", document)
         with answering(answer, real=["git", "yq"]):
