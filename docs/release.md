@@ -1597,11 +1597,12 @@ correctness-by-patching; this is the same knowledge by design):
   installations that can exist can be stranded.
 
 - **The floor block is packaging, not schema** (#1274): a previous
-  release's shipped `<ext>--<prev>.sql` begins with the PostgreSQL
-  floor block (below), and the candidate, a package build, never
-  carries it. The derivation drops it from the previous schema before
-  the diff, and only as the one leading statement: its dollar-quote tag
-  is reserved, so anywhere else, in either schema, it is a refusal.
+  release's shipped `<ext>--<prev>.sql` begins with the floor block
+  (below), and the candidate, a package build, never carries it. The
+  derivation drops it from the previous schema, whatever that release's
+  block asked, before the diff, and only as the one leading statement:
+  its dollar-quote tag is reserved, so anywhere else, in either schema,
+  it is a refusal.
 
 - **The installable set is recorded, not re-inferred** (#825): the same
   forge walk that picks the predecessor also answers, for every version
@@ -1640,18 +1641,30 @@ correctness-by-patching; this is the same knowledge by design):
   tar -xzf <ext>-<version>-pg<major>-linux-<arch>-debug.tar.gz -C / --strip-components=1 debugroot
   ```
 
+- **An extension needs a UTF-8 database, and its scripts refuse any
+  other** (#3959). pgrx hands a function its text argument as a Rust
+  `&str`, and raises an error on the first text that is not ASCII where
+  the database's encoding is not `UTF8`; the text a function returns is
+  written as UTF-8 whatever the encoding. So every script that installs
+  or updates to the release, `<ext>--<version>.sql` and each
+  `<ext>--*--<version>.sql`, begins with a `DO` block
+  (`release/pgrx/floor.sql.in`, which the build fills) that reads
+  `server_encoding` and raises an ERROR where it is not `UTF8`,
+  `SQL_ASCII` included: it names the extension, its version, the
+  encoding required and the one found. `CREATE EXTENSION` and `ALTER
+  EXTENSION UPDATE` then fail and change nothing. The rule is pgrx's,
+  so every extension takes it and none declares it.
+
 - **The PostgreSQL floor is stated where the failure happens.** A cell
   builds against the server its pinned image carries, its newest minor,
   and a library built against a newer minor can need a server symbol
   an older one lacks (18.7 added `heap_datum_check`; edtf 1.3.4's pg18
-  library fails on 18.6 with `undefined symbol`). So every script that
-  installs or updates to the release — `<ext>--<version>.sql` and each
-  `<ext>--*--<version>.sql` — begins with a `DO` block that raises a
-  WARNING when the server is older than the one the build used: it
-  names the build's `X.Y`, this server's version, and says to update
-  PostgreSQL to `X.Y` or newer if loading fails below. The rule: the
-  floor is the minor the build image carried, read in the packaged
-  script's first lines, and in the build log's `::notice::`. A
+  library fails on 18.6 with `undefined symbol`). So the same `DO`
+  block raises a WARNING when the server is older than the one the
+  build used: it names the build's `X.Y`, this server's version, and
+  says to update PostgreSQL to `X.Y` or newer if loading fails below.
+  The rule: the floor is the minor the build image carried, read in the
+  packaged script's first lines, and in the build log's `::notice::`. A
   warning, never a refusal — most minors do not move the floor, so a
   library usually loads on an older one. Older minors are not tested,
   and we do not claim them.

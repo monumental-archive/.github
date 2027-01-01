@@ -1,13 +1,23 @@
 #!/usr/bin/env bash
-# The PostgreSQL floor, stated where a person meets the failure (#1274).
+# What the release needs of a server, stated where a person meets the
+# failure. Every script that installs or updates TO this release,
+# <ext>--<version>.sql and each <ext>--*--<version>.sql, begins with
+# floor.sql.in, filled: one DO block that asks two things.
+#
+# The database's encoding is UTF8, or the script ends in an ERROR
+# (#3959). pgrx hands a function its text as a Rust &str, and raises on
+# the first that is not ASCII in any other encoding, so the failure is
+# certain and would come later, in a query.
+#
+# The server is no older than the build's: the PostgreSQL floor (#1274).
 # A library built against a newer minor can need a server symbol an
 # older minor lacks (18.7 added heap_datum_check; edtf 1.3.4's pg18
-# library fails on 18.6 with `undefined symbol`). Every script that
-# installs or updates TO this release — <ext>--<version>.sql and each
-# <ext>--*--<version>.sql — begins with floor.sql.in, filled, so the
-# explanation prints in the same output as the failure. A WARNING,
-# never an error: most minors do not move the floor. Its dollar-quote
-# tag must be one no generated script uses (#1380).
+# library fails on 18.6 with `undefined symbol`), and the explanation
+# prints in the same output as the failure. A WARNING, never an error:
+# most minors do not move the floor.
+#
+# The block's dollar-quote tag must be one no generated script uses
+# (#1380).
 #
 #   floor.sh EXTDIR VERSION FLOOR_XY FLOOR_NUM
 set -euo pipefail
