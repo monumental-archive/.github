@@ -207,10 +207,7 @@ def pytest_runtest_teardown(item: pytest.Item) -> None:
         )
 
 
-@pytest.fixture(
-    scope="session",
-    autouse=True,  # ruff: ignore[pytest-fixture-autouse] -- every test needs it, unasked
-)
+@pytest.fixture(scope="session", autouse=True)  # ruff: ignore[pytest-fixture-autouse] -- the state every test starts in
 def hermetic() -> Generator[None]:
     """Start a test clean under the search by coverage, which runs no hook.
 
