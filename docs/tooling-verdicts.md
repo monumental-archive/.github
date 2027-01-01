@@ -2825,6 +2825,16 @@ above. The file selection is still tsc's: the belt parses no
 monumental-archive: `biome ci` reports the same counts at every
 severity under either config.
 
+**Amended 2027-01-01 (#3976): the rule is off for a smoke file too.** A
+release of the `wasm-npm` class starts `tests/smoke.mjs` under its
+`crate-dir` with node (#3962), so the canon holds the fact a tsconfig
+would state, and the two repositories of the class track no tsconfig.
+The generator reads each such crate from the publish stub and puts its
+tracked smoke file beside the Node projects' files, in the one override.
+A project of another kind that lists the file keeps the rule on it, so
+tsc is asked for every project's files where there is a smoke file, as
+where there is a Node project.
+
 **Amended 2026-11-26 (#2137): a file-wide or range ignore is refused
 outright.** biome reports a one-line `biome-ignore` that suppresses
 nothing (`suppressions/unused`) and never a `biome-ignore-all`,
@@ -3050,8 +3060,9 @@ Two mechanics worth recording, both measured rather than assumed:
   TS18003 when asked directly) and a type package that is not installed
   stay `lint:types`' to report. A project's own files are asked apart,
   of the config itself, by the biome generator alone: of every project
-  where any is Node, since a file another project lists keeps
-  `noNodejsModules` (#2490), and of none where none is.
+  where any is Node or a `wasm-npm` smoke file is tracked (#3976), since
+  a file another project lists keeps `noNodejsModules` (#2490), and of
+  none otherwise.
   v7.1.2 also adds `--runExternalCode`, which loads plugins that execute
   code during compilation. No belt command passes it, and a config that
   states it is refused by tsc itself: `TS6266`, "can only be specified

@@ -124,7 +124,9 @@ it and never will; see the entry below.
   service: the belt reads `compilerOptions.types` from each tracked
   `tsconfig.json`, and a project whose types hold `node` has the rule
   off for the files it lists (#2116, #2490). Declare Node's types in
-  the tsconfig and write nothing here.
+  the tsconfig and write nothing here. The smoke file of a `wasm-npm`
+  crate needs no tsconfig: the belt reads from the publish stub that a
+  release starts it with node (#3976).
 
 - `.github/canon.toml` — the repository's values, above
 
