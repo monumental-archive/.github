@@ -64,12 +64,6 @@ the weekly mutation run (#3158), to the shape that fixes it:
   Rust target's row; each restore of it is followed by the step that makes
   the toolchain's library source older than it too (#3530).
 
-What the jobs of one run must agree on is the run's own: a job's output, or
-an artifact of the run (#3970). A cache entry is for what a job can do
-without, since another run may delete it at any moment, so no cache step's
-key is an entry another job named. `elsewhere_findings` holds it in every
-workflow.
-
 The shard times (#2664) keep a standing of their own, the one named
 exception to the fallback above (ruled 2026-12-08): one small entry per
 push to the default branch, `shard-times-<sha>`. The plan job restores the
@@ -82,7 +76,14 @@ cached unit's stored time. They are held by their own rows below, not the
 pairing above: the save is the `shard-times` job's, under its commit, and
 that job runs on every push to the default branch, whether or not a leg is
 split (#3466); the plan's restore and that job's fall back to the newest
-entry on every ref; no other job restores it.
+entry on every ref.
+
+Every shard of a run must deal by the same times, so the file they are in is
+the run's own, and not an entry another run may delete (#3970).
+`source_findings` holds it in every tracked workflow: those two jobs of ci.yml
+alone cache the file, and every step that is given ORG_SHARD_TIMES follows a
+download of the run's artifact to that path, under the name the plan's output
+carries. `handed_findings` holds the plan to the upload under that name.
 
 What the cached lints found (#3462) keeps the fallback's rule. Its entry is
 written by the job that saves the shard times, which joins every lint row's
@@ -211,18 +212,18 @@ TIMES_PATH = "/shard-times.json"
 TIMES_NEWEST = "shard-times-none"
 TIMES_FALLBACK = "shard-times-"
 # The run's artifact of them (#3970): the plan's output that names it where the
-# restore found an entry, and where each workflow with a row reads that name.
+# restore found an entry, and how a job reads that output, from the plan or as
+# what ci.yml hands a workflow it calls.
 TIMES_ARTIFACT = "shard-times"
 TIMES_FOUND = "steps.shard-times.outputs.cache-matched-key != ''"
 TIMES_OUTPUT = f"${{{{ {TIMES_FOUND} && '{TIMES_ARTIFACT}' || '' }}}}"
-TIMES_NAMED = {
-    CI: "needs.plan.outputs.shard-times",
-    PLATFORM: "inputs.shard-times",
-}
+TIMES_NAMES = ("needs.plan.outputs.shard-times", "inputs.shard-times")
 # The variable a step that deals reads their path from (belt/shard.py).
 TIMES_READ = "ORG_SHARD_TIMES"
 # The one job that saves them.
 TIMES_SAVER = "shard-times"
+# The jobs of ci.yml that cache them: no other job does, in any workflow.
+TIMES_CACHED = ("plan", TIMES_SAVER)
 # The rows it waits for: the gate's, and a packed task's shards where there
 # are any (#3384).
 TIMES_ROWS_ENDED = (
@@ -712,12 +713,13 @@ def times(step: Step) -> bool:
     """Say whether a step is a shard-times cache step (#2664).
 
     Returns:
-        True for a cache step over the shard times' file.
+        True for a cache step with the shard times' file among its paths.
 
     """
-    return "actions/cache" in field(step, "uses") and flat(
-        inputs(step).get("path", "")
-    ).endswith(TIMES_PATH)
+    return "actions/cache" in field(step, "uses") and any(
+        path.strip().endswith(TIMES_PATH)
+        for path in inputs(step).get("path", "").splitlines()
+    )
 
 
 def apart(step: Step) -> bool:
@@ -2316,55 +2318,9 @@ def test_the_searches_run_without_the_kept_build() -> None:
     )
 
 
-# WHAT A RUN'S JOBS AGREE ON IS THE RUN'S OWN (#3970).
-ELSEWHERE = re.compile(r"\b(?:needs|inputs)\.")
-
-
-def elsewhere_findings(text: str, where: str) -> list[str]:
-    """Hold every cache step to a key its own job makes.
-
-    The slot of the first test row is a part of a key the job makes, and not
-    the name of an entry (TEST_ROW): a job that misses it builds again.
-
-    Returns:
-        One message per cache step whose key another job or the caller named.
-
-    """
-    return [
-        f"{where}: {job_id}: '{field(step, 'name')}' takes its key from elsewhere"
-        for job_id, job in workflow_yaml.jobs(parsed(text)).items()
-        for step in workflow_yaml.steps(job)
-        if "actions/cache" in field(step, "uses")
-        and ELSEWHERE.search(TEST_ROW.sub("", inputs(step).get("key", "")))
-    ]
-
-
-def test_no_cache_entry_is_named_by_another_job() -> None:
-    """Another run may delete an entry, so no job hands its name on."""
-    workflows = tracked.tracked(".github/workflows/*.yml", root=CANON)
-    assert {CI, PLATFORM, WEEKLY} <= {PurePosixPath(path).name for path in workflows}
-    assert [
-        finding
-        for path in workflows
-        for finding in elsewhere_findings(
-            (CANON / path).read_text(), PurePosixPath(path).name
-        )
-    ] == NONE
-
-
-@pytest.mark.parametrize("named", sorted(TIMES_NAMED.values()))
-def test_an_entry_another_job_named_is_named(named: str) -> None:
-    """Planted: a key that is a job's output, and one that is an input."""
-    key = "          key: shard-times-none\n"
-    planted = plant(key, f"          key: ${{{{ {named} }}}}\n")
-    assert elsewhere_findings(planted, CI) == [
-        f"{CI}: plan: {TIMES_RESTORE} takes its key from elsewhere"
-    ]
-
-
 # THE SHARD TIMES (#2664), on a standing of their own.
 def times_step_findings(job_id: str, step: Step) -> list[str]:
-    """Hold one cache step over the shard times: the save, or a restore.
+    """Hold one cache step of TIMES_CACHED's jobs: the save, or a restore.
 
     Returns:
         One message per breach in the step.
@@ -2375,12 +2331,8 @@ def times_step_findings(job_id: str, step: Step) -> list[str]:
     key = flat(given.get("key", ""))
     out = []
     if "actions/cache/save@" in field(step, "uses"):
-        if job_id != TIMES_SAVER:
-            out.append(f"{where} saves the shard times outside {TIMES_SAVER}")
         if key != "shard-times-${{ github.sha }}":
             out.append(f"{where} saves the shard times under {key!r}")
-    elif job_id not in {"plan", TIMES_SAVER}:
-        out.append(f"{where} restores the shard times, which the run's artifact holds")
     else:
         keys = flat(given.get("restore-keys", ""))
         if key != TIMES_NEWEST or keys != TIMES_FALLBACK:
@@ -2436,38 +2388,49 @@ def handed_findings(plan: Job) -> list[str]:
     return out
 
 
-def taken_findings(text: str, named: str) -> list[str]:
-    """Hold every job that deals by the times to the run's artifact (#3970).
+def source_findings(text: str, workflow: str) -> list[str]:
+    """Hold where a workflow's jobs have the shard times' file from (#3970).
 
-    `named` is where the workflow reads the artifact's name.
+    A job that caches the file is named for that alone: what it reads is then
+    that entry's, and a download is what replaces it.
 
     Returns:
-        One message per step that reads the times with no step before it that
-        downloads the artifact to the path it reads, where the plan named one.
+        One message per step that caches the file outside TIMES_CACHED; and in
+        a job with none, one per step that reads the file with no step before
+        it that downloads the run's artifact there, where the plan named one.
 
     """
     out = []
     for job_id, job in workflow_yaml.jobs(parsed(text)).items():
+        if workflow == CI and job_id in TIMES_CACHED:
+            continue
+        steps = workflow_yaml.steps(job)
+        where = f"{workflow}: {job_id}"
+        if cached := [field(step, "name") for step in steps if times(step)]:
+            out += [f"{where}: '{name}' caches the shard times" for name in cached]
+            continue
         taken: set[str] = set()
-        for step in workflow_yaml.steps(job):
+        for step in steps:
             given = inputs(step)
-            if (
-                "actions/download-artifact@" in field(step, "uses")
-                and given.get("name") == f"${{{{ {named} }}}}"
-                and flat(field(step, "if")) == f"${{{{ {named} != '' }}}}"
-            ):
+            if "actions/download-artifact@" in field(step, "uses") and (
+                given.get("name"),
+                flat(field(step, "if")),
+            ) in {
+                (f"${{{{ {name} }}}}", f"${{{{ {name} != '' }}}}")
+                for name in TIMES_NAMES
+            }:
                 taken.add(f"{given.get('path')}{TIMES_PATH}")
             read = table(step, "env").get(TIMES_READ)
             if read is not None and read not in taken:
                 out.append(
-                    f"{job_id}: '{field(step, 'name')}' deals by other times than"
+                    f"{where}: '{field(step, 'name')}' deals by other times than"
                     " the run's artifact"
                 )
     return out
 
 
 def times_findings(text: str) -> list[str]:
-    """Hold the shard times' cache steps to their standing.
+    """Hold the two jobs that cache the shard times to their standing.
 
     Returns:
         One message per breach; empty when the workflow conforms.
@@ -2476,8 +2439,9 @@ def times_findings(text: str) -> list[str]:
     jobs = workflow_yaml.jobs(parsed(text))
     out = []
     saves: list[str] = []
-    for job_id, job in jobs.items():
-        for step in (s for s in workflow_yaml.steps(job) if times(s)):
+    for job_id in TIMES_CACHED:
+        steps = workflow_yaml.steps(jobs.get(job_id, {}))
+        for step in (s for s in steps if times(s)):
             out.extend(times_step_findings(job_id, step))
             if "actions/cache/save@" in field(step, "uses"):
                 saves.append(f"{job_id}: '{field(step, 'name')}'")
@@ -2489,7 +2453,6 @@ def times_findings(text: str) -> list[str]:
     if flat(field(jobs.get(TIMES_SAVER, {}), "if")) != on_every_push:
         out.append(f"{TIMES_SAVER} runs on other than every push to the default branch")
     out.extend(handed_findings(jobs["plan"]))
-    out.extend(taken_findings(text, TIMES_NAMED[CI]))
     return out
 
 
@@ -2523,29 +2486,34 @@ def test_what_the_lints_found_is_saved_by_the_default_branch_alone() -> None:
     )
 
 
-def test_a_packed_tasks_shards_take_the_runs_times() -> None:
+def test_every_job_takes_the_times_from_the_runs_artifact() -> None:
+    """Another run may delete the entry, so no row of this one reads it."""
+    workflows = tracked.tracked(".github/workflows/*.yml", root=CANON)
+    names = [PurePosixPath(path).name for path in workflows]
+    assert {CI, PLATFORM} <= set(names)
+    assert [f for name in names for f in source_findings(real(name), name)] == NONE
+
+
+def test_a_packed_tasks_shards_are_handed_the_plans_name() -> None:
     """The artifact ci.yml names to them: every shard deals alike (#3384)."""
     called = workflow_yaml.jobs(parsed(real()))["test-platform"]
-    assert table(called, "with")["shard-times"] == f"${{{{ {TIMES_NAMED[CI]} }}}}"
-    assert taken_findings(real(PLATFORM), TIMES_NAMED[PLATFORM]) == NONE
+    assert table(called, "with")["shard-times"] == (
+        "${{ needs.plan.outputs.shard-times }}"
+    )
 
 
-def test_the_steps_that_deal_are_these() -> None:
-    """Every step a row deals its share in is told where the times are."""
-    assert [
-        (workflow, job_id, field(step, "name"))
-        for workflow in TIMES_NAMED
-        for job_id, job in workflow_yaml.jobs(parsed(real(workflow))).items()
-        for step in workflow_yaml.steps(job)
-        if TIMES_READ in table(step, "env")
-    ] == [
-        (CI, "gate", "Run the lints that start only the belt's tools"),
-        (CI, "gate", "Run the gate"),
-        (PLATFORM, "shards", "Run this shard's share of the build"),
-    ]
+# The steps that deal, each by its job, in each workflow that has one.
+TIMES_TAKE = "- name: Take the shard times the plan found"
+TIMES_DEALING = {
+    CI: [
+        "gate: 'Run the lints that start only the belt's tools'",
+        "gate: 'Run the gate'",
+    ],
+    PLATFORM: ["shards: 'Run this shard's share of the build'"],
+}
 
 
-@pytest.mark.parametrize("workflow", sorted(TIMES_NAMED))
+@pytest.mark.parametrize("workflow", sorted(TIMES_DEALING))
 @pytest.mark.parametrize(
     ("old", "new"),
     [
@@ -2557,18 +2525,68 @@ def test_the_steps_that_deal_are_these() -> None:
 )
 def test_times_taken_otherwise_are_named(workflow: str, old: str, new: str) -> None:
     """Planted: each property of the download, broken in each workflow."""
-    take = block(real(workflow), "- name: Take the shard times the plan found")
+    take = block(real(workflow), TIMES_TAKE)
     assert old in take
-    got = taken_findings(
-        plant(take, take.replace(old, new), workflow), TIMES_NAMED[workflow]
+    planted = plant(take, take.replace(old, new), workflow)
+    assert source_findings(planted, workflow) == [
+        f"{workflow}: {step} deals by other times than the run's artifact"
+        for step in TIMES_DEALING[workflow]
+    ]
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job_id"), [(CI, "gate"), (PLATFORM, "shards"), (WEEKLY, "adoption")]
+)
+@pytest.mark.parametrize("kind", ["restore", "save"])
+@pytest.mark.parametrize("beside", ["", "            target\n"])
+def test_a_job_that_caches_the_times_is_named(
+    workflow: str, job_id: str, kind: str, beside: str
+) -> None:
+    """Planted: a row's own restore or save, alone or beside another path."""
+    job = job_text(real(workflow), job_id)
+    step = (
+        "    steps:\n"
+        "      - name: Cache the times\n"
+        f"        uses: actions/cache/{kind}@55cc8345863c7cc4c66a329aec7e433d2d1c52a9\n"
+        "        with:\n"
+        "          path: |\n"
+        "            ${{ runner.temp }}/shard-times.json\n"
+        f"{beside}"
+        "          key: shard-times-none\n"
     )
-    dealing = {CI: 2, PLATFORM: 1}
-    assert len(got) == dealing[workflow], got
-    assert all(g.endswith("deals by other times than the run's artifact") for g in got)
+    planted = plant(job, job.replace("    steps:\n", step, 1), workflow)
+    assert source_findings(planted, workflow) == [
+        f"{workflow}: {job_id}: 'Cache the times' caches the shard times"
+    ]
+
+
+def test_the_jobs_that_cache_the_times_are_ci_ymls() -> None:
+    """Planted: jobs of the same names in another workflow are named."""
+    assert source_findings(real(), WEEKLY) == [
+        f"{WEEKLY}: plan: {TIMES_RESTORE} caches the shard times",
+        f"{WEEKLY}: shard-times: {TIMES_PREVIOUS} caches the shard times",
+        f"{WEEKLY}: shard-times: {TIMES_SAVE} caches the shard times",
+    ]
+
+
+def test_a_step_elsewhere_that_deals_with_no_download_is_named() -> None:
+    """Planted: a job of another workflow is told where the times are."""
+    job = job_text(real(WEEKLY), "adoption")
+    step = (
+        "    steps:\n"
+        "      - name: Deal\n"
+        "        env:\n"
+        "          ORG_SHARD_TIMES: ${{ runner.temp }}/shard-times.json\n"
+        "        run: mise run test\n"
+    )
+    planted = plant(job, job.replace("    steps:\n", step, 1), WEEKLY)
+    assert source_findings(planted, WEEKLY) == [
+        f"{WEEKLY}: adoption: 'Deal' deals by other times than the run's artifact"
+    ]
 
 
 def test_the_shard_times_conform() -> None:
-    """The real workflow keeps the shard times on their standing."""
+    """The plan and the job that saves keep the shard times' standing."""
     assert times_findings(real()) == NONE
 
 
@@ -2630,6 +2648,13 @@ TIMES_KEYS = "          key: shard-times-none\n          restore-keys: shard-tim
             id="the-merge-without-its-fallback",
         ),
         pytest.param(
+            f"{TIMES_KEYS}\n      - name: Lay",
+            "          key: ${{ needs.plan.outputs.shard-times }}\n"
+            "          restore-keys: shard-times-\n\n      - name: Lay",
+            f"shard-times: {TIMES_PREVIOUS}{TIMES_NO_FALLBACK}",
+            id="the-merge-restores-what-the-plan-names",
+        ),
+        pytest.param(
             TIMES_OUTPUT,
             "${{ steps.shard-times.outputs.cache-matched-key }}",
             "plan: the shard-times output does not name the run's artifact",
@@ -2658,36 +2683,19 @@ def test_the_shard_times_planted_breaches_are_named(
 
 
 def test_a_second_save_of_the_shard_times_is_named() -> None:
-    """Saved once, by a job of their own: a gate row's save is named twice."""
-    take = block(real(), "- name: Take the shard times the plan found")
+    """Planted: the plan saves what it restored, and so the entry is two jobs'."""
+    hand = block(real(), "- name: Hand the shard times to every row")
     save = (
-        "      - name: Save the shard times\n"
-        "        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' }}\n"
+        "      - name: Save them again\n"
         "        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9\n"
         "        with:\n"
         "          path: ${{ runner.temp }}/shard-times.json\n"
         "          key: shard-times-${{ github.sha }}\n\n"
     )
-    got = times_findings(plant(take, save + take))
-    assert (
-        "gate: 'Save the shard times' saves the shard times outside shard-times" in got
-    )
-    assert any(g.startswith("the shard times are saved by") for g in got), got
-
-
-def test_a_row_that_restores_the_shard_times_is_named() -> None:
-    """Planted: a row takes the newest entry itself, which a push may replace."""
-    jobs = workflow_yaml.jobs(parsed(real()))
-    (restore,) = [
-        s
-        for s in workflow_yaml.steps(jobs[TIMES_SAVER])
-        if times(s) and "/restore@" in field(s, "uses")
+    both = ["plan: 'Save them again'", f"{TIMES_SAVER}: {TIMES_SAVE}"]
+    assert times_findings(plant(hand, hand + save)) == [
+        f"the shard times are saved by {both}, not {TIMES_SAVER} once"
     ]
-    (got,) = times_step_findings("gate", restore)
-    assert got == (
-        f"gate: {TIMES_PREVIOUS} restores the shard times, which the run's artifact"
-        " holds"
-    )
 
 
 def reads_own_config(job: Job) -> bool:
