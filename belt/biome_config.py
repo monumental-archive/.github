@@ -222,8 +222,12 @@ def declaration(document: object, domains: Domains) -> tuple[set[str], list[str]
         elif domain not in domains.identity:
             problems.append(f'"{domain}" is no domain of the pinned biome\'s')
         elif value != CLAIM:
+            written = json.dumps(
+                value,
+                ensure_ascii=False,  # pragma: no mutate -- None is as false
+            )
             problems.append(
-                f'"{domain}": "{value}" — the only value a repository may '
+                f'"{domain}": {written} — the only value a repository may '
                 f'write is "{CLAIM}"; the belt writes every "none"',
             )
     return set(claims), problems

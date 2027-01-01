@@ -1720,11 +1720,17 @@ correctness-by-patching; this is the same knowledge by design):
 
 The wasm package is built by **wasm-pack** and packed once — `npm pack` in
 the build job produces the tarball that is run, hashed, signed, verified
-and then published as those exact bytes, with no re-pack to drift. wasm-pack
-and node/npm are **caller build inputs**, pinned in the releasing repo's
-own mise config exactly like its rust toolchain — not belt tools, because
-the belt is the universal layer and this class is not universal. The jobs
-assert their presence and fail with the remedy; nothing is installed
+and then published as those exact bytes, with no re-pack to drift. wasm-pack,
+node (with its npm), wasm-bindgen and binaryen are **caller build inputs**,
+pinned in the releasing repo's own mise config exactly like its rust
+toolchain — not belt tools, because the belt is the universal layer and this
+class is not universal. The last two are programs wasm-pack starts,
+`wasm-bindgen` and binaryen's `wasm-opt`, and by default it fetches the one
+it does not find. So the build runs `wasm-pack build --release --mode
+no-install` (#3963), in which it fetches nothing and refuses a `wasm-bindgen`
+at another version than the crate `Cargo.lock` holds. In that mode it skips
+an absent `wasm-opt` without a word, so the job holds every program on `PATH`
+before the build and fails with the remedy. Nothing is installed
 unpinned, and an npm too old for trusted publishing (< 11.5.1) is a
 failed release with a message saying "bump the pin", never a runner
 mutation.
