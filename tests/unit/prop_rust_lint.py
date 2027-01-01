@@ -270,7 +270,6 @@ KINDS = (member("a"), member("a-fuzz", harness=True), member("ext", "pg17", "pg1
 EACH = prop_cargo_metadata.Workspace(KINDS, {each.id: () for each in KINDS}, ())
 BOTH = ["clippy-x", "rustfmt-x"]
 # What a pass says: nothing, a feature no crate has, a name no toolchain holds.
-FEATURE = "error: the package 'a' does not contain this feature: x\n"
 UNKNOWN = "error[E0602]: unknown lint: `x`\n --> src/lib.rs:1:1\n\n"
 COMPONENTS = st.sampled_from([
     ["clippy-x", "rustfmt-x"],
@@ -356,13 +355,13 @@ def fuzzing(call: Call) -> bool:
     st.sampled_from(["lint", "clippy"]),
     WORKSPACES,
     st.lists(STATUS, max_size=12),
-    st.sampled_from(["", FEATURE, UNKNOWN]),
+    st.sampled_from(["", UNKNOWN]),
     COMPONENTS,
 )
 @example("lint", {}, [], "", ["clippy-x", "rustfmt-x"])
 @example("lint", {"Cargo.toml": EMPTY}, [], "", ["clippy-x", "rustfmt-x"])
 @example("lint", {"Cargo.toml": EACH}, [], "", BOTH)
-@example("lint", {"Cargo.toml": EACH}, [], FEATURE, BOTH)
+@example("lint", {"Cargo.toml": EACH}, [], UNKNOWN, BOTH)
 @example(
     "lint", {"Cargo.toml": EACH, "b/Cargo.toml": EACH}, [0, 0, 0, 101], UNKNOWN, BOTH
 )
@@ -373,7 +372,7 @@ def test_the_lint_is_red_exactly_where_a_step_is(
     cargo = Cargo(crates, statuses, said, installed)
     with (
         trees.standing(dict.fromkeys(crates, "[package]\n")),
-        answering(cargo.answer, real=["git"], CLIPPY_FEATURES="") as tools,
+        answering(cargo.answer, real=["git"]) as tools,
     ):
         ran = ended(TASK, lambda: rust_lint.main([mode]))
     if not crates:
@@ -429,7 +428,7 @@ def test_the_fixer_formats_last_and_stops_at_a_step_it_needs(
     cargo = Cargo(crates, statuses, "", installed)
     with (
         trees.standing(dict.fromkeys(crates, "[package]\n")),
-        answering(cargo.answer, real=["git"], CLIPPY_FEATURES="") as tools,
+        answering(cargo.answer, real=["git"]) as tools,
         pytest.MonkeyPatch.context() as patched,
     ):
         patched.setattr(rust_lint, "register", cargo.registered)

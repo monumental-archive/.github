@@ -1276,31 +1276,6 @@ def test_no_clippy_leaves_the_format_checked(
     assert "clean at every group" not in out
 
 
-def test_a_feature_finding_does_not_hide_an_unknown_lint(
-    planted_state: Planted,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Both of verdict's findings from one clippy output, and the population."""
-    said = (
-        "error: package `a` does not contain this feature: x\n"
-        "warning[E0602]: unknown lint: `clippy::x`\n"
-    )
-    planted_state.enter(monkeypatch, STUB_CLIPPY_OUT=said)
-    status = launcher.ended(lambda: rust_lint.main(["lint"]))
-    out, err = capfd.readouterr()
-    assert status == 1, out + err
-    assert (
-        "lint:rust: Cargo.toml: CLIPPY_FEATURES names a feature some crate in this"
-        " workspace lacks\n"
-    ) in err
-    assert (
-        "lint:rust: Cargo.toml: a lint name this toolchain does not hold"
-        " — unknown lint: `clippy::x`\n"
-    ) in err
-    assert "lint:rust: Cargo.toml: 2 crate(s) linted: a b\n" in out
-
-
 def test_unreadable_metadata_is_red(
     planted_state: Planted, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1468,21 +1443,19 @@ def test_the_members_after_an_extension_are_linted(
     assert "lint:rust: Cargo.toml: 2 crate(s) linted: a b\n" in out
 
 
-def test_clippy_features_replace_all_features(
+def test_every_feature_is_on_whatever_the_environment_names(
     planted_state: Planted,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """CLIPPY_FEATURES is split into words, in place of --all-features."""
-    planted_state.enter(
-        monkeypatch, CLIPPY_FEATURES="--no-default-features  --features x"
-    )
+    """CLIPPY_FEATURES, which once named the features, is not read (#4000)."""
+    planted_state.enter(monkeypatch, CLIPPY_FEATURES="--features x")
     status = launcher.ended(lambda: rust_lint.main(["lint"]))
     err = capfd.readouterr().err
     assert status == 0, err
     assert (
-        "cargo clippy -p a@0.1.0 --no-deps --all-targets --no-default-features"
-        " --features x --locked --keep-going --manifest-path Cargo.toml"
+        "cargo clippy -p a@0.1.0 --no-deps --all-targets --all-features"
+        " --locked --keep-going --manifest-path Cargo.toml"
         " -- -D warnings"
     ) in planted_state.logged()
 
@@ -1513,33 +1486,6 @@ def test_clippy_output_is_shown(
     out, err = capfd.readouterr()
     assert status == 0, err
     assert out.count("warning: a note\n") == len(LINTED)
-
-
-def test_a_feature_some_crate_lacks_is_red(
-    planted_state: Planted,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Cargo's `does not contain this feature`: the CLIPPY_FEATURES finding."""
-    out = "error: package `a` does not contain this feature: x\n"
-    planted_state.enter(monkeypatch, STUB_CLIPPY_OUT=out)
-    status = launcher.ended(lambda: rust_lint.main(["lint"]))
-    out, err = capfd.readouterr()
-    assert status == 1, out + err
-    assert (
-        planted_state.finding(
-            (
-                "Cargo.toml: CLIPPY_FEATURES names a feature some crate in this"
-                " workspace lacks"
-            ),
-            (
-                "every crate is linted as its own package (#726), so the value "
-                "has to be one"
-            ),
-            "each member accepts — --all-features, or --no-default-features",
-        )
-        in err
-    )
 
 
 TABLE = "a [lints] or [workspace.lints] table of this repository's"
@@ -1639,21 +1585,13 @@ def test_every_lint_name_not_held_is_said_once(
     assert (status, err) == (1, "".join(unheld(planted_state, case) for case in NAMES))
 
 
-@pytest.mark.parametrize(
-    "said",
-    [
-        "error: package `a` does not contain this feature: x\n",
-        "error[E0602]: unknown lint: `clippy::x`\n",
-    ],
-    ids=["lacked-feature", "unknown-lint"],
-)
 def test_a_finding_on_clippys_output_is_red_over_its_status(
     planted_state: Planted,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
-    said: str,
 ) -> None:
     """Clippy exits 101 as it says so: the finding's 1 is the root's status."""
+    said = "error[E0602]: unknown lint: `clippy::x`\n"
     planted_state.enter(monkeypatch, STUB_CLIPPY_OUT=said, STUB_RED="a b")
     status = launcher.ended(lambda: rust_lint.main(["lint"]))
     err = capfd.readouterr().err
@@ -2329,27 +2267,19 @@ def test_what_clippy_says_on_stderr_is_read_and_shown(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Cargo writes its errors to stderr: read with stdout, bad bytes shown."""
-    lacked = "error: package `b` does not contain this feature: x\\n"
-    planted_state.enter(monkeypatch, STUB_CLIPPY_ERR=f"\\377 {lacked}")
+    unheld_name = "error[E0602]: unknown lint: `clippy::x`\\n"
+    planted_state.enter(monkeypatch, STUB_CLIPPY_ERR=f"\\377\\n{unheld_name}")
     status = launcher.ended(lambda: rust_lint.main(["lint"]))
     out, err = capfd.readouterr()
     assert status == 1, err
-    assert "\\xff error: package `b` does not contain this feature: x\n" in out
+    assert "\\xff\nerror[E0602]: unknown lint: `clippy::x`\n" in out
     assert (
-        planted_state.finding(
-            "Cargo.toml: CLIPPY_FEATURES names a feature some crate in this"
-            " workspace lacks",
-            (
-                "every crate is linted as its own package (#726), so the value"
-                " has to be one"
-            ),
-            "each member accepts — --all-features, or --no-default-features",
-        )
-        in err
-    )
+        "lint:rust: Cargo.toml: a lint name this toolchain does not hold"
+        " — unknown lint: `clippy::x`\n"
+    ) in err
 
 
-def test_a_feature_error_on_an_earlier_crate_is_still_read(
+def test_a_finding_on_an_earlier_crate_is_still_read(
     planted_state: Planted,
     capfd: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,

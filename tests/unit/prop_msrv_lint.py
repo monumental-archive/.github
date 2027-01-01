@@ -9,7 +9,7 @@ they are drawn.
 - V: every root is run, past a red one, and the command ends with the first
   red root's status: cargo's own where cargo ended red, 1 for an account
   that is no JSON object or no plan. Each group of a root that has a plan is
-  compiled once, at its toolchain, with the gate's features or its own
+  compiled once, at its toolchain, with every feature or its own
   major's, and as cargo-fuzz builds it where it is a harness.
 - V: with no Cargo.toml tracked nothing is asked; with no pins, or no roots,
   no cargo runs and each is a finding.
@@ -41,6 +41,18 @@ CHECK = st.builds(
     major=st.none() | st.none() | st.integers(14, 18),
     harness=st.booleans(),
 )
+
+
+def flagged(major: int | None) -> list[str]:
+    """Name the features a crate built at a major is compiled with.
+
+    Returns:
+        Its major's alone, or every one where it has none.
+
+    """
+    if major is None:
+        return ["--all-features"]
+    return ["--no-default-features", "--features", f"pg{major}"]
 
 
 @dataclass
@@ -81,6 +93,34 @@ class Root:
         if self.fetch or self.account or (self.readies and self.register):
             return 0
         return len(self.plan or [])
+
+    def built(self, call: Call) -> str:
+        """Write what `cargo tree` prints for the member it is asked for.
+
+        Returns:
+            The text.
+
+        """
+        (member,) = [p for p in self.workspace.members if p.spec == call.after("-p")]
+        flags = flagged(member.majors[-1] if member.majors else None)
+        assert call.argv[-len(flags) :] == flags
+        return self.workspace.tree([member], "normal,build", "all")
+
+    def compile(self, call: Call) -> Answer:
+        """Compile the group cargo is asked for, one the plan has left.
+
+        Returns:
+            How it ends.
+
+        """
+        check, red = self.left.pop(0)
+        named = [word for spec in check.specs for word in ("-p", spec)]
+        asked = ["cargo", "check", "--locked", *call.argv[3:5]]
+        assert call.argv == [*asked, *flagged(check.major), *named]
+        assert call.env["RUSTUP_TOOLCHAIN"] == check.toolchain
+        assert ("RUSTFLAGS" in call.env) is check.harness
+        assert call.env.get("MAJOR") == (check.major and str(check.major))
+        return Answer(red)
 
     def __post_init__(self) -> None:
         """Take the plan's groups, for cargo to compile one after another."""
@@ -124,8 +164,6 @@ class Tree:
     # Whether a Cargo.toml is tracked, and how mise ends where it lists the pins.
     tracked: bool
     pins: int
-    # The feature flags every crate without a major is compiled with.
-    features: list[str]
 
     def answer(self, call: Call) -> Answer:
         """Answer for git, mise and cargo.
@@ -147,47 +185,8 @@ class Tree:
             document = json.dumps(root.workspace.document()).encode()
             return root.account or Answer(out=document)
         if call.argv[1] == "tree":
-            return Answer(out=self.built(call, root).encode())
-        return self.compile(call, root)
-
-    def flags(self, major: int | None) -> list[str]:
-        """Name the features a crate built at a major is compiled with.
-
-        Returns:
-            Its major's alone, or the gate's where it has none.
-
-        """
-        if major is None:
-            return self.features
-        return ["--no-default-features", "--features", f"pg{major}"]
-
-    def built(self, call: Call, root: Root) -> str:
-        """Write what `cargo tree` prints for the member it is asked for.
-
-        Returns:
-            The text.
-
-        """
-        (member,) = [p for p in root.workspace.members if p.spec == call.after("-p")]
-        flags = self.flags(member.majors[-1] if member.majors else None)
-        assert call.argv[-len(flags) :] == flags
-        return root.workspace.tree([member], "normal,build", "all")
-
-    def compile(self, call: Call, root: Root) -> Answer:
-        """Compile the group cargo is asked for, one the plan has left.
-
-        Returns:
-            How it ends.
-
-        """
-        check, red = root.left.pop(0)
-        named = [word for spec in check.specs for word in ("-p", spec)]
-        asked = ["cargo", "check", "--locked", *call.argv[3:5]]
-        assert call.argv == [*asked, *self.flags(check.major), *named]
-        assert call.env["RUSTUP_TOOLCHAIN"] == check.toolchain
-        assert ("RUSTFLAGS" in call.env) is check.harness
-        assert call.env.get("MAJOR") == (check.major and str(check.major))
-        return Answer(red)
+            return Answer(out=root.built(call).encode())
+        return root.compile(call)
 
     def checks(self, inputs: msrv_plan.Inputs, _: object) -> msrv_plan.Plan:
         """Give a workspace's plan, or refuse it.
@@ -232,14 +231,13 @@ class Tree:
     tracked=st.sampled_from([True, True, True, True, False]),
     pins=st.sampled_from([0, 0, 0, 0, 3]),
     placed=st.sampled_from([True, True, True, True, False]),
-    features=st.sampled_from(["", "--features x,y"]),
 )
 def test_every_workspace_is_compiled_or_red(
-    *, roots: list[Root], tracked: bool, pins: int, placed: bool, features: str
+    *, roots: list[Root], tracked: bool, pins: int, placed: bool
 ) -> None:
     """The first red one's status, and every group of the others compiled."""
     named = {f"r{index}/Cargo.toml": root for index, root in enumerate(roots)}
-    tree = Tree(named, tracked, pins, features.split() or ["--all-features"])
+    tree = Tree(named, tracked, pins)
 
     def resolved() -> list[str]:
         if not placed:
@@ -251,7 +249,7 @@ def test_every_workspace_is_compiled_or_red(
         patched.setattr(msrv_plan, "checks", tree.checks)
         patched.setattr(rust_task, "register", tree.register)
         patched.setattr(pgrx_env, "major_env", lambda major, _: {"MAJOR": major})
-        with answering(tree.answer, CLIPPY_FEATURES=features) as tools:
+        with answering(tree.answer) as tools:
             said = ended(msrv_lint.TASK, lambda: msrv_lint.main([]))
     cargo = [call.argv[1] for call in tools.calls if call.program == "cargo"]
     if not tracked:

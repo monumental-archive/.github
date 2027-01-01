@@ -332,7 +332,7 @@ def planned_as(*checks: msrv_plan.Check) -> msrv_plan.Plan:
 def test_one_group_compiles_at_its_toolchain_and_is_counted(
     planted: Planted, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """A plain group: one `-p` per spec, the gate's features, the count."""
+    """A plain group: one `-p` per spec, every feature, the count."""
     planted.enter(monkeypatch)
     status = launcher.ended(lambda: msrv_lint.main([]))
     captured = capfd.readouterr()
@@ -345,20 +345,6 @@ def test_one_group_compiles_at_its_toolchain_and_is_counted(
         "lint:msrv: 1 declared minimum(s) compiled at the toolchain they name",
     ]
     assert want == said
-
-
-def test_the_gates_features_are_clippy_features(
-    planted: Planted, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """CLIPPY_FEATURES reaches the compile, and not the read of the packages."""
-    planted.env |= {"CLIPPY_FEATURES": "--features a"}
-    planted.enter(monkeypatch)
-    status = launcher.ended(lambda: msrv_lint.main([]))
-    assert status == 0
-    logged = planted.logged()
-    assert logged[2] == METADATA
-    check = f"cargo check --locked {ROOT} --features a -p plain@0.1.0 -p other@0.1.0"
-    assert f"{check} {{1.85.0}}" == logged[5]
 
 
 def test_a_run_where_no_member_publishes_says_so(
@@ -803,50 +789,54 @@ def test_a_workspace_with_no_marked_member_compiles_once(
     assert compiles == [want]
 
 
-@pytest.mark.parametrize("features", ["--all-features", "--features x,y"])
 def test_cargo_is_asked_what_each_member_is_built_with(
-    harness: Harness, monkeypatch: pytest.MonkeyPatch, features: str
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """One `cargo tree` a member, with the features it is compiled with.
 
-    Those are CLIPPY_FEATURES, `--all-features` where it is unset, and a
-    pgrx extension's are its highest major's alone. The packages are read
-    with every feature on, whatever each member is asked with.
+    Those are every one, and a pgrx extension's are its highest major's
+    alone. The packages are read with every feature on.
     """
-    if features != "--all-features":
-        harness.env["CLIPPY_FEATURES"] = features
     status, compiles = harness.compiles(monkeypatch, a={}, ext=PGRX, b={})
     assert status == 0
     pg = "--no-default-features --features pg17"
     at = f"{{{harness.toolchain}}}"
     assert compiles == [
-        f"{features} -p a@0.1.0 -p b@0.1.0 {at}",
+        f"--all-features -p a@0.1.0 -p b@0.1.0 {at}",
         f"{pg} -p ext@0.1.0 [-Iicu-pg17-sdk] {at}",
     ]
     assert harness.logged()[:3] == [PINS, FETCH, METADATA]
     assert harness.trees() == [
-        f"a@0.1.0 {ROOT} {features}",
+        f"a@0.1.0 {ROOT} --all-features",
         f"ext@0.1.0 {ROOT} {pg}",
-        f"b@0.1.0 {ROOT} {features}",
+        f"b@0.1.0 {ROOT} --all-features",
     ]
+
+
+def test_every_feature_is_on_whatever_the_environment_names(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CLIPPY_FEATURES, which once named the features, is not read (#4000)."""
+    harness.env["CLIPPY_FEATURES"] = "--features x"
+    status, compiles = harness.compiles(monkeypatch, a={})
+    assert status == 0
+    assert compiles == [f"--all-features -p a@0.1.0 {{{harness.toolchain}}}"]
+    assert harness.logged()[2] == METADATA
+    assert harness.trees() == [f"a@0.1.0 {ROOT} --all-features"]
 
 
 def test_a_tree_that_fails_for_one_member_refuses_the_workspace(
     harness: Harness, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Cargo's status, and no number from the listing it printed in part.
-
-    What cargo does for a member that lacks a feature CLIPPY_FEATURES
-    names (101, cargo 1.100.1).
-    """
-    harness.env |= {"CLIPPY_FEATURES": "--features x", "PLANT_REFUSED": "b@0.1.0"}
+    """Cargo's status, and no number from the listing it printed in part."""
+    harness.env["PLANT_REFUSED"] = "b@0.1.0"
     status, compiles = harness.compiles(monkeypatch, a={}, b={}, c={})
     assert (status, compiles) == (support.CARGO_FAILED, NONE)
     assert capfd.readouterr() == (
         "",
         (
             f"{TASK}: cargo tree --locked -e normal,build --target all --prefix none"
-            f" --format {{p}} -p b@0.1.0 {ROOT} --features x exited 101\n"
+            f" --format {{p}} -p b@0.1.0 {ROOT} --all-features exited 101\n"
         ),
     )
     assert [line.split()[0] for line in harness.trees()] == ["a@0.1.0", "b@0.1.0"]

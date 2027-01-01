@@ -408,7 +408,7 @@ def extension(name: str, major: int) -> tuple[gate_surface.Crate, int]:
 
 
 def plain(toolchain: str, *specs: str) -> msrv_plan.Check:
-    """Name one check compiled with the gate's own features.
+    """Name one check compiled with every feature on.
 
     Returns:
         The check.

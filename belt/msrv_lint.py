@@ -44,7 +44,7 @@ from belt import (
     selections,
     workflow_command,
 )
-from belt.rust_task import features, output, run
+from belt.rust_task import ALL_FEATURES, output, run
 from belt.skipped import skipped
 from belt.tree import MISE
 
@@ -63,9 +63,9 @@ def say(line: str) -> None:
 def built_with(major: int | None) -> list[str]:
     """Take the feature words one member is compiled with, and derived by.
 
-    A crate with feature flags of its own gets them INSTEAD of the
-    gate's, never as well: they contradict each other. `major` is the
-    Postgres a pgrx extension is built at, None for every other crate.
+    Every feature, but for a pgrx extension: its pgNN features contradict
+    each other, so it gets one alone. `major` is the Postgres it is built
+    at, None for every other crate.
     What is promised is what is compiled, so `cargo tree` and `cargo
     check` are both asked with these (#4000).
 
@@ -74,7 +74,7 @@ def built_with(major: int | None) -> list[str]:
 
     """
     if major is None:
-        return features()
+        return [ALL_FEATURES]
     return ["--no-default-features", "--features", f"pg{major}"]
 
 
@@ -127,7 +127,7 @@ def planned(root: str, listing: bytes) -> tuple[msrv_plan.Plan, list[int]]:
     (#1850). Which of them a member is built with is `cargo tree`'s
     answer, asked for each member that publishes, with the features it
     is compiled with and for every target (#4000). The packages are read
-    with every feature on, whatever those are, so that none a tree lists
+    with every feature on, an extension's too, so that none a tree lists
     is missing from them: with a feature off, `cargo metadata` leaves out
     what it alone needs (cargo 1.100.1). `listing` is `mise ls rust
     --json`, read once for every root.
@@ -151,7 +151,7 @@ def planned(root: str, listing: bytes) -> tuple[msrv_plan.Plan, list[int]]:
         "1",
         "--locked",
         *at,
-        "--all-features",
+        ALL_FEATURES,
     ])
     # belt/pgrx_env.py says, once, which major each extension is built at:
     # its highest, the same major lint:pg-clippy and fix:rust build it

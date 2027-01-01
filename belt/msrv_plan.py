@@ -54,14 +54,14 @@ member's `rust-version` is EXACTLY the higher of:
 - THE HIGHEST `rust-version` DECLARED by a non-member package a build of
   the member compiles, itself or its build scripts: what `cargo tree`
   lists for it over NORMAL AND BUILD edges, with the features the
-  compile below gives it: the gate's (CLIPPY_FEATURES), or a pgrx
-  extension's own major. Dev edges are not asked for, as the compile below
-  follows none: a consumer never builds a crate's test harness. Every
-  target is, because a platform-conditional dependency is still part of
-  the promise to the users of that platform. The tree names a renamed
-  dependency as the package it is, and lists a member reached through
-  another beside that member's dependencies: those count, and the
-  member's own number never does.
+  compile below gives it: every one, or a pgrx extension's own major.
+  Dev edges are not asked for, as the compile below follows none: a
+  consumer never builds a crate's test harness. Every target is, because
+  a platform-conditional dependency is still part of the promise to the
+  users of that platform. The tree names a renamed dependency as the
+  package it is, and lists a member reached through another beside that
+  member's dependencies: those count, and the member's own number never
+  does.
 
 Exactly, not at most or at least: an inequality is a number someone still
 picks, and picking is how the numbers above happened. A crate's own code
@@ -239,8 +239,8 @@ class Inputs:
 class Check:
     """One compile the plan owes: crates at one pinned toolchain.
 
-    `major` is None where the crates compile with the gate's own
-    features; a pgrx extension, whose pgNN features contradict each
+    `major` is None where the crates compile with every feature on;
+    a pgrx extension, whose pgNN features contradict each
     other, compiles alone at its major (#813). `harness` is true where
     the crates are cargo-fuzz harnesses, compiled as cargo-fuzz builds
     them and so apart from the rest (#2093, #2930).
@@ -697,7 +697,7 @@ def plan(
     """Plan one check per declared minimum, or name the pins that disagree.
 
     What `apart` does not name is compiled in one check per minimum, with
-    the gate's own features.
+    every feature on.
 
     Returns:
         The plan: the checks, by minimum.

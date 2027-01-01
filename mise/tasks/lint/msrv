@@ -39,11 +39,8 @@
 # dated nightly.
 #
 # WHAT IS COMPILED IS WHAT IS PROMISED: every member that publishes, with
-# no exclusion (#2676). CLIPPY_FEATURES is read here rather than given an
-# MSRV-flavoured twin, so a repo states the gate's features in ONE place
-# and this check moves with it. The name says clippy and the meaning is
-# wider — a wart worth keeping, because the alternative is a second
-# setting that drifts.
+# no exclusion (#2676) and every feature on, a pgrx extension at its
+# highest major's alone.
 #
 # No `--all-targets`: dev-dependencies are not part of the promise. A
 # consumer building this crate compiles its lib and bins, never its test
