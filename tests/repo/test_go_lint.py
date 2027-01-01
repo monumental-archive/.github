@@ -87,6 +87,10 @@ def linted(
 
     """
     del machine_pins
+    # golangci-lint holds one lock in the temporary directory while it runs, and
+    # refuses to start beside another: each row has a directory of its own.
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
 
     def run(path: str, text: str) -> subprocess.CompletedProcess[str]:
         tree = tmp_path / "tree"
@@ -98,7 +102,8 @@ def linted(
         return subprocess.run(
             as_mise.argv,
             cwd=tree,
-            env=env(MISE_OFFLINE="1", GOTOOLCHAIN="local") | as_mise.env,
+            env=env(MISE_OFFLINE="1", GOTOOLCHAIN="local", TMPDIR=str(scratch))
+            | as_mise.env,
             capture_output=True,
             text=True,
         )
