@@ -28,8 +28,9 @@
 #
 # WHAT THIS IS AND IS NOT. A bounded run from a committed corpus is a
 # sample, not a proof: no arrangement of fuzzing is correct by
-# construction. The deep tests run it on one runner per target
-# (repo-deep-tests.yml's matrix sets FUZZ_TARGET), five hours each:
+# construction. The deep tests run it on one runner per target on each
+# Linux platform the repository names (#3910; repo-deep-tests.yml's
+# matrix sets FUZZ_TARGET), five hours each:
 # FUZZ_SECONDS defaults to 18000, and a repository names another in its
 # Actions variable of that name (#3807). With what #1897 keeps, the
 # search time accumulates. What it finds is never merged unreviewed

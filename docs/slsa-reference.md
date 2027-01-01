@@ -662,7 +662,8 @@ it drives the same engines the belt already runs, libFuzzer through
 cargo-fuzz and Go's native fuzzer, so what it adds is a schedule and a
 corpus store. The org has both: #1897 keeps what a search finds in the
 repository as a reviewed pull request, and #1899 runs the search
-nightly, one runner per fuzz target, five hours each (#3807). Its costs
+nightly, one runner per fuzz target on each Linux platform the
+repository names (#3910), five hours each (#3807). Its costs
 are unchanged — a `.clusterfuzzlite/` directory, a Dockerfile on
 `gcr.io/oss-fuzz-base/base-builder:v1` (a Google-hosted base image on a
 floating tag, against this org's pinning rule), new `gcr.io` egress

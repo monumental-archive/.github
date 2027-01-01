@@ -2220,7 +2220,7 @@ def test_fresh_sources_under_another_condition_is_named() -> None:
     )
 
 
-# ONE FUZZ BUILD A REPOSITORY (#3530): its saver, its rows, and the times
+# ONE FUZZ BUILD A PLATFORM (#3530, #3910): its saver, its rows, and the times
 # cargo judges it by.
 DEEP = "repo-deep-tests.yml"
 FUZZ_SAVER = "fuzz-build"
@@ -2290,7 +2290,7 @@ def test_the_searches_run_without_the_kept_build() -> None:
     """A tree of Go targets skips the build; one that fails stops no search."""
     jobs = workflow_yaml.jobs(parsed(real(DEEP)))
     assert flat(field(jobs[FUZZ_SAVER], "if")) == (
-        "${{ contains(fromJSON(needs.applies.outputs.fuzz-targets).*.kind, 'rust') }}"
+        "${{ needs.applies.outputs.fuzz-build != 'false' }}"
     )
     assert flat(field(jobs[FUZZ_ROWS], "if")) == (
         "${{ !cancelled() && needs.applies.result == 'success'"

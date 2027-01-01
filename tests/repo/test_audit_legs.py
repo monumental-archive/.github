@@ -57,6 +57,7 @@ def condition(job: Document) -> str:
         ("deny", False),
         ("std-replacements", False),
         ("go-vulns", False),
+        ("fuzz-build", False),
         ("fuzz", False),
         ("coverage-branches", False),
         ("coverage-go-branches", False),

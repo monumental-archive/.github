@@ -1,10 +1,12 @@
 """The gate's platforms: which a repository names, and the image of each.
 
 The canon's table is mise/gate-shards.toml. The hosted image that serves
-each platform has two readers: the gate's plan (belt/gate_shard.py), for
-each row's image, and the release classes' matrices
-(belt/release/matrix.py), for the image of the platform each target names
-(#3381). So a release leg runs on the image the gate tests on.
+each platform has three readers: the gate's plan (belt/gate_shard.py), for
+each row's image; the release classes' matrices (belt/release/matrix.py),
+for the image of the platform each target names (#3381); and the plans of a
+repository's own audits (belt/own_audits.py) and of its fuzz search
+(belt/audit_legs.py), which run on each Linux platform it names (#3910). So
+a release leg and a scheduled one run on the image the gate tests on.
 
 The platforms a repository's test leg runs on are its tracked
 `shards.toml`'s (#2932), or the table's default where it names none. The
@@ -16,13 +18,11 @@ belt/gate_shard.py reads it.
 """
 
 import collections
-from typing import TYPE_CHECKING
+from dataclasses import dataclass
+from pathlib import Path
 
-from belt import decoded, findings
+from belt import decoded, findings, tracked
 from belt.tree import MISE
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 TABLE = MISE / "gate-shards.toml"
 # The test leg's platforms, a tracked file at the repository's root (#2932).
@@ -122,3 +122,30 @@ def read_platforms(files: list[str], root: Path, images: dict[str, str]) -> list
             f"{FILE} holds defects", [findings.RefusedError(line) for line in red]
         )
     return platforms
+
+
+@dataclass(frozen=True)
+class Runner:
+    """One runner of a scheduled job that runs on each Linux platform."""
+
+    image: str
+    # What a job's name ends with there: ` (linux-arm64)`, or nothing where
+    # the job has the one runner.
+    where: str
+
+
+def linux_runners() -> list[Runner]:
+    """Name a runner of each Linux platform the repository's file names (#3910).
+
+    One that names no Linux platform has the table's default.
+
+    Returns:
+        The runners, in the file's order.
+
+    """
+    held = images()
+    named = read_platforms(tracked.tracked(FILE), Path(), held)
+    linux = [name for name in named if name.startswith("linux-")] or platforms()
+    return [
+        Runner(held[name], f" ({name})" if len(linux) > 1 else "") for name in linux
+    ]

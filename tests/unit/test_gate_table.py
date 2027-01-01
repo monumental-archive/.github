@@ -1,7 +1,8 @@
 """Table tests for the reader of the gate's platforms (#3381, #2932).
 
 The planted table read whole, a repository's `shards.toml` read against
-it, and each refusal by its words.
+it, each refusal by its words, and the runners of a job that runs on each
+Linux platform the file names (#3910).
 """
 
 from typing import TYPE_CHECKING
@@ -12,6 +13,8 @@ from belt import decoded, findings, gate_table, launcher
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from tests.support import shared as support
 
 # Planted labels, never the delivered table's (#2940).
 IMAGES = """
@@ -198,3 +201,34 @@ def test_a_tracked_file_that_is_gone_is_refused(tmp_path: Path) -> None:
         "shards.toml",
         f"[Errno 2] No such file or directory: '{tmp_path / gate_table.FILE}'",
     )
+
+
+@pytest.mark.parametrize(
+    ("named", "want"),
+    [
+        pytest.param(None, [(X64, "")], id="no file"),
+        pytest.param([X64], [(X64, "")], id="the default alone"),
+        pytest.param([ARM], [(ARM, "")], id="another alone"),
+        pytest.param(["macos-arm64"], [(X64, "")], id="no Linux one"),
+        pytest.param(
+            ["windows-x64", ARM, "macos-arm64"], [(ARM, "")], id="one Linux one"
+        ),
+        pytest.param([ARM, X64], [(ARM, f" ({ARM})"), (X64, f" ({X64})")], id="two"),
+    ],
+)
+def test_each_linux_platform_named_has_a_runner(
+    named: list[str] | None,
+    want: list[tuple[str, str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    track: support.Track,
+) -> None:
+    """On the table's image, in the file's order, named where there are several."""
+    if named is not None:
+        (tmp_path / gate_table.FILE).write_text(f"platforms = {named}\n")
+    track(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    held = gate_table.images()
+    assert gate_table.linux_runners() == [
+        gate_table.Runner(held[platform], where) for platform, where in want
+    ]

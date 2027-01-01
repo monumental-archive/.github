@@ -1,5 +1,8 @@
 """Table tests for belt/own_audits.py, `belt own-audits` (#704, #3305).
 
+The platforms its rows run on are test_audit_legs.py's, beside the fuzz
+search's (#3910).
+
 A row per branch, each asserting its message: a config that does not decode,
 no task of the repository's own, an own task that is hidden, own tasks
 printed as the matrix a workflow reads, and a stray argument. The belt whose
@@ -14,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import launcher, own_audits
+from belt import gate_table, launcher, own_audits
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -146,14 +149,19 @@ def test_a_hidden_own_task_is_not_listed(
 def test_two_own_tasks_print_any_true_and_both_as_the_matrix(
     planted: Planted, capfd: pytest.CaptureFixture[str], runner: Runner
 ) -> None:
-    """A table and a file, one a name of two colons, sorted."""
+    """A table and a file, one a name of two colons, sorted, on the one platform."""
+    image = gate_table.images()["linux-x64"]
+    rows = ",".join(
+        f'{{"task":"{task}","name":"{task}","image":"{image}"}}'
+        for task in ("audit:custom", "audit:web:links")
+    )
     planted.files({
         "mise.toml": table("audit:web:links"),
         "mise-tasks/audit/custom": "#!/usr/bin/env bash\n",
     })
     assert run(capfd, runner) == (
         0,
-        ["any=true", 'tasks=[{"task":"audit:custom"},{"task":"audit:web:links"}]'],
+        ["any=true", f"tasks=[{rows}]"],
         [],
     )
 

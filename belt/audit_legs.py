@@ -28,12 +28,16 @@ refusal: the workflow's first job is red by name.
 A job that runs one runner per entry of a list read from the tree
 (MATRICES) applies only where the list is not empty, and the list is an
 output of its own: `repo-deep-tests`'s `fuzz` job runs one runner per
-fuzz target (#1899), from `fuzz-targets`: every `[[bin]]` of a tracked
+fuzz target (#1899) on each Linux platform the repository's `shards.toml`
+names (#3910), from `fuzz-targets`: every `[[bin]]` of a tracked
 fuzz/Cargo.toml, and every `func Fuzz…(… *testing.F)` in a tracked
 `_test.go` of any tracked Go module, the root's or a nested one's. No
 coverage floor holds them (#2090); the nightly search runs each. Two
 targets of one leg are refused, both named: a leg names its runner's
-artifacts, and one would replace the other's (#3664).
+artifacts, and one would replace the other's (#3664). So a leg's name ends
+with its platform where there are several. `fuzz-builds` is the runners of
+the build that Rust's targets start from, one on each of those platforms,
+since a build holds one architecture's code.
 
     belt audit-legs WORKFLOW
         writes to $GITHUB_OUTPUT `<job>`, `true` or `false`, for each job
@@ -60,6 +64,7 @@ from belt import (
     decoded,
     deny_audit,
     findings,
+    gate_table,
     go_modules,
     inputs,
     lock_arch,
@@ -92,11 +97,13 @@ GO_FUZZ = re.compile(r"^func (Fuzz\w*)\(\w+ \*testing\.F\)", re.MULTILINE)
 
 ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
-# One runner's entry: `kind`, `target`, its floor `leg` and, for Go,
-# `package` and `module` (directories from the repository root). The
-# leg is unique per target, since `fuzz_targets` refuses two that share
-# one, so it names the runner's artifacts.
+# One fuzz target: `kind`, `target`, its `leg` and, for Go, `package` and
+# `module` (directories from the repository root). The leg is unique per
+# target, since `fuzz_targets` refuses two that share one.
 Target = dict[str, str]
+# One runner's entry in a job's matrix, its `image` in it: a target's, for
+# the fuzz job, its leg the runner's own, which names its artifacts.
+Row = dict[str, str]
 
 
 def bin_names(manifest: dict[str, object]) -> list[str]:
@@ -162,6 +169,38 @@ def fuzz_targets() -> list[Target]:
     return list(legs.values())
 
 
+def fuzz_legs() -> list[Row]:
+    """Lay out the nightly search: each target on each Linux platform (#3910).
+
+    Returns:
+        One row per runner: the target, its leg named for the platform where
+        there are several, and its image.
+
+    """
+    runners = gate_table.linux_runners()
+    return [
+        target | {"leg": target["leg"] + runner.where, "image": runner.image}
+        for target in fuzz_targets()
+        for runner in runners
+    ]
+
+
+def fuzz_builds() -> list[Row]:
+    """Lay out the builds Rust's searches start from, one a platform (#3910).
+
+    Returns:
+        One row per runner: its image, and `where`, what the job's name ends
+        with there; none where no target is Rust's.
+
+    """
+    if all(target["kind"] != "rust" for target in fuzz_targets()):
+        return []
+    return [
+        {"image": runner.image, "where": runner.where}
+        for runner in gate_table.linux_runners()
+    ]
+
+
 def declared() -> list[Target]:
     """List the fuzz targets the tree declares.
 
@@ -225,8 +264,9 @@ def leg_name(name: str) -> str:
 
     `fuzz-<name>`, ASCII-lower-cased, every character but [a-z0-9]
     turned into `-`: one name per target, whatever the target is
-    called. The matrix and the scheduled search (belt/fuzz_search_rust.py,
-    belt/fuzz_search_go.py) both name a target by it.
+    called. The scheduled search (belt/fuzz_search_rust.py,
+    belt/fuzz_search_go.py) names a target by it, and so does the matrix,
+    which adds the platform where there are several (`fuzz_legs`).
 
     Returns:
         The leg.
@@ -290,9 +330,10 @@ ASKS: dict[str, dict[str, Callable[[], object]]] = {
 
 # Workflow stem to job id to the job's list output, how the list is
 # read, and why the job is skipped when the list is empty.
-MATRICES: dict[str, dict[str, tuple[str, Callable[[], list[Target]], str]]] = {
+MATRICES: dict[str, dict[str, tuple[str, Callable[[], list[Row]], str]]] = {
     "repo-deep-tests": {
-        "fuzz": ("fuzz-targets", fuzz_targets, "no fuzz target is declared"),
+        "fuzz-build": ("fuzz-builds", fuzz_builds, "no Rust fuzz target is declared"),
+        "fuzz": ("fuzz-targets", fuzz_legs, "no fuzz target is declared"),
     },
 }
 

@@ -2,9 +2,11 @@
 
     belt own-audits
 
-writes to $GITHUB_OUTPUT `any`, `true` or `false`, and `tasks`, a JSON list,
-one `{"task": "<name>"}` for each: the matrix repo-own-audits.yml runs,
-a job for each task. It runs none of them.
+writes to $GITHUB_OUTPUT `any`, `true` or `false`, and `tasks`, a JSON list:
+the matrix repo-own-audits.yml runs, a job for each task on each Linux
+platform the repository's `shards.toml` names (#3910). An entry is its
+`task`, its job's `name` and the `image` it runs on
+(belt/gate_table.py's `linux_runners`). It runs none of them.
 
 `tasks()` is the one reader of "which audit:* tasks does THIS repository
 define", as the canon identity has one reader (#579). Two callers need
@@ -35,7 +37,7 @@ import argparse
 import json
 from pathlib import Path
 
-from belt import inputs, mise_config, workflow_command
+from belt import gate_table, inputs, mise_config, workflow_command
 from belt.tracked import tracked
 
 PREFIX = "audit:"
@@ -78,7 +80,12 @@ def main(argv: list[str]) -> int:
         prog="belt own-audits",
         description="List this repository's own audit:* tasks",
     ).parse_args(argv)
-    matrix = [{"task": name} for name in tasks()]
+    runners = gate_table.linux_runners()
+    matrix = [
+        {"task": task, "name": f"{task}{runner.where}", "image": runner.image}
+        for task in tasks()
+        for runner in runners
+    ]
     workflow_command.assign(
         Path(inputs.required("GITHUB_OUTPUT")),
         {

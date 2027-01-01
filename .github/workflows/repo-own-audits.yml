@@ -3,8 +3,9 @@
 # (#704, #3305). The belt's own legs each have a subject workflow; this
 # one is the caller's, so a red here is one of the repository's own
 # checks, and nothing else (#1858: one workflow per subject, named for
-# what a red means). A job is one check: each has its own runner and
-# verdict, and the report job below gives each red one an issue titled
+# what a red means). A job is one check on one Linux platform of those the
+# repository's shards.toml names (#3910): each has its own runner and
+# verdict, and the report job below gives each red check an issue titled
 # for its task.
 #
 # lint:audit-scheduled accepts a caller of this workflow as the
@@ -31,10 +32,11 @@ defaults:
     shell: bash
 
 jobs:
-  # The tasks the matrix below runs, before any runner installs a
+  # The rows of the matrix below, before any runner installs a
   # toolchain: `belt own-audits` reads which audit tasks the tree
-  # defines and leaves the belt's out, from its tracked files (#3550). A
-  # config that does not decode is red here, never an empty matrix.
+  # defines and leaves the belt's out, and which platforms it names, from
+  # its tracked files (#3550, #3910). A config that does not decode is red
+  # here, never an empty matrix.
   listing:
     name: which audit tasks this repository defines
     runs-on: ubuntu-26.04
@@ -81,15 +83,17 @@ jobs:
         if: ${{ always() }}
         uses: $/.github/actions/findings
 
-  # One runner per task (#3305), so a slow audit holds up no other.
-  # Named for the task alone: the report job reads a final ` (…)` as one
-  # leg of a sharded check, and each of these is a check of its own.
-  # fail-fast off: one task's red never cancels another's run.
+  # One runner per task (#3305), so a slow audit holds up no other, on each
+  # Linux platform the repository names (#3910): `image` is the one the
+  # canon's table names for it. Named for the task, and for the platform too
+  # where there are several, as a final ` (…)`: the report job reads those as
+  # the legs of one check, so a task has one issue, which names each platform
+  # it is red on. fail-fast off: one row's red never cancels another's run.
   audit:
-    name: ${{ matrix.task }}
+    name: ${{ matrix.name }}
     needs: listing
     if: ${{ needs.listing.outputs.any != 'false' }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ matrix.image }}
     strategy:
       fail-fast: false
       matrix:

@@ -6590,7 +6590,8 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   (`audit:go-fuzz`). What it would add is a schedule and a corpus
   store, and the org now has both: #1897 keeps what a search finds as
   a reviewed pull request into the tracked corpus, and #1899 runs the
-  search nightly, one runner per target, five hours each (#3807). Its
+  search nightly, one runner per target on each Linux platform the
+  repository names (#3910), five hours each (#3807). Its
   costs are unchanged: a Dockerfile on a Google-hosted base image
   (`gcr.io/oss-fuzz-base/base-builder:v1`, a floating tag), `gcr.io`
   egress and a Docker dependency
