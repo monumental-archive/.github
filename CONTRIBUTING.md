@@ -487,6 +487,24 @@ status 128 and names that path.
 
 [#3943]: https://github.com/monumental-archive/.github/issues/3943
 
+### A test's time is the test's
+
+A test that dates input the belt reads stops the belt's clock, and dates
+everything from the moment it stopped it at ([#4016]). The belt reads the
+time of day in one place, `clock.now()`, so the test replaces that one
+function with pytest's own
+`monkeypatch.setattr(clock, "now", lambda: NOW)`, in a
+`pytest.MonkeyPatch.context()` inside a property. Two reads of a running
+clock are two moments, and a second, or a midnight, that ends between them
+turns a right answer red. With one moment a limit's exact second is a row,
+and no test leaves a gap around it.
+
+A row reads the real clock in two cases alone: to bracket a read that is
+its subject, by a read before it and a read after, and to date input for a
+program outside the belt, which has a clock of its own.
+
+[#4016]: https://github.com/monumental-archive/.github/issues/4016
+
 ### A copied fixture keeps its source's licence
 
 Property 5 means fixtures captured from elsewhere, and the line that

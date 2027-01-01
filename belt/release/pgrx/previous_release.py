@@ -58,14 +58,13 @@ in; nothing here names one.
 """
 
 import argparse
-import datetime as dt
 import re
 import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import archives, decoded, findings, pinned, workflow_command
+from belt import archives, clock, decoded, findings, pinned, workflow_command
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable
@@ -448,7 +447,7 @@ def write_record(
             lines[name] = " ".join([name, *carried])
         answers.append(predecessor(rows, graph, name, version))
     header = RECORD_HEADER.format(
-        observed=dt.datetime.now(dt.UTC).date().isoformat(),
+        observed=clock.now().date().isoformat(),
         provenance=f"v{version}",
     )
     body = "\n".join(lines[name] for name in sorted(lines)) + "\n"

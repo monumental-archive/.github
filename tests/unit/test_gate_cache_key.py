@@ -13,20 +13,20 @@ hold; #3934 the digest of the workspace's own crates; #3310 the digest of
 the lock mutmut is built from.
 """
 
+import datetime as dt
 import hashlib
 import json
 import os
 import platform
 import subprocess
 import sys
-import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, override
 
 import pytest
 
-from belt import findings, gate_cache_key, identity, launcher
+from belt import clock, findings, gate_cache_key, identity, launcher
 from tests.support import shared as support
 from tests.support import standins
 from tests.support.workflow_command import read_back
@@ -273,7 +273,8 @@ def runner(
 ) -> Path:
     """Stand in the gate's runner: its environment, its machine, its outputs.
 
-    It works in a caller's repository, whose one mise config is tracked.
+    It works in a caller's repository, whose one mise config is tracked,
+    with the belt's clock stopped at WHEN.
 
     Returns:
         The GITHUB_OUTPUT file the workflow reads.
@@ -286,6 +287,8 @@ def runner(
         monkeypatch.delenv(name)
     for name, value in {**RUNNER, "GITHUB_OUTPUT": str(out)}.items():
         monkeypatch.setenv(name, value)
+    when = dt.datetime.fromtimestamp(WHEN, dt.UTC)
+    monkeypatch.setattr(clock, "now", lambda: when)
 
     def system() -> str:
         return "Linux"
@@ -314,7 +317,7 @@ def outputs(written: str) -> dict[str, str]:
 # The workflow reads three outputs.
 def test_writes_the_outputs(runner: Path) -> None:
     """key, prefix and paths land in GITHUB_OUTPUT, and nothing else."""
-    status = launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2"], now=WHEN))
+    status = launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2"]))
     got = outputs(runner.read_text())
     assert status == 0
     assert got["key"] == f"{LOGGED.removesuffix(HASH)}{CALLER_CONFIG}"
@@ -616,7 +619,7 @@ def test_the_key_names_the_mise_on_the_machine(
     answer = {"version": "2027.1.2 linux-x64 (2027-01-09)", "dirs": {"data": DATA}}
     doctor(store, tmp_path / "git", json.dumps(answer))
     argv = ["tool", "mise-v2"]
-    assert gate_cache_key.main(argv, now=WHEN) == 0
+    assert gate_cache_key.main(argv) == 0
     assert (tmp_path / "git" / "asked").read_text() == "1\n"
     named = outputs(runner.read_text())["key"]
     assert named.startswith("mise-v2-linux-x64-ubuntu26-2027.1.2-p692-")
@@ -649,7 +652,7 @@ def test_the_image_is_named_where_the_names_are_upper_cased(
     argv = ["tool", "mise-v2"]
     with monkeypatch.context() as windows:
         windows.setattr(os, "environ", WindowsEnviron(os.environ))
-        assert gate_cache_key.main(argv, now=WHEN) == 0
+        assert gate_cache_key.main(argv) == 0
     assert outputs(runner.read_text())["prefix"] == "mise-v2-linux-x64-ubuntu26-"
 
 
@@ -676,7 +679,7 @@ class Caller:
         tree = git_tree(self.tmp / f"tree{self.trees}", files, self.env())
         monkeypatch.chdir(tree)
         args = ["tool", "mise-v3", *argv]
-        assert gate_cache_key.main(args, now=WHEN) == 0
+        assert gate_cache_key.main(args) == 0
         return outputs(self.out.read_text())
 
 
@@ -775,7 +778,7 @@ def test_an_untracked_mise_config_names_nothing(
     """An untracked file is no part of the repository's configs (#1986)."""
     before = caller.key(monkeypatch, CALLER)
     (Path.cwd() / "mise.lock").write_text("[[tools.go]]\n")
-    assert gate_cache_key.main(["tool", "mise-v3"], now=WHEN) == 0
+    assert gate_cache_key.main(["tool", "mise-v3"]) == 0
     assert outputs(caller.out.read_text()) == before
 
 
@@ -783,7 +786,7 @@ def test_two_rows_of_a_run_name_two_caches(runner: Path) -> None:
     """By name: neither key is the other's, nor starts with its fallback."""
     named: list[dict[str, str]] = []
     for name in ("mise-v4-test-test-1", "mise-v4-test-test:doc-1"):
-        assert gate_cache_key.main(["tool", name], now=WHEN) == 0
+        assert gate_cache_key.main(["tool", name]) == 0
         named.append(outputs(runner.read_text()))
     unit, doc = named
     assert not unit["key"].startswith(doc["prefix"])
@@ -793,17 +796,11 @@ def test_two_rows_of_a_run_name_two_caches(runner: Path) -> None:
 def test_the_tool_cache_says_its_names(
     runner: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """One line on stdout: the key, its fallback and the path.
-
-    No `now`: the period is the clock's, read around the call.
-    """
-    before = int(time.time()) // gate_cache_key.PERIOD_SECONDS
+    """One line on stdout: the key, its fallback and the path."""
     status = launcher.ended(lambda: gate_cache_key.main(["tool", "mise-v2"]))
-    after = int(time.time()) // gate_cache_key.PERIOD_SECONDS
     got = outputs(runner.read_text())
     out, err = capfd.readouterr()
     assert (status, err) == (0, "")
-    assert any(f"-p{period}-" in got["key"] for period in {before, after})
     assert out == (
         f"gate-cache-key: {got['key']} (fallback mise-v2-linux-x64-ubuntu26-,"
         f" of {DATA})\n"

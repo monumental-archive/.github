@@ -24,7 +24,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import audit_drafts, decoded, findings
+from belt import audit_drafts, clock, decoded, findings
 from tests.support import answering, git_lists, prop_gh
 from tests.support.ended import Ended, ended
 from tests.support.prop_json import JSON
@@ -35,8 +35,10 @@ PROBED = "example/canon"
 CREATED = b"HTTP/2.0 201 Created\r\n\r\n4242\n"
 RECORD = "<!-- draft-record: burn -->\nwhy"
 HOUR = 3600
-# Hours since a release was made, none at the edge of the day's grace.
-HOURS = st.integers(0, 23) | st.integers(25, 9000)
+# The moment the belt's clock is stopped at: only an age from it is judged.
+NOW = dt.datetime(2026, 1, 2, 3, 4, 5, tzinfo=dt.UTC)
+# Hours since a release was made, the day's grace among them.
+HOURS = st.integers(0, 9000)
 NAME = st.from_regex(r"[a-z][a-z0-9.-]{0,8}", fullmatch=True)
 
 
@@ -125,21 +127,20 @@ class Forge:
         repository = next((each for each in self.org if each.name == name), None)
         rows = []
         if self.probe is not None and endpoint == f"repos/{PROBED}/releases":
-            made = dt.datetime.now(dt.UTC).isoformat()
+            made = NOW.isoformat()
             seen = {"tag_name": self.probe, "draft": True, "created_at": made}
             rows = [seen] if self.sees else []
         if repository is None:
             return rows
         if repository.releases is None:
             return None
-        now = dt.datetime.now(dt.UTC)
         return [
             *rows,
             *(
                 {
                     "tag_name": release.tag,
                     "draft": release.draft,
-                    "created_at": (now - dt.timedelta(hours=release.hours)).isoformat(),
+                    "created_at": (NOW - dt.timedelta(hours=release.hours)).isoformat(),
                     "body": release.notes,
                 }
                 for release in repository.releases
@@ -174,7 +175,7 @@ class Forge:
 
 
 def walked(forge: Forge, owner: str | None = OWNER, repo: str | None = PROBED) -> Ended:
-    """Run the audit over a forge, its waits taken out.
+    """Run the audit over a forge, its clock stopped and its waits taken out.
 
     Returns:
         How it ended.
@@ -185,6 +186,7 @@ def walked(forge: Forge, owner: str | None = OWNER, repo: str | None = PROBED) -
         answering.answering(forge.answer),
     ):
         patched.setattr(audit_drafts, "PAUSE", 0.0)
+        patched.setattr(clock, "now", lambda: NOW)
         for name, value in (
             ("GITHUB_REPOSITORY_OWNER", owner),
             ("GITHUB_REPOSITORY", repo),
@@ -198,6 +200,11 @@ def walked(forge: Forge, owner: str | None = OWNER, repo: str | None = PROBED) -
 
 # V: exactly the drafts nobody can explain are named.
 @given(REPOSITORIES)
+# A whole number of days, and the grace itself, to the second (#4016).
+@example([
+    Repository("a", None, None, [Release("v1", draft=True, hours=552, notes="")])
+])
+@example([Repository("a", None, None, [Release("v1", draft=True, hours=24, notes="")])])
 def test_the_unexplained_drafts_are_named(org: list[Repository]) -> None:
     """Every one of every readable repository, and each unreadable one."""
     # A canon that cannot be listed shows no probe: the next property's.

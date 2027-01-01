@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import audit_drafts, findings, launcher, pinned
+from belt import audit_drafts, clock, findings, launcher, pinned
 from belt.release import forge
 from tests.support import shared as support
 
@@ -36,6 +36,8 @@ if TYPE_CHECKING:
 TASK = "audit:drafts"
 OWNER = "example"
 PROBE_REPO = "example/canon"
+# The moment the belt's clock is stopped at, and every release is dated from.
+MOMENT = dt.datetime(2026, 1, 2, 3, 4, 5, tzinfo=dt.UTC)
 # The forge. Its state is files under ${STATE}: repos.json (the org
 # listing's one page; absent refuses it), releases/<repo>.json (a
 # repository's one page; absent refuses it), and the switches blind,
@@ -91,14 +93,13 @@ esac
 
 
 def iso(ago: dt.timedelta) -> str:
-    """Name a moment this long before now, as the forge writes it.
+    """Name a moment this long before MOMENT, as the forge writes it.
 
     Returns:
         The moment in ISO 8601, UTC, with a Z.
 
     """
-    moment = dt.datetime.now(dt.UTC) - ago
-    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (MOMENT - ago).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def draft(tag: str, ago: dt.timedelta, body: str | None = "") -> dict[str, object]:
@@ -124,7 +125,8 @@ class Walk:
     ) -> None:
         """Install the stub over an org of one clean repository: the canon.
 
-        The walk runs in a tree tracking the canon's identity declaration.
+        The walk runs in a tree tracking the canon's identity declaration,
+        with the belt's clock stopped at MOMENT.
         """
         self.monkeypatch = monkeypatch
         self.capfd = capfd
@@ -150,6 +152,7 @@ class Walk:
         monkeypatch.setenv("ORG_FINDINGS", "")
         monkeypatch.setattr(sys, "argv", ["audit-drafts"])
         monkeypatch.setattr(audit_drafts, "PAUSE", 0.0)
+        monkeypatch.setattr(clock, "now", lambda: MOMENT)
         self.git("init", "-q")
         self.git("add", "security/identity.toml")
         monkeypatch.chdir(self.tree)
@@ -260,8 +263,8 @@ def test_an_old_draft_with_no_record_is_reported_never_deleted(walk: Walk) -> No
     walk.releases(
         "canon",
         [
-            draft("v1.24.0", dt.timedelta(days=3, hours=1), "notes only"),
-            draft("v1.25.0", dt.timedelta(days=1, hours=1), None),
+            draft("v1.24.0", dt.timedelta(days=3), "notes only"),
+            draft("v1.25.0", dt.timedelta(days=2), None),
         ],
     )
     status, out, err = walk.run()
@@ -270,7 +273,7 @@ def test_an_old_draft_with_no_record_is_reported_never_deleted(walk: Walk) -> No
     assert err == (
         f"{TASK}: 1 repo(s) walked, 2 draft(s) that explain nothing:\n"
         "  canon@v1.24.0 — draft for 3d, no draft-record\n"
-        "  canon@v1.25.0 — draft for 1d, no draft-record\n"
+        "  canon@v1.25.0 — draft for 2d, no draft-record\n"
         "  a draft nobody can classify by looking is why this check exists (#597).\n"
         "  Record it — do not delete it: the draft is the only artifact of a\n"
         "  failed attempt other than run logs, which expire at 90 days.\n"
@@ -383,7 +386,7 @@ def test_an_unreadable_repository_does_not_hide_the_others(walk: Walk) -> None:
     gh's own complaint about each failed listing reaches stderr too.
     """
     walk.org([{"name": "canon"}, {"name": "edtf"}, {"name": "stele"}, {"name": "x"}])
-    walk.releases("canon", [draft("v1.24.0", dt.timedelta(days=3, hours=1))])
+    walk.releases("canon", [draft("v1.24.0", dt.timedelta(days=3))])
     walk.releases("x", [])
     status, out, err = walk.run()
     assert status == 1
@@ -740,24 +743,10 @@ def test_a_population_it_cannot_take_names_the_org(
     assert (str(blind.value), blind.value.detail) == said
 
 
-MOMENT = dt.datetime(2026, 1, 2, 3, 4, 5, tzinfo=dt.UTC)
-
-
-def at(moment: dt.datetime) -> str:
-    """Write a moment as the forge writes it.
-
-    Returns:
-        ISO 8601, UTC, with a Z.
-
-    """
-    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 def test_the_probe_is_stamped_with_the_walk_moment(walk: Walk) -> None:
     """The probe's tag carries the moment to the second, then the pid."""
     walk.switch("blind")
-    status = launcher.ended(lambda: audit_drafts.walk(OWNER, PROBE_REPO, MOMENT))
-    _out, err = walk.capfd.readouterr()
+    status, _out, err = walk.run()
     assert status == 1
     tag = f"audit-visibility-probe-20260102030405-{os.getpid()}"
     assert f"  The probe draft {PROBE_REPO}@{tag} was created" in err, err
@@ -768,8 +757,8 @@ def test_a_release_before_a_draft_does_not_end_the_repository(walk: Walk) -> Non
     walk.releases(
         "canon",
         [
-            {"tag_name": "v1.0.0", "draft": False, "created_at": at(MOMENT)},
-            draft("v1.1.0", dt.timedelta(days=3, hours=1), "notes"),
+            {"tag_name": "v1.0.0", "draft": False, "created_at": iso(dt.timedelta())},
+            draft("v1.1.0", dt.timedelta(days=3), "notes"),
         ],
     )
     status, _out, err = walk.run()
@@ -799,20 +788,27 @@ def test_each_draft_is_counted(walk: Walk) -> None:
 
 def test_a_draft_exactly_a_day_old_is_still_in_flight(walk: Walk) -> None:
     """The grace includes its last second."""
-    walk.releases(
-        "canon",
-        [
-            {
-                "tag_name": "v1.0.0",
-                "draft": True,
-                "created_at": at(MOMENT - dt.timedelta(seconds=audit_drafts.GRACE)),
-            }
-        ],
-    )
-    status = audit_drafts.walk(OWNER, PROBE_REPO, MOMENT)
-    out, err = walk.capfd.readouterr()
+    walk.releases("canon", [draft("v1.0.0", dt.timedelta(seconds=audit_drafts.GRACE))])
+    status, out, err = walk.run()
     assert status == 0, err
     assert out.endswith("1 draft(s): 0 recorded, 1 in flight\n"), out
+
+
+def test_a_draft_a_second_past_the_grace_is_named(walk: Walk) -> None:
+    """The first second after the grace is a day, and a finding."""
+    past = dt.timedelta(seconds=audit_drafts.GRACE + 1)
+    walk.releases("canon", [draft("v1.0.0", past)])
+    status, _out, err = walk.run()
+    assert status == 1
+    assert "  canon@v1.0.0 — draft for 1d, no draft-record\n" in err, err
+
+
+def test_a_draft_of_whole_days_is_said_in_days(walk: Walk) -> None:
+    """Exactly 23 days is 23, not the 22 a second clock could make of it (#4016)."""
+    walk.releases("canon", [draft("v1.0.0", dt.timedelta(days=23))])
+    status, _out, err = walk.run()
+    assert status == 1
+    assert "  canon@v1.0.0 — draft for 23d, no draft-record\n" in err, err
 
 
 @pytest.mark.usefixtures("walk")
@@ -824,20 +820,6 @@ def test_the_count_is_flushed_as_it_is_printed(
     assert audit_drafts.main([]) == 0
     assert out.at[-1:] == [out.getvalue()]
     assert out.getvalue().startswith(f"{TASK}: visibility proven in {PROBE_REPO}")
-
-
-@pytest.mark.usefixtures("walk")
-def test_the_walk_is_timed_in_utc(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The command hands the walk an aware moment, in UTC."""
-    moments: list[dt.datetime] = []
-
-    def record(_owner: str, _repo: str, now: dt.datetime) -> int:
-        moments.append(now)
-        return 0
-
-    monkeypatch.setattr(audit_drafts, "walk", record)
-    assert audit_drafts.main([]) == 0
-    assert [m.tzinfo for m in moments] == [dt.UTC]
 
 
 def test_a_tree_that_is_not_the_canon_skips(walk: Walk) -> None:

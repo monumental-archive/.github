@@ -21,16 +21,15 @@ import base64
 import json
 import os
 import tempfile
-import time
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import canon_lag, decoded, findings, identity, org_pins
+from belt import canon_lag, clock, decoded, findings, identity, org_pins
 from belt.stele_findings import POLICY
 from tests.support import git_lists, prop_gh
 from tests.support.answering import Answer, Call, answering
@@ -156,6 +155,8 @@ def test_every_part_missing_is_said(
 # --- The walk.
 
 TAGS = ["v1.0.0", "v1.2.0", "v1.10.0"]
+# The moment the belt's clock is stopped at: only an age from it is judged.
+NOW = datetime(2026, 12, 5, 12, tzinfo=UTC)
 
 
 @dataclass(frozen=True)
@@ -218,8 +219,8 @@ class Org:
     """The canon's tags with their ages, the org's repositories, and what fails."""
 
     tags: list[str]
-    # Hours since each tag's commit; None where the lookup fails.
-    ages: dict[str, float | None]
+    # Seconds since each tag's commit; None where the lookup fails.
+    ages: dict[str, int | None]
     repos: dict[str, Repo]
     rostered: set[str]
     # Of `tags` and `listing`, the ones that cannot be read.
@@ -267,11 +268,10 @@ class Org:
             page = [{"name": name} for name in self.repos]
             failed = "listing" in self.unread
             return Answer(1 if failed else 0, json.dumps([page]).encode())
-        hours = self.ages[endpoint.rpartition("/")[2]]
-        if hours is None:
+        ago = self.ages[endpoint.rpartition("/")[2]]
+        if ago is None:
             return Answer(1)
-        when = datetime.fromtimestamp(time.time() - hours * 3600, UTC)
-        date = when.strftime(canon_lag.STAMP)
+        date = (NOW - timedelta(seconds=ago)).strftime(canon_lag.STAMP)
         commit = {"commit": {"committer": {"date": date}}}
         return Answer(0, json.dumps(commit).encode())
 
@@ -286,15 +286,18 @@ class Org:
             return "current"
         if version not in self.tags:
             return "unmeasured"
-        hours = self.ages[self.tags[self.tags.index(version) + 1]]
-        if hours is None:
+        ago = self.ages[self.tags[self.tags.index(version) + 1]]
+        if ago is None:
             return "unmeasured"
-        return "past" if hours > 24 else "graced"
+        return "past" if ago >= canon_lag.GRACE else "graced"
 
 
-AGES = st.fixed_dictionaries(
-    dict.fromkeys(TAGS, st.none() | st.floats(0, 23.5) | st.floats(24.5, 900))
-)
+# The grace's own edge beside the whole range: drawn from that alone, it is rare.
+AGO = st.integers(0, 40 * canon_lag.GRACE) | st.sampled_from([
+    canon_lag.GRACE - 1,
+    canon_lag.GRACE,
+])
+AGES = st.fixed_dictionaries(dict.fromkeys(TAGS, st.none() | AGO))
 ORG = st.builds(
     Org,
     st.just(TAGS) | st.sampled_from([[], TAGS[:1], TAGS[1:]]),
@@ -330,6 +333,7 @@ def test_each_kind_of_finding_names_its_repositories(org: Org, canon: int) -> No
             (root / name).parent.mkdir()
             (root / name).write_text(text)
         patched.setattr(identity, "ROOT", root)
+        patched.setattr(clock, "now", lambda: NOW)
         patched.chdir(root)
         status, out, err = ended("t", lambda: org_pins.main([]))
     if canon or not (org.tags or "tags" in org.unread):

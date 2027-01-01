@@ -12,12 +12,12 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import canon_lag, decoded, pinned
+from belt import canon_lag, clock, decoded, pinned
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -31,6 +31,8 @@ LATEST = TAGS[-1]
 HOUR = 3600
 DAY = 24 * HOUR
 ENV = {"PATH": "/nowhere"}
+# The moment the belt's clock is stopped at, and every commit is dated from.
+NOW = datetime(2026, 12, 5, 12, tzinfo=UTC)
 
 
 def commit_at(date: str) -> bytes:
@@ -44,13 +46,13 @@ def commit_at(date: str) -> bytes:
 
 
 def commit(seconds_ago: int) -> bytes:
-    """Write the commit object GitHub answers, committed `seconds_ago` before now.
+    """Write the commit object GitHub answers, committed `seconds_ago` before NOW.
 
     Returns:
         Its JSON.
 
     """
-    when = datetime.fromtimestamp(time.time() - seconds_ago, UTC)
+    when = NOW - timedelta(seconds=seconds_ago)
     return commit_at(when.strftime("%Y-%m-%dT%H:%M:%SZ"))
 
 
@@ -82,13 +84,13 @@ class Forge:
         return canon_lag.Done(1, b"")
 
     def dated(self, tag: str, seconds_ago: int) -> None:
-        """Commit `tag` `seconds_ago` before now."""
+        """Commit `tag` `seconds_ago` before NOW."""
         self.commits[tag] = commit(seconds_ago)
 
 
 @pytest.fixture
 def forge(monkeypatch: pytest.MonkeyPatch) -> Forge:
-    """Put the stand-in for GitHub in place of `run`.
+    """Put the stand-in for GitHub in place of `run`, and stop the clock at NOW.
 
     Returns:
         The row's forge.
@@ -96,6 +98,7 @@ def forge(monkeypatch: pytest.MonkeyPatch) -> Forge:
     """
     stand_in = Forge()
     monkeypatch.setattr(canon_lag, "run", stand_in)
+    monkeypatch.setattr(clock, "now", lambda: NOW)
     return stand_in
 
 
@@ -281,29 +284,10 @@ def test_what_counts_as_a_reference(
 def test_an_age_is_read_with_the_env_given(forge: Forge) -> None:
     """The commit the tag names, how long ago, in whole seconds."""
     forge.dated("v1.2.0", 3 * HOUR)
-    seconds = canon_lag.age(CANON, "v1.2.0", ENV)
-    assert seconds is not None
-    assert 3 * HOUR <= seconds <= 3 * HOUR + 60
+    assert canon_lag.age(CANON, "v1.2.0", ENV) == 3 * HOUR
     assert forge.calls == [
         ([pinned.tool("gh"), "api", f"repos/{CANON}/commits/v1.2.0"], ENV)
     ]
-
-
-class Clock:
-    """The clock `age` reads, stopped at one second."""
-
-    def __init__(self, now: float) -> None:
-        """Stop the clock at `now`."""
-        self.now = now
-
-    def time(self) -> float:
-        """Read the stopped clock.
-
-        Returns:
-            The second it stopped at.
-
-        """
-        return self.now
 
 
 @pytest.fixture
@@ -320,17 +304,12 @@ def east(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 def test_a_date_is_read_as_utc_wherever_the_task_runs(forge: Forge) -> None:
     """GitHub's `Z` is UTC, not the machine's local time."""
     forge.dated("v1.2.0", HOUR)
-    seconds = canon_lag.age(CANON, "v1.2.0")
-    assert seconds is not None
-    assert HOUR <= seconds <= HOUR + 60
+    assert canon_lag.age(CANON, "v1.2.0") == HOUR
 
 
-def test_a_commit_this_second_is_zero_old(
-    forge: Forge, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_commit_this_second_is_zero_old(forge: Forge) -> None:
     """No time at all since the commit is an age, zero, not a failed read."""
-    forge.commits["v1.2.0"] = commit_at("2026-12-05T12:00:00Z")
-    monkeypatch.setattr(canon_lag, "time", Clock(1796472000.0))
+    forge.dated("v1.2.0", 0)
     assert canon_lag.age(CANON, "v1.2.0") == 0
 
 
@@ -338,7 +317,7 @@ def test_a_commit_this_second_is_zero_old(
     "answer",
     [
         pytest.param(None, id="the read fails"),
-        pytest.param(commit(-HOUR), id="a date in the future"),
+        pytest.param(commit(-1), id="a date a second ahead"),
     ],
 )
 def test_no_age_is_none(forge: Forge, answer: bytes | None) -> None:
@@ -420,10 +399,20 @@ def test_past_the_grace_is_past(forge: Forge) -> None:
     assert (measured.oldest // HOUR, measured.past) == (25, True)
 
 
-def test_exactly_the_grace_is_past(forge: Forge) -> None:
-    """24h itself is past the grace."""
-    forge.dated("v1.2.0", DAY)
-    assert canon_lag.measure(CANON, TAGS, {"v1.1.0"}).past
+@pytest.mark.parametrize(
+    ("ago", "past"),
+    [
+        pytest.param(canon_lag.GRACE - 1, False, id="the second before"),
+        pytest.param(canon_lag.GRACE, True, id="the grace itself"),
+    ],
+)
+def test_the_grace_ends_at_its_exact_second(
+    forge: Forge, ago: int, *, past: bool
+) -> None:
+    """24h itself is past the grace, and a second less is inside it."""
+    forge.dated("v1.2.0", ago)
+    measured = canon_lag.measure(CANON, TAGS, {"v1.1.0"})
+    assert (measured.oldest, measured.past) == (ago, past)
 
 
 def test_a_failed_age_is_unmeasured_never_past(forge: Forge) -> None:

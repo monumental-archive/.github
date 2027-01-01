@@ -18,10 +18,10 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import base64
+import datetime as dt
 import json
 import re
 import tempfile
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -31,7 +31,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import audit_badges as ab
-from belt import decoded
+from belt import clock, decoded
 from tests.support import git_lists, prop_gh
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
@@ -485,9 +485,9 @@ def test_a_registry_knows_the_name(reply: Reply, url: str) -> None:
 
 
 COMMIT = st.sampled_from(["a" * 7, "b" * 7])
-AGO = st.integers(-2 * ab.IN_FLIGHT, 2 * ab.IN_FLIGHT).filter(
-    lambda ago: abs(ago - ab.IN_FLIGHT) > 60
-)
+AGO = st.integers(-2 * ab.IN_FLIGHT, 2 * ab.IN_FLIGHT)
+# The moment the belt's clock is stopped at: only an age from it is judged.
+NOW = dt.datetime(2026, 12, 5, 12, tzinfo=dt.UTC)
 
 
 @dataclass(frozen=True)
@@ -516,7 +516,9 @@ HEAD = st.builds(
     st.sampled_from(["", "/branch/trunk"]),
 )
 @example(CURRENT, 90.0, "a" * 7, Head("main", "b" * 7, None), "")
-@example(CURRENT, 90.0, "a" * 7, Head("main", "b" * 7, 2 * ab.IN_FLIGHT), "")
+@example(CURRENT, 90.0, "a" * 7, Head("main", "b" * 7, ab.IN_FLIGHT - 1), "")
+@example(CURRENT, 90.0, "a" * 7, Head("main", "b" * 7, ab.IN_FLIGHT), "")
+@example(CURRENT, 90.0, "a" * 7, Head("main", "b" * 7, ab.IN_FLIGHT + 1), "")
 def test_coverage_is_the_head_s(
     reply: Reply, covered: float | None, heard: str, head: Head, where: str
 ) -> None:
@@ -527,7 +529,7 @@ def test_coverage_is_the_head_s(
         world.github[f"repos/{OWNER}/{REPO}"] = f"{head.default}\n".encode()
     if head.commit is not None:
         path = f"repos/{OWNER}/{REPO}/commits/{branch}"
-        at = "1e999" if head.ago is None else str(int(time.time()) - head.ago)
+        at = "1e999" if head.ago is None else str(int(NOW.timestamp()) - head.ago)
         world.github[path] = f"{head.commit}\t{at}\n".encode()
     totals = {"coverage": covered}
     world.body = encoded({"head_commit": {"totals": totals, "commitid": heard}})
@@ -536,7 +538,9 @@ def test_coverage_is_the_head_s(
     figure = None if covered is None else held
     expected = reply.judged(fact=figure) if branch else WRONG
     image = f"![c](https://codecov.io/gh/{OWNER}/{REPO}{where}/graph/badge.svg)"
-    assert verdict(world, image) == expected
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(clock, "now", lambda: NOW)
+        assert verdict(world, image) == expected
 
 
 EXAMPLES = st.sampled_from([

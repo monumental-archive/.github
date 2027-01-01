@@ -49,12 +49,12 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
-import datetime as dt
 import itertools
 import re
 from pathlib import Path
 
 from belt import (
+    clock,
     decoded,
     findings,
     project_licence,
@@ -192,7 +192,7 @@ def last_commit_date() -> str:
 
     """
     if tracked.unborn():
-        return dt.datetime.now(dt.UTC).date().isoformat()
+        return clock.now().date().isoformat()
     command = ["log", "-1", "--format=%cs"]
     return decoded.load_text(tracked.answer("date the last commit", command)).strip()
 

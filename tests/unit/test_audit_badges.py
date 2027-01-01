@@ -25,6 +25,7 @@ skips.
 """
 
 import base64
+import datetime as dt
 import json
 import os
 import re
@@ -35,7 +36,16 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import audit_badges, decoded, findings, identity, launcher, pinned, tracked
+from belt import (
+    audit_badges,
+    clock,
+    decoded,
+    findings,
+    identity,
+    launcher,
+    pinned,
+    tracked,
+)
 from tests.support import shared as support
 from tests.support.answering import answering
 
@@ -49,6 +59,8 @@ if TYPE_CHECKING:
 ASKS = 2
 
 OWNER = "monumental-archive"
+# The moment the belt's clock is stopped at, and every head is dated from.
+NOW = dt.datetime(2026, 12, 5, 12, tzinfo=dt.UTC)
 PROJECT = f"https://api.scorecard.dev/projects/github.com/{OWNER}"
 UA = f"User-Agent: {OWNER}/.github audit:badges"
 # The canon's identity declaration, as security/identity.toml states it:
@@ -91,7 +103,7 @@ case "$2" in
     printf '<!-- badges:begin -->\\n[![s](%s)](x)\\n<!-- badges:end -->\\n' \\
       "${SHIELD//@REPO@/${r##*/}}" | base64 | tr -d '\\n'
     ;;
-  repos/*/commits/*) printf 'abc1234\\t%s\\n' "${HEAD_AT:-$(date +%s)}" ;;
+  repos/*/commits/*) printf 'abc1234\\t%s\\n' "${HEAD_AT}" ;;
   repos/*/contents/*) exit 1 ;;
   repos/*) echo main ;;
   *) exit 1 ;;
@@ -170,7 +182,11 @@ def tools(
 
 
 class Planted:
-    """A planted canon and org, alpha then beta, each wearing one shield."""
+    """A planted canon and org, alpha then beta, each wearing one shield.
+
+    The belt's clock is stopped at NOW, when each head was committed
+    unless the row says how long before.
+    """
 
     def __init__(
         self,
@@ -203,6 +219,12 @@ class Planted:
         for name, text in (("gh", GH_STUB), ("curl", CURL_STUB)):
             tools.store.plant(bindir / name, text)
         self.env["PATH"] = f"{bindir}:{self.env['PATH']}"
+        self.monkeypatch.setattr(clock, "now", lambda: NOW)
+        self.head(0)
+
+    def head(self, seconds_ago: int) -> None:
+        """Commit each repository's head `seconds_ago` before NOW."""
+        self.env["HEAD_AT"] = str(int(NOW.timestamp()) - seconds_ago)
 
     def org(
         self, alpha: tuple[int, str], beta: tuple[int, str], suffix: str = ""
@@ -907,7 +929,7 @@ class CodecovRead(Planted):
     """One question to Codecov, its branch route (#1668).
 
     The stub's GitHub says each repository's default branch is `main`
-    at `abc1234`, committed at HEAD_AT (now, unless a row says).
+    at `abc1234`, committed at NOW unless a row says.
     """
 
     def __init__(
@@ -999,9 +1021,9 @@ def test_no_coverage_is_a_shield_reading_unknown(codecov_read: CodecovRead) -> N
 def test_a_head_behind_the_forge_after_an_hour_is_stale(
     codecov_read: CodecovRead,
 ) -> None:
-    """Codecov's head is not GitHub's, and GitHub's is over an hour old."""
+    """Codecov's head is not GitHub's, and GitHub's is an hour and a second old."""
     codecov_read.branch(200, COVERED.replace("abc1234", "0ld0000"))
-    codecov_read.env["HEAD_AT"] = "1000000000"
+    codecov_read.head(audit_badges.IN_FLIGHT + 1)
     codecov_read.verdict(
         1,
         [],
@@ -2134,21 +2156,10 @@ def test_a_current_codecov_head_is_named_by_its_short_sha(
     gh_read.judged(0, ["audit:badges: alpha: codecov holds 90.5% for alpha at abc1234"])
 
 
-def test_a_head_exactly_an_hour_old_is_still_in_flight(
-    gh_read: GhRead, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_head_exactly_an_hour_old_is_still_in_flight(gh_read: GhRead) -> None:
     """The hour's grace includes its last second."""
-
-    class Clock:
-        """The walk's clock, an hour after the head was committed."""
-
-        @staticmethod
-        def time() -> float:
-            return 2000003600.0
-
-    monkeypatch.setattr(audit_badges, "time", Clock)
     gh_read.wear(CODECOV)
-    gh_read.env["HEAD_AT"] = "2000000000"
+    gh_read.head(audit_badges.IN_FLIGHT)
     (gh_read.stubs / "main.code").write_text("200")
     (gh_read.stubs / "main.body").write_text(COVERED.replace("abc1234", "0ld0000"))
     gh_read.judged(0, ["audit:badges: alpha: codecov holds 90.5% for alpha at 0ld0000"])
@@ -2434,21 +2445,11 @@ def test_what_gh_prints_is_refused_where_it_is_no_text(
     assert str(caught.value) == "gh api x: not UTF-8: byte 1 cannot be decoded"
 
 
-def test_the_heads_time_is_its_last_field(
-    gh_read: GhRead, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_heads_time_is_its_last_field(gh_read: GhRead) -> None:
     """A head behind Codecov's by minutes is in flight, read from the last field."""
-
-    class Clock:
-        """The walk's clock, a minute after the head was committed."""
-
-        @staticmethod
-        def time() -> float:
-            return 2000000060.0
-
-    monkeypatch.setattr(audit_badges, "time", Clock)
+    minutes_ago = int(NOW.timestamp()) - 600
     gh_read.wear(CODECOV)
-    gh_read.answer(("repos/*/commits/*", 0, "abc1234\tx\t2000000000"))
+    gh_read.answer(("repos/*/commits/*", 0, f"abc1234\tx\t{minutes_ago}"))
     (gh_read.stubs / "main.code").write_text("200")
     (gh_read.stubs / "main.body").write_text(COVERED.replace("abc1234", "0ld0000"))
     gh_read.judged(0, ["audit:badges: alpha: codecov holds 90.5% for alpha at 0ld0000"])

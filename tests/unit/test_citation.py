@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import citation, decoded, findings, tracked
+from belt import citation, clock, decoded, findings, tracked
 from tests.support import shared as support
 from tests.support.answering import Answer, answering
 from tests.support.citation import DATE, MINT, PUBLISHING, WORKFLOW, Repo, run
@@ -32,6 +32,8 @@ if TYPE_CHECKING:
 
 # The task that runs the command, whose name its findings carry (#1934).
 TASK = "fix:citation"
+# The last second of a day in UTC, where the belt's clock is stopped.
+NOW = dt.datetime(2026, 3, 4, 23, 59, 59, tzinfo=dt.UTC)
 
 
 @pytest.fixture
@@ -293,13 +295,13 @@ def test_all_three_fields_render(capfd: pytest.CaptureFixture[str], repo: Repo) 
 
 
 def test_with_no_commit_the_date_is_today(
-    capfd: pytest.CaptureFixture[str], repo: Repo
+    capfd: pytest.CaptureFixture[str], repo: Repo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No commit to read a date from: today's, in UTC."""
+    monkeypatch.setattr(clock, "now", lambda: NOW)
     repo.plant({"REUSE.toml": SOURCES}, commit=False)
-    today = dt.datetime.now(dt.UTC).date().isoformat()
     assert run(capfd) == (0, ok_line(), [])
-    assert repo.cff() == rendered(released=today)
+    assert repo.cff() == rendered(released="2026-03-04")
 
 
 def test_a_one_word_name_is_both_names(
@@ -543,21 +545,27 @@ def test_a_repository_git_cannot_read_has_no_date(
 
 
 @pytest.mark.usefixtures("repo")
-@pytest.mark.parametrize("zone", ["Etc/GMT-14", "Etc/GMT+12"])
+@pytest.mark.parametrize(
+    ("zone", "now"),
+    [
+        pytest.param("Etc/GMT-14", NOW, id="tomorrow there"),
+        pytest.param("Etc/GMT+12", NOW.replace(hour=0), id="yesterday there"),
+    ],
+)
 def test_today_is_utcs_whatever_the_local_zone(
-    zone: str, monkeypatch: pytest.MonkeyPatch
+    zone: str, now: dt.datetime, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """26 hours apart, so one zone's date is not UTC's at any hour."""
+    """At a moment whose date in the machine's zone is another."""
     with monkeypatch.context() as local:
+        local.setattr(clock, "now", lambda: now)
         local.setenv("TZ", zone)
         time.tzset()
         try:
             got = citation.last_commit_date()
-            today = dt.datetime.now(dt.UTC).date().isoformat()
         finally:
             local.undo()
             time.tzset()
-    assert got == today
+    assert got == "2026-03-04"
 
 
 def test_a_committed_file_without_the_human_fields_keeps_the_defaults(
@@ -606,9 +614,9 @@ def test_a_git_dir_naming_another_repository_moves_nothing(
     other = tmp_path_factory.mktemp("other")
     subprocess.run(["git", "init", "-q"], cwd=other, env=repo.env, check=True)
     monkeypatch.setenv("GIT_DIR", str(other / ".git"))
-    today = dt.datetime.now(dt.UTC).date().isoformat()
+    monkeypatch.setattr(clock, "now", lambda: NOW)
     assert run(capfd) == (0, ok_line(), [])
-    assert repo.cff() == rendered(title="Kept", released=today)
+    assert repo.cff() == rendered(title="Kept", released="2026-03-04")
 
 
 # The reader, beside the render it reads (#3099).
