@@ -31,6 +31,7 @@ from belt import (
     pytest_env,
     tracked,
 )
+from belt.no_repository import NO_REPOSITORY
 from tests.support import shared as support
 from tests.support import standins
 from tests.support.processes import dead_pid
@@ -953,6 +954,8 @@ def go_row(row: Row, cover: str = COVER_FUNC) -> Path:
     row.stub(
         "go",
         'echo "$*" >> "${STUB_LOG}"\n'
+        'echo "$1 $2: ${GIT_DIR-unset} ${GIT_INDEX_FILE-unset}"'
+        ' >> "${STUB_LOG}.git"\n'
         '[[ $2 == cover ]] && printf "${STUB_COVER}"\nexit 0\n',
     )
     return row.logs("go.log")
@@ -986,6 +989,17 @@ def test_no_test_task_measures_go_test_itself(row: Row) -> None:
     assert log.read_text() == (
         f"test ./... -coverpkg=./... -coverprofile={profile} -covermode=atomic\n"
         f"tool cover -func={profile}\n"
+    )
+
+
+def test_go_test_is_given_git_s_variables_naming_no_repository(row: Row) -> None:
+    """The run of the tests alone: reading its profile runs none (#3943)."""
+    log = go_row(row)
+    row.monkeypatch.setattr(coverage_measure, "test_task", Answer(value=False))
+    status, _, err = row.main()
+    assert status == 0, err
+    assert log.with_name("go.log.git").read_text() == (
+        f"test ./...: {' '.join(NO_REPOSITORY.values())}\ntool cover: unset unset\n"
     )
 
 
@@ -1285,7 +1299,8 @@ def branches_row(row: Row, report: str) -> Path:
     """Plant the nightly, an extension, and a cargo printing `report`.
 
     Returns:
-        Cargo's log: its argv, toolchain and target directory.
+        Cargo's log: its argv, toolchain, target directory and git's
+        variables.
 
     """
     row.tracks("Cargo.toml")
@@ -1302,6 +1317,7 @@ def branches_row(row: Row, report: str) -> Path:
     row.stub(
         "cargo",
         'printf "%s\\n" "$*" "$RUSTUP_TOOLCHAIN" "$CARGO_TARGET_DIR"'
+        ' "$GIT_DIR" "$GIT_INDEX_FILE"'
         ' > "${STUB_LOG}"\n'
         'echo "${STUB_REPORT}"\n',
     )
@@ -1330,6 +1346,7 @@ def test_the_nightly_measures_branches_into_its_own_target(row: Row) -> None:
     assert log.read_text() == (
         "llvm-cov --workspace --locked --exclude ext --branch --json"
         f" --summary-only\n{NIGHTLY}\n/w/t/llvm-cov-target-{digest}\n"
+        f"{NO_REPOSITORY['GIT_DIR']}\n{NO_REPOSITORY['GIT_INDEX_FILE']}\n"
     )
 
 

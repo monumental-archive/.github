@@ -58,6 +58,7 @@ from belt import (
     launcher,
     tracked,
 )
+from belt.no_repository import NO_REPOSITORY
 from tests.support import shared as support
 from tests.support import standins
 from tests.support.answering import Answer, Call, answering
@@ -97,7 +98,8 @@ CARGO_FUZZ = "#!/usr/bin/env bash\nexit 99\n"
 # the merge; `fuzz coverage` writes a profile naming
 # the corpus it replayed. Each call is also logged with its toolchain,
 # to cargo-toolchain.log, with its RUSTFLAGS, to cargo-rustflags.log,
-# and with its release profile, to cargo-profile.log. STUB_CRASH crashes
+# with git's variables, to cargo-git.log, and with its release profile,
+# to cargo-profile.log. STUB_CRASH crashes
 # the search of every target, or of STUB_CRASH_ONLY's alone;
 # STUB_QUIET_CRASH prints no line saying what crashed.
 CARGO = """\
@@ -105,6 +107,7 @@ CARGO = """\
 echo "$*" >> "${STUB_DIR}/cargo.log"
 echo "${RUSTUP_TOOLCHAIN:-unset} $*" >> "${STUB_DIR}/cargo-toolchain.log"
 echo "$1 $2: ${RUSTFLAGS-unset}" >> "${STUB_DIR}/cargo-rustflags.log"
+echo "$1 $2: ${GIT_DIR:-} ${GIT_INDEX_FILE:-}" >> "${STUB_DIR}/cargo-git.log"
 {
   printf '%s' "$1 $2:"
   for name in "${!CARGO_PROFILE_RELEASE_@}"; do printf ' %s' "${name}=${!name}"; done
@@ -195,9 +198,10 @@ printf '{"data": [{"totals": {"lines": {"count": %s, "covered": %s}}}]}\\n' \\
 # `-list` matches it), at STUB_GO_PKG in the module it is run in
 # (default internal/policy; `.` its root), imported as STUB_GO_IMPORT.
 # Each call is also logged with the directory it ran in, to go-dir.log,
-# with its CGO_ENABLED, to go-env.log, and with its GOCACHE, to
-# go-cache.log. `test -fuzz` writes the planted finds into FuzzLoad's
-# fuzz cache under GOCACHE and prints the planted log; with STUB_SEEN,
+# with its CGO_ENABLED, to go-env.log, with git's variables, to
+# go-git.log, and with its GOCACHE, to go-cache.log. `test -fuzz`
+# writes the planted finds into FuzzLoad's fuzz cache under GOCACHE and
+# prints the planted log; with STUB_SEEN,
 # the repository's path, it first copies the directory it runs in to
 # seen-<target> and lists the repository's files in repository-<target>;
 # with STUB_GO_CRASH (the names, space-separated) the plain pass (or
@@ -220,6 +224,7 @@ echo "$*" >> "${STUB_DIR}/go.log"
 echo "${PWD} $*" >> "${STUB_DIR}/go-dir.log"
 echo "${CGO_ENABLED:-unset} $*" >> "${STUB_DIR}/go-env.log"
 echo "${GOCACHE} $*" >> "${STUB_DIR}/go-cache.log"
+echo "$1 $2: ${GIT_DIR:-} ${GIT_INDEX_FILE:-}" >> "${STUB_DIR}/go-git.log"
 [[ "$1 ${2:-}" != "${STUB_BREAK_GIT:-}" ]] || mv .git .git.gone
 if [[ "$1 ${2:-}" == "${STUB_GO_FAIL:-}" ]]; then
   [[ -z ${STUB_GO_FAIL_OUT:-} ]] || echo "${STUB_GO_FAIL_OUT}"
@@ -801,6 +806,32 @@ def test_on_macos_every_fuzz_run_names_the_coverage_hooks(
     hooks = [f"-Clink-arg=-Wl,-U,{hook}" for hook in fuzz_corpus.COVERAGE_HOOKS]
     want = " ".join([*kept, *hooks])
     assert fuzz_run_flags(search_case, "darwin", had) == [want, want]
+
+
+@pytest.mark.parametrize(
+    ("task", "argv", "started"),
+    [
+        ("audit:fuzz", [], {"fuzz run", "fuzz coverage"}),
+        ("audit:fuzz", ["build"], {"fuzz build", "fuzz coverage"}),
+        (
+            "audit:go-fuzz",
+            [],
+            {"test -list", "test -fuzz", "test -race", "test -count=1"},
+        ),
+    ],
+)
+def test_what_runs_a_target_is_given_no_repository(
+    search_case: SearchCase, task: str, argv: list[str], started: set[str]
+) -> None:
+    """Every search, merge, replay and listing: git's variables name none (#3943)."""
+    search_case.rust()
+    search_case.go()
+    result = search_case.run_task(task, *argv)
+    assert result.returncode == 0, result.stderr
+    tool = "go-git" if task == "audit:go-fuzz" else "cargo-git"
+    calls = [line.split(": ", 1) for line in search_case.log(tool)]
+    given = {(call, names) for call, names in calls if call in started}
+    assert given == {(call, " ".join(NO_REPOSITORY.values())) for call in started}
 
 
 def test_every_search_build_takes_the_belt_s_profile(search_case: SearchCase) -> None:

@@ -83,6 +83,7 @@ case "$1 $2" in
     echo "llvm-cov: the report's own stdout"
     ;;
   "pgrx test")
+    printf '%s\n' "${GIT_DIR:-}" "${GIT_INDEX_FILE:-}" > "${PLANT_LOG}.git"
     printf '%s|%s|%s\n' "$3" "${BINDGEN_EXTRA_CLANG_ARGS:-}" "${CFLAGS:-}" \
       >> "${PLANT_LOG}.icu"
     echo "test tests::pg_answers ... ok"

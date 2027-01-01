@@ -49,6 +49,7 @@ from belt import (
     stryker_discover,
 )
 from belt import mutants_typescript as mt
+from belt.no_repository import NO_REPOSITORY
 from belt.skipped import Skip
 from belt.stryker_discover import Discovered, Listing, Mutant, Selection
 from tests.support import prop_stryker as stryker
@@ -417,7 +418,7 @@ def test_node_is_given_the_ceiling_after_the_callers_options(
         if given_ is not None:
             patched.setenv("NODE_OPTIONS", given_)
         got = mt.environment()
-        others = {**os.environ}
+        others = os.environ | NO_REPOSITORY
     options = got.pop("NODE_OPTIONS")
     others.pop("NODE_OPTIONS", None)
     assert got == others

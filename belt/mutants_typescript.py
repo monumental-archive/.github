@@ -311,6 +311,7 @@ from belt import (
 )
 from belt import shard as shard_
 from belt.mutation_diff import beside, label
+from belt.no_repository import NO_REPOSITORY
 from belt.skipped import Skip, skipped
 from belt.stryker_discover import Listing, Mutant, Selection, literal
 
@@ -1141,11 +1142,12 @@ def environment() -> dict[str, str]:
 
     Returns:
         The leg's environment, HEAP last in its `NODE_OPTIONS`, where Node
-        takes it over an earlier one.
+        takes it over an earlier one, and git's variables naming no
+        repository (#3943).
 
     """
     given = os.environ.get("NODE_OPTIONS", "")
-    return os.environ | {"NODE_OPTIONS": f"{given} {HEAP}".lstrip()}
+    return os.environ | NO_REPOSITORY | {"NODE_OPTIONS": f"{given} {HEAP}".lstrip()}
 
 
 def gained(output: IO[bytes]) -> Generator[bytes]:

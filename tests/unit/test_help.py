@@ -689,38 +689,6 @@ options:
   --prev-manifest PREV_MANIFEST
                         the pre-bump manifest version
 """,
-    "git-decoy": """\
-usage: belt git-decoy [-h] {plant,run} ...
-
-Run a test suite with git pointed at a decoy repository (#1463).
-
-positional arguments:
-  {plant,run}
-    plant      make the decoy repository in DIR
-    run        run CMD with git aimed at the decoy
-
-options:
-  -h, --help   show this help message and exit
-""",
-    "git-decoy plant": """\
-usage: belt git-decoy plant [-h] decoy
-
-positional arguments:
-  decoy
-
-options:
-  -h, --help  show this help message and exit
-""",
-    "git-decoy run": """\
-usage: belt git-decoy run [-h] decoy ...
-
-positional arguments:
-  decoy
-  command
-
-options:
-  -h, --help  show this help message and exit
-""",
     "go-lint": """\
 usage: belt go-lint [-h] [--fix]
 

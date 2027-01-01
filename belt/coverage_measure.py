@@ -118,6 +118,7 @@ from belt import (
     workflow_command,
 )
 from belt.cargo_env import NO_DEBUG
+from belt.no_repository import NO_REPOSITORY
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence
@@ -597,14 +598,17 @@ def go_leg(leg: Leg) -> list[str]:
         # No `test` task: nothing says what the repository's suite is, so
         # the leg measures `go test ./...` itself, and says so.
         say(f"{leg.label}: go: no test task: measuring `go test ./...`")
-        to_stderr([
-            go,
-            "test",
-            "./...",
-            "-coverpkg=./...",
-            f"-coverprofile={profile}",
-            "-covermode=atomic",
-        ])
+        to_stderr(
+            [
+                go,
+                "test",
+                "./...",
+                "-coverpkg=./...",
+                f"-coverprofile={profile}",
+                "-covermode=atomic",
+            ],
+            os.environ | NO_REPOSITORY,
+        )
     totals = [
         words[COVER_TOTAL].removesuffix("%")
         for words in (
@@ -826,7 +830,7 @@ def rust_branches_leg() -> list[str]:
             "--json",
             "--summary-only",
         ],
-        nightly | {"CARGO_TARGET_DIR": target} | NO_DEBUG,
+        nightly | {"CARGO_TARGET_DIR": target} | NO_DEBUG | NO_REPOSITORY,
     )
     branches = at(
         report_document(report, "the Rust report"), "data", 0, "totals", "branches"

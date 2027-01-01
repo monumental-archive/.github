@@ -72,6 +72,7 @@ from belt import (
     tracked,
     workflow_command,
 )
+from belt.no_repository import NO_REPOSITORY
 from belt.skipped import skipped
 
 MANIFEST = "fuzz/Cargo.toml"
@@ -175,12 +176,13 @@ def environment() -> dict[str, str]:
     COVERAGE_HOOKS stays its error.
 
     Returns:
-        The caller's, with cargo's own release profile; on macOS, each
+        The caller's, with cargo's own release profile and git's
+        variables naming no repository (#3943); on macOS, each
         of COVERAGE_HOOKS allowed after whatever RUSTFLAGS the caller
         set.
 
     """
-    env = os.environ | RELEASE
+    env = os.environ | RELEASE | NO_REPOSITORY
     if sys.platform == "darwin":
         env = linking(env, *(f"-Clink-arg=-Wl,-U,{hook}" for hook in COVERAGE_HOOKS))
     return env

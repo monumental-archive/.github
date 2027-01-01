@@ -128,6 +128,7 @@ from belt import (
     tracked,
     workflow_command,
 )
+from belt.no_repository import NO_REPOSITORY
 from belt.skipped import Skip, skipped
 
 EXIT_USAGE = 2
@@ -819,6 +820,7 @@ def held(ran: Ran, *, audit: bool) -> int:
             *ran.files,
         ],
         os.environ
+        | NO_REPOSITORY
         | {
             "ORG_PROPERTY_SEED": str(ran.dealt.seed),
             "ORG_PROPERTY_RUNS": str(ran.dealt.runs),

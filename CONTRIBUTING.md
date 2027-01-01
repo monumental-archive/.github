@@ -466,6 +466,23 @@ retries, not a failed test.
 [#2809]: https://github.com/monumental-archive/.github/issues/2809
 [#3089]: https://github.com/monumental-archive/.github/issues/3089
 
+### A test's git names its repository
+
+A git call in a test, or in code a test runs, names its repository's
+directory (`git -C <dir>`, or the call's working directory) and is given
+an environment without git's repository-local variables, the list
+`git rev-parse --local-env-vars` prints. git obeys those over the
+directory a command names, and exports `GIT_DIR` to a hook it runs in a
+linked worktree, so a call that inherits them writes into the clone the
+suite was started from ([#3943]).
+
+The belt runs every repository's tests with `GIT_DIR` and
+`GIT_INDEX_FILE` naming no repository (`belt/no_repository.py`), so a
+call that inherits them is red wherever the suite runs: git ends with
+status 128 and names that path.
+
+[#3943]: https://github.com/monumental-archive/.github/issues/3943
+
 ### A copied fixture keeps its source's licence
 
 Property 5 means fixtures captured from elsewhere, and the line that

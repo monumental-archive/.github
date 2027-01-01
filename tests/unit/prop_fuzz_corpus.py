@@ -33,6 +33,7 @@ from hypothesis import strategies as st
 
 from belt import decoded, findings, launcher, lazy_tools
 from belt import fuzz_corpus as fc
+from belt.no_repository import NO_REPOSITORY
 from tests.support import trees
 from tests.support.answering import Answer, Call, answering
 from tests.support.planted import held
@@ -71,7 +72,7 @@ def test_a_build_takes_cargo_s_profile_and_the_caller_s_rest(
     ):
         patched.setattr(sys, "platform", platform)
         got = fc.environment()
-        wanted = os.environ | environ | fc.RELEASE
+        wanted = os.environ | environ | fc.RELEASE | NO_REPOSITORY
     if platform == "darwin":
         hooks = [f"-Clink-arg=-Wl,-U,{hook}" for hook in fc.COVERAGE_HOOKS]
         wanted["RUSTFLAGS"] = " ".join([*([flags] if flags else []), *hooks])

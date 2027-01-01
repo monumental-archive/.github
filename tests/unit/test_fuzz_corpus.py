@@ -47,6 +47,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded, findings, fuzz_corpus, launcher
+from belt.no_repository import NO_REPOSITORY
 from tests.support import shared as support
 from tests.support.answering import Answer, answering
 
@@ -419,7 +420,7 @@ def test_a_fuzz_build_takes_cargo_s_release_profile(
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setenv("CARGO_PROFILE_RELEASE_LTO", "fat")
     monkeypatch.setenv("PLANTED", "kept")
-    assert fuzz_corpus.environment() == os.environ | {
+    assert fuzz_corpus.environment() == os.environ | NO_REPOSITORY | {
         "CARGO_PROFILE_RELEASE_OPT_LEVEL": "3",
         "CARGO_PROFILE_RELEASE_DEBUG": "false",
         "CARGO_PROFILE_RELEASE_STRIP": "none",

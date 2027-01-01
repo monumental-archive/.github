@@ -53,6 +53,7 @@ from belt import (
     tracked,
     workflow_command,
 )
+from belt.no_repository import NO_REPOSITORY
 from belt.skipped import skipped
 
 TASK = "audit:go-fuzz"
@@ -62,6 +63,9 @@ LACKING = "no '--- FAIL: ' line"
 def _lines(argv: list[str], cwd: str) -> list[str]:
     """Ask go for a listing, its errors dropped.
 
+    One of a package's tests is its test program's to print, so go is given
+    what a test is (#3943).
+
     Returns:
         The lines it printed; none when it failed.
 
@@ -69,6 +73,7 @@ def _lines(argv: list[str], cwd: str) -> list[str]:
     done = subprocess.run(
         argv,
         cwd=cwd,
+        env=os.environ | NO_REPOSITORY,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
     )
@@ -104,7 +109,9 @@ class Target:
         workflow_command.say(
             f"{TASK}: {self.name} in {self.package} for {half}s, {mode}"
         )
-        env = os.environ | {"CGO_ENABLED": "1"} if race else None
+        env = os.environ | NO_REPOSITORY
+        if race:
+            env["CGO_ENABLED"] = "1"
         status = fuzz_search.teed(
             [
                 pinned.toolchain("go"),

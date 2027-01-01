@@ -41,6 +41,7 @@ from belt import (
     pytest_run,
     shard,
 )
+from belt.no_repository import NO_REPOSITORY
 from belt.python_source import Comment
 from belt.skipped import Skip
 from belt.tree import MISE
@@ -1134,6 +1135,14 @@ def test_mutmuts_pytest_runs_are_given_the_belts_config_and_no_path() -> None:
     given = mutants_python.environment()
     assert "PYTHONPATH" not in given
     assert given["PYTEST_ADDOPTS"] == shlex.join(["-c", str(pytest_run.CONFIG)])
+
+
+def test_mutmut_is_given_git_s_variables_naming_no_repository(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Its tests run in its own process, so it is given what they are (#3943)."""
+    monkeypatch.setenv("GIT_DIR", "/elsewhere")
+    assert mutants_python.environment().items() >= NO_REPOSITORY.items()
 
 
 def test_pytest_addopts_ends_with_the_belt_s_config_after_the_caller_s(

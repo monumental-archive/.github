@@ -292,6 +292,7 @@ from belt import (
 from belt.cargo_env import INCREMENTAL, NO_DEBUG
 from belt.mutation_diff import beside, label
 from belt.mutation_tools import CARGO_MUTANTS
+from belt.no_repository import NO_REPOSITORY
 from belt.skipped import Skip, skipped
 
 if TYPE_CHECKING:
@@ -323,6 +324,7 @@ DOC_TESTS = ["--cargo-test-arg=--doc"]
 RUN_ENV = {
     **INCREMENTAL,
     **NO_DEBUG,
+    **NO_REPOSITORY,
     "PROPTEST_DISABLE_FAILURE_PERSISTENCE": "1",
 }
 # Why a run was not started, once an earlier one left a tracked file changed.
@@ -942,7 +944,7 @@ def measure(run: Run) -> dict[str, dict[int, int]]:
     """
     folder = run.tests.out / "coverage"
     folder.mkdir()
-    env = {**run.target.env, **NO_DEBUG}
+    env = {**run.target.env, **NO_DEBUG, **NO_REPOSITORY}
     command = [pinned.toolchain("cargo"), "nextest", "run", *run.target.flags]
     with coverage_run.overriding({"CARGO_TARGET_DIR": str(folder)}):
         measured.measure_rust(command, env, folder)
