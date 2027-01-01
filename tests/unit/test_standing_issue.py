@@ -2349,6 +2349,10 @@ def test_a_title_names_a_job(title: str, named: str | None) -> None:
     [
         (["a" * 5999, "b" * 6000], "a" * 5999 + "\n" + "b" * 6000),
         (["a" * 6000, "b" * 6000], "(1 earlier lines not shown)\n" + "b" * 6000),
+        # The last line alone is past the size: its end, and it is counted.
+        (["a" + "b" * 12000], "(1 earlier lines not shown)\n" + "b" * 12000),
+        (["x", "a" + "b" * 12000], "(2 earlier lines not shown)\n" + "b" * 12000),
+        ([], ""),
     ],
 )
 def test_output_of_twelve_thousand_is_whole(lines: list[str], shown: str) -> None:
@@ -2356,12 +2360,20 @@ def test_output_of_twelve_thousand_is_whole(lines: list[str], shown: str) -> Non
     assert standing.ending(lines) == shown
 
 
-def test_a_tail_of_four_thousand_is_whole() -> None:
-    """4,000 characters exactly are kept whole."""
-    lines = ["x" * 1999, "y" * 2000]
-    assert standing.last_lines(lines) == standing.Excerpt(
-        "x" * 1999 + "\n" + "y" * 2000
-    )
+@pytest.mark.parametrize(
+    ("lines", "shown"),
+    [
+        (["x" * 1999, "y" * 2000], "x" * 1999 + "\n" + "y" * 2000),
+        (["x" * 2000, "y" * 2000], "y" * 2000),
+        # The cut falls exactly at the start of a line (#3878).
+        (["x" * 50, "y" * 1000, "z" * 2999], "y" * 1000 + "\n" + "z" * 2999),
+        (["x", "y" + "z" * 4000], "z" * 4000),
+        ([], ""),
+    ],
+)
+def test_a_tail_of_four_thousand_is_whole(lines: list[str], shown: str) -> None:
+    """4,000 characters, line breaks counted, are kept; one more is not."""
+    assert standing.last_lines(lines) == standing.Excerpt(shown)
 
 
 @pytest.mark.parametrize(
