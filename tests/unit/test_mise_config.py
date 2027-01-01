@@ -537,6 +537,29 @@ def test_a_tasks_own_file_says_which_kind_it_is(
     assert mise_config.toolchain_tasks() == {"lint:marked", "test:late"}
 
 
+def test_a_test_task_says_in_its_file_that_it_runs_its_platforms_build(
+    tmp_path: Path,
+) -> None:
+    """The whole line, in a tracked file of the root's task directory (#4014)."""
+    line = "# gate: platform-build\n"
+    files = {
+        "mise-tasks/test/marked": line,
+        "mise-tasks/test/late/_default": f"set -euo pipefail\n{line}",
+        "mise-tasks/test/plain": "",
+        "mise-tasks/test/toolchain": "# gate: repository-toolchain\n",
+        "mise-tasks/test/longer": f"{line.strip()}s\n",
+        "mise/tasks/test/elsewhere": line,
+        "mise-tasks/test/untracked": line,
+    }
+    for name, text in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"#!/usr/bin/env bash\n{text}")
+    listed = [name for name in files if not name.endswith("untracked")]
+    found = mise_config.platform_build_tasks(listed, tmp_path)
+    assert found == {"test:marked", "test:late"}
+
+
 @pytest.fixture
 def standing(
     tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch

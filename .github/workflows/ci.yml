@@ -319,7 +319,8 @@ jobs:
   # in `test`'s closure and per shard of one, each shard named by
   # ORG_SHARD=k/n, which the belt's adapters hand to the task's runner.
   # A leg of one row runs `ci:<leg>` as a laptop does. A Rust test task on
-  # several shards has its rows in test-platform.yml, called below (#3384).
+  # several shards, or whose file says it runs from its platform's build,
+  # has its rows in test-platform.yml, called below (#3384, #4014).
   # Split test rows on Linux x64 keep their coverage data (#3952), and every
   # shard its report of what it ran; the `coverage` job below judges the
   # floor once, over all of that data, and holds the shards' union to each
@@ -1117,9 +1118,11 @@ jobs:
           SAVED: partial-${{ steps.cargo-cache.outputs.cache-primary-key }}
         run: mise run belt -- gate-cache-prune "${SAVED}"
 
-  # A SPLIT RUST TEST TASK IS BUILT ONCE A PLATFORM (#3384), and its shards
-  # run that build. Each shard used to build the whole workspace to run its
-  # share, so a split saved a share of the tests and paid a build a runner.
+  # A PLATFORM'S PACKED TEST TASKS ARE BUILT ONCE (#3384, #4014), and their
+  # shards run that build: a Rust test task on several shards, and every one
+  # whose file carries `# gate: platform-build`. Each row used to build the
+  # whole workspace to run its share, and to keep a cache of it, so a split
+  # saved a share of the tests and paid a build a runner.
   # test-platform.yml holds the two jobs, and it is called once for each
   # platform that has a packed task. A job that needs a matrix waits for
   # every row of it, so two matrices here would hold Linux's shards for

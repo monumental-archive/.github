@@ -314,6 +314,31 @@ def test_the_belts_tasks_are_the_files_of_its_directory(
         }
 
 
+@given(
+    lines=st.lists(
+        st.sampled_from([
+            mise_config.PLATFORM_BUILD,
+            mise_config.TOOLCHAIN,
+            f" {mise_config.PLATFORM_BUILD}",
+            f"{mise_config.PLATFORM_BUILD}s",
+            "x",
+        ]),
+        max_size=4,
+    ),
+    name=SEGMENTS,
+)
+def test_a_task_runs_its_platforms_build_where_its_file_says_so(
+    lines: list[str], name: str
+) -> None:
+    """By the whole line, wherever it stands (#4014)."""
+    path = f"mise-tasks/{name}"
+    with tempfile.TemporaryDirectory() as scratch:
+        trees.write(Path(scratch), {path: "\n".join(["#!x", *lines])})
+        found = mise_config.platform_build_tasks([path], Path(scratch))
+    said = mise_config.PLATFORM_BUILD in lines
+    assert found == ({name.replace("/", ":")} if said else set())
+
+
 # A directory above a task directory, its last part only ending in one's name.
 ABOVE = st.lists(NAME.map("x-{}".format), max_size=2)
 

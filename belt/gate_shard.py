@@ -12,6 +12,8 @@ its own work is split and sharded (#2160, decided with the owner):
                                                  only tools the belt pins
     belt gate-shard run <leg> <task> <k> <n> <first>
                                                  run this row, or the rest of it
+    belt gate-shard build <task> <first>         build and pack what a platform's
+                                                 packed tasks run, by this one
     belt gate-shard union <dir>                  every shard's share is its whole task
     belt gate-shard deal <n>                     print every lint shard's lints
     belt gate-shard deal <n> <k>                 name lint shard k's build caches, to
@@ -115,21 +117,30 @@ the leg is split and its shard where it has several. `plan` and `plan
 mutants` print the first test row's as `test-slot`, so the jobs that
 mutate Go restore the entry the test leg saves, in either workflow.
 
-A SPLIT RUST TEST TASK IS BUILT ONCE A PLATFORM (#3384). In a tree that
-tracks a crate, a test task on several shards has one row more on each
-platform, which builds the task's tests and packs them (belt/shard.py's
-ARCHIVE), and each shard runs its share of that build and compiles
-nothing. The plan still reads no command: a nextest run is the one a crate
-is sharded through, and a task that runs any other is refused where its
-build is asked for (belt/shard_runner.py's `pack`). No row of a matrix can
-wait for another, so each row names its `job` (JOBS): `legs` are the `gate`
-job's, and `builds` and `shards` the two of test-platform.yml, which ci.yml
-calls once for each platform with a packed task, so that no platform waits
-for another's build. `plan` prints `legs` as a matrix, `platforms` as the
-matrix of calls, each with its own two matrices as text, and `rows`, every
-row the union is held to: all but the builds, which run no test. A build
-row is the first of its leg where its task is, and its `slot` is the one
-the task has on one runner, since it compiles the same.
+A PLATFORM'S PACKED TEST TASKS ARE BUILT ONCE (#3384, #4014). A test
+task is packed where its own file carries the line
+`# gate: platform-build` (belt/mise_config.py's PLATFORM_BUILD), and, in
+a tree that tracks a crate, where it is on several shards. A platform with a
+packed task has one row more, which builds the tests and packs them
+(belt/shard.py's ARCHIVE), and each row of a packed task, one on one
+runner included, runs its share of that build and compiles nothing. The
+plan still reads no command: the build row runs the first packed task,
+whose command, its cargo options and the values set on it, says what is
+built; every other command is held to name the same build, and a task
+that runs no nextest is refused where its build is asked for
+(belt/shard_runner.py's `hold_build` and `packable`). A leg that is one
+row in all shares its build with none, and stays `ci:test`, marked or
+not.
+
+No row of a matrix can wait for another, so each row names its `job`
+(JOBS): `legs` are the `gate` job's, and `builds` and `shards` the two of
+test-platform.yml, which ci.yml calls once for each platform with a packed
+task, so that no platform waits for another's build. `plan` prints `legs`
+as a matrix, `platforms` as the matrix of calls, each with its own two
+matrices as text, and `rows`, every row the union is held to: all but the
+builds, which run no test. The build row stands before its first packed
+task, so it is the first of its leg where that task is, and its `slot`,
+which every packed row names, is the leg's one test build.
 
 The plan can fail a gate, never pass one: the first row of a split leg,
 which the plan marks (`first`), re-reads the closure from mise itself and
@@ -256,9 +267,9 @@ BUILDERS = frozenset({"go", "rust"})
 # The lint leg's row on each other platform a Rust repository names (#3361).
 CLIPPY = "lint-platform:rust"
 LEGS = ("lint", "test", "properties")
-# The jobs the rows of a packed task are laid out for, on each platform: the
-# rows that build and pack one, and the shards that run it (#3384). Every
-# other row is `legs`.
+# The jobs the rows of packed tasks are laid out for, on each platform: the
+# row that builds and packs, and the shards that run it (#3384). Every other
+# row is `legs`.
 JOBS = ("builds", "shards")
 # Where each split leg's closure starts, and whether the start's own run
 # is part of the leg (`test`'s is the suite; `ci:properties`'s is an echo).
@@ -621,6 +632,9 @@ def plan(
         shares[leg], defects = leg_shares(leg, named, tasks, len(runs_on))
         red += defects
     crate = not isinstance(rust_lint.manifests(), Skip)
+    packed = mise_config.platform_build_tasks(files, root)
+    if crate:
+        packed |= {task for task, of in shares["test"] if of > 1}
     others = [platform for platform in platforms if platform != home]
     # Each leg on each of its platforms, and the tasks it is there. `ci:lint`
     # runs clippy on `home`, so it has a row of its own on the others (#3361).
@@ -635,18 +649,18 @@ def plan(
             "leg": leg,
             "task": task,
             "shard": k,
-            "of": n,
-            "first": at == 0 and k == 1 and job != "shards",
+            "of": of,
+            "first": at == 0,
             "platform": platform,
             "image": costs.images[platform],
             "job": job,
-            # The build a packed task's rows share, by its artifact's name.
-            "archive": "" if job == "legs" else f"test-build-{platform}-{at}",
+            # The build a platform's packed rows share, by its artifact's name.
+            "archive": "" if job == "legs" else f"test-build-{platform}",
         }
         for leg, platform, share in laid
-        for at, (task, of) in enumerate(share)
-        for job, n in task_jobs(of, packed=crate and leg == "test")
-        for k in range(1, n + 1)
+        for at, (job, task, k, of) in enumerate(
+            leg_rows(share, packed if leg == "test" else set())
+        )
     ]
     for row in rows:
         row["slot"] = slot(row)
@@ -665,17 +679,26 @@ def plan(
     return rows
 
 
-def task_jobs(of: int, *, packed: bool) -> list[tuple[str, int]]:
-    """Name the jobs one task has rows in, and how many in each (#3384).
+def leg_rows(
+    share: list[tuple[str, int]], packed: set[str]
+) -> list[tuple[str, str, int, int]]:
+    """Lay out one leg on one platform: each task's shards, and their build.
+
+    The one row that builds what the packed tasks run is the first of them,
+    and stands before it (#4014).
 
     Returns:
-        Its shards in the one job, or, where they run a packed build, the
-        one row that makes it and the shards.
+        Each row's job, task, shard and the task's shards.
 
     """
-    if packed and of > 1:
-        return [("builds", 1), ("shards", of)]
-    return [("legs", of)]
+    builder = next((task for task, _ in share if task in packed), None)
+    rows: list[tuple[str, str, int, int]] = []
+    for task, of in share:
+        if task == builder:
+            rows.append(("builds", task, 1, 1))
+        job = "shards" if task in packed else "legs"
+        rows += [(job, task, k, of) for k in range(1, of + 1)]
+    return rows
 
 
 def matrix_of(row: dict[str, object]) -> str:
@@ -693,16 +716,19 @@ def slot(row: dict[str, object]) -> str:
     """Name a row's build caches: its leg, its task where split, its shard.
 
     Each row builds what its own work compiles, so each keeps its own
-    (#2049, #2160). A leg of one row is its leg's name alone. A shard that
-    runs a packed build compiles nothing and restores what the build row
-    kept, so it names that row's (#3384, #3460).
+    (#2049, #2160). A leg of one row is its leg's name alone. A platform's
+    build is its packed tasks' together, and a row that runs it compiles
+    nothing and restores what the build row kept, so they name one (#3384,
+    #3460, #4014). Every other name of a split leg ends in a number, so none
+    is that one.
 
     Returns:
-        `test`, `lint-2`, `test-test:unit-3`.
+        `test`, `lint-2`, `test-test:unit-3`, `test-build`.
 
     """
-    leg, task = row["leg"], row["task"]
-    at = 1 if row.get("job") == "shards" else row["shard"]
+    leg, task, at = row["leg"], row["task"], row["shard"]
+    if row.get("job") in JOBS:
+        return f"{leg}-build"
     if task != f"ci:{leg}":
         return f"{leg}-{task}-{at}"
     return f"{leg}-{at}" if row["of"] != 1 else str(leg)
@@ -714,8 +740,8 @@ def label(row: dict[str, object], home: str) -> str:
     A task named as its leg is (the canon's one `test`) is said once,
     and so is a task whose name begins with its leg's and a colon or a
     dash (#2407): `test:unit` already says its leg. A row on any platform
-    but `home`, the canon's own, says which (#2932), and one that builds
-    what its task's shards run says so (#3384).
+    but `home`, the canon's own, says which (#2932), and the one that builds
+    what a platform's packed tasks run names the leg and no task (#4014).
 
     Returns:
         `lint 2/4`, `test`, `test 3/8`, `test:unit`, `test:unit 3/4`,
@@ -724,15 +750,15 @@ def label(row: dict[str, object], home: str) -> str:
 
     """
     leg, task, at, of = row["leg"], row["task"], row["shard"], row["of"]
-    if task in {leg, f"ci:{leg}"}:
+    if row["job"] == "builds":
+        name = f"{leg} build"
+    elif task in {leg, f"ci:{leg}"}:
         name = str(leg)
     elif str(task).startswith((f"{leg}:", f"{leg}-")):
         name = str(task)
     else:
         name = f"{leg} {task}"
     share = f" {at}/{of}" if of != 1 else ""
-    if row["job"] == "builds":
-        share = " build"
     where = f" on {row['platform']}" if row["platform"] != home else ""
     return f"{name}{share}{where}"
 
@@ -1041,8 +1067,11 @@ def run_hand(whose: str, names: list[str], at: int, of: int) -> int:
     return run_tasks([[name] for name in names], {}, report)
 
 
-def run_row(leg: str, task: str, at: int, of: int, *, first: bool) -> int:
+def run_row(leg: str, task: str, named: str, *, first: bool) -> int:
     """Run one row of a split test or properties leg.
+
+    `named` is the shard the row is, k/n, and empty for the row that builds
+    what a platform's packed tasks run, which is none (#4014).
 
     The first row holds the plan's closure to mise's before anything
     runs; a split test leg's first row also runs `build` (where the
@@ -1058,7 +1087,7 @@ def run_row(leg: str, task: str, at: int, of: int, *, first: bool) -> int:
         if leg == "test":
             others = [["build"], ["test:pgrx"]] if "build" in every else [["test:pgrx"]]
     start, _ = STARTS[leg]
-    env = {shard.VARIABLE: f"{at}/{of}", shard.TASK: task}
+    env = {shard.VARIABLE: named, shard.TASK: task}
     # `--skip-deps` applies to a whole `mise run`, so `test`'s own run
     # line goes in a run of its own, beside the one that runs the rest.
     if task != start:
@@ -1169,7 +1198,7 @@ def run(leg: str, task: str, at: int, of: int, *, first: bool) -> int:
         return run_lints(at, of)
     if of == 1 and task in {f"ci:{leg}", CLIPPY}:
         return run_tasks([[task]], {})
-    return run_row(leg, task, at, of, first=first)
+    return run_row(leg, task, f"{at}/{of}", first=first)
 
 
 def language_outputs(leg: str, text: str) -> dict[str, str]:
@@ -1403,6 +1432,17 @@ def union(directory: str) -> int:
     return 0
 
 
+def installed() -> None:
+    """Hold that mise is there to start.
+
+    Raises:
+        findings.RefusedError: it is not on PATH.
+
+    """
+    if shutil.which("mise") is None:
+        raise findings.RefusedError("mise is not on PATH")
+
+
 class Args(argparse.Namespace):
     """The command's arguments, typed as parsed; each mode sets its own."""
 
@@ -1421,10 +1461,9 @@ def main(argv: list[str]) -> int:
     """Plan, run a row, check the union, or print the deal.
 
     Returns:
-        The exit status: mise's for `run`, 2 for a malformed command line.
-
-    Raises:
-        findings.RefusedError: `run` or `deal` with no mise on PATH.
+        The exit status: mise's for `run` and `build`, 2 for a malformed
+        command line. One that starts mise with none on PATH is
+        `installed`'s refusal.
 
     """
     parser = argparse.ArgumentParser(
@@ -1453,6 +1492,9 @@ def main(argv: list[str]) -> int:
     running.add_argument("at", type=arguments.count, metavar="SHARD")
     running.add_argument("of", type=arguments.count, metavar="OF")
     running.add_argument("first", choices=("true", "false"), metavar="FIRST")
+    building = modes.add_parser("build", help="pack a platform's test build")
+    building.add_argument("task")
+    building.add_argument("first", choices=("true", "false"), metavar="FIRST")
     args = parser.parse_args(
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
@@ -1461,8 +1503,11 @@ def main(argv: list[str]) -> int:
         return write_plan(args.language)
     if args.mode == "union":
         return union(args.reports)
-    if args.mode == "run" and not args.task:
+    if args.mode in {"run", "build"} and not args.task:
         parser.error("the task is empty")
+    if args.mode == "build":
+        installed()
+        return run_row("test", args.task, "", first=args.first == "true")
     asked = args.named if args.mode == "deal" else args.at
     if asked is not None and asked > args.of:
         parser.error(f"shard {asked} is past {args.of}")
@@ -1470,8 +1515,7 @@ def main(argv: list[str]) -> int:
     lint = args.mode == "run" and args.leg == "lint" and args.task != "ci:lint"
     if lint and (args.task, args.of) != (CLIPPY, 1):
         parser.error(f"{args.task} of {args.of} is no row of the lint leg")
-    if shutil.which("mise") is None:
-        raise findings.RefusedError("mise is not on PATH")
+    installed()
     if args.mode == "belt-lints":
         return run_belt_lints(args.at, args.of)
     if args.mode == "run":

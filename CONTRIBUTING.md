@@ -119,6 +119,21 @@ executable form:
    repository does not track is missing in both, and the refusal names the
    file (#3589).
 
+   A repository's own test task, a file of its `mise-tasks`, says in the same
+   way that it runs from its platform's build, in the line
+   `# gate: platform-build` (#4014). In the gate, the tasks that say so are
+   built once on each platform, and each runs that build and compiles
+   nothing. Such a task runs `measured cargo nextest run`. All of them name
+   the same cargo options, in the same order, and set the same values on the
+   command (`measured env NAME=value …`), and each chooses its tests in
+   nextest's own words (`-E 'binary(=conformance_jxl)'`), never in cargo's
+   (`--test conformance_jxl`): a task that names another build is red, and the
+   refusal shows both. Any value can decide a build, so a task whose command
+   sets one the others do not carries no such line, and keeps a build of its
+   own. Doc tests are no part of a nextest build, so
+   `test:doc` carries no such line. Where the whole test leg is one job, the
+   line changes nothing.
+
    biome runs once in each kind. `lint:biome` runs before a repository's
    dependencies are installed, so where a `package.json` is tracked it
    leaves out the rules that read them, biome's `project` and `types`
@@ -717,8 +732,9 @@ and keep one; clippy reads what the compiler builds, and runs on each
 platform the repository names (#3361).
 A lint whose task file caches it is skipped where nothing it reads has
 changed since the default branch's last push that ran it (#3462).
-A split Rust test task is built once on each platform, by a row before
-its shards, which run that build and compile nothing (#3384).
+The Rust test tasks that are split, or whose files say
+`# gate: platform-build`, are built once on each platform, by one row before
+their shards, which run that build and compile nothing (#3384, #4014).
 The canon names the image that serves each platform (#2940), and
 supplies the means and the defaults (`mise/gate-shards.toml`), never
 the split.

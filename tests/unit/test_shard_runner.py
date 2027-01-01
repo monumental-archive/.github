@@ -714,6 +714,16 @@ def test_a_command_with_ignore_default_filter_is_refused_by_name(
 
 
 @pytest.mark.usefixtures("machine_pins")
+def test_a_whole_task_may_ignore_the_default_filter(
+    nextest: Nextest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One shard of one is every test, whatever selects them (#4014)."""
+    nextest.enter(monkeypatch, "1/1")
+    asked = ["cargo", "nextest", "run", "--ignore-default-filter", "--workspace"]
+    assert nextest.share(shard_runner.share(asked, 1, 1).command) == TESTS
+
+
+@pytest.mark.usefixtures("machine_pins")
 def test_a_default_profile_of_the_repository_still_holds(
     nextest: Nextest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -829,27 +839,118 @@ def test_cargos_options_are_told_from_nextests(line: str, cargo: str, own: str) 
 def test_a_build_of_no_nextest_run_is_refused(line: str) -> None:
     """No runner, and another one: only nextest packs a build (#3384)."""
     with pytest.raises(findings.RefusedError, match=r".") as refused:
-        shard_runner.pack(line.split(), "/kept/build.tar.zst")
+        shard_runner.pack(line.split(), {}, "/kept/build.tar.zst")
     assert str(refused.value) == (
         f"`{line}` is no `cargo nextest run`, whose build is the only one the belt"
-        " can pack for a task's shards"
+        " can pack, for a test task whose file says `# gate: platform-build` or that"
+        " has several shards"
     )
 
 
-@pytest.mark.usefixtures("machine_pins")
-def test_a_shard_lists_and_runs_the_packed_build(
-    nextest: Nextest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("line", ["cargo test --doc", "pytest tests"])
+def test_a_task_handed_a_build_it_cannot_run_is_refused(line: str) -> None:
+    """A packed task that is not the one that built: in the same words (#4014)."""
+    with pytest.raises(findings.RefusedError, match=r".") as built:
+        shard_runner.pack(line.split(), {}, "/kept/build.tar.zst")
+    with pytest.raises(findings.RefusedError, match=r".") as handed:
+        shard_runner.hold_build(line.split(), {}, "/kept/build.tar.zst")
+    assert str(handed.value) == str(built.value)
+
+
+RUN = ["cargo", "nextest", "run"]
+
+
+@pytest.mark.parametrize(
+    ("asked", "values", "said"),
+    [
+        ("--workspace --test it", {"A": "1"}, "A=1 --workspace --test it"),
+        ("-E all()", {"A": "1"}, "A=1"),
+        ("--locked --workspace", {"A": "1"}, "A=1 --locked --workspace"),
+        (
+            "--workspace --locked",
+            {"A": "1", "RUSTFLAGS": "-Cx"},
+            "A=1 RUSTFLAGS=-Cx --workspace --locked",
+        ),
+        ("--workspace --locked", {"A": "2"}, "A=2 --workspace --locked"),
+        ("--workspace --locked", {}, "--workspace --locked"),
+    ],
+    ids=[
+        "one option more",
+        "no option",
+        "another order",
+        "one value more",
+        "another value",
+        "no value",
+    ],
+)
+def test_a_command_of_another_build_is_refused_by_what_both_ask(
+    asked: str, values: dict[str, str], said: str, tmp_path: Path
 ) -> None:
-    """Both from the archive, put back in the target directory the run names.
+    """It would run a build it did not ask for: options and values, whole (#4014)."""
+    archive = str(tmp_path / "build.tar.zst")
+    own = [*RUN, "--workspace", "--locked", "--no-fail-fast"]
+    shard_runner.pack(own, {"A": "1"}, archive)
+    with pytest.raises(findings.RefusedError, match=r".") as refused:
+        shard_runner.hold_build([*RUN, *asked.split()], values, archive)
+    assert str(refused.value) == (
+        f"the command asks for the build `{said}`, and the one it is handed was made"
+        " with `A=1 --workspace --locked`"
+    )
+    [remedy] = refused.value.detail
+    assert remedy == (
+        "the test tasks that run from a platform's build set the same values on their"
+        " commands and name the same cargo options, in the same order, and choose"
+        " their tests by nextest's own -E; a task that needs another build drops"
+        " `# gate: platform-build`"
+    )
+
+
+def test_a_command_of_the_same_build_is_held_and_let_go(tmp_path: Path) -> None:
+    """Its own tests and another order of its values ask for no other build."""
+    archive = str(tmp_path / "build.tar.zst")
+    shard_runner.pack([*RUN, "--locked"], {"A": "1", "B": ""}, archive)
+    asked = [*RUN, "-E", "all()", "--locked"]
+    shard_runner.hold_build(asked, {"B": "", "A": "1"}, archive)
+
+
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [
+        ("[]", " is not an object"),
+        ('{"values": {}}', ": cargo is not a list"),
+        ('{"cargo": [1], "values": {}}', ": cargo is not a string"),
+        ('{"cargo": []}', ": values is not an object"),
+        ('{"cargo": [], "values": {"A": 1}}', ": A is not a string"),
+    ],
+)
+def test_a_builds_file_off_its_shape_is_refused_by_its_name(
+    text: str, why: str, tmp_path: Path
+) -> None:
+    """No build is taken for the one a command names on a file nobody can read."""
+    archive = str(tmp_path / "build.tar.zst")
+    path = shard_runner.build_file(archive)
+    path.write_text(text)
+    with pytest.raises(decoded.UndecodableError, match=r".") as refused:
+        shard_runner.hold_build(RUN, {}, archive)
+    assert str(refused.value) == f"{path}{why}"
+
+
+@pytest.mark.usefixtures("machine_pins")
+@pytest.mark.parametrize("n", [1, 3])
+def test_a_shard_lists_and_runs_the_packed_build(
+    nextest: Nextest, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, n: int
+) -> None:
+    """All from the archive, put back in the target directory the run names.
 
     That is the environment's the command will run in, which `measured`
     makes, and never this process's. nextest refuses cargo's own options
     beside the archive, so they go to the build alone, and the command's own
-    filter stays (#3384).
+    filter stays (#3384). A task on one runner runs all of its tests so
+    (#4014).
     """
     archive = str(tmp_path / "build.tar.zst")
     asked = ["cargo", "nextest", "run", "--workspace", "-E", "package(beta)"]
-    packing = shard_runner.pack(asked, archive)
+    packing = shard_runner.pack(asked, {}, archive)
     assert packing == [
         *("cargo", "nextest", "archive", "--workspace", "--archive-file", archive)
     ]
@@ -860,13 +961,13 @@ def test_a_shard_lists_and_runs_the_packed_build(
     there = tmp_path / "measured"
     there.mkdir()
     shares: list[list[str]] = []
-    for k in (1, 2):
-        nextest.enter(monkeypatch, f"{k}/2")
+    for k in range(1, n + 1):
+        nextest.enter(monkeypatch, f"{k}/{n}")
         run_in = os.environ | {
             shard.ARCHIVE: archive,
             "CARGO_TARGET_DIR": str(there / "target"),
         }
-        handed = shard_runner.share(asked, k, 2, run_in).command
+        handed = shard_runner.share(asked, k, n, run_in).command
         assert handed[:9] == [
             *("cargo", "nextest", "run", "--archive-file", archive),
             *("--extract-to", str(there), "--extract-overwrite"),
@@ -874,7 +975,7 @@ def test_a_shard_lists_and_runs_the_packed_build(
         ]
         shares.append(nextest.share(handed))
     beta = [unit for unit in TESTS if unit.startswith("beta")]
-    assert shares == shard.deal(beta, 2, {})
+    assert shares == shard.deal(beta, n, {})
 
 
 def test_a_workspace_that_names_no_target_directory_is_said(

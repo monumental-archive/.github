@@ -1094,14 +1094,26 @@ def test_a_nextest_run_behind_env_is_listed_and_run_under_its_values(
 
 
 def test_a_run_its_shards_wait_for_is_built_and_packed_as_it_is_measured(
-    rust: Rust, monkeypatch: pytest.MonkeyPatch
+    rust: Rust, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """No shard, and an archive named: the run's build, in its environment (#3384)."""
-    monkeypatch.setenv(shard.ARCHIVE, "/kept/build.tar.zst")
-    seen = rust.call([*NEXTEST, "--no-fail-fast"])
+    """No shard, and an archive named: the run's build, in its environment (#3384).
+
+    The cargo options of its command, and no word of nextest's, are beside
+    the archive, with every value set on it, a nested `env`'s too (#4014).
+    """
+    archive = tmp_path / "build.tar.zst"
+    monkeypatch.setenv(shard.ARCHIVE, str(archive))
+    behind = ["env", "A=1", "B=x", "env", "A=2"]
+    seen = rust.call([*behind, *NEXTEST, "--no-fail-fast"])
     assert pinned.spelled(seen.argv) == (
-        "cargo nextest archive --workspace --archive-file /kept/build.tar.zst"
+        f"cargo nextest archive --workspace --archive-file {archive}"
     )
+    beside = tmp_path / "build.tar.zst.json"
+    assert decoded.json_file(beside) == {
+        "cargo": ["--workspace"],
+        "values": {"A": "2", "B": "x"},
+    }
+    assert (seen.env["A"], seen.env["B"]) == ("2", "x")
     assert seen.env["CARGO_TARGET_DIR"] == str(rust.target)
     assert seen.env["LLVM_PROFILE_FILE"].startswith(f"{rust.target}/")
     # Built as the gate builds any other: no debugging information, and
@@ -1109,15 +1121,54 @@ def test_a_run_its_shards_wait_for_is_built_and_packed_as_it_is_measured(
     assert seen.env.items() >= (NO_DEBUG | INCREMENTAL | NO_REPOSITORY).items()
 
 
+@pytest.mark.parametrize("named", ["1/1", "1/2"])
+def test_a_row_handed_a_build_runs_from_it_whatever_its_shard(
+    named: str, rust: Rust, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A packed task on one runner packs nothing: it is the 1/1 of its task (#4014)."""
+    archive = tmp_path / "build.tar.zst"
+    shard_runner.pack(NEXTEST, {"A": "1"}, str(archive))
+    monkeypatch.setenv(shard.ARCHIVE, str(archive))
+    monkeypatch.setenv(shard.VARIABLE, named)
+    monkeypatch.setenv("STUB_LISTING", LISTING)
+    seen = rust.call(["env", "A=1", *NEXTEST])
+    assert pinned.spelled(seen.argv[:5]) == (
+        f"cargo nextest run --archive-file {archive}"
+    )
+    assert seen.env["CARGO_TARGET_DIR"] == str(rust.target)
+
+
+@pytest.mark.parametrize("named", ["1/1", "1/2"])
+def test_a_row_whose_command_sets_a_value_the_build_lacks_is_refused(
+    named: str,
+    row: Measured,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    """`RUSTFLAGS` on one task's command is another build, and nothing runs (#4014)."""
+    row.plant(floor=False)
+    archive = tmp_path / "build.tar.zst"
+    shard_runner.pack(NEXTEST, {}, str(archive))
+    row.monkeypatch.setenv(shard.ARCHIVE, str(archive))
+    row.monkeypatch.setenv(shard.VARIABLE, named)
+    command = ["env", "RUSTFLAGS=-Cx", *NEXTEST]
+    assert launcher.ended(lambda: measured.main(command)) == 1
+    assert capsys.readouterr().err.startswith(
+        f"{TASK}: the command asks for the build `RUSTFLAGS=-Cx --workspace`, and the"
+        " one it is handed was made with `--workspace`\n"
+    )
+
+
 def test_another_platforms_build_is_packed_plain(
-    rust: Rust, monkeypatch: pytest.MonkeyPatch
+    rust: Rust, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Its shards measure nothing, so the build they run is not instrumented."""
-    monkeypatch.setenv(shard.ARCHIVE, "/kept/build.tar.zst")
+    archive = tmp_path / "build.tar.zst"
+    monkeypatch.setenv(shard.ARCHIVE, str(archive))
     monkeypatch.setenv(coverage_run.PLATFORM, "windows-x64")
     seen = rust.call(NEXTEST)
     assert pinned.spelled(seen.argv) == (
-        "cargo nextest archive --workspace --archive-file /kept/build.tar.zst"
+        f"cargo nextest archive --workspace --archive-file {archive}"
     )
     assert seen.env == os.environ | NO_DEBUG | INCREMENTAL | NO_REPOSITORY
     assert rust.calls() == []
@@ -1134,7 +1185,8 @@ def test_a_command_with_no_build_to_pack_is_refused(
         "",
         (
             f"{TASK}: `pytest tests` is no `cargo nextest run`, whose build is the"
-            " only one the belt can pack for a task's shards\n"
+            " only one the belt can pack, for a test task whose file says"
+            " `# gate: platform-build` or that has several shards\n"
         ),
     )
 
