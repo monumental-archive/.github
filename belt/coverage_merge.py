@@ -1,4 +1,4 @@
-r"""Gather every gate row's measurement into one run directory (#2160).
+"""Gather every gate row's measurement into one run directory (#2160).
 
     belt coverage-merge <rows-dir> <run-dir>
 
@@ -33,8 +33,7 @@ the whole suite:
                 report of profiles. Each report names a file by its path
                 from the workspace root (coverage_run.py's switch,
                 #3372), the same whatever directory a row's checkout is
-                in. A `\` in that path, as Windows writes it, is read as
-                `/` (#3303).
+                in.
     plpgsql     every row's reports, side by side in one
                 `plpgsql-coverage/` directory, one file per test
                 database (#2163's shape, whose `totals` merges them):
@@ -93,10 +92,7 @@ def add_hits(hits: Hits, record: str, value: str) -> None:
 
 
 def read_lcov(text: str) -> Lcov:
-    r"""Read an lcov tracefile's line and branch records.
-
-    A file is named with `/` whatever wrote the report: a Windows one
-    writes `\`, and the same file on another platform is the same file.
+    """Read an lcov tracefile's line and branch records.
 
     Returns:
         Per source file: hits per line, and hits per branch (line, block,
@@ -117,7 +113,7 @@ def read_lcov(text: str) -> Lcov:
         if record == "SF":
             if value.endswith("\r"):
                 raise decoded.UndecodableError(f"{raw!r} is not an lcov SF record")
-            current = out.setdefault(value.replace("\\", "/"), ({}, {}))
+            current = out.setdefault(value, ({}, {}))
         elif current is None:
             continue
         elif record in {"DA", "BRDA"}:
