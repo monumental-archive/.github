@@ -53,10 +53,9 @@ them have already written the same helper. One row per lane:
 
 - its issue, and its effort where the lane map raises it;
 - its files, as literal paths. "Each module the fix moves" is not a
-  list. Where two lanes edit one file, each row names the headings or
-  the functions it edits there. The same heading or function in both:
-  one of the two builds on the other. Different ones: both build on
-  main;
+  list. Two lanes that edit one file, one function or one heading
+  both build on main: only the same lines conflict, and that is
+  measured when the second pull request opens ("Stacks");
 - each shared piece it builds (a helper, a generator, a reader or a
   fixture another lane uses) and each it uses. A piece has one builder;
 - its block (below).
@@ -74,10 +73,9 @@ gh pr list --state open --limit 200 --json headRefName,files \
 ```
 
 It prints each path that more than one open pull request changes, with
-their branches. A lane that will edit a heading or a function an open
-pull request edits builds on that pull request's branch. Any other
-shared path is no block: it names a pair to test when the lane's pull
-request opens ("Stacks").
+their branches. A shared path is no block, whatever the two edit in
+it: it names a pair to test when the lane's pull request opens
+("Stacks").
 
 Where the batch takes over pull requests that are already open, the
 first act, before the plan, is to take the arm off every one of them
@@ -94,13 +92,12 @@ on main and wait for X" and "after X lands" are none of them. Each is a
 blocked-by link on the issue, and the plan's words say which kind.
 
 - **Builds on** a lane of this batch, or another batch's pull request
-  in the same repository, whose work the lane needs, or which edits a
-  heading or a function the lane edits. The lane starts at once and
-  branches from that branch. It never waits to start, nor for that
-  branch to be green, final or on main.
+  in the same repository, whose work the lane needs, and for no other
+  reason: editing the same file, function or heading is not a need.
+  The lane starts at once and branches from that branch. It never
+  waits to start, nor for that branch to be green, final or on main.
 - **Starts after**, between batches: this batch uses what another
-  builds, or edits a heading or a function another edits, and does not
-  start until that is on main. Only triage
+  builds, and does not start until that is on main. Only triage
   writes one, on a batch and never on a lane.
 - **Holds for** what is outside the batch's reach: another repository's
   release, an owner step. The lane starts all the same: it reads,
