@@ -7,9 +7,10 @@ The properties of `test_python_types.py`'s fixed rows (#3658):
 - Invariance (V): `running` is the second word mypy's version line says,
   and None where it fails or says fewer; a line that is not UTF-8 is
   refused by name.
-- Invariance (V): `check` finds a mypy that ends red, and one that names
-  the config it was given, each apart from the other, and shows its
-  output whatever its bytes.
+- Invariance (V): `check` finds a mypy that reports type errors, refuses
+  one that could not judge with its status, and finds one that names the
+  config it was given, apart from either, and shows its output whatever
+  its bytes.
 - Invariance (V): the command skips with no Python, refuses a mypy that is
   missing or not the pin, refuses two files of one module, and is
   otherwise red exactly when a file holds a seam or a run is red.
@@ -77,14 +78,15 @@ def test_the_version_mypy_says(words: list[bytes], gap: bytes, status: int) -> N
 def test_a_red_run_and_a_config_not_loaded(
     *, said: bytes, warned: bool, status: int
 ) -> None:
-    """Two findings, neither hiding the other."""
+    """The config's finding and the run's ending, neither hiding the other."""
     cfg = Path("/belt/mypy.ini")
     out = said + f"{cfg}: unknown key\n".encode() * warned
     with answering(lambda _: Answer(status, out)):
         ran = ended(TASK, lambda: python_types.check(cfg, "python3", ["a.py"], ""))
-    assert ran.status == int(warned or status != 0)
+    assert ran.status == max(status, int(warned))
     assert ("did not load" in ran.err) == warned
-    assert (f"mypy exited {status}" in ran.err) == (status != 0)
+    assert ("mypy exited 1; findings above" in ran.err) == (status == 1)
+    assert ("mypy exited 2: it could not judge" in ran.err) == (status == 2)
     lines = decoded.lines(decoded.shown_text(out))
     assert ran.out == "".join(f"{line}\n" for line in lines)
 

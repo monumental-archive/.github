@@ -126,14 +126,14 @@ def test_the_delivered_config_missing_is_mypys_refusal(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """No mypy.ini in the belt: mypy names the file and exits 2, red."""
+    """No mypy.ini in the belt: mypy names the file and exits 2, no finding."""
     planted = belt(tmp_path / "belt")
     (planted / "mypy.ini").unlink()
     monkeypatch.setattr(python_types, "MISE", planted)
     done = typed(CLEAN)
-    assert done.status == 1
+    assert done.status == 2
     assert f"mypy: error: Cannot find config file '{planted}/mypy.ini'" in done.out
-    assert f"{TASK}: mypy exited 2; findings above" in done.err
+    assert f"{TASK}: mypy exited 2: it could not judge every file" in done.err
 
 
 def test_the_config_a_finding_is_red(typed: Typed) -> None:
