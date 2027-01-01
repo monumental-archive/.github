@@ -655,6 +655,10 @@ OUTPUT = st.builds(
     st.lists(LINE_TEXT.filter(is_output), max_size=4),
     st.sampled_from([1, 1, 90, 400]),
 )
+# Lines one of which can pass a step's limit in characters alone.
+WIDE = st.builds(
+    widened, st.lists(LINE_TEXT, max_size=4), st.sampled_from([1, 90, 1500])
+)
 MANY = st.sampled_from([1, 1, 90, 1500])
 EXIT = "##[error]Process completed with exit code 1."
 
@@ -670,6 +674,36 @@ def logged(lines: list[str], stamp: str, colour: str) -> str:
 
 
 COLOUR = st.sampled_from(["", "\x1b[36;1m"])
+
+
+def longest_end(lines: list[str], most: int, size: int) -> tuple[int, str]:
+    """Try each run of last lines, the longest first, for one that fits.
+
+    Returns:
+        How many lines are not whole in it, and its text: the last line's
+        end where no run fits.
+
+    """
+    hidden = next(
+        (
+            at
+            for at in range(max(len(lines) - most, 0), len(lines))
+            if sum(map(len, lines[at:])) + len(lines[at + 1 :]) <= size
+        ),
+        len(lines),
+    )
+    return hidden, "\n".join(lines[hidden:]) or "".join(lines[-1:])[-size:]
+
+
+def counted_end(output: list[str]) -> str:
+    """Write a step's output as its issue shows it.
+
+    Returns:
+        The output, or its longest end under the count of the rest.
+
+    """
+    hidden, text = longest_end(output, standing.STEP_LINES, standing.STEP_CHARS)
+    return f"({hidden} earlier lines not shown)\n{text}" if hidden else text
 
 
 class StepLog(NamedTuple):
@@ -716,43 +750,29 @@ def test_the_failing_step_s_output_is_shown(
 ) -> None:
     """Its own lines and its errors, whole, or their end under the count."""
     excerpt = standing.tail(logged(log.lines(), stamp, colour))
-    assert excerpt.step == log.command.strip()
-    whole = [*log.output, "why"]
-    lines = excerpt.text.split("\n")
-    if lines == whole:
-        return
-    count = re.fullmatch(r"\((\d+) earlier lines not shown\)", lines[0])
-    assert count
-    shown = lines[1:]
-    assert whole == [*whole[: int(count[1])], *shown]
-    assert len(shown) <= standing.STEP_LINES
-    assert len("\n".join(shown)) <= standing.STEP_CHARS
-    longer = whole[-len(shown) - 1 :]
-    assert (
-        len(shown) == standing.STEP_LINES
-        or len("\n".join(longer)) > standing.STEP_CHARS
-    )
+    shown = counted_end([*log.output, "why"])
+    assert excerpt == standing.Excerpt(shown, log.command.strip())
+
+
+@given(WIDE, MANY)
+@example(["1" * 50, "2" * 1000, "3" * 10999], 1)
+@example(["0" * 12001], 1)
+def test_a_step_s_output_shows_its_end(printed: list[str], times: int) -> None:
+    """Whole, or its longest end under the count, its last line of any length."""
+    output = printed * times
+    assert standing.ending(output) == counted_end(output)
 
 
 @given(printed=OUTPUT, times=MANY, stamp=STAMP, marked=st.booleans())
 @example(printed=["0" * 4400], times=1, stamp="", marked=False)
+@example(printed=["1" * 50, "2" * 1000, "3" * 2999], times=1, stamp="", marked=False)
 def test_a_log_that_marks_no_step_shows_its_end(
     *, printed: list[str], times: int, stamp: str, marked: bool
 ) -> None:
-    """Its last lines, whole ones, and no step."""
+    """Its longest end that fits, and no step."""
     lines = [*(["##[error]why"] if marked else []), *printed * times]
-    excerpt = standing.tail(logged(lines, stamp, ""))
-    assert excerpt.step is None
-    last = "\n".join(lines[-standing.TAIL_LINES :])
-    assert last.endswith(excerpt.text)
-    if len(last) <= standing.TAIL_CHARS:
-        assert excerpt.text == last
-    elif len(lines[-1]) > standing.TAIL_CHARS:
-        # No whole line fits: the end of the last one.
-        assert excerpt.text == last[-standing.TAIL_CHARS :]
-    else:
-        assert len(excerpt.text) <= standing.TAIL_CHARS
-        assert last.removesuffix(excerpt.text).endswith("\n")
+    _, shown = longest_end(lines, standing.TAIL_LINES, standing.TAIL_CHARS)
+    assert standing.tail(logged(lines, stamp, "")) == standing.Excerpt(shown)
 
 
 @given(st.text(st.sampled_from(["`", "~", " ", "\n", "\r", "a"]), max_size=20))
