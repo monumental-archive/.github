@@ -450,10 +450,10 @@ def test_marked_tasks_on_one_runner_each_share_their_platforms_build(
     plan_state.hold({**CRATE, **task_files(*TASKS)})
     rows = [r for r in plan_state.plan(config) if r["leg"] == "test"]
     assert [
-        (r["job"], r["task"], r["of"], r["platform"], r["slot"], r["archive"])
+        (r["job"], r["task"], r["shard"], r["of"], r["slot"], r["archive"])
         for r in rows
     ] == [
-        (job, task, 1, at, "test-build", f"test-build-{at}")
+        (job, task, 1, 1, "test-build", f"test-build-{at}")
         for at in (X64, ARM)
         for job, task in (("builds", "test:a"), *(("shards", t) for t in TASKS))
     ]
@@ -506,6 +506,24 @@ def test_a_marked_task_that_is_the_whole_leg_is_ci_test(plan_state: Plan) -> Non
     rows = plan_state.plan(files)
     assert packed_rows(rows) == []
     assert [r["task"] for r in rows if r["leg"] == "test"] == ["ci:test"]
+
+
+def test_a_packed_test_task_is_not_packed_in_the_properties_leg(
+    plan_state: Plan,
+) -> None:
+    """A property task `test` depends on too, split in both legs (#4014)."""
+    name = "test:python-properties"
+    config = f'[tasks.test]\ndepends = ["{name}"]\n'
+    counts = f'[test]\n"{name}" = 2\n[properties]\n"{name}" = 2\n'
+    files = plan_state.plant(config, counts)
+    plan_state.hold({**CRATE, "tests/prop_codec.py": ""})
+    rows = [r for r in plan_state.plan(files) if r["task"] == name]
+    assert [(r["leg"], r["job"], r["slot"]) for r in rows] == [
+        ("test", "builds", "test-build"),
+        *[("test", "shards", "test-build")] * 2,
+        ("properties", "legs", f"properties-{name}-1"),
+        ("properties", "legs", f"properties-{name}-2"),
+    ]
 
 
 def test_an_unsplit_one_plans_none(plan_state: Plan) -> None:
