@@ -1,8 +1,8 @@
 """Tests for belt/release/notices_rust.py: what a Rust artifact compiles in.
 
-The rows plant cargo's answer and the toolchain: a stub `cargo` prints
-the row's graph and logs its arguments, and a stub `rustc` names the
-planted sysroot. What is carried of each crate, and refused, is
+The rows plant cargo's answers and the toolchain: a stub `cargo` prints
+the row's metadata and its tree and logs its arguments, and a stub `rustc`
+names the planted sysroot. What is carried of each crate, and refused, is
 test_notices.py's.
 
 THE LIBRARIES ARE REAL (#3612). tests/testdata/release's
@@ -11,19 +11,37 @@ THE LIBRARIES ARE REAL (#3612). tests/testdata/release's
 then its one member `version.lo`, header and all, recorded by run
 52392049574 of this repository on ubuntu-26.04. A library that states
 something else is one of them with that string edited.
+
+SO IS CARGO'S ANSWER FOR A WEAK FEATURE (#3974): testdata/release's
+`cargo-weak-feature/<feature>/` holds what cargo 1.100.1 printed, and 1.97.1
+prints the same bytes, in a workspace of `app` (0BSD), `dep` (Zlib) and
+`other` (MIT), where `app` has
+
+    [features]
+    f = ["dep?/x"]
+    use = ["dep:dep"]
+    [dependencies]
+    dep = { path = "../dep", optional = true }
+    other = { path = "../other" }
+
+`metadata` is `cargo metadata --format-version 1 --locked --filter-platform
+x86_64-unknown-linux-gnu --no-default-features --features <feature>`, and
+`tree` is `cargo tree --locked -e normal --target x86_64-unknown-linux-gnu
+--prefix none --format {p} -p app --no-default-features --features <feature>`.
 """
 
 import json
 import os
 import subprocess
+from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import cargo_workspace, decoded, findings, tree
+from belt import cargo_workspace, findings, tree
 from belt.release import notices, notices_rust
-from tests.unit.release import texts
+from tests.unit.release import stubs, texts
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -37,15 +55,10 @@ ARCHES = ["x86_64", "aarch64"]
 SHIPMENT = notices.Shipment(["tool"], TARGET)
 # The status a stand-in rustc fails with.
 TOOL_FAILED = 3
-CARGO_STUB = """#!/usr/bin/env bash
-printf '%s\\n' "$*" >> "${STUB_LOG}"
-cat "${STUB_METADATA}"
-"""
 RUSTC_STUB = """#!/usr/bin/env bash
 [[ $* == "--print sysroot" ]] || exit 2
 echo "${STUB_SYSROOT}"
 """
-NORMAL, BUILD, DEV = None, "build", "dev"
 
 
 def recorded(arch: str) -> bytes:
@@ -70,13 +83,13 @@ def libc(sysroot: Path, arch: str) -> Path:
 
 
 class Graph:
-    """A graph as cargo's metadata lists it, its crates' sources unpacked."""
+    """Crates as cargo lists them, and the ones it builds, their sources unpacked."""
 
     def __init__(self, root: Path) -> None:
         """Start with no crate, their sources under `root`."""
         self.root = root
         self.packages: list[dict[str, object]] = []
-        self.nodes: list[dict[str, object]] = []
+        self.built: list[dict[str, object]] = []
         self.members: list[str] = []
 
     def add(
@@ -85,51 +98,53 @@ class Graph:
         *files: str,
         licence: str | None = "MIT",
         licence_file: str | None = None,
-        member: bool = False,
-        deps: dict[str, list[str | None]] | None = None,
+        source: str | None = notices_rust.CRATES_IO,
+        built: bool = True,
     ) -> Graph:
-        """Add a crate at 1.0.0, and each dependency by its kinds.
+        """Add a crate at 1.0.0, the workspace's own where it has no source.
 
         Returns:
             This graph.
 
         """
-        source = texts.unpacked(self.root / name, "Cargo.toml", *files)
-        self.packages.append({
+        at = texts.unpacked(self.root / name, "Cargo.toml", *files)
+        package: dict[str, object] = {
             "id": f"{name}-id",
             "name": name,
             "version": "1.0.0",
-            "manifest_path": str(source / "Cargo.toml"),
+            "manifest_path": str(at / "Cargo.toml"),
             "license": licence,
             "license_file": licence_file,
-            "source": None if member else notices_rust.CRATES_IO,
-        })
-        self.nodes.append({
-            "id": f"{name}-id",
-            "deps": [
-                {
-                    "pkg": f"{on}-id",
-                    "dep_kinds": [{"kind": kind, "target": None} for kind in kinds],
-                }
-                for on, kinds in (deps or {}).items()
-            ],
-        })
-        if member:
+            "source": source,
+        }
+        self.packages.append(package)
+        if built:
+            self.built.append(package)
+        if source is None:
             self.members.append(f"{name}-id")
         return self
 
     def document(self) -> dict[str, object]:
-        """Spell the document cargo prints.
+        """Spell the document `cargo metadata` prints.
 
         Returns:
             The metadata.
 
         """
-        return {
-            "packages": self.packages,
-            "workspace_members": self.members,
-            "resolve": {"nodes": self.nodes},
-        }
+        return {"packages": self.packages, "workspace_members": self.members}
+
+    def tree(self) -> str:
+        """Spell what `cargo tree` prints: each crate built, and where it is from.
+
+        Returns:
+            The lines.
+
+        """
+        ours = notices_rust.CRATES_IO
+        return "".join(
+            f"{one['name']} v1.0.0{'' if one['source'] == ours else ' (elsewhere)'}\n"
+            for one in self.built
+        )
 
 
 @pytest.fixture
@@ -137,12 +152,12 @@ def graph(tmp_path: Path) -> Graph:
     """Give a row a tool of the workspace's, which links one crate in.
 
     Returns:
-        The graph, `tool` on `library` and `library` on nothing.
+        The graph, of `tool` and `library`.
 
     """
     return (
         Graph(tmp_path / "sources")
-        .add("tool", licence="0BSD", member=True, deps={"library": [NORMAL]})
+        .add("tool", licence="0BSD", source=None)
         .add("library", "LICENSE")
     )
 
@@ -166,10 +181,12 @@ def cargo(
         repo = texts.unpacked(tmp_path / "repo", "LICENSES/0BSD.txt")
         track(repo)
         monkeypatch.chdir(repo)
-        store.toolchain(tmp_path / "bin" / "cargo", CARGO_STUB)
+        store.toolchain(tmp_path / "bin" / "cargo", stubs.CARGO_ANSWERS)
         store.toolchain(tmp_path / "bin" / "rustc", RUSTC_STUB)
-        metadata = tmp_path / "metadata.json"
-        metadata.write_text(json.dumps(graph.document()))
+        said = tmp_path / "answers"
+        said.mkdir()
+        (said / "metadata").write_text(json.dumps(graph.document()))
+        (said / "tree").write_text(graph.tree())
         sysroot = texts.unpacked(
             tmp_path / "toolchain",
             "share/doc/rust/COPYRIGHT-library.html",
@@ -182,7 +199,7 @@ def cargo(
         path = f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"
         monkeypatch.setenv("PATH", path)
         monkeypatch.setenv("STUB_LOG", str(tmp_path / "log"))
-        monkeypatch.setenv("STUB_METADATA", str(metadata))
+        monkeypatch.setenv("STUB_CARGO", str(said))
         monkeypatch.setenv("STUB_SYSROOT", str(sysroot))
         return sysroot
 
@@ -193,7 +210,7 @@ def test_a_rust_artifact_carries_what_is_compiled_into_it(
     cargo: Callable[[Graph], Path],
     tmp_path: Path,
 ) -> None:
-    """Every crate reached by normal dependencies, once, and no other.
+    """Every crate cargo builds into it, and no other that it lists.
 
     A crate a build script or a test alone needs is not in the binary,
     nor is a crate of the workspace that is not shipped. The
@@ -202,33 +219,21 @@ def test_a_rust_artifact_carries_what_is_compiled_into_it(
     """
     graph = (
         Graph(tmp_path / "sources")
-        .add(
-            "tool",
-            licence="0BSD",
-            member=True,
-            deps={
-                "core": [NORMAL],
-                "left": [NORMAL],
-                "right": [DEV, NORMAL],
-                "script": [BUILD],
-                "harness": [DEV],
-            },
-        )
-        .add("core", licence=None, member=True, deps={"plain": [NORMAL]})
+        .add("tool", licence="0BSD", source=None)
+        .add("core", licence=None, source=None)
         .add("plain", "LICENSE", licence="ISC")
-        .add("other", member=True, deps={"unshipped": [NORMAL]})
+        .add("other", source=None, built=False)
         .add("left", "LICENSE-MIT", "license-apache", licence="MIT/Apache-2.0")
-        .add("right", "NOTICE.txt", licence="(Zlib)", deps={"deep": [NORMAL]})
+        .add("right", "NOTICE.txt", licence="(Zlib)")
         .add(
             "deep",
             "terms.txt",
             licence="Apache-2.0 WITH LLVM-exception",
             licence_file="terms.txt",
-            deps={"left": [NORMAL]},
         )
-        .add("script")
-        .add("harness")
-        .add("unshipped")
+        .add("script", built=False)
+        .add("harness", built=False)
+        .add("unshipped", built=False)
     )
     cargo(graph)
     stage = tmp_path / "stage"
@@ -251,20 +256,84 @@ def test_a_rust_artifact_carries_what_is_compiled_into_it(
     }
 
 
+@pytest.mark.parametrize(
+    ("feature", "licences"),
+    [("f", ["0BSD", "MIT"]), ("use", ["0BSD", "MIT", "Zlib"])],
+)
+def test_a_dependency_a_weak_feature_names_and_nothing_turns_on_is_not_carried(
+    cargo: Callable[[Graph], Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    feature: str,
+    licences: list[str],
+) -> None:
+    """Real cargo's two answers: `dep`, under Zlib, is in under `use` alone.
+
+    `cargo metadata` has it in its graph under both.
+    """
+    cargo(Graph(tmp_path / "sources"))
+    monkeypatch.setenv("STUB_CARGO", str(TESTDATA / "cargo-weak-feature" / feature))
+    shipment = notices.Shipment(["app"], "x86_64-unknown-linux-gnu", feature)
+    notices_rust.owed(shipment, tmp_path / "out")
+    assert sorted(texts.held(tmp_path / "out")) == [
+        f"_texts/{licence}.txt" for licence in licences
+    ]
+
+
+def twins(root: Path, *, crates_io: bool, git: bool) -> Graph:
+    """Lock two crates of one name and version, each built or not.
+
+    Returns:
+        The graph, `tool` and the two.
+
+    """
+    graph = Graph(root).add("tool", source=None)
+    graph.add("twin", "LICENSE", built=crates_io)
+    source = "git+https://example.com/t#0a"
+    graph.add("other", "NOTICE", "COPYING", source=source, built=git)
+    graph.packages[-1]["name"] = "twin"
+    return graph
+
+
 def test_two_crates_of_one_name_and_version_each_keep_their_directory(
     cargo: Callable[[Graph], Path], tmp_path: Path
 ) -> None:
     """Cargo 1.97.1 builds both into one program, from crates.io and from git."""
-    graph = Graph(tmp_path / "sources")
-    graph.add("tool", member=True, deps={"twin": [None], "other": [None]})
-    graph.add("twin", "LICENSE").add("other", "NOTICE", "COPYING")
-    graph.packages[-1] |= {"name": "twin", "source": "git+https://example.com/t#0a"}
-    cargo(graph)
+    cargo(twins(tmp_path / "sources", crates_io=True, git=True))
     out = tmp_path / "out"
     notices_rust.rust(notices.Shipment(["tool"], "x86_64-unknown-linux-gnu"), out)
     carried = {path for path in texts.held(out) if path.startswith("twin@")}
     git = "twin@1.0.0@git%2Bhttps%3A%2F%2Fexample.com%2Ft%230a"
     assert carried == {"twin@1.0.0/LICENSE", f"{git}/COPYING", f"{git}/NOTICE"}
+
+
+def test_two_crates_of_one_name_and_version_that_are_not_built_are_not_carried(
+    cargo: Callable[[Graph], Path], tmp_path: Path
+) -> None:
+    """Neither, where cargo's tree lists none."""
+    cargo(twins(tmp_path / "sources", crates_io=False, git=False))
+    notices_rust.owed(SHIPMENT, tmp_path / "out")
+    assert sorted(texts.held(tmp_path / "out")) == ["_texts/MIT.txt"]
+
+
+@pytest.mark.parametrize("git", [True, False])
+def test_one_built_of_two_crates_of_one_name_and_version_refuses_the_release(
+    cargo: Callable[[Graph], Path], tmp_path: Path, *, git: bool
+) -> None:
+    """By the crate: cargo does not tell which, and neither is a guess."""
+    cargo(twins(tmp_path / "sources", crates_io=not git, git=git))
+    with pytest.raises(findings.RefusedError, match=r"^cargo does not tell which twin"):
+        notices_rust.owed(SHIPMENT, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_shipment_of_no_package_owes_nothing(
+    cargo: Callable[[Graph], Path], graph: Graph, tmp_path: Path
+) -> None:
+    """As a library's is: cargo's answer for no name is every member's."""
+    cargo(graph)
+    notices_rust.owed(notices.Shipment([], TARGET), tmp_path / "out")
+    assert not (tmp_path / "out").exists()
 
 
 @pytest.mark.parametrize("arch", ARCHES)
@@ -276,7 +345,7 @@ def test_a_musl_target_carries_musls_own_notice(
     The toolchain's `COPYRIGHT.html` names musl and does not hold its
     notice, so it is not carried.
     """
-    cargo(Graph(tmp_path / "sources").add("tool", licence="0BSD", member=True))
+    cargo(Graph(tmp_path / "sources").add("tool", licence="0BSD", source=None))
     out = tmp_path / "out"
     notices_rust.rust(notices.Shipment(["tool"], f"{arch}-unknown-linux-musl"), out)
     own = tree.MISE / "toolchain-notices" / "musl" / "1.2.5" / "COPYRIGHT"
@@ -302,7 +371,7 @@ def test_a_target_that_links_no_musl_carries_none(
     cargo: Callable[[Graph], Path], tmp_path: Path, target: str
 ) -> None:
     """Neither its notice nor its licence."""
-    cargo(Graph(tmp_path / "sources").add("tool", licence="0BSD", member=True))
+    cargo(Graph(tmp_path / "sources").add("tool", licence="0BSD", source=None))
     out = tmp_path / "out"
     notices_rust.rust(notices.Shipment(["tool"], target), out)
     assert sorted(texts.held(out)) == [
@@ -403,6 +472,8 @@ def test_cargo_is_asked_for_the_graph_that_was_built(
     notices_rust.rust(notices.Shipment(["tool"], TARGET, features), tmp_path / "out")
     assert (tmp_path / "log").read_text() == (
         f"metadata --format-version 1 --locked --filter-platform {TARGET}{asked}\n"
+        f"tree --locked -e normal --target {TARGET} --prefix none --format {{p}}"
+        f" -p tool{asked}\n"
     )
 
 
@@ -436,7 +507,7 @@ def test_a_toolchain_that_cannot_say_where_it_is_ends_it(
 def test_a_package_the_workspace_lacks_is_refused(graph: Graph, name: str) -> None:
     """A name cargo was not asked about ships nothing silently, or a stranger's."""
     with pytest.raises(findings.RefusedError) as refused:
-        notices_rust.compiled_in(graph.document(), ["tool", name])
+        notices_rust.compiled_in(graph.document(), ["tool", name], Counter())
     assert (str(refused.value), refused.value.annotate) == (
         f"the workspace has no package {name}",
         True,
@@ -527,52 +598,24 @@ def test_a_crate_s_origin_is_one_name(source: str | None, origin: str) -> None:
             "packages[0].license_file is not a path",
         ),
         ({"packages": []}, "workspace_members is not a list"),
-        ({"packages": [], "workspace_members": []}, "resolve is not an object"),
-        (
-            {"packages": [], "workspace_members": [], "resolve": {}},
-            "resolve.nodes is not a list",
-        ),
-        (
-            {
-                "packages": [],
-                "workspace_members": [],
-                "resolve": {"nodes": [{"id": "a", "deps": []}, {}]},
-            },
-            "resolve.nodes[1].deps is not a list",
-        ),
     ],
 )
 def test_metadata_that_is_not_cargo_s_shape_is_refused(
     document: dict[str, object], where: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """By the field, annotated, never walked from a guess."""
+    """By the field, annotated, never read from a guess."""
 
     def answers(_asked: list[str]) -> dict[str, object]:
         return document
 
+    def lists(*_asked: object) -> Counter[tuple[str, str]]:
+        return Counter()
+
     monkeypatch.setattr(cargo_workspace, "metadata", answers)
+    monkeypatch.setattr(cargo_workspace, "tree", lists)
     with pytest.raises(findings.RefusedError) as refused:
         notices_rust.rust(SHIPMENT, Path("unused"))
     assert (str(refused.value), refused.value.annotate) == (
         f"cargo metadata: {where}",
         True,
     )
-
-
-@pytest.mark.parametrize(
-    ("node", "where"),
-    [
-        ("a", "n is not an object"),
-        ({}, "n.deps is not a list"),
-        ({"deps": []}, "n.id is not a string"),
-        ({"deps": ["b"]}, "n.deps[0] is not an object"),
-        ({"deps": [{}]}, "n.deps[0].dep_kinds is not a list"),
-        ({"deps": [{"dep_kinds": ["x"]}]}, "n.deps[0].dep_kinds[0] is not an object"),
-        ({"deps": [{"dep_kinds": [{"kind": None}]}]}, "n.deps[0].pkg is not a string"),
-    ],
-)
-def test_a_node_that_is_not_cargo_s_shape_is_refused(node: object, where: str) -> None:
-    """By the field it lacks."""
-    with pytest.raises(decoded.UndecodableError) as refused:
-        notices_rust.linked(node, "n")
-    assert str(refused.value) == where

@@ -75,7 +75,7 @@ def workspace(root: Path) -> dict[str, object]:
     """Describe the workspace planted at a root: MEMBERS, and what each links in.
 
     Returns:
-        The document, its graph resolved.
+        The document.
 
     """
     ours = [package(n, root / at, member=True) for n, (at, _) in MEMBERS.items()]
@@ -83,18 +83,11 @@ def workspace(root: Path) -> dict[str, object]:
         package(on, root / "registry" / on, member=False) for _, on in MEMBERS.values()
     ]
     ids = [f"{name}-id" for name in MEMBERS]
-    normal = [{"kind": None, "target": None}]
-    linked = [
-        {"id": f"{name}-id", "deps": [{"pkg": f"{on}-id", "dep_kinds": normal}]}
-        for name, (_, on) in MEMBERS.items()
-    ]
-    alone = [{"id": f"{on}-id", "deps": []} for _, on in MEMBERS.values()]
     return {
         "packages": [*ours, *theirs],
         "workspace_members": ids,
         "workspace_default_members": ids,
         "workspace_root": str(root),
-        "resolve": {"nodes": [*linked, *alone]},
     }
 
 
@@ -134,13 +127,17 @@ def sources() -> dict[str, str]:
     return {f"registry/{name}/README.md": "none\n" for name in names}
 
 
-def tools(root: Path, licence: str = "MIT") -> Answer:
+def tools(call: Call, root: Path, licence: str = "MIT") -> Answer:
     """Spell cargo's answer for the planted workspace, `library` under a licence.
 
     Returns:
-        It.
+        Its metadata; for its tree, the member asked for and what it links in.
 
     """
+    if call.argv[1] == "tree":
+        name = call.after("-p")
+        at, on = MEMBERS[name]
+        return Answer(out=f"{name} v1.0.0 ({root / at})\n{on} v1.0.0\n".encode())
     document = json.dumps(workspace(root))
     return Answer(out=document.replace('"MIT"', json.dumps(licence)).encode())
 
@@ -161,7 +158,7 @@ def judge(
 
         def answer(call: Call) -> Answer:
             if call.program == "cargo":
-                return tools(root, licence)
+                return tools(call, root, licence)
             assert call.argv[:2] == ["go", "list"]
             if call.argv[2] == "-deps":
                 module = root / "registry" / "module"
@@ -190,7 +187,7 @@ def test_a_package_with_no_licence_file_is_named_before_any_build() -> None:
     did, calls = judge(planted(publish("rust-binary", TWO)))
     assert did == (1, "", unlicensed("library@1.0.0"))
     assert platforms(calls) == [APPLE, MSVC]
-    assert {call.argv[1] for call in calls} == {"metadata"}
+    assert {call.argv[1] for call in calls} == {"metadata", "tree"}
 
 
 def test_the_refusals_are_one_group() -> None:
@@ -199,7 +196,7 @@ def test_the_refusals_are_one_group() -> None:
     with trees.standing(files, untracked=sources()) as root:
         words = "^licence texts a release owes$"
         with (
-            answering(lambda _: tools(root), real=["git", "yq"]),
+            answering(lambda call: tools(call, root), real=["git", "yq"]),
             pytest.RaisesGroup(findings.RefusedError, match=words),
         ):
             notices_owed.main([])
@@ -286,8 +283,17 @@ def test_a_pgrx_crate_is_judged_at_each_major(majors: str, features: list[str]) 
     assert did == (1, "", unlicensed("extended@1.0.0"))
     linux = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
     assert platforms(calls) == linux * len(features)
-    asked = [c.after("--features") for c in calls if "--features" in c.argv]
-    assert asked == [feature for feature in features for _ in linux]
+    asked = [
+        (call.argv[1], call.after("--features"))
+        for call in calls
+        if "--features" in call.argv
+    ]
+    assert asked == [
+        (command, feature)
+        for feature in features
+        for _ in linux
+        for command in ("metadata", "tree")
+    ]
 
 
 GO = publish("go-binary", 'go-targets = "linux-amd64,darwin-arm64"')
@@ -338,7 +344,7 @@ def test_each_shipment_is_declared_with_its_language() -> None:
 
         def answer(call: Call) -> Answer:
             is_go = call.program == "go"
-            return Answer(out=b"example.com/a\n") if is_go else tools(root)
+            return Answer(out=b"example.com/a\n") if is_go else tools(call, root)
 
         with answering(answer, real=["git", "yq"]):
             found = notices_owed.declared()

@@ -181,11 +181,9 @@ def tree(
     except decoded.UndecodableError as bad:
         raise findings.RefusedError("cargo tree did not give text", [str(bad)]) from bad
     # A blank line stands between the trees of two packages.
-    crates = dict.fromkeys(
-        line.removesuffix(REPEATED) for line in decoded.lines(text) if line
-    )
+    crates = {line.removesuffix(REPEATED) for line in decoded.lines(text) if line}
     found: Counter[tuple[str, str]] = Counter()
-    for line in crates:
+    for line in sorted(crates):
         crate = CRATE.fullmatch(line)
         if crate is None:
             raise findings.RefusedError(f"cargo tree printed no crate: {line}")
