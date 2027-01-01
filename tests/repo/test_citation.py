@@ -1,7 +1,8 @@
 """fix:citation on the canon's own files (#316, #327, #1589).
 
 Read from the canon's tracked tree: its stamped CITATION.cff renders
-unchanged from its own REUSE.toml and .badge-states. The command's own
+unchanged from its own REUSE.toml and .badge-states, where its own
+self-publish.yml mints a DOI (#3886). The command's own
 rows are tests/unit/test_citation.py's, whose planted repository this
 row uses.
 """
@@ -48,7 +49,12 @@ def test_the_canons_stamped_citation_renders_unchanged(
     names two expressions (#1589), so its licence is the `licence`
     line beside it.
     """
-    names = ("REUSE.toml", ".badge-states", "CITATION.cff")
+    names = (
+        "REUSE.toml",
+        ".badge-states",
+        "CITATION.cff",
+        ".github/workflows/self-publish.yml",
+    )
     files = {name: (repo_support.CANON / name).read_text() for name in names}
     repo.plant(files)
     status, out, err = run(capfd)
