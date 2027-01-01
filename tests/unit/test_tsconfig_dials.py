@@ -26,7 +26,6 @@ from tests.support.tsconfig_dials import FLAGS_FILE, TASK, command, judged, pass
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests.support import shared as support
 
 ABSENT = (
     '"strict" is absent — the belt forces it for tsc, but every other'
@@ -370,38 +369,13 @@ def test_a_broken_level_and_a_broken_config_are_both_said(
     assert "tsc did not resolve to JSON" in err
 
 
-@pytest.fixture
-def planted(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    as_task: Callable[[str], None],
-    track: support.Track,
-) -> Callable[[dict[str, str]], None]:
-    """Stand each row in a tracked tree of its files, as the task does.
-
-    Returns:
-        A function that plants and tracks `files`, then steps in.
-
-    """
-
-    def plant(files: dict[str, str]) -> None:
-        as_task(TASK)
-        for name, text in files.items():
-            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
-            (tmp_path / name).write_text(text)
-        track(tmp_path)
-        monkeypatch.chdir(tmp_path)
-
-    return plant
-
-
 def test_no_tracked_tsconfig_is_a_skip(
     capfd: pytest.CaptureFixture[str],
-    planted: Callable[[dict[str, str]], None],
+    tsc_projects: Callable[[dict[str, str]], None],
     tmp_path: Path,
 ) -> None:
     """An untracked config is not a project."""
-    planted({"README": "x\n"})
+    tsc_projects({"README": "x\n"})
     (tmp_path / "tsconfig.json").write_text("{")
     status = command()
     out, err = capfd.readouterr()
@@ -410,20 +384,20 @@ def test_no_tracked_tsconfig_is_a_skip(
 
 def test_a_project_at_the_level_is_green(
     capfd: pytest.CaptureFixture[str],
-    planted: Callable[[dict[str, str]], None],
+    tsc_projects: Callable[[dict[str, str]], None],
     required: dict[str, bool],
 ) -> None:
     """Every dial stated: its one line, and 0 from the command itself."""
-    planted({"tsconfig.json": json.dumps({"compilerOptions": required})})
+    tsc_projects({"tsconfig.json": json.dumps({"compilerOptions": required})})
     status = tsconfig_dials.main([])
     assert (status, capfd.readouterr()) == (0, (passed(), ""))
 
 
 def test_a_project_below_the_level_is_named_then_counted(
-    capfd: pytest.CaptureFixture[str], planted: Callable[[dict[str, str]], None]
+    capfd: pytest.CaptureFixture[str], tsc_projects: Callable[[dict[str, str]], None]
 ) -> None:
     """Its own finding, then the count."""
-    planted({"tsconfig.json": '{"compilerOptions": {"strict": true}}\n'})
+    tsc_projects({"tsconfig.json": '{"compilerOptions": {"strict": true}}\n'})
     status = command()
     out, err = capfd.readouterr()
     lines = err.splitlines()

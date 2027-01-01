@@ -14,9 +14,7 @@ tests/repo/test_lychee_findings.py's.
 
 import json
 import os
-import sys
-from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 import pytest
 
@@ -24,20 +22,14 @@ from belt import findings, launcher, lychee_findings
 from belt.skipped import Skip
 from belt.tree import MISE
 from tests.support import shared as support
-from tests.support.lychee_findings import NOT_FOUND, TASK, records
+from tests.support.findings_adapter import Adapter, records
+from tests.support.lychee_findings import NOT_FOUND, TASK
+from tests.support.stub_tool import StubTool
 
 if TYPE_CHECKING:
-    from tests.support import standins
+    from pathlib import Path
 
-STUB = """\
-import os, sys
-with open(os.environ["STUB_LOG"], "a") as log:
-    log.write("\\t".join(sys.argv[1:]) + "\\n")
-print("stub lychee: checking", file=sys.stderr)
-with open(os.environ["STUB_DOC"]) as doc:
-    sys.stdout.write(doc.read())
-sys.exit(int(os.environ["STUB_RC"]))
-"""
+    from tests.support import standins
 
 
 def entry(url: str, text: str, line: int) -> dict[str, object]:
@@ -85,68 +77,38 @@ def refused(file: Path, stderr: str) -> None:
     assert f"{TASK}: {got[0]['message']}\n" in stderr
 
 
-class Adapter:
+class Lychee(Adapter):
     """The adapter over a stub lychee, in a tree tracking `a.md`."""
 
     def __init__(
-        self,
-        tmp_path: Path,
-        *,
-        env: support.Env,
-        track: support.Track,
-        store: standins.Store,
+        self, tmp_path: Path, track: support.Track, *, env: support.Env, tool: StubTool
     ) -> None:
-        """Lay out a stub lychee, its log, the findings file and the tree."""
-        self.make_env = env
-        self.dir = Path(str(tmp_path))
-        self.tree = self.dir / "tree"
+        """Lay out the tree beside the stub."""
+        super().__init__(tmp_path, TASK, env=env, tool=tool)
+        self.track = track
+        self.tree = tmp_path / "tree"
         self.tree.mkdir()
         (self.tree / "a.md").write_text("# a\n")
-        self.track = track
-        self.bin = self.dir / "bin"
-        store.plant(self.bin / "lychee", f"#!{sys.executable}\n{STUB}")
-        self.log = self.dir / "lychee.log"
-        self.doc = self.dir / "doc.json"
-        self.file = self.dir / "findings" / "job.jsonl"
 
+    @override
     def enter(self, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> None:
-        """Stand in the row's directory as a task runs the adapter, under `env`."""
-        for name, value in env.items():
-            monkeypatch.setenv(name, value)
+        """Track the tree first: the command reads the files git does."""
         self.track(self.tree)
-        monkeypatch.chdir(self.tree)
-
-    def answer(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        document: str,
-        status: int,
-        path: str | None = None,
-    ) -> None:
-        """Have the stub answer `document` and `status` when the adapter runs."""
-        self.doc.write_text(document)
-        env = self.make_env(
-            PATH=path or f"{self.bin}{os.pathsep}{os.environ['PATH']}",
-            ORG_FINDINGS=str(self.file),
-            MISE_TASK_NAME=TASK,
-            STUB_LOG=str(self.log),
-            STUB_DOC=str(self.doc),
-            STUB_RC=str(status),
-        )
-        self.enter(monkeypatch, env)
+        super().enter(monkeypatch, env)
 
 
 @pytest.fixture
 def adapter(
     tmp_path: Path, env: support.Env, track: support.Track, store: standins.Store
-) -> Adapter:
-    """Give each row its own Adapter.
+) -> Lychee:
+    """Give each row its own Lychee.
 
     Returns:
-        The row's Adapter.
+        The row's Lychee.
 
     """
-    return Adapter(tmp_path, env=env, track=track, store=store)
+    tool = StubTool(tmp_path, "lychee", "stub lychee: checking", store)
+    return Lychee(tmp_path, track, env=env, tool=tool)
 
 
 def checked() -> int:
@@ -160,7 +122,7 @@ def checked() -> int:
 
 
 def test_one_broken_link_is_one_record(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Lychee, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """One entry: one record, the line in the detail, lychee's 2."""
     doc = report({"a.md": [entry("file:///t/missing.md", NOT_FOUND, 3)]})
@@ -186,7 +148,7 @@ def test_one_broken_link_is_one_record(
 
 
 def test_a_clean_report_records_nothing(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Lychee, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """An empty `error_map`: no record, lychee's 0."""
     adapter.answer(monkeypatch, report({}), 0)
@@ -198,7 +160,7 @@ def test_a_clean_report_records_nothing(
 
 
 def test_every_entry_is_a_record_in_order(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Lychee, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Two files, three entries: three records in the report's order."""
     doc = report({
@@ -221,7 +183,7 @@ def test_every_entry_is_a_record_in_order(
 
 
 def test_an_unknown_shape_is_refused_by_name(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Lychee, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A report with no `error_map`: refused by name, exit 1, its one record."""
     adapter.answer(monkeypatch, '{"fail_map": {}}', 2)
@@ -237,7 +199,7 @@ def test_an_unknown_shape_is_refused_by_name(
 
 
 def test_output_that_is_not_json_is_refused_by_name(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Lychee, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A human report: refused with lychee's status, exit 1."""
     adapter.answer(monkeypatch, "[a.md]:\n  [ERROR] missing.md\n", 2)
@@ -249,7 +211,7 @@ def test_output_that_is_not_json_is_refused_by_name(
 
 
 def test_a_malformed_entry_records_none(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Lychee, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """One entry without a line: refused, none of the report's recorded."""
     bad = entry("file:///t/x.md", NOT_FOUND, 4)
@@ -333,7 +295,7 @@ def test_each_unread_field_is_named(output: bytes, why: str) -> None:
 
 
 def test_lychee_s_status_is_the_exit(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Lychee, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A 3 from lychee with an empty report exits 3."""
     adapter.answer(monkeypatch, report({}), 3)
@@ -344,7 +306,7 @@ def test_lychee_s_status_is_the_exit(
 
 
 def test_the_tracked_markdown_is_handed_after_the_delivered_config(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Lychee, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`lychee --format json`, the task's options, then the files, once."""
     (adapter.tree / "b.markdown").write_text("# b\n")
@@ -355,7 +317,7 @@ def test_the_tracked_markdown_is_handed_after_the_delivered_config(
     _out, err = capfd.readouterr()
     assert status == 0, err
     config = str(MISE / "lychee.toml")
-    assert [line.split("\t") for line in adapter.log.read_text().splitlines()] == [
+    assert [line.split("\t") for line in adapter.tool.log.read_text().splitlines()] == [
         [
             "--format",
             "json",
@@ -370,7 +332,7 @@ def test_the_tracked_markdown_is_handed_after_the_delivered_config(
 
 
 def test_no_markdown_tracked_is_the_task_s_skip(
-    adapter: Adapter, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+    adapter: Lychee, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Nothing to check: the task's own line, exit 0, lychee never started."""
     (adapter.tree / "a.md").unlink()
@@ -381,7 +343,7 @@ def test_no_markdown_tracked_is_the_task_s_skip(
         0,
         (f"{TASK}: no markdown tracked, skipped\n", ""),
     )
-    assert not adapter.log.exists()
+    assert not adapter.tool.log.exists()
 
 
 @pytest.mark.parametrize(
@@ -394,14 +356,14 @@ def test_no_markdown_tracked_is_the_task_s_skip(
 def test_a_lychee_that_cannot_start_is_refused(
     directory: str,
     refusal: tuple[int, str],
-    adapter: Adapter,
+    adapter: Lychee,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Refused by its name for the system's reason, its one record."""
     status, why = refusal
     git = support.git_only(adapter.dir / "git")
-    adapter.log.touch()
+    adapter.tool.log.touch()
     path = f"{git}{os.pathsep}{adapter.dir / directory}"
     adapter.answer(monkeypatch, report({}), 0, path=path)
     got = checked()
