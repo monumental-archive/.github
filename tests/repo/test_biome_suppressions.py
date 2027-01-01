@@ -1,10 +1,10 @@
 """The belt's real `lint:biome` on a biome ignore (#2137, #2706, #3610).
 
 Each row plants a scaffolded tree and runs the task through mise: the
-`-all` and `-start`/`-end` plants are red by file, line and remedy,
-and a one-line ignore that suppresses a finding, or the form inside a
-string, is clean. Those rows are the before/after test: before the
-helper, `lint:biome` was green on both red plants. The helper's own
+`-all` and `-start`/`-end` plants are red by file, line and remedy, and
+so is the form inside a string (#3863); a one-line ignore that suppresses
+a finding is clean. Before the helper, `lint:biome` was green on every
+red plant. The helper's own
 rows are tests/unit/test_biome_suppressions.py's.
 
 Two rows hold which ignores the task judges (#3610), nothing being
@@ -160,9 +160,9 @@ def test_a_one_line_ignore_is_clean(env: support.Env) -> None:
     assert_clean(ONE_LINE, env=env)
 
 
-def test_the_form_in_a_string_is_clean(env: support.Env) -> None:
-    """Text in a literal is not a suppression."""
-    assert_clean(IN_STRING, env=env)
+def test_the_form_in_a_string_is_red(env: support.Env) -> None:
+    """A line is refused by its words, a comment or not (#3863)."""
+    assert_red(IN_STRING, "src/plant.ts:1: biome-ignore-all", env=env)
 
 
 def test_a_package_import_is_not_judged_before_the_install(env: support.Env) -> None:

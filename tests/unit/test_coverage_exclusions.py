@@ -2,10 +2,10 @@
 
 One row per marker the lint refuses, each asserting the finding's
 file, line and rule, not just the status. A Rust attribute is found
-wherever it stands and however it is laid out (#3838). Then where a
-marker does NOT count: quoted in a string literal it is text (Python and
-Rust by the belt's reader of each, the other languages by removing the
-line's quoted text first), a file git does not track and a tracked
+wherever it stands and however it is laid out (#3838), and a marker in a
+script or in Go by its words on the line, a comment or not (#3863). Then
+where a marker does NOT count: quoted in a string literal of Python or
+Rust it is text, by the belt's reader of each, a file git does not track and a tracked
 `vendor/` tree are never read, and a tree with none of the languages
 skips. The task's file is the one command (#2706), so each row calls its
 `main` in this process, in a repository the row makes and tracks. The
@@ -62,13 +62,12 @@ MARKERS = [
     ("a.go", "package a\n\nfunc f() {} // coverage:ignore\n", "go: coverage:ignore"),
 ]
 
-# The same markers, quoted: text in a string, not an exclusion.
+# The same markers, quoted, in the languages the belt has a reader of: text
+# in a string, not an exclusion.
 QUOTED = [
     ("a.py", f'FIXTURE = "x = 1  {PRAGMA} cover"\n'),
     ("a.py", f'FIXTURE = """\n{PRAGMA} cover\n"""\n'),
     ("a.rs", 'const S: &str = "#[coverage(off)]";\n'),
-    ("a.ts", 'const s = "/* istanbul ignore next */";\n'),
-    ("a.go", 'package a\n\nvar s = "// coverage:ignore"\n'),
     ("a.rs", 'const S: &str = "\n#[coverage(off)]\n";\n'),
     ("a.rs", "/// #[coverage(off)]\nfn f() {}\n"),
     ("a.rs", "/*\n#[cfg(coverage)]\n*/\n"),
@@ -166,7 +165,7 @@ def test_a_quoted_marker_is_text_not_an_exclusion(
     body: str,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
-    """A marker inside a string literal is not a finding, in any language."""
+    """A marker inside a literal of Python or Rust is not a finding."""
     markers.plant(name, body)
     status = ce.main([])
     err = capfd.readouterr().err
@@ -360,30 +359,111 @@ def test_a_finding_names_the_standard_in_full(
             '  The testing standard forbids them (CONTRIBUTING.md, "No number\n'
             '  can be bought"): an excluded line is a bought number. Test the\n'
             "  code, or delete code no test can reach. There is no allow-list.\n"
+            "  Where the words in a script or in Go are no marker, write the\n"
+            "  text so that the line does not hold them.\n"
         ),
     )
 
 
+def test_python_that_does_not_tokenize_is_read_by_the_line(tmp_path: Path) -> None:
+    """The marker is found on its own line."""
+    path = tmp_path / "a.py"
+    path.write_text(f'x = "open\n{PRAGMA} cover\n')
+    assert ce.scan(str(path)) == [ce.Finding(str(path), 2, "python: pragma no cover")]
+
+
 @pytest.mark.parametrize(
-    "row",
+    ("name", "body", "line", "rule"),
     [
-        # Python that does not tokenize is read line by line.
-        ("a.py", f'x = "open\n{PRAGMA} cover\n', "python: pragma no cover"),
-        # Quoted text goes, and the marker right after it stays a word.
-        ("a.go", '//go:build "x"coverage\n', "go: build constraint on coverage"),
+        pytest.param(
+            "a.tsx",
+            "const a = <p>don't</p>; /* v8 ignore next */ const b = <p>isn't</p>;\n",
+            1,
+            "script: v8 ignore",
+            id="between apostrophes in JSX text",
+        ),
+        pytest.param(
+            "a.ts",
+            "const r = /'/; /* v8 ignore next */ const s = /'/;\n",
+            1,
+            "script: v8 ignore",
+            id="between quotes in regexes",
+        ),
+        pytest.param(
+            "a.ts",
+            "/*\n v8 ignore next\n*/\n",
+            2,
+            "script: v8 ignore",
+            id="a block comment's later line",
+        ),
+        pytest.param(
+            "a.ts",
+            'const s = "istanbul ignore next";\n',
+            1,
+            "script: istanbul ignore",
+            id="a script's string",
+        ),
+        pytest.param(
+            "a.js",
+            "const s = `c8  ignore`;\n",
+            1,
+            "script: c8 ignore",
+            id="a script's template",
+        ),
+        pytest.param(
+            "a.ts",
+            "const s = /node:coverage ignore/u;\n",
+            1,
+            "script: node:coverage ignore",
+            id="a script's regex",
+        ),
+        pytest.param(
+            "a.go",
+            'package a\n\nvar s = "coverage:ignore"\n',
+            3,
+            "go: coverage:ignore",
+            id="a Go string",
+        ),
+        pytest.param(
+            "a.go",
+            "package a\n\n/* coverage:ignore */\n",
+            3,
+            "go: coverage:ignore",
+            id="a Go block comment",
+        ),
+        pytest.param(
+            "a.go",
+            "//go:build `x` && coverage && `y`\n",
+            1,
+            "go: build constraint on coverage",
+            id="a build constraint between quotes",
+        ),
     ],
 )
-def test_a_marker_read_line_by_line_is_located(
-    row: tuple[str, str, str],
-    markers: Markers,
-    capfd: pytest.CaptureFixture[str],
+def test_a_script_or_go_marker_is_refused_by_its_words(
+    tmp_path: Path, name: str, body: str, line: int, rule: str
 ) -> None:
-    """Each is found on its own line, in its own file."""
-    name, body, rule = row
-    markers.plant(name, body)
-    assert ce.main([]) == 1
-    line = len(body.splitlines())
-    assert f"{TASK}: {name}:{line}: {rule}\n" in capfd.readouterr().err
+    """On the line that holds them, a comment or not (#3863)."""
+    path = tmp_path / name
+    path.write_text(body)
+    assert ce.scan(str(path)) == [ce.Finding(str(path), line, rule)]
+
+
+@pytest.mark.parametrize(
+    ("name", "body"),
+    [
+        pytest.param("a.ts", "// v8 ignored\n// v8ignore\n", id="other words"),
+        pytest.param("a.go", "// coverage:ignored\n", id="a longer word"),
+        pytest.param("a.go", "x := a+build(coverage)\n", id="no build constraint"),
+    ],
+)
+def test_a_line_without_the_words_is_no_marker(
+    tmp_path: Path, name: str, body: str
+) -> None:
+    """Words near a marker's are text."""
+    path = tmp_path / name
+    path.write_text(body)
+    assert ce.scan(str(path)) == []
 
 
 def test_a_file_not_utf8_is_still_read(

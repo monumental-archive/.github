@@ -3,11 +3,13 @@
 The properties of `test_coverage_exclusions.py`'s fixed rows (#1548),
 over generated sources in each language it reads:
 
-- Invariance (V): a marker is a finding exactly when it is a comment,
-  at the line it is written on, however its case and spacing are
+- Invariance (V): a Python pragma is a finding exactly when it is a
+  comment, at the line it is written on, however its case and spacing are
   spelt; the same text inside a string literal never is, and a
   character that ends a line for Python's own split and not for git
   moves no line.
+- Invariance (V): a script or a Go file is refused exactly where a line of
+  it holds a marker's words, for any text around them (#3863).
 - Invariance (V): a Rust attribute that holds a marker is a finding
   wherever it stands in the code and however it is laid out, on the line
   it opens (#3838); quoted, it is none.
@@ -49,22 +51,8 @@ def draw_python_marker(draw: st.DrawFn) -> str:
 python_marker = st.composite(draw_python_marker)
 
 
-# Per by-line language: a marker comment, and a code line it may follow.
-LINE_MARKERS = {
-    ".ts": (
-        [
-            "// istanbul ignore next",
-            "/* c8 ignore start */",
-            "// v8 ignore",
-            "/* node:coverage ignore next */",
-        ],
-        "x();",
-    ),
-    ".go": (["//go:build !coverage", "// coverage:ignore"], "x := 1"),
-}
-# A pragma inside a string, and a marker quoted in code.
+# A pragma inside a string.
 QUOTED_PRAGMA: list[tuple[str, str]] = [("string", "# pragma: no cover")]
-QUOTED_MARKER: list[tuple[str, int]] = [("string", 0)]
 
 
 # A Python pragma counts as a comment only.
@@ -91,32 +79,43 @@ def test_comments_count_strings_do_not(rows: list[tuple[str, str]]) -> None:
     assert found_lines == expected, lines
 
 
-# The languages read by the line: a quoted marker is not a marker.
-@given(
-    st.sampled_from(sorted(LINE_MARKERS)),
-    st.lists(
-        st.tuples(st.sampled_from(["comment", "string", "plain"]), st.integers(0, 3)),
-        max_size=8,
-    ),
-)
-@example(".ts", QUOTED_MARKER)
-def test_quoted_markers_never_count(suffix: str, rows: list[tuple[str, int]]) -> None:
-    """Every marker line is found; the same text quoted is not."""
-    markers, code = LINE_MARKERS[suffix]
+# The words of each marker read by the line, and the rule they break.
+WORDS = {
+    ".ts": [
+        ("istanbul ignore", "script: istanbul ignore"),
+        ("c8 \t ignore", "script: c8 ignore"),
+        ("v8 ignore", "script: v8 ignore"),
+        ("node:coverage ignore", "script: node:coverage ignore"),
+    ],
+    ".go": [("coverage:ignore", "go: coverage:ignore")],
+}
+# What may stand around them: no letter, so that no text here holds or
+# breaks a word, and every mark that opens or closes a literal or a comment.
+AROUND = st.text("/*'\"`\\<>{}()$;1 \t\f\x85\u2028\r", max_size=12)
+# A line: the text before the words, which words if any, the text after.
+LINE = st.tuples(AROUND, st.none() | st.integers(0, 3), AROUND)
+type Line = tuple[str, int | None, str]
+IN_A_STRING: list[Line] = [("1", None, ""), ('"', 0, '"')]
+
+
+# The languages read by the line: the words are the marker.
+@given(st.sampled_from(sorted(WORDS)), st.lists(LINE, max_size=8))
+@example(".ts", IN_A_STRING)
+@example(".go", IN_A_STRING)
+def test_a_line_is_refused_exactly_where_it_holds_the_words(
+    suffix: str, drawn: list[Line]
+) -> None:
+    """Whatever the words stand in, and nothing where there are none."""
     rules = {".ts": ce.SCRIPT_RULES, ".go": ce.GO_RULES}[suffix]
-    lines, expected = [], []
-    for number, (how, pick) in enumerate(rows, start=1):
-        marker = markers[pick % len(markers)]
-        if how == "comment":
-            lines.append(marker)
-            expected.append(number)
-        elif how == "string":
-            lines.append(f'{code} s = "{marker}";')
-        else:
-            lines.append(f"{code} // \f\x85\u2028\r;")
-    found = ce.by_line(f"m{suffix}", "\n".join(lines), rules)
-    found_lines = [f.line for f in found]
-    assert found_lines == expected, lines
+    lines: list[str] = []
+    expected: list[ce.Finding] = []
+    for number, (before, pick, after) in enumerate(drawn, start=1):
+        words = rule = ""
+        if pick is not None:
+            words, rule = WORDS[suffix][pick % len(WORDS[suffix])]
+            expected.append(ce.Finding("m", number, rule))
+        lines.append(f"{before}{words} {after};")
+    assert ce.by_line("m", "\n".join(lines), rules) == expected
 
 
 # The tokens of a marker, by the rule it breaks. A space is where Rust

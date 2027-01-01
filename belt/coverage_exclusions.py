@@ -10,16 +10,19 @@ Reads the tracked files of those languages, outside `vendor/` (#1986),
 and reports, per finding, the file, the line and the rule. A tree that
 tracks none skips clean (#2706). Exits 1 on any finding.
 
-How each language is read, so that a marker quoted in a string (a test
-fixture's text) is not a finding:
+How each language is read:
 
-- Python: its comments, by belt/python_source.py. A file that does not
+- Python: its comments, by belt/python_source.py, so a marker quoted in a
+  string (a test fixture's text) is not a finding. A file that does not
   tokenize is read by the line.
 - Rust: its attributes, `#[...]` or `#![...]`, by belt/rust_source.py,
   without the comments and literals inside them, so one is found wherever
   it stands and however it is laid out, on the line it opens (#3838).
-- TypeScript, JavaScript and Go: by the line, a comment on it, after the
-  text quoted on it is removed.
+- TypeScript, JavaScript and Go: by the line, as it is. The belt has no
+  parser to tell a comment there from a string, a regex or JSX text, and a
+  reader written by hand loses a marker the tool obeys (#3863). So a
+  marker's words are a finding wherever they stand, and text that is no
+  marker is written so that the line does not hold them.
 """
 
 import argparse
@@ -93,26 +96,19 @@ RUST_RULES = (
     ),
 )
 SCRIPT_RULES = (
-    Rule("script: istanbul ignore", re.compile(r"(?://|/\*)\s*istanbul\s+ignore\b")),
-    Rule("script: c8 ignore", re.compile(r"(?://|/\*)\s*c8\s+ignore\b")),
-    Rule("script: v8 ignore", re.compile(r"(?://|/\*)\s*v8\s+ignore\b")),
-    Rule(
-        "script: node:coverage ignore",
-        re.compile(r"(?://|/\*)\s*node:coverage\s+ignore\b"),
-    ),
+    Rule("script: istanbul ignore", re.compile(r"istanbul\s+ignore\b")),
+    Rule("script: c8 ignore", re.compile(r"c8\s+ignore\b")),
+    Rule("script: v8 ignore", re.compile(r"v8\s+ignore\b")),
+    Rule("script: node:coverage ignore", re.compile(r"node:coverage\s+ignore\b")),
 )
+# A build constraint is a line of its own to Go, which opens at its `//`.
 GO_RULES = (
     Rule(
         "go: build constraint on coverage",
         re.compile(r"^\s*//\s*(?:go:build|\+build)\b.*\bcoverage\b"),
     ),
-    Rule("go: coverage:ignore", re.compile(r"//\s*coverage:ignore\b")),
+    Rule("go: coverage:ignore", re.compile(r"coverage:ignore\b")),
 )
-
-# Quoted text on one line: double, single and backtick quotes, with
-# backslash escapes. Removed before a line is matched, so a marker in a
-# string is not a marker.
-QUOTED = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`(?:\\.|[^`\\])*`')
 
 
 class Finding(NamedTuple):
@@ -153,14 +149,13 @@ def named(
 
 
 def by_line(path: str, text: str, rules: tuple[Rule, ...]) -> list[Finding]:
-    """Match every line, quoted text removed.
+    """Match every line as it is.
 
     Returns:
         The findings, in line order.
 
     """
-    bare = (QUOTED.sub('""', line) for line in decoded.lines(text))
-    return named(path, rules, enumerate(bare, start=1))
+    return named(path, rules, enumerate(decoded.lines(text), start=1))
 
 
 def python(path: str, text: str) -> list[Finding]:
@@ -233,6 +228,8 @@ def main(argv: list[str]) -> int:
                 'The testing standard forbids them (CONTRIBUTING.md, "No number',
                 'can be bought"): an excluded line is a bought number. Test the',
                 "code, or delete code no test can reach. There is no allow-list.",
+                "Where the words in a script or in Go are no marker, write the",
+                "text so that the line does not hold them.",
             ],
         )
         return 1

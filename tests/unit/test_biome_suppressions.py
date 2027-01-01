@@ -1,9 +1,8 @@
 """Tests for biome_suppressions.py, one row per branch (#2137).
 
-The helper's rows hold each form (`-all`, `-start`, `-end`), each
-comment shape biome honours (line, block, JSDoc, a block's later line,
-CSS, JSONC, GraphQL), and each place the text is not a suppression (a
-one-line ignore, a string, a template literal, a regex, prose).
+The helper's rows hold each form (`-all`, `-start`, `-end`), found on any
+line that holds it, a comment or not (#3863), and what is none of them (a
+one-line ignore, a longer word).
 
 The command's rows call `main` in this process, ended as the launcher
 ends it: every refusal is said, the files that are not UTF-8 first.
@@ -29,8 +28,6 @@ if TYPE_CHECKING:
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:biome"
 
-Found = list[tuple[int, str]]
-
 
 @pytest.fixture
 def _task(as_task: Callable[[str], None]) -> None:
@@ -41,298 +38,95 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 
-def wide(name: str, text: str) -> Found:
-    """Run the scan on `text` as the file `name`.
-
-    Returns:
-        What `wide_ignores` found.
-
-    """
-    return bsup.wide_ignores(Path(name), text)
-
-
-# Each wide form is found; the one-line form is not.
-def test_all_is_found() -> None:
-    """A file-wide ignore, as a line comment and as JSDoc."""
-    text = (
-        "// biome-ignore-all lint/suspicious/noDebugger: x\n"
-        "/** biome-ignore-all lint/style/noMagicNumbers: y */\n"
-    )
-    want = [(1, "biome-ignore-all"), (2, "biome-ignore-all")]
-    assert want == wide("a.ts", text)
-
-
-def test_start_and_end_are_found() -> None:
-    """Both ends of a range, each on its own line."""
-    text = (
-        "// biome-ignore-start lint/suspicious/noConsole: x\n"
-        "export const a = 1;\n"
-        "// biome-ignore-end lint/suspicious/noConsole: x\n"
-    )
-    want = [(1, "biome-ignore-start"), (3, "biome-ignore-end")]
-    assert want == wide("a.js", text)
-
-
-def test_a_block_comments_later_line_is_found() -> None:
-    """The form past a JSDoc `*` on a later line, which biome honours."""
-    text = "const a = 1;\n/*\n * biome-ignore-all lint/x/y: z\n */\n"
-    want = [(3, "biome-ignore-all")]
-    assert want == wide("a.tsx", text)
-
-
-def test_the_one_line_form_passes() -> None:
-    """The one-line form, which biome reports when it suppresses nothing."""
-    text = "// biome-ignore lint/suspicious/noDebugger: x\ndebugger;\n"
-    assert wide("a.ts", text) == []
-
-
-def test_a_longer_word_is_not_the_form() -> None:
-    """`biome-ignore-allx` and `biome-ignore-all-y` are not forms."""
-    text = "// biome-ignore-allx\n// biome-ignore-all-y\n// biome-ignore-ends\n"
-    assert wide("a.ts", text) == []
-
-
-def test_prose_that_mentions_the_form_passes() -> None:
-    """Mid-sentence, biome does not read it, and neither does this."""
-    text = "// never write biome-ignore-all here\n/* see biome-ignore-start */\n"
-    assert wide("a.ts", text) == []
-
-
-# In JavaScript and TypeScript, a literal's text is not a comment.
-def test_the_form_in_a_string_passes() -> None:
-    """Both quote styles, an escaped quote inside one."""
-    text = (
-        'const a = "// biome-ignore-all lint/x/y: z";\n'
-        "const b = '\\' /* biome-ignore-start */';\n"
-    )
-    assert wide("a.ts", text) == []
-
-
-def test_the_form_in_a_template_literal_passes() -> None:
-    """A template's text, across lines, is not a comment."""
-    text = "const a = `\n// biome-ignore-all lint/x/y: z\n`;\n"
-    assert wide("a.ts", text) == []
-
-
-def test_a_template_expression_holds_code_again() -> None:
-    """A comment in `${…}` is one; the text after it is not."""
-    text = (
-        "const a = `${{ b: 1 }.b /* biome-ignore-all x */}\n"
-        "// biome-ignore-end x\n`;\n"
-        "// biome-ignore-start x\n"
-    )
-    want = [(1, "biome-ignore-all"), (4, "biome-ignore-start")]
-    assert want == wide("a.ts", text)
-
-
-def test_the_form_in_a_regex_passes() -> None:
-    """A regex literal, a class holding `/`, after `return`."""
-    text = (
-        "const a = /\\/\\/ biome-ignore-all/u;\n"
-        "const b = /[/]\\/* biome-ignore-start */u;\n"
-        "function f() {\n  return /'/u;\n}\n"
-    )
-    assert wide("a.ts", text) == []
-
-
-def test_division_is_not_a_regex() -> None:
-    """After an operand, `/` divides, so a comment after it counts."""
-    text = "const a = (4) / 2; // biome-ignore-all x\nconst b = c / d;\n"
-    want = [(1, "biome-ignore-all")]
-    assert want == wide("a.ts", text)
-
-
-def test_an_unterminated_string_ends_at_its_line() -> None:
-    """A stray quote (JSX text, `don't`) cannot hide the next line."""
-    text = "const a = <p>don't</p>;\n// biome-ignore-all x\n"
-    want = [(2, "biome-ignore-all")]
-    assert want == wide("a.tsx", text)
-
-
+# Each form is found by its line, whatever it stands in.
 @pytest.mark.parametrize(
     ("text", "want"),
     [
-        ("/* biome-ignore-all x", [(1, "biome-ignore-all")]),
-        ("const a = `abc", []),
-        ("const a = /abc", []),
-    ],
-)
-def test_unterminated_input_ends_the_scan(text: str, want: object) -> None:
-    """An open comment, template or regex at the end is no crash."""
-    assert want == wide("a.js", text)
-
-
-# The lexer, comment by comment: each row's every comment, its line and
-# its text with the markers removed.
-@pytest.mark.parametrize(
-    ("text", "want"),
-    [
-        pytest.param("a; // c", [(1, " c")], id="a line comment"),
-        pytest.param("a;// c", [(1, " c")], id="a line comment after a semicolon"),
-        pytest.param("a\n// b\n// c", [(2, " b"), (3, " c")], id="later lines"),
-        pytest.param("a /* x */ b", [(1, " x ")], id="a block comment"),
-        pytest.param("/**/", [(1, "")], id="an empty block"),
-        pytest.param("/* a */ /* b */", [(1, " a "), (1, " b ")], id="two blocks"),
-        pytest.param("a;/*/ x */", [(1, "/ x ")], id="a slash opens the text"),
-        pytest.param('a = "*/"; /* x */', [(1, " x ")], id="a close in a string"),
-        pytest.param("/* x", [(1, " x")], id="an open block"),
-        pytest.param("/* a */ // b", [(1, " a "), (1, " b")], id="block then line"),
-        pytest.param("a\n/* b\nc */ d", [(2, " b\nc ")], id="a block over lines"),
-        pytest.param('a = "x"; // c', [(1, " c")], id="after a string"),
-        pytest.param('a = "x" / 2; // c', [(1, " c")], id="a string divides"),
-        pytest.param('a = "abc', [], id="an open string at the end"),
-        pytest.param('"\\"" // c', [(1, " c")], id="an escaped quote"),
-        pytest.param('"\\" // b"', [], id="an escaped quote hides"),
-        pytest.param("a = `x` / 2; // c", [(1, " c")], id="a template divides"),
-        pytest.param("a = `x`// c", [(1, " c")], id="a comment after a template"),
-        pytest.param("a = `\\`x`; // c", [(1, " c")], id="an escaped backtick"),
-        pytest.param("a = `\\``; // c", [(1, " c")], id="an escape then the close"),
         pytest.param(
-            "a = `${{b: {c: 1}}.d + '`'}`; // c", [(1, " c")], id="nested braces"
+            "// biome-ignore-all lint/suspicious/noDebugger: x\n",
+            [(1, "biome-ignore-all")],
+            id="a line comment",
         ),
         pytest.param(
-            "a = `${`${{a: 1}.a}`}`; // c", [(1, " c")], id="a template in a template"
+            "// biome-ignore-start lint/x/y: z\n"
+            "export const a = 1;\n"
+            "// biome-ignore-end lint/x/y: z\n",
+            [(1, "biome-ignore-start"), (3, "biome-ignore-end")],
+            id="a range",
         ),
         pytest.param(
-            "a = `${`${{a: {b: 1}}.a}`}`; // c", [(1, " c")], id="deeper braces"
+            "/* biome-ignore-start x */ a(); /* biome-ignore-end x */\n",
+            [(1, "biome-ignore-start"), (1, "biome-ignore-end")],
+            id="a range on one line",
         ),
         pytest.param(
-            "a = `${`${{a: {b: 1}, c: '`'}.a}`}`; // c",
-            [(1, " c")],
-            id="a quote after inner braces",
+            "const a = 1;\n/*\n * biome-ignore-all lint/x/y: z\n */\n",
+            [(3, "biome-ignore-all")],
+            id="a block comment's later line",
         ),
         pytest.param(
-            "a = `${`${{a: {b: 1}}.a} // c`}`;", [], id="text after inner braces"
-        ),
-        pytest.param("a = /x/ / 2; // c", [(1, " c")], id="a regex divides"),
-        pytest.param("a = /x/; // c", [(1, " c")], id="a regex"),
-        pytest.param("a = /'/; // c", [(1, " c")], id="a quote in a regex"),
-        pytest.param("a = /x/// c", [(1, " c")], id="a comment after a regex"),
-        pytest.param("a = /[/]/; // c", [(1, " c")], id="a slash in a class"),
-        pytest.param("a = /[x]/; // c", [(1, " c")], id="a class closes"),
-        pytest.param("a = /\\//; // c", [(1, " c")], id="an escaped slash"),
-        pytest.param("a = /\\/'/; // c", [(1, " c")], id="an escape then a quote"),
-        pytest.param("a = /x\n// c", [(2, " c")], id="an open regex ends its line"),
-        pytest.param("a = /x", [], id="an open regex at the end"),
-        pytest.param("/'/; // c", [(1, " c")], id="a regex opens the file"),
-        pytest.param(";x / '/; // c'", [], id="a word divides"),
-        pytest.param("return /'/; // c", [(1, " c")], id="a keyword takes a regex"),
-        pytest.param("X = 1; // c", [(1, " c")], id="a capital is a word"),
-        pytest.param("}", [], id="a lone close brace"),
-        pytest.param("{/'/; // c", [(1, " c")], id="a brace takes a regex"),
-        pytest.param("'\\", [], id="an escape ends the text in a string"),
-        pytest.param("/\\", [], id="an escape ends the text in a regex"),
-        pytest.param("*/x//", [], id="a regex after a stray close"),
-        pytest.param("*/a''/*[(]\\]", [], id="a class after quotes"),
-        pytest.param('("//*\n// c', [(2, " c")], id="a string opens after a paren"),
-        pytest.param("//*x\n /[**/(", [(1, "*x")], id="a regex after an indent"),
-        pytest.param("return /x/*/c", [], id="a regex before a star"),
-        pytest.param("`/*${a}`", [], id="a template's text before its code"),
-        pytest.param(
-            "/**/ // c", [(1, ""), (1, " c")], id="a line comment after a space"
+            "const a = <p>a ` b</p>;\n/* biome-ignore-start x */\n",
+            [(2, "biome-ignore-start")],
+            id="below a backtick in JSX text",
         ),
         pytest.param(
-            'a; "*/" /* c */', [(1, " c ")], id="a close in a string before a block"
+            "if (x) /`/.test(y);\n/* biome-ignore-start x */\n",
+            [(2, "biome-ignore-start")],
+            id="below a regex after a parenthesis",
+        ),
+        pytest.param(
+            "function f(){}\n/`/.test(y);\n/* biome-ignore-start x */\n",
+            [(3, "biome-ignore-start")],
+            id="below a regex after a brace",
+        ),
+        pytest.param(
+            'const a = "biome-ignore-all";\n', [(1, "biome-ignore-all")], id="a string"
+        ),
+        pytest.param(
+            "const a = `\nbiome-ignore-all\n`;\n",
+            [(2, "biome-ignore-all")],
+            id="a template literal",
+        ),
+        pytest.param(
+            "const a = /biome-ignore-end/u;\n", [(1, "biome-ignore-end")], id="a regex"
+        ),
+        pytest.param(
+            "// never write biome-ignore-all here\n",
+            [(1, "biome-ignore-all")],
+            id="prose",
+        ),
+        pytest.param(
+            "// a\rb\r\n# biome-ignore-all x\r\n",
+            [(2, "biome-ignore-all")],
+            id="below a carriage return that stands alone",
         ),
     ],
 )
-def test_script_comments(text: str, want: list[tuple[int, str]]) -> None:
-    """Each JavaScript or TypeScript comment, nothing a literal holds."""
-    assert bsup.script_comments(text) == want
+def test_a_line_that_holds_a_form_is_found(
+    text: str, want: list[tuple[int, str]]
+) -> None:
+    """Each form on it, at the line's number."""
+    assert bsup.wide_ignores(text) == want
 
 
 @pytest.mark.parametrize(
-    ("name", "text", "want"),
+    "text",
     [
-        pytest.param("a.css", "a {}\n", [], id="css without a comment"),
-        pytest.param("a.CSS", "/* a */", [(1, " a ")], id="an upper-case suffix"),
-        pytest.param("a.css", "a { b: 'c */' } /* d */", [(1, " d ")], id="css quotes"),
-        pytest.param("a.json", '{\n// c\n"/*": 1}', [(2, " c")], id="json"),
-        pytest.param("a.json", "{'// c'}", [(1, " c'}")], id="json has no '"),
-        pytest.param("a.gql", "a\n# c", [(2, " c")], id="graphql"),
-        pytest.param("a.gql", "/* x */", [], id="graphql has no block"),
-        pytest.param("a.gql", "'# c'", [(1, " c'")], id="graphql has no '"),
-        pytest.param("a.gql", '"""\n# c', [], id="an open block string"),
-        pytest.param("a.gql", '"""a"""\n# c', [(2, " c")], id="a block string"),
         pytest.param(
-            "a.gql", '"""a"""\n"""b"""\n# c', [(3, " c")], id="two block strings"
-        ),
-        pytest.param("a.gql", '""""""\n# c', [(2, " c")], id="an empty block string"),
-        pytest.param("a.gql", '"""x""" # c', [(1, " c")], id="after a block string"),
-        pytest.param("a.json", "X // c", [(1, " c")], id="json: X opens nothing"),
-        pytest.param("a.gql", "X # c", [(1, " c")], id="graphql: X opens nothing"),
-        pytest.param("a.css", "X /* c */", [(1, " c ")], id="css: X opens nothing"),
-        pytest.param("a.css", "XXXX /* c */", [(1, " c ")], id="css: XXXX is code"),
-        pytest.param(
-            "a.json", '// c"', [(1, ' c"')], id="an open line comment at the end"
-        ),
-        pytest.param("a.json", "ab", [], id="json without a comment"),
-        pytest.param(
-            "a.gql",
-            '"""x"""# c',
-            [(1, " c")],
-            id="a comment right after a block string",
+            "// biome-ignore lint/suspicious/noDebugger: x\ndebugger;\n",
+            id="the one-line form",
         ),
         pytest.param(
-            "a.gql", '"""a"""# c\n"""b"""', [(1, " c")], id="the next block string"
+            "// biome-ignore-allx\n// biome-ignore-all-y\n// biome-ignore-ends\n",
+            id="a longer word",
         ),
-        pytest.param("a.css", '"""/*\n(a}"', [], id="css: quotes open strings"),
-        pytest.param("a.css", '"""/*c\\=*/', [], id="css: an escape in a string"),
+        pytest.param("// biome-ignore-\n// all\n", id="a form over two lines"),
+        pytest.param("", id="an empty file"),
     ],
 )
-def test_comments(name: str, text: str, want: list[tuple[int, str]]) -> None:
-    """Each JSON, CSS or GraphQL comment, by the file's extension."""
-    assert bsup.comments(Path(name), text) == want
-
-
-# CSS, JSONC and GraphQL comments, by each one's own syntax.
-def test_css_block_comment_is_found() -> None:
-    """CSS has `/* */` only, and its strings are not comments."""
-    text = (
-        "/* biome-ignore-all lint/suspicious/noDuplicateProperties: x */\n"
-        'a { content: "/* biome-ignore-start */"; }\n'
-    )
-    want = [(1, "biome-ignore-all")]
-    assert want == wide("a.css", text)
-
-
-def test_css_has_no_line_comment() -> None:
-    """`//` in CSS is not a comment: the text after it is code."""
-    text = "a { background: url(//x); } // biome-ignore-all x\n"
-    assert wide("a.css", text) == []
-
-
-def test_jsonc_comments_are_found() -> None:
-    """Line and block comments; a string value is not one."""
-    text = (
-        "// biome-ignore-all lint/suspicious/noDuplicateObjectKeys: x\n"
-        '{"a": "// biome-ignore-start", /* biome-ignore-end x */ "b": 1}\n'
-    )
-    want = [(1, "biome-ignore-all"), (2, "biome-ignore-end")]
-    assert want == wide("a.jsonc", text)
-    assert want == wide("a.json", text)
-
-
-def test_graphql_hash_comment_is_found() -> None:
-    """`#` comments; quoted and block strings are not."""
-    text = (
-        "# biome-ignore-all lint/suspicious/noDuplicateFields: x\n"
-        'query Q { a(s: "# biome-ignore-start") }\n'
-        '"""\n# biome-ignore-end\n"""\n'
-    )
-    want = [(1, "biome-ignore-all")]
-    assert want == wide("a.graphql", text)
-    assert want == wide("a.gql", text)
-
-
-def test_an_extension_biome_is_not_handed_is_passed_over() -> None:
-    """The task hands biome only the extensions it parses."""
-    assert wide("a.md", "// biome-ignore-all x\n") == []
-
-
-def test_only_space_and_stars_open_a_line() -> None:
-    """A block's later line opens past space and `*`, and nothing else."""
-    assert wide("a.ts", "/*\nX biome-ignore-all\n*/") == []
+def test_what_is_no_wide_form_passes(text: str) -> None:
+    """Biome itself reports the one-line form when it suppresses nothing."""
+    assert bsup.wide_ignores(text) == []
 
 
 # The command: paths on stdin, findings and remedy on stderr.
