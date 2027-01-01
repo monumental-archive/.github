@@ -39,11 +39,8 @@
 # dated nightly.
 #
 # WHAT IS COMPILED IS WHAT IS PROMISED: every member that publishes, with
-# no exclusion (#2676). CLIPPY_FEATURES is read here rather than given an
-# MSRV-flavoured twin, so a repo states the gate's features in ONE place
-# and this check moves with it. The name says clippy and the meaning is
-# wider — a wart worth keeping, because the alternative is a second
-# setting that drifts.
+# no exclusion (#2676) and every feature on, a pgrx extension at its
+# highest major's alone.
 #
 # No `--all-targets`: dev-dependencies are not part of the promise. A
 # consumer building this crate compiles its lib and bins, never its test
@@ -54,8 +51,10 @@
 # crate's rust-version is EXACTLY the higher of the floor — the
 # major.minor of Debian stable's rustc, tracked in mise/rust-floor.toml
 # and bumped by Renovate's deb datasource — and the highest rust-version
-# a non-member package its normal and build dependencies reach declares.
-# Exactly, because an inequality is a number somebody still picks; a
+# a non-member package it is built with declares: what `cargo tree`
+# lists for it over normal and build dependencies, never what the locked
+# graph holds and no build of it compiles (#4000). Exactly, because an
+# inequality is a number somebody still picks; a
 # crate's own code never raises it. msrv_plan.py reds a declared number
 # that differs, naming the one it should be and why, before anything
 # compiles; the pin check then holds the MSRV toolchain to it unchanged.

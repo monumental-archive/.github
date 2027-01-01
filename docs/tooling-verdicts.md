@@ -765,12 +765,25 @@ comment written beside it. An inert declaration is invisible to
 everything except a check that reads cargo's account rather than the
 file's text.
 
+*The number is derived from what a build compiles* (#1850, #4000). A
+publishing crate declares the higher of Debian stable's rustc and the
+highest `rust-version` among the crates outside the workspace it is built
+with. Which those are is `cargo tree`'s answer for that crate, over normal
+and build edges, for every target, with the features `lint:msrv` compiles
+it with, every one or a pgrx extension's own major; what each
+declares is `cargo metadata`'s. The graph `cargo metadata` prints is not
+read for it: that is the graph cargo locks, unified across the workspace,
+and it holds an optional dependency that is off where a feature that is on
+names it weakly (`dep?/feature`). Measured 2027-01-01 with cargo 1.100.1:
+a walk of it reached 13 crates from release-lab's `lab-cli`, whose tree
+lists 8, and took 1.85 from `jobserver`, which no build of it compiles.
+
 *What is compiled is what is promised: every member that publishes.* No
 exclusion holds one out (#2676), so each is compiled at the minimum it
-declares. `CLIPPY_FEATURES` is read here rather than given an
-MSRV-flavoured twin, so a repo states the gate's features in one place.
-The name says clippy and the meaning is wider — a wart kept on purpose,
-because the alternative is a second setting that drifts.
+declares, with every feature on, or a pgrx extension's highest major
+alone. A repository names no other set of features: none has features
+that cannot all be on at once, so the switch that named one was removed
+(#4000, 2027-01-01).
 
 *A member that does not publish declares no minimum* (#2953,
 2026-12-22). A `rust-version` is a promise to someone who compiles the

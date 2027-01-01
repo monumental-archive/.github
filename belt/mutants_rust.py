@@ -897,8 +897,9 @@ def checked(crates: Sequence[Crate]) -> None:
             "-p",
             crate.spec,
             "--all-targets",
+            rust_task.ALL_FEATURES,
+            "--locked",
         ]
-        command += [*rust_task.features(), "--locked"]
         succeeded(command, rust_task.built_as(crate))
 
 

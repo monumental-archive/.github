@@ -30,17 +30,22 @@ import json
 import tempfile
 from dataclasses import replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, findings, gate_surface, pgrx_env
+from belt import cargo_workspace, decoded, findings, gate_surface, pgrx_env
 from belt import msrv_plan as mp
 from tests.support import prop_mise_listing
+from tests.support.answering import Answer, Call, answering
 from tests.support.outcome import outcome
 from tests.support.prop_cargo_metadata import WORKSPACES, Package, Workspace
 from tests.support.prop_damaged import broken
 from tests.support.prop_mise_listing import Entry, listings
+
+if TYPE_CHECKING:
+    from collections import Counter
 
 # A version's parts: major, minor and patch.
 VERSION_PARTS = 3
@@ -183,15 +188,15 @@ def derived(workspace: Workspace, member: Package) -> tuple[int, int, int]:
     """Derive what a member must declare, from what it is built with.
 
     Returns:
-        The highest of the floor and what each registry package it reaches
-        by a normal or a build edge declares.
+        The highest of the floor and what each registry package it is
+        built with declares.
 
     """
-    reached = workspace.reached(member, None, "build")
+    built = workspace.built([member], "normal,build", "all")
     declared = [
         parts(package.rust_version)
         for package in workspace.packages
-        if package.id in reached and not package.member and package.rust_version
+        if package.id in built and not package.member and package.rust_version
     ]
     return max([FLOOR, *declared])
 
@@ -235,16 +240,32 @@ def floor_file(scratch: str) -> Path:
     return path
 
 
-def planned(document: dict[str, object], listing: bytes) -> mp.Plan:
+def planned(
+    workspace: Workspace, document: dict[str, object], listing: bytes
+) -> mp.Plan:
     """Plan a workspace, its extensions at the majors the belt derives.
+
+    `document` is what `cargo metadata` prints for it; `cargo tree` answers
+    for the workspace itself.
 
     Returns:
         The plan.
 
     """
+
+    def cargo(call: Call) -> Answer:
+        asked = [p for p in workspace.packages if p.spec == call.after("-p")]
+        edges, target = call.after("-e"), call.after("--target")
+        return Answer(out=workspace.tree(asked, edges, target).encode())
+
+    def tree(spec: str) -> Counter[tuple[str, str]]:
+        with answering(cargo):
+            return cargo_workspace.tree([spec], "normal,build", "all")
+
     pairs = pgrx_env.highest(gate_surface.surface(document))
     with tempfile.TemporaryDirectory() as scratch:
-        inputs = mp.Inputs(document, listing, floor_file(scratch), "Cargo.toml")
+        floor = floor_file(scratch)
+        inputs = mp.Inputs(document, tree, listing, floor, "Cargo.toml")
         return mp.checks(inputs, pairs)
 
 
@@ -264,7 +285,7 @@ def test_a_plan_is_every_promise_the_rule_derives(
     pins = {parts(e["version"]) for e in prop_mise_listing.pinned(listing)}
     lacking = {p.spec for p in ours if derived(workspace, p) not in pins}
     listed = json.dumps(listing).encode()
-    plan = outcome(lambda: planned(workspace.document(), listed))
+    plan = outcome(lambda: planned(workspace, workspace.document(), listed))
     if isinstance(plan, findings.RefusedError):
         said = "\n".join(plan.detail)
         assert plan.subject == "Cargo.toml"
@@ -290,22 +311,26 @@ def test_a_plan_is_every_promise_the_rule_derives(
 
 @given(
     st.composite(draw_planned)().flatmap(
-        lambda drawn: st.tuples(broken(drawn[0].document()), st.just(drawn[1]))
+        lambda drawn: st.tuples(
+            st.just(drawn[0]), broken(drawn[0].document()), st.just(drawn[1])
+        )
     ),
     st.none() | st.binary(max_size=8),
     st.data(),
 )
 def test_any_account_is_planned_or_refused(
-    drawn: tuple[object, list[Entry]], noise: bytes | None, data: st.DataObject
+    drawn: tuple[Workspace, object, list[Entry]],
+    noise: bytes | None,
+    data: st.DataObject,
 ) -> None:
     """By name, whatever either document holds in the place of one value."""
-    document, listing = drawn
+    workspace, document, listing = drawn
     if not decoded.is_object(document):
         document = {"packages": document}
     other = data.draw(st.just(listing) | broken(listing))
     printed = json.dumps(other).encode() if noise is None else noise
     account = document
-    plan = outcome(lambda: planned(account, printed))
+    plan = outcome(lambda: planned(workspace, account, printed))
     if isinstance(plan, mp.Plan):
         assert all(check.specs for check in plan.checks)
     else:

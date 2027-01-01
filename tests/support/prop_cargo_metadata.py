@@ -2,7 +2,7 @@
 
 One generator for every property whose code reads cargo's account of a
 workspace (#3688): `WORKSPACES`. A row asks the drawn `Workspace` what is
-true of it (`members`, `defaults`, a package's `majors`, `reached`, `built`)
+true of it (`members`, `defaults`, a package's `majors`, `built`)
 and hands the code its `document()`, which `cargo metadata` prints, or its
 `tree()`, which `cargo tree` does, so what a row expects is never read back
 out of either.
@@ -236,16 +236,6 @@ class Workspace:
                 if follows(edge)
             }
         return found
-
-    def reached(self, start: Package, *kinds: str | None) -> set[str]:
-        """Name what a package reaches in the locked graph by edges of these kinds.
-
-        Returns:
-            The ids, the package's own left out.
-
-        """
-        found = self.grown({start.id}, lambda edge: bool({*kinds} & {*edge.kinds}))
-        return found - {start.id}
 
     def built(self, starts: Sequence[Package], edges: str, target: str) -> set[str]:
         """Name what cargo builds for these packages, asked as `tree` is.

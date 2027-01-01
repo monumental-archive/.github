@@ -5,9 +5,8 @@ answer in this process (tests/support/answering.py):
 
 - V: a command's status, and what it printed, are given back as they came,
   under the environment it was given.
-- V: a crate is compiled with the words of CLIPPY_FEATURES, else with
-  `--all-features`; with cargo-fuzz's flags where it is a harness; and
-  with no debugging information, whatever the caller asks for.
+- V: a crate is compiled with cargo-fuzz's flags where it is a harness,
+  and with no debugging information, whatever the caller asks for.
 - V: the machine is ready exactly when macOS's SDK is named and every major
   has its Postgres; then the status is mise's own. Otherwise it is 1, no
   correction, and one finding.
@@ -40,7 +39,6 @@ ANSWER = st.builds(Answer, STATUS, st.binary(max_size=12))
 VALUE = st.text(st.characters(codec="ascii", exclude_characters="\0"), max_size=6)
 ENV = st.dictionaries(st.sampled_from(["A", "B", "C", *NO_DEBUG]), VALUE, max_size=4)
 WORD = st.from_regex(r"[a-z,=-]{1,8}", fullmatch=True)
-GAP = st.sampled_from([" ", "  ", "\t", "\n"])
 MAJORS = st.lists(st.integers(13, 19), min_size=1, max_size=3, unique=True)
 
 
@@ -70,22 +68,6 @@ def test_a_command_that_cannot_start_is_refused_by_name(why: int) -> None:
                 start(["tool"])
             want = 127 if why == errno.ENOENT else 126
             assert (refused.value.subject, refused.value.status) == ("tool", want)
-
-
-@given(st.none() | st.lists(st.tuples(GAP, WORD), max_size=4), st.just("") | GAP)
-def test_features_are_the_words_given_else_every_one(
-    words: list[tuple[str, str]] | None, end: str
-) -> None:
-    """Split as a shell splits; unset and empty are every feature."""
-    env: dict[str, str] = {}
-    if words is not None:
-        env["CLIPPY_FEATURES"] = "".join(gap + word for gap, word in words) + end
-    with answering(lambda _: Answer(), **env):
-        got = rust_task.features()
-    if env.get("CLIPPY_FEATURES"):
-        assert got == [word for _, word in words or []]
-    else:
-        assert got == ["--all-features"]
 
 
 @given(environ=ENV, flags=st.none() | VALUE, harness=st.booleans())

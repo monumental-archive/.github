@@ -2,7 +2,7 @@
 
 lint:msrv's body (belt/msrv_lint.py) and lint:rust's and fix:rust's
 (belt/rust_lint.py) run the same steps around their own: a command
-with this process's streams or read, the gate's features and compile
+with this process's streams or read, the features and the compile
 surface, the environment a crate is compiled in, the installed
 components, and the pgrx derivation and provisioning. The Rust mutation
 leg compiles each crate as they do (#3360). Written once here, so the
@@ -41,6 +41,9 @@ if TYPE_CHECKING:
     from belt.gate_surface import Crate
 
 POSTGRES = "aqua:theseus-rs/postgresql-binaries"
+# The features every crate but a pgrx extension is compiled with: an
+# unlinted feature is unlinted code.
+ALL_FEATURES = "--all-features"
 
 
 def toolchain_pin(version: str, components: str = "") -> str:
@@ -113,21 +116,6 @@ def output(argv: Sequence[str]) -> tuple[int, bytes]:
     except OSError as err:
         tool_run.unstarted(err, argv[0])
     return done.returncode, done.stdout
-
-
-def features() -> list[str]:
-    """Take the features every crate is compiled with.
-
-    CLIPPY_FEATURES lets a repo whose features are mutually exclusive
-    say so; everything else gets --all-features, because an unlinted
-    feature is unlinted code. The compile surface is the gate's, stated
-    once: lint:msrv reads the same variable rather than a twin.
-
-    Returns:
-        The flag words, split as bash splits an unquoted value.
-
-    """
-    return (os.environ.get("CLIPPY_FEATURES") or "--all-features").split()
 
 
 def built_as(crate: Crate) -> dict[str, str]:
