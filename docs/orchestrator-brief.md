@@ -157,18 +157,19 @@ lane.
   merged into the bottom layer only, and each layer above merges the
   layer below it. Main is never merged into a layer above the bottom,
   because that layer's page then shows main's changes as its own.
-- When a layer lands, GitHub moves the base of the one above onto main
-  and leaves its branch as it is: GitHub rebases a stack only while its
-  history is one line, and a branch kept up to date by merging is not.
-  That branch still holds the landed layer's own commits, and main
-  holds them as one squash commit, so a plain merge of main conflicts
-  on every line the two layers both changed. The lane above takes the
-  landing in instead, by four merges in this order (the lane prompt
-  has the commands): the landed pull request's last head; main as it
-  was before the squash; the squash itself, keeping the branch's tree
-  (`git merge -s ours`); then main. The first two make the third
-  right: the branch then holds all that the squash holds. Each is a
-  merge commit like any other, and nothing is force-pushed (#4024).
+- When a layer lands, GitHub moves the base of the one above onto main.
+  Where it also rebases that branch and force-pushes it, the lane takes
+  the rebased branch before it commits again, with nothing of its own
+  left unpushed. Where it leaves the branch as it is, that branch still
+  holds the landed layer's own commits, and main holds them as one
+  squash commit, so a plain merge of main conflicts on every line the
+  two layers both changed. The lane then takes the landing in, by four
+  merges in this order (the lane prompt has the commands): the landed
+  pull request's last head; main as it was before the squash; the
+  squash itself, keeping the branch's tree (`git merge -s ours`); then
+  main. The first two make the third right: the branch then holds all
+  that the squash holds. Each is a merge commit like any other, and no
+  lane force-pushes (#4024).
 - Each layer is reviewed on its own diff, and from the bottom up: a
   layer is reviewed, and the stack armed as far as it, once the layer
   below is final. The layers above build meanwhile. A late push to a
@@ -321,7 +322,10 @@ force-push. Before every push of yours, fetch what you build on and
 merge it in if it has moved: nobody tells you each time it does. The
 orchestrator tells you once, when the layer below is final.
 
-When the pull request you build on lands, main holds it as one squash
+When the pull request you build on lands, fetch first. If GitHub has
+rebased your branch, take the rebased branch (`git reset --hard
+origin/<your branch>`, with nothing of yours left unpushed), and that
+is all. If it has not, main holds the landed work as one squash
 commit and your branch holds its own commits, so a plain merge of
 main conflicts. Take the landing in by four merges, in this order,
 each a merge commit as above. <n> is the landed pull request:
