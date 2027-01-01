@@ -19,6 +19,16 @@ rebuilt as sealed specs, except a brief the owner asks for (see Briefs).
 No code, no comments and no action until the full read is done and it
 has been discussed with the owner.
 
+A triage session builds nothing. It does not write the fix, and it runs
+no gate, test suite or linter over a design to prove it: a lane builds
+the design, and that lane's pull request is what the gate judges. A
+design built and tested here would only be built a second time. What a
+triage session runs is a measurement or a probe (step 1), each as small
+as the one question it answers. Whether a session followed this brief
+is answered from the issues alone: the cause named, the design decided
+on a quoted line, the Done when runnable. That a design was not built,
+or not run through the gate, is never a failure to follow it.
+
 Read this brief in full before anything else: every section and every
 line, from the canon's main, on the day you are run. This is not
 optional. It is not satisfied by the line you were started with, by a
@@ -131,10 +141,15 @@ when.
   (one per buildable design). Close the brief linking them, or narrow it
   to the questions still open, and say why they stayed open.
 - A `red-check` issue (filed by a scheduled run: titled `red: <job>
-  (<workflow>)` for a red job, or for what a green one found) is the
-  work itself. It is never rebuilt, relabelled or
-  given a second issue beside it: it keeps the labels the machine gave
-  it, and a session pointed at it fixes it, to the Code standard.
+  (<workflow>)` for a red job, or for what a green one found) that the
+  owner hands you is triaged like any other defect: read the run, find
+  the cause, decide the design, and on his word file the sealed work
+  order for the fix, which names the red-check issue. That is the whole
+  answer; do not tell him what a triage session may not touch. The
+  red-check issue itself is the machine's: it is never rebuilt or
+  relabelled, it keeps the labels the machine gave it, and the run that
+  goes green closes it. A session that is not a triage session, pointed
+  at one, fixes it, to the Code standard, with no work order.
 - A `kind: standing` issue is a watch or a recurring sweep: it stays
   open, and is never rebuilt as a work order.
 
@@ -212,11 +227,11 @@ issue's numbers may be stale.
   for another only where it needs that one's result. A tool's
   documentation is read at the version the repository pins, before the
   probe is written.
-- Every response a Decided build permits (the form a fix takes, an order
-  of steps, "export it first") is run against the repository's whole
-  gate on a real file before the issue is sealed: every linter, the type
-  checker and the unused-code check, not the one rule the issue is
-  about. A permitted response that another check refuses is not decided.
+- A response a Decided build permits (the form a fix takes, an order of
+  steps, "export it first") is decided from the read and the probes, and
+  is not run through the repository's gate before the issue is sealed.
+  One that a check refuses when the lane builds it is a fork, which the
+  lane sends back (step 5).
 - When the same failure has already needed one fix, the next step is not
   a second fix. Stop, name the cause, and decide whether the approach
   can work at all. A third patch to one mechanism is never a decided
