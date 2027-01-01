@@ -50,17 +50,21 @@ project's files are the ones tsc lists, not the tsconfig's directory:
 directories nest and file lists do not (#2490). The rule goes off for
 a file only when every project that lists it is Node, in one
 `overrides` entry naming each such file literally; a file no project
-lists keeps the rule, since nothing has said where it runs. No
-tsconfig text is parsed here, and the repository writes nothing.
+lists keeps the rule, unless the canon itself starts it with node, which
+is the other statement of where a file runs: the smoke file of each
+`wasm-npm` crate the publish stub names (#3976). It joins the Node
+projects' files, so a project of another kind that lists it keeps the
+rule on it, and tsc is asked for every project's files where there is
+one. No tsconfig text is parsed here, and the repository writes nothing.
 
 `text` is the one derivation site, for `lint:biome`, `lint:biome-types`
 and `fix:biome` alike (belt/biome.py): the fixer and the checks see one
 project and one identity, or the fixer writes edits a check then
-judges against a different config (#758). Its two inputs are read from
+judges against a different config (#758). Its three inputs are read from
 the tracked tree: every package.json outside vendor/ and the
 `.mise/locks/` trees `mise lock` writes for a tool (#3280), from which a
-domain the repository has and did not claim is refused (#695), and
-every project belt/tsconfig.py selects.
+domain the repository has and did not claim is refused (#695); every
+project belt/tsconfig.py selects; and the publish stub.
 
 The tables, and the org config's nursery block, are read by
 belt/biome_domains.py's readers, which own them (#2448); a malformed
@@ -73,7 +77,15 @@ import posixpath
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, NamedTuple
 
-from belt import biome_domains, findings, tracked, tsconfig, workflow_command
+from belt import (
+    biome_domains,
+    findings,
+    gate_surface,
+    publish_stub,
+    tracked,
+    tsconfig,
+    workflow_command,
+)
 from belt.decoded import (
     UndecodableError,
     as_array,
@@ -83,11 +95,12 @@ from belt.decoded import (
     json_file,
     load_json,
 )
+from belt.release import wasm_smoke
 from belt.selections import NOT_LOCK_TREES, VENDOR
 from belt.tree import MISE
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Collection, Mapping, Sequence
 
 NAME = "biome-config"
 
@@ -121,7 +134,7 @@ MANIFEST_SECTIONS = (
 # The `types` entry that makes a TypeScript project a Node program.
 NODE_TYPES = "node"
 
-# The one rule a Node project has switched off, as biome's config names it.
+# The one rule a Node file has switched off, as biome's config names it.
 NODE_RULE = ("correctness", "noNodejsModules")
 
 # biome reads `includes` as globs, so each character a glob gives meaning
@@ -143,7 +156,7 @@ class UnreadableProjectError(findings.RefusedError):
 
 
 class NodeFiles(NamedTuple):
-    """The files noNodejsModules is off for, and the projects naming them."""
+    """The files noNodejsModules is off for, and how many projects are Node."""
 
     files: list[str]
     projects: int
@@ -222,8 +235,12 @@ def declaration(document: object, domains: Domains) -> tuple[set[str], list[str]
         elif domain not in domains.identity:
             problems.append(f'"{domain}" is no domain of the pinned biome\'s')
         elif value != CLAIM:
+            written = json.dumps(
+                value,
+                ensure_ascii=False,  # pragma: no mutate -- None is as false
+            )
             problems.append(
-                f'"{domain}": "{value}" — the only value a repository may '
+                f'"{domain}": {written} — the only value a repository may '
                 f'write is "{CLAIM}"; the belt writes every "none"',
             )
     return set(claims), problems
@@ -346,18 +363,41 @@ def listed_files(document: Mapping[str, object], name: str) -> set[str]:
     return {posixpath.normpath(posixpath.join(directory, f)) for f in files}
 
 
-def node_files(resolved: Mapping[str, object]) -> NodeFiles:
-    """Find the files every project that lists them calls Node.
+def smoke_files() -> set[str]:
+    """Find the files a release of the publish stub starts with node.
+
+    An input `gate_surface.stated` refuses names no crate here: it is
+    `lint:gate-surface`'s finding.
+
+    Returns:
+        The tracked smoke file of each `wasm-npm` crate; none where the
+        repository has no publish stub.
+
+    """
+    if not tracked.has(gate_surface.STUB):
+        return set()
+    calls = publish_stub.publish_calls(Path(gate_surface.STUB))
+    crates = {
+        gate_surface.crate_dir(gate_surface.stated(call)[0], "wasm-npm")
+        for call in calls
+    }
+    smokes = {str(wasm_smoke.smoke_file(crate)) for crate in crates if crate}
+    return {smoke for smoke in smokes if tracked.has(smoke)}
+
+
+def node_files(resolved: Mapping[str, object], smokes: Collection[str]) -> NodeFiles:
+    """Find the files that run in Node and nowhere else.
 
     `resolved` maps each tracked tsconfig's path to its own document,
-    as `listings` gives it. A file a Node project and a browser project both list
-    keeps the rule, and so does a file no project lists.
+    as `listings` gives it, and `smokes` is `smoke_files`' answer. A file is
+    Node where a Node project lists it or it is a smoke file, and keeps the
+    rule where a browser project lists it too.
 
     Returns:
         The files, sorted, and how many projects are Node.
 
     """
-    node: set[str] = set()
+    node = set(smokes)
     other: set[str] = set()
     projects = 0
     for name, raw in resolved.items():
@@ -370,17 +410,16 @@ def node_files(resolved: Mapping[str, object]) -> NodeFiles:
     return NodeFiles(files=sorted(node - other), projects=projects)
 
 
-def node_overrides(resolved: Mapping[str, object]) -> list[dict[str, object]]:
+def node_overrides(files: Sequence[str]) -> list[dict[str, object]]:
     """Write the override switching the rule off for the Node files.
 
-    `resolved` is as `node_files` reads it. Each path is written
-    literally, so no directory pattern is written anywhere.
+    Each path is written literally, so no directory pattern is written
+    anywhere.
 
     Returns:
         One entry naming every Node file, or none when there is none.
 
     """
-    files = node_files(resolved).files
     if not files:
         return []
     group, rule = NODE_RULE
@@ -397,15 +436,14 @@ def generate(
     claimed: set[str],
     domains: Domains,
     nursery: dict[str, str],
-    resolved: Mapping[str, object] | None = None,
+    node: Sequence[str] = (),
 ) -> tuple[dict[str, object], int]:
     """Merge the org's rules with the repository's identity.
 
-    `resolved` maps each tracked tsconfig to its `tsc --showConfig`
-    document; the files only Node projects list get one override,
-    appended to the org's. biome applies every override a file matches
-    (measured on 2.5.7), so the org's test-file entry and the Node
-    entry compose.
+    `node` names the files that run in Node alone, which get one
+    override, appended to the org's. biome applies every override a file
+    matches (measured on 2.5.7), so the org's test-file entry and the
+    Node entry compose.
 
     Returns:
         The config biome is actually run against, and how many nursery
@@ -419,7 +457,7 @@ def generate(
     linter["domains"] = written
     config["linter"] = linter
     silenced = silence_nursery(config, claimed, domains, nursery)
-    entries = node_overrides(resolved or {})
+    entries = node_overrides(node)
     if entries:
         overrides = as_array(config.get("overrides", []), "overrides")
         config["overrides"] = [*overrides, *entries]
@@ -447,16 +485,16 @@ def read_resolved(shown: Mapping[str, bytes]) -> dict[str, object]:
     return resolved
 
 
-def listings(projects: list[str]) -> dict[str, bytes]:
-    """Ask tsc which files each project holds, where any project is Node.
+def listings(projects: list[str], smokes: Collection[str]) -> dict[str, bytes]:
+    """Ask tsc which files each project holds, where any file may be Node.
 
-    A file a Node project lists keeps the rule when another project
-    lists it too, so one Node project needs every project's list, and
-    none needs none. A project tsc refuses is tsconfig's refusal.
+    A Node project's file, or a smoke file, keeps the rule when another
+    project lists it too, so either needs every project's list, and a tree
+    with neither needs none. A project tsc refuses is tsconfig's refusal.
 
     Returns:
         Each tsconfig mapped to its own `tsc --showConfig` output; empty
-        when no project is Node.
+        when no project is Node and `smokes` is empty.
 
     Raises:
         UnreadableProjectError: a resolved tsconfig is not the shape the
@@ -465,7 +503,7 @@ def listings(projects: list[str]) -> dict[str, bytes]:
     """
     try:
         resolved = read_resolved({cfg: tsconfig.resolve(cfg) for cfg in projects})
-        node = any(
+        node = bool(smokes) or any(
             is_node_project(as_object(document, cfg), cfg)
             for cfg, document in resolved.items()
         )
@@ -506,12 +544,18 @@ def read_claims(path: Path, domains: Domains) -> set[str]:
     return claimed
 
 
-def compose(declared: Path, manifests: list[Path], shown: Mapping[str, bytes]) -> str:
+def compose(
+    declared: Path,
+    manifests: list[Path],
+    shown: Mapping[str, bytes],
+    smokes: Collection[str],
+) -> str:
     """Validate the declaration at `declared` and compose the config.
 
     `shown` is `listings`' answer: each tracked tsconfig's own
-    `tsc --showConfig` output, or nothing where no project is Node.
-    A malformed table or declaration is its reader's refusal.
+    `tsc --showConfig` output, or nothing where no file may be Node;
+    `smokes` is `smoke_files`' answer. A malformed table or declaration is
+    its reader's refusal.
 
     Returns:
         The generated config's text.
@@ -541,8 +585,7 @@ def compose(declared: Path, manifests: list[Path], shown: Mapping[str, bytes]) -
         )
 
     try:
-        resolved = read_resolved(shown)
-        node = node_files(resolved)
+        node = node_files(read_resolved(shown), smokes)
     except UndecodableError as bad:
         raise UnreadableProjectError(bad) from bad
     delivered = MISE / "biome-org.json"
@@ -551,7 +594,7 @@ def compose(declared: Path, manifests: list[Path], shown: Mapping[str, bytes]) -
             json_file(delivered),
             "the document",
         )
-        config, silenced = generate(org, claimed, domains, nursery, resolved)
+        config, silenced = generate(org, claimed, domains, nursery, node.files)
     except UndecodableError as bad:
         raise findings.RefusedError(
             str(bad),
@@ -561,8 +604,8 @@ def compose(declared: Path, manifests: list[Path], shown: Mapping[str, bytes]) -
     named = ", ".join(sorted(claimed)) if claimed else "none"
     workflow_command.say(
         f"{NAME}: domains claimed: {named}; {silenced} nursery rule(s) off; "
-        f"noNodejsModules off for {len(node.files)} file(s) "
-        f"in {node.projects} Node project(s)"
+        f"noNodejsModules off for {len(node.files)} file(s), from "
+        f"{node.projects} Node project(s) and {len(smokes)} smoke file(s)"
     )
     return json.dumps(config, indent=2) + "\n"
 
@@ -581,4 +624,5 @@ def text(declared: Path = DECLARATION) -> str:
     projects = tsconfig.projects()
     if projects:
         tsconfig.require()
-    return compose(declared, manifests, listings(projects))
+    smokes = smoke_files()
+    return compose(declared, manifests, listings(projects, smokes), smokes)

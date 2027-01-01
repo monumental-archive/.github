@@ -10,11 +10,12 @@
 #   repro gate sits between build and upload, so the irreversible step
 #   cannot share a workflow with the build it gates.
 #
-# wasm-pack and node/npm are CALLER BUILD INPUTS, pinned in the caller's own
-# mise config exactly like its rust toolchain — not belt tools, because the
-# belt is the universal layer and this class is not universal. The jobs
-# assert their presence and fail with the remedy rather than installing
-# anything unpinned.
+# wasm-pack, node (with its npm), wasm-bindgen and binaryen (whose program is
+# wasm-opt) are CALLER BUILD INPUTS, pinned in the caller's own mise config
+# exactly like its rust toolchain — not belt tools, because the belt is the
+# universal layer and this class is not universal. The job refuses an unpinned
+# one with the remedy. The last two are started by wasm-pack, which by default
+# fetches the one it lacks, so it runs in its no-install mode (#3963).
 #
 # The package is run before it ships (#3962): the crate holds
 # tests/smoke.mjs, which takes the package's entry as its one argument and
@@ -116,7 +117,7 @@ jobs:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
       # No belt: a build-class job needs exactly the caller's pinned build
-      # inputs (rust, wasm-pack, node), never the org's linters — see the
+      # inputs (the pins step names them), never the org's linters — see the
       # matching note in build-rust-binary.yml.
     outputs:
       subjects: ${{ steps.pack.outputs.subjects }}
@@ -150,7 +151,7 @@ jobs:
         run: |
           python -I "${CANON_PATH:?}" caller-pins install \
             --input-of "the wasm-npm class" \
-            rust wasm-pack node
+            rust wasm-pack node wasm-bindgen binaryen
       - name: Install mise and the caller's pinned toolchain
         uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
@@ -179,11 +180,13 @@ jobs:
           # Build inputs live in the caller's mise config, like its rust
           # toolchain. Nothing is installed ad hoc here: an unpinned tool in
           # a signing pipeline is the thing the whole toolbelt design
-          # exists to prevent.
-          for tool in wasm-pack node npm; do
+          # exists to prevent. The last two are wasm-pack's to start: it
+          # skips an absent wasm-opt with exit 0 in the mode the build runs
+          # in, so this step is what refuses one (#3963).
+          for tool in wasm-pack node npm wasm-bindgen wasm-opt; do
             command -v "${tool}" > /dev/null || {
-              emsg="${tool} not found — pin it in this repository's mise config; it is a build input of the"
-              emsg+=" wasm-npm class"
+              emsg="${tool} not found — pin what brings it in this repository's mise config (node brings npm,"
+              emsg+=" binaryen brings wasm-opt); it is a build input of the wasm-npm class"
               org_finding_annotated "" "${emsg}"
               exit 1
             }
@@ -204,6 +207,8 @@ jobs:
           set -euo pipefail
           cargo test --locked --manifest-path "${UNTRUSTED_CRATE_DIR}/Cargo.toml"
       - name: Build the package
+        # no-install: wasm-pack fetches nothing, and refuses a wasm-bindgen
+        # that is not the version Cargo.lock holds for the crate (#3963).
         env:
           UNTRUSTED_CRATE_DIR: ${{ inputs.crate-dir }}
           UNTRUSTED_SCOPE: ${{ inputs.npm-scope }}
@@ -213,7 +218,7 @@ jobs:
           if [[ -n ${UNTRUSTED_SCOPE} ]]; then
             scope_flag=(--scope "${UNTRUSTED_SCOPE}")
           fi
-          wasm-pack build --release "${scope_flag[@]}" "${UNTRUSTED_CRATE_DIR}"
+          wasm-pack build --release --mode no-install "${scope_flag[@]}" "${UNTRUSTED_CRATE_DIR}"
       - name: Pack, smoke and hash the exact bytes that will publish
         # npm pack here, npm publish <tarball> there: the bytes that are
         # hashed, signed and verified are the bytes that ship. The

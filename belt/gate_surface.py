@@ -25,6 +25,10 @@ that drops a major must not have the gate keep testing it, and one that
 adds a major must not have the gate quietly skip it. `pg_test` is not a
 major and does not match.
 
+ONE FACT MORE HAS A READER OF ITS OWN. `crate_dir` names the crate a class
+of the stub builds, and belt/biome_config.py asks it for the `wasm-npm`
+one, whose smoke file runs in Node (#3976).
+
 WHY THE MAJORS ARE NOT A LIST SOMEONE MAINTAINS. The publish stub already
 carries `pg-majors`, and the crate already carries its features; the two
 can disagree, and when they do the crate's features are the truth — they
@@ -71,6 +75,9 @@ from belt.tree import ROOT
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+# The workflow a repository publishes from: npm and crates.io hold its name.
+STUB = ".github/workflows/publish.yml"
 
 # A Postgres major feature, and nothing else. `pg_test` is pgrx's own
 # harness switch and names no major; `pgrx` is the dependency, not a
@@ -318,6 +325,22 @@ def items(inputs: dict[str, str], key: str) -> set[str]:
     return set(targets.split(inputs[key])) if key in inputs else set()
 
 
+def crate_dir(inputs: dict[str, str], klass: str) -> str:
+    """Name the directory of the crate a class builds.
+
+    `klass` is a key of CRATE_CLASSES.
+
+    Returns:
+        The directory, from the repository's root; empty when the stub
+        does not request the class, or names no crate for it.
+
+    """
+    if klass not in items(inputs, "classes"):
+        return ""
+    key, default = CRATE_CLASSES[klass]
+    return inputs.get(key, default).strip("/")
+
+
 def published(inputs: dict[str, str], surface: list[Crate]) -> set[str]:
     """Work out which crates the stub's classes name by directory.
 
@@ -326,12 +349,7 @@ def published(inputs: dict[str, str], surface: list[Crate]) -> set[str]:
         one named crate.
 
     """
-    classes = items(inputs, "classes")
-    named = {
-        inputs.get(key, default).strip("/")
-        for klass, (key, default) in CRATE_CLASSES.items()
-        if klass in classes
-    }
+    named = {crate_dir(inputs, klass) for klass in CRATE_CLASSES}
     return {crate.name for crate in surface if crate.dir and crate.dir in named}
 
 
