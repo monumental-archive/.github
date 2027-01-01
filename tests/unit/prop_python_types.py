@@ -85,9 +85,8 @@ def test_a_red_run_and_a_config_not_loaded(
     assert ran.status == int(warned or status != 0)
     assert ("did not load" in ran.err) == warned
     assert (f"mypy exited {status}" in ran.err) == (status != 0)
-    shown = out.decode(errors="backslashreplace").replace("\r\n", "\n")
-    # The last line is ended where mypy left it open.
-    assert ran.out == (f"{shown.removesuffix('\n')}\n" if shown else "")
+    lines = decoded.lines(decoded.shown_text(out))
+    assert ran.out == "".join(f"{line}\n" for line in lines)
 
 
 SEAM = "x = 1  # type: ignore\n"

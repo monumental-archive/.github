@@ -9,7 +9,7 @@ over generated crate manifests, majors and document prefixes:
   prefix, and only the document name carries the prefix, once, in
   front.
 - R: on any TOML manifest, whatever its `[package]` holds, the step
-  writes a plan or refuses by name (exit 1, one `::error::` line); it
+  writes a plan or refuses by name (exit 1, one `::error::`); it
   never dies with anything else.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
@@ -66,7 +66,7 @@ def test_prefix_moves_only_the_document(
 @example(1, "16")
 @example("edtf", "16")
 def test_plans_or_refuses(package: object, major: str) -> None:
-    """Exit 0 with a plan, or 1 with one error line and no plan."""
+    """Exit 0 with a plan, or 1 with one error and no plan."""
     with (
         tempfile.TemporaryDirectory() as tmp,
         pytest.MonkeyPatch.context() as patched,

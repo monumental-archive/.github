@@ -417,7 +417,7 @@ def test_a_failed_major_s_lone_carriage_return_is_in_its_line(tmp_path: Path) ->
         pytest.raises(findings.RefusedError),
     ):
         pgrx_test.side_by_side([(run, {})])
-    assert tools.err.endswith("its output follows ----\na\\rb \\xff\n")
+    assert tools.err.endswith("its output follows ----\na\rb \\xff\n")
 
 
 def test_every_failed_major_is_listed(planted: Planted) -> None:

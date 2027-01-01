@@ -721,4 +721,4 @@ def test_a_clean_shows_words_that_are_not_utf8(tmp_path: Path) -> None:
     """Cargo's words are one line, a lone carriage return its character (#3679)."""
     with answering(lambda _: Answer(err=b"a\rb \xff\n")) as tools:
         coverage_owner.clean(tmp_path, os.environ)
-    assert tools.err == "a\\rb \\xff\n"
+    assert tools.err == "a\rb \\xff\n"

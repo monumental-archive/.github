@@ -13,7 +13,7 @@ drawn.
   as `repository.url`; every other spelling, a near miss included, is
   refused with the remedy.
 - R: on any package.json text, the step packs or refuses by name
-  (exit 0, or 1 with one `::error::` line); it never dies with anything
+  (exit 0, or 1 with one `::error::`); it never dies with anything
   else.
 - P: the step's outputs name a tarball exactly when cargo named one crate,
   npm ended well and packed every licence file the package holds, and the

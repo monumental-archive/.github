@@ -27,7 +27,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import bestpractices_drift as drift
-from belt import decoded, findings, launcher, workflow_command
+from belt import decoded, findings, launcher
 from tests.support import answering, git_lists
 from tests.support.prop_json import JSON
 
@@ -287,8 +287,8 @@ def test_each_criterion_that_differs_is_named(each: tuple[Answered, ...]) -> Non
     assert status == 1
     head = f"{REPO} (bestpractices.dev project 7): the published entry"
     said = [f"{TASK}: {head} differs from {drift.FILE}:"]
-    said += [workflow_command.plain(f"  {line}") for line in [*red, *drift.STEP]]
-    assert decoded.lines(err) == said
+    said += [f"  {line}" for line in [*red, *drift.STEP]]
+    assert err == "".join(f"{line}\n" for line in said)
 
 
 DOCUMENTED: st.SearchStrategy[dict[str, object]] = st.dictionaries(

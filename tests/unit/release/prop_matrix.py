@@ -13,7 +13,7 @@ the first line only, a trailing comma dropped):
   the majors, a field that is not a number is refused by name the same
   way.
 - R: on any request text at all, `main` plans (exit 0, its step
-  outputs written) or refuses (exit 1, one `::error::` line, no output).
+  outputs written) or refuses (exit 1, one `::error::`, no output).
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -169,7 +169,7 @@ def test_a_major_that_is_not_a_number(stranger: str, data: st.DataObject) -> Non
 # R: any request text is planned or refused by name.
 @given(st.sampled_from(["go-binary", "rust-binary", None]), st.text())
 def test_plans_or_refuses(cls: str | None, request: str) -> None:
-    """Exit 0 with outputs, or 1 with one error line and no output."""
+    """Exit 0 with outputs, or 1 with one error and no output."""
     # The workflows pass the caller's text after `--`, so no request is an option.
     argv = ["targets", cls, "--", request] if cls else ["pgrx-images", "--", request]
     said, out = planned(argv)

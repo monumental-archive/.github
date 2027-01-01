@@ -24,7 +24,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings, workflow_command
+from belt import findings
 from belt.release import derive_release
 from tests.support.answering import Answer, answering
 from tests.support.outcome import outcome
@@ -129,7 +129,7 @@ def test_each_line_is_an_output_or_is_printed(
         stated = others = []
     outputs = [tuple(line.split("=", 1)) for line in stated]
     assert read_back(written) == outputs
-    assert printed == "".join(f"{workflow_command.plain(line)}\n" for line in others)
+    assert printed == "".join(f"{line}\n" for line in others)
 
 
 @given(st.binary())

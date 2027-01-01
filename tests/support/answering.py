@@ -18,7 +18,8 @@ raised where the caller checks. What no process can be started with is
 refused as the real one refuses it, and a keyword neither knows is a
 `TypeError`, so a call this would answer wrongly is red. Output nobody
 takes reaches the block's own two streams, kept as `tools.out` and
-`tools.err`.
+`tools.err`. They hold each line the block prints as it was said, never as
+the log holds it (tests/support/ended.py, `as_said`).
 
 A command the function answers None to is the test's failure, by name, and
 never a real start. A program named in `real` is run for real, and never
@@ -41,7 +42,7 @@ from typing import IO, TYPE_CHECKING, Self, TextIO, TypedDict, Unpack
 import pytest
 
 from belt import pinned
-from tests.support.ended import kept, stream
+from tests.support.ended import as_said, kept, stream
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Generator, Mapping, Sequence
@@ -469,6 +470,7 @@ def answering(
     try:
         with (
             pytest.MonkeyPatch.context() as patched,
+            as_said(),
             contextlib.redirect_stdout(tools.stdout),
             contextlib.redirect_stderr(tools.stderr),
         ):

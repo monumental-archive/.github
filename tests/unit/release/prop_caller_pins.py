@@ -180,7 +180,7 @@ def test_install_and_env_read_the_pin(pins: list[Pin]) -> None:
 def test_answers_or_refuses(
     doc: dict[str, object], needed: list[str], optional: list[str]
 ) -> None:
-    """Exit 0 with the pins, or 1 with `::error::` lines; never a raise."""
+    """Exit 0 with the pins, or 1 with `::error::` alone; never a raise."""
     argv = ["install", "--input-of", INPUT_OF, *needed]
     argv += [f"--if-pinned={name}" for name in optional]
     if not needed and not optional:
