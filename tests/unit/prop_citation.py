@@ -12,25 +12,32 @@ CITATION.cff files, in a repository with a commit or none:
 - Refusal (R): any REUSE.toml and any CITATION.cff end in a render, a
   refusal said at 0 with nothing written, or a finding on the file that did
   not read.
+- Agreement (A): `fix:citation` writes exactly where a tracked workflow has
+  publish.yml mint a DOI, which is where `lint:citation` asks for the file.
+  Where none does, the lint skips, or names a citation that is tracked; and
+  a workflow that does not parse ends both in the same words (#3886).
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
 import datetime as dt
+import json
 from pathlib import Path
 from typing import NamedTuple
 
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import citation
+from belt import citation, citation_check
 from tests.support import checkouts, prop_toml, trees
+from tests.support.citation import MINT, WORKFLOW
 from tests.support.ended import ended
 
 REUSE = "REUSE.toml"
 CFF = "CITATION.cff"
 TASK = "fix:citation"
+LINT = "lint:citation"
 # A date git takes for a commit.
 DATE = st.dates(dt.date(1971, 1, 1), dt.date(2099, 12, 31))
 # One line of text, as a field of either file holds: any character but the two
@@ -170,7 +177,8 @@ def test_the_render_states_both_files_and_stands(drawn: Drawn) -> None:
     repo, committed, how = drawn.repo, drawn.committed, drawn.how
     url = drawn.owner + repo
     files: dict[str, str | bytes | None] = {
-        REUSE: reuse(drawn.person + drawn.address, url)
+        REUSE: reuse(drawn.person + drawn.address, url),
+        WORKFLOW: MINT,
     }
     if how == "tracked":
         files[CFF] = committed.text()
@@ -244,7 +252,7 @@ def test_any_sources_are_rendered_or_refused(
     source: bytes | None, how: str, content: bytes
 ) -> None:
     """Nothing is written by a refusal, and a file that did not read is red."""
-    files: dict[str, str | bytes | None] = {REUSE: source}
+    files: dict[str, str | bytes | None] = {REUSE: source, WORKFLOW: MINT}
     committed = content if how == "tracked" else None
     if how != "absent":
         files[CFF] = committed
@@ -269,8 +277,109 @@ def test_any_sources_are_rendered_or_refused(
 @given(there=st.booleans())
 def test_no_tracked_source_is_a_skip(*, there: bool) -> None:
     """On disk and not tracked is no source, and nothing is written."""
-    with trees.standing({}, untracked={REUSE: reuse("A", "o/x")} if there else {}):
+    beside = {REUSE: reuse("A", "o/x")} if there else {}
+    with trees.standing({WORKFLOW: MINT}, untracked=beside):
         done = ended(TASK, lambda: citation.main([]))
         assert not Path(CFF).exists()
     said = f"{citation.CALLER}: no REUSE.toml, nothing to derive from\n"
     assert done == (0, said, "")
+
+
+class Workflow(NamedTuple):
+    """A file with one job that calls a workflow, or that is no YAML."""
+
+    used: str
+    asked: dict[str, object]
+    parses: bool = True
+
+    def text(self) -> str:
+        """Write the file, as YAML's JSON.
+
+        Returns:
+            The text.
+
+        """
+        job = {"uses": self.used, "with": self.asked}
+        return json.dumps({"jobs": {"r": job}}) if self.parses else "jobs: [\n"
+
+    def mints(self) -> bool:
+        """Say whether its job has publish.yml mint a DOI.
+
+        Returns:
+            True for the boolean alone, as GitHub reads the input.
+
+        """
+        publishes = self.used.partition("@")[0].endswith("/publish.yml")
+        return publishes and self.asked.get("mint-doi") is True
+
+
+# The places a file stands in, a workflow's and two that are not.
+PLACE = st.sampled_from([
+    ".github/workflows/a.yml",
+    ".github/workflows/b.yaml",
+    "workflow-templates/publish.yml",
+    "a.yml",
+])
+WORKFLOWS = st.dictionaries(
+    PLACE,
+    st.builds(
+        Workflow,
+        st.sampled_from([
+            "$/.github/workflows/publish.yml",
+            "monumental-archive/.github/.github/workflows/publish.yml@v1",
+            "monumental-archive/.github/.github/workflows/ci.yml@v1",
+        ]),
+        st.dictionaries(
+            st.sampled_from(["mint-doi", "classes"]),
+            st.sampled_from([True, False, None, 1, "true", ""]),
+        ),
+        st.sampled_from([True, True, True, False]),
+    ),
+    max_size=3,
+)
+MINTING = Workflow("$/.github/workflows/publish.yml", {"mint-doi": True})
+
+
+@given(held=WORKFLOWS, loose=WORKFLOWS, cited=st.booleans())
+@example(held={}, loose={}, cited=True)
+@example(held={}, loose={".github/workflows/a.yml": MINTING}, cited=False)
+@example(held={".github/workflows/a.yml": MINTING}, loose={}, cited=False)
+@example(held={".github/workflows/a.yml": MINTING}, loose={}, cited=True)
+@example(
+    held={".github/workflows/a.yml": MINTING._replace(parses=False)},
+    loose={},
+    cited=True,
+)
+def test_the_fixer_writes_exactly_where_the_lint_asks(
+    *, held: dict[str, Workflow], loose: dict[str, Workflow], cited: bool
+) -> None:
+    """Both halves give one answer, from the tracked workflows alone."""
+    files: dict[str, str | bytes | None] = {
+        name: workflow.text() for name, workflow in held.items()
+    }
+    files[REUSE] = WHOLE_TEXT
+    if cited:
+        files[CFF] = "title: x\n"
+    beside = {name: loose[name].text() for name in loose.keys() - held.keys()}
+    with trees.standing(files, untracked=beside) as root:
+        asked = ended(LINT, lambda: citation_check.main([]))
+        fixed = ended(TASK, lambda: citation.main([]))
+        text = Path(CFF).read_text() if Path(CFF).exists() else ""
+        trees.git(root, "add", "-A", "--", REUSE, *([CFF] if text else []))
+        after = ended(LINT, lambda: citation_check.main([]))
+    read = [held[name] for name in held if name.startswith(".github/workflows/")]
+    if not all(workflow.parses for workflow in read):
+        assert (asked.status, fixed.status) == (2, 2)
+        assert asked.err.removeprefix(LINT) == fixed.err.removeprefix(TASK)
+    elif any(workflow.mints() for workflow in read):
+        assert asked.status == 1
+        assert fixed.out.startswith(f"{TASK}: rendered {CFF} ")
+        assert (after.status, after.err) == (0, "")
+        return
+    else:
+        assert fixed == (0, f"{TASK}: no mint-doi request, skipped\n", "")
+        skip = f"{LINT}: no CITATION.cff and no mint-doi request, skipped\n"
+        assert (asked.status, asked.out) == ((1, "") if cited else (0, skip))
+        assert asked.err.startswith(f"{LINT}: {CFF}: " if cited else "")
+    assert text == ("title: x\n" if cited else "")
+    assert after == asked

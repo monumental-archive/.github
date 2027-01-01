@@ -90,6 +90,11 @@
       "groupName": "pgrx"
     },
     {
+      "description": "wasm-pack holds the wasm-bindgen command-line tool to the version Cargo.lock has for the wasm-bindgen crate, and the wasm-npm class builds in its no-install mode, so a bump of either alone is red (#3963). Keyed on the source, as pgrx is above: crates.io and the tool's pin both give this URL. The crate is pinned exactly in its manifest, so it moves by a pull request this group joins.",
+      "matchSourceUrls": ["https://github.com/wasm-bindgen/wasm-bindgen"],
+      "groupName": "wasm-bindgen"
+    },
+    {
       "description": "39 as minted, 10 past: #1334's prebuilt key, which every Rust repository adopts from the scaffold (#1393).",
       "matchPackageNames": [
         "github:rust-secure-code/cargo-auditable",

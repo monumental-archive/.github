@@ -8,6 +8,7 @@ generated repository declarations, manifests and nursery tables:
   exactly when it claims identity domains at "all" and says nothing
   else, in any key order. A name is refused by what the table says of it:
   an org row's as the org's, one in no row as unknown (.github#3850).
+  A value is quoted as JSON writes it (.github#3872).
 - Invariance (V): a domain is reported missing exactly when it is not
   claimed and one of its trigger packages is declared, in whichever
   manifest and section.
@@ -19,11 +20,13 @@ generated repository declarations, manifests and nursery tables:
 - Refusal (R): each tsconfig's resolved document is its decoded value, and
   the first that is no JSON is refused by its tsconfig's name.
 - Invariance (V): every project is asked for its files where any project is
-  Node, and none is where none is; a document of another shape read before a
-  Node project is found is refused by its tsconfig's name (.github#3785).
+  Node or there is a smoke file, and none is where neither is; a document of
+  another shape read before one is found is refused by its tsconfig's name
+  (.github#3785, .github#3976).
 - Invariance (V): noNodejsModules is off for a file exactly when some
-  project lists it and every project that lists it is Node, in
-  whichever tsconfig and whichever spelling tsc printed (#2490).
+  project lists it or it is a smoke file (.github#3976), and every project
+  that lists it is Node, in whichever tsconfig and whichever spelling tsc
+  printed (#2490).
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -93,10 +96,11 @@ def test_admissible_has_no_problem(document: dict[str, object]) -> None:
 def test_an_identity_domain_is_refused_for_its_value_alone(
     document: dict[str, object], domain: str, value: object
 ) -> None:
-    """At "all" there is nothing to say; at anything else, one line."""
+    """At "all" there is nothing to say; at anything else, its JSON in one line."""
     table(document, "linter", "domains")[domain] = value
+    written = json.dumps(value, ensure_ascii=False)
     said = (
-        f'"{domain}": "{value}" — the only value a repository may write is '
+        f'"{domain}": {written} — the only value a repository may write is '
         '"all"; the belt writes every "none"'
     )
     problems = bc.declaration(document, DOMAINS)[1]
@@ -244,13 +248,16 @@ RESOLVED = st.one_of(
 PROJECT = st.sampled_from(["tsconfig.json", "x/tsconfig.json", "x/y/tsconfig.json"])
 
 
-@given(st.dictionaries(PROJECT, RESOLVED))
-@example({"tsconfig.json": ("node", b'{"compilerOptions": {"types": ["node"]}}')})
-@example({"tsconfig.json": ("shapeless", b"[]")})
+@given(st.dictionaries(PROJECT, RESOLVED), st.sets(st.just("tests/smoke.mjs")))
+@example(
+    {"tsconfig.json": ("node", b'{"compilerOptions": {"types": ["node"]}}')}, set()
+)
+@example({"tsconfig.json": ("other", b"{}")}, {"tests/smoke.mjs"})
+@example({"tsconfig.json": ("shapeless", b"[]")}, set())
 def test_every_project_lists_its_files_where_one_is_node(
-    projects: dict[str, tuple[str, bytes]],
+    projects: dict[str, tuple[str, bytes]], smokes: set[str]
 ) -> None:
-    """Nothing is listed for a tree with no Node project, or for a refusal."""
+    """Nothing is listed for a tree with no Node file, or for a refusal."""
     listed: list[str] = []
 
     def listing(cfg: str) -> bytes:
@@ -260,11 +267,13 @@ def test_every_project_lists_its_files_where_one_is_node(
     with pytest.MonkeyPatch.context() as patched:
         patched.setattr(tsconfig, "resolve", lambda cfg: projects[cfg][1])
         patched.setattr(tsconfig, "listing", listing)
-        found = outcome(lambda: bc.listings(list(projects)))
+        found = outcome(lambda: bc.listings(list(projects), smokes))
     kinds = {name: kind for name, (kind, _) in projects.items()}
     # Every document is decoded first; the shapes are read up to a Node one.
     unread = [name for name, kind in kinds.items() if kind == "unread"]
-    decided = [name for name, kind in kinds.items() if kind in {"node", "shapeless"}]
+    # A smoke file decides it, so no shape is read.
+    shapes = {} if smokes else kinds
+    decided = [name for name, kind in shapes.items() if kind in {"node", "shapeless"}]
     if isinstance(found, findings.RefusedError):
         assert isinstance(found, bc.UnreadableProjectError)
         [wrong, *_] = unread or decided
@@ -273,9 +282,8 @@ def test_every_project_lists_its_files_where_one_is_node(
         assert listed == []
         return
     assert unread == []
-    node = bool(decided)
-    assert not node or kinds[decided[0]] == "node"
-    assert listed == (list(projects) if node else [])
+    assert not decided or kinds[decided[0]] == "node"
+    assert listed == (list(projects) if decided or smokes else [])
     assert found == {name: f"{name}'s own".encode() for name in listed}
 
 
@@ -320,11 +328,14 @@ def spelled(tsconfig: str, path: str) -> str:
     return relative if relative.startswith("../") else f"./{relative}"
 
 
-@given(st.dictionaries(TSCONFIG, st.tuples(st.booleans(), st.sets(FILE)), max_size=3))
+@given(
+    st.dictionaries(TSCONFIG, st.tuples(st.booleans(), st.sets(FILE)), max_size=3),
+    st.sets(FILE),
+)
 def test_off_exactly_where_every_lister_is_node(
-    projects: dict[str, tuple[bool, set[str]]],
+    projects: dict[str, tuple[bool, set[str]]], smokes: set[str]
 ) -> None:
-    """Each file's verdict follows from who lists it, however it is spelled."""
+    """Each file's verdict follows from who names it, however it is spelled."""
     resolved: dict[str, object] = {
         name: {
             "compilerOptions": {"types": ["node"] if node else []},
@@ -332,10 +343,10 @@ def test_off_exactly_where_every_lister_is_node(
         }
         for name, (node, files) in projects.items()
     }
-    found = bc.node_files(resolved)
+    found = bc.node_files(resolved, smokes)
     listers = {
         f: [node for node, files in projects.values() if f in files]
-        for f in {f for _, files in projects.values() for f in files}
+        for f in smokes.union(*(files for _, files in projects.values()))
     }
     assert found.files == sorted(f for f, nodes in listers.items() if all(nodes))
     assert found.projects == sum(node for node, _ in projects.values())

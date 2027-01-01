@@ -7,11 +7,17 @@ derivation, two callers, and neither runs the other: a nested `mise
 run` inside a task raced the parallel lint fan-out and failed to
 resolve its own lockfile (#82, #764).
 
+A citation belongs where a release mints a DOI, and nowhere else
+(#3886). `minting` is the one answer to that, and both callers ask it
+first: where no tracked workflow hands `mint-doi: true` to publish.yml
+the fixer writes nothing, whatever the tree tracks.
+
 REUSE.toml is the source. What each field is, and why the two human
 ones survive regeneration, is written in
 fix:citation's file. In order:
 
-  no tracked REUSE.toml: a named skip;
+  nothing mints: a named skip;
+  no tracked REUSE.toml: nothing to derive from, said;
   the licence is the one the badge shield states, decided by the one
   reader both derivations call (#1589, belt/project_licence.py); none,
   or the stub's placeholder, is red;
@@ -28,14 +34,15 @@ refusal is `derive`'s `project_licence.UnderivedError`, and each caller
 says it its own way (#2496): lint:citation lets the launcher write it
 as a finding, red; `main`, the fixer, prints it, writes nothing and
 exits 0. A REUSE.toml that does not parse is the reader's refusal, and
-red.
+red, and so is a workflow that does not read or parse, at status 2.
 
 The file's format is `render`'s, so what reads it is here beside it
 (#3099): `read_citation` for the DOI mint (belt/release/mint_doi.py),
 `concept_doi` for the DOI shield (belt/badges.py) and for `keep`.
 
 Usage: belt citation, in the repository root. Exit 0 with one line,
-or with a refusal said; 1 with a finding.
+or with a refusal said; 1 with a finding; 2 on a workflow that cannot be
+read or parsed. yq on PATH.
 """
 
 from __future__ import annotations
@@ -47,11 +54,21 @@ import itertools
 import re
 from pathlib import Path
 
-from belt import decoded, project_licence, tracked, workflow_command
+from belt import (
+    decoded,
+    findings,
+    project_licence,
+    publish_stub,
+    selections,
+    tracked,
+    workflow_command,
+)
 from belt.project_licence import UnderivedError
+from belt.skipped import skipped
 
 CALLER = "fix:citation"
 OUT = "CITATION.cff"
+EXIT_ERROR = 2
 PLACEHOLDER = "<SPDX expression>"
 # The stamped date, quoted or not: `belt prepare-release` writes it
 # bare, a hand edit may quote it.
@@ -96,6 +113,35 @@ class Citation:
     creators: list[str]
     licence: str
     concept_doi: str | None
+
+
+def minting() -> list[str]:
+    """Say where the working directory's tree has a DOI minted (#3886).
+
+    A citation belongs in a tree that has such a workflow, and in no
+    other. The workflows are the tracked ones, read through
+    belt/publish_stub.py (#3486).
+
+    Returns:
+        Each workflow that hands `mint-doi: true` to publish.yml, in
+        git's order.
+
+    Raises:
+        findings.RefusedError: the first workflow that does not read or
+            parse, ending EXIT_ERROR.
+
+    """
+    found: list[str] = []
+    for workflow in selections.selected("workflows", root=Path.cwd()):
+        try:
+            calls = publish_stub.publish_calls(Path(workflow))
+        except decoded.UndecodableError as err:
+            raise findings.RefusedError(
+                str(err), subject=workflow, status=EXIT_ERROR
+            ) from err
+        if any(inputs.get("mint-doi") is True for inputs in calls):
+            found.append(workflow)
+    return found
 
 
 def supplied(config: dict[str, object], key: str) -> str:
@@ -298,19 +344,22 @@ def derive() -> Render:
 
 
 def main(argv: list[str]) -> int:
-    """Render CITATION.cff in place from REUSE.toml.
+    """Render CITATION.cff in place from REUSE.toml, where a DOI is minted.
 
-    A REUSE.toml that cannot be read is its reader's refusal, which
-    the launcher writes, red.
+    A REUSE.toml or a workflow that cannot be read is its reader's
+    refusal, which the launcher writes, red.
 
     Returns:
-        0 when it is rendered, refused and said, or there is no source.
+        0 when it is rendered, refused and said, nothing mints, or there
+        is no source.
 
     """
     argparse.ArgumentParser(
         prog="belt citation",
         description="Render CITATION.cff from REUSE.toml",
     ).parse_args(argv)
+    if not minting():
+        return skipped("no mint-doi request")
     # Asked of git, never the directory: an untracked file is not the
     # tree's (#2013).
     if not tracked.has("REUSE.toml", root=Path.cwd()):

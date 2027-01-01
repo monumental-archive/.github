@@ -173,10 +173,11 @@ runs it there fails on a missing program (#3303).
 THE LINT DEAL is belt/shard.py's `deal`, longest first by the times the
 default branch kept (#2664): each lint shard's one `mise run` writes its
 `--report-file` into the row's reports directory, the default branch's
-push keeps every lint's duration (`belt shard-times merge`), and every
-lint shard reads the same times from ORG_SHARD_TIMES, so every shard
-computes the same deal. A lint with no time costs the mean of the known
-ones; with none known the deal is a count deal.
+push keeps every lint's duration (`belt shard-times merge`), the plan job
+hands the newest to its run as an artifact (#3970), and every lint shard
+reads that from ORG_SHARD_TIMES, so every shard computes the same deal. A
+lint with no time costs the mean of the known ones; with none known the
+deal is a count deal.
 
 A LINT THAT BUILDS STAYS WHERE ITS BUILD IS KEPT (#3465). A lint of the
 `rust` or the `go` environment (BUILDERS), which its task names in
@@ -189,7 +190,7 @@ carries it, so a shard whose building lints change misses, and never
 restores another lint's build. A third slot, `tools`, ends in the digest
 of all of them, and names the shard's tool cache: what those lints
 install is built too. No time moves a digest, so the step that names the
-caches runs before the times are restored.
+caches runs before the row takes the times.
 
 stdlib only.
 """

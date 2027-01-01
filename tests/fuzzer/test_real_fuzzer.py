@@ -18,8 +18,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from belt import decoded
 from belt.testing import property_runner
 from tests.support import sessions
+from tests.support import shared as support
 from tests.support.fuzzed import FAILED, FAILING, PLANTED, in_this_process
 
 if TYPE_CHECKING:
@@ -62,6 +64,36 @@ CALLS = []
 def test_once(n):
     CALLS.append(n)
     assert len(CALLS) != 5
+"""
+# The suites' own conftest, and a session fixture that keeps what it sees.
+STATE = """\
+import os
+
+import pytest
+
+pytest_plugins = ("tests.conftest",)
+
+
+@pytest.fixture(scope="session")
+def fixture_saw():
+    return dict(os.environ)
+"""
+# A property that keeps what it and the fixture see, and writes a finding.
+SEES = """\
+import json
+import os
+from pathlib import Path
+
+from belt import findings
+from hypothesis import given, strategies as st
+
+
+@given(n=st.integers())
+def test_sees(fixture_saw, n):
+    findings.finding("", "tried")
+    saw = {"fixture": fixture_saw, "test": dict(os.environ)}
+    Path("writing").write_text(json.dumps(saw))
+    Path("writing").replace("saw.json")
 """
 
 
@@ -124,6 +156,34 @@ def fuzzed(storage: Path, monkeypatch: pytest.MonkeyPatch) -> Fuzzed:
     monkeypatch.setenv("FUZZ_SECONDS", "300")
     monkeypatch.setattr(os, "cpu_count", lambda: 1)
     return Fuzzed(storage, monkeypatch)
+
+
+def test_a_property_and_its_fixtures_see_nothing_of_the_job(
+    fuzzed: Fuzzed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nor does a finding it writes reach the job's record (#3881).
+
+    The shims directory is a run's own, and the fuzzer's collection, which is
+    a run, has taken its away by the time a test is given its fixtures.
+    """
+    Path("conftest.py").write_text(STATE)
+    PLANTED.write_text(SEES)
+    monkeypatch.delenv("MISE_SHIMS_DIR")
+    want = support.environment()
+    temp = Path.cwd() / "runner-temp"
+    temp.mkdir()
+    monkeypatch.delenv("ORG_FINDINGS")
+    for name, value in {
+        "JOB": "leaked",
+        "GIT_DIR": "/leaked",
+        "GITHUB_JOB": "leaked",
+        "RUNNER_TEMP": str(temp),
+    }.items():
+        monkeypatch.setenv(name, value)
+    saw = Path("saw.json")
+    fuzzed.search(saw.exists)
+    assert decoded.json_file(saw) == {"fixture": want, "test": want}
+    assert list(temp.iterdir()) == []
 
 
 def test_a_real_search_that_finds_a_failure_is_red_with_its_input(
