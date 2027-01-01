@@ -406,16 +406,17 @@ def test_an_undeclared_loss_is_red(drawn: Change) -> None:
         said, lost = [*kept, *said], [*gone, *lost]
     if not said and not lost:
         said = ["no crate or changed record to hold"]
-    lines = got.out.split("\n")[:-1]
-    assert sorted(lines) == sorted(
-        workflow_command.plain(f"{TASK}: {line}") for line in said
+    # Each thing said begins with the task's name, whatever lines it holds.
+    _, *told = got.out.split(f"{TASK}: ")
+    assert sorted(told) == sorted(
+        f"{workflow_command.encodable(line)}\n" for line in said
     )
     assert got.status == (1 if lost else 0)
-    named = [line for line in got.err.split("\n")[:-1] if ": red — " not in line]
-    # In the order of the printed lines, which an escape moves.
-    wanted = sorted(workflow_command.plain(f"{TASK}: {line}") for line in lost)
-    for line, want in zip(sorted(named), wanted, strict=True):
-        assert line.startswith(want)
+    _, *found = got.err.split(f"{TASK}: ")
+    named = [finding for finding in found if not finding.startswith("red — ")]
+    wanted = sorted(map(workflow_command.encodable, lost))
+    for finding, want in zip(sorted(named), wanted, strict=True):
+        assert finding.startswith(want)
 
 
 # A metadata document's fields, each of its own shape or of another.

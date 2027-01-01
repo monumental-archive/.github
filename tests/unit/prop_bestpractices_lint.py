@@ -15,9 +15,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import io
 import json
-from contextlib import redirect_stdout
 from typing import NamedTuple
 
 from hypothesis import example, given
@@ -26,6 +24,7 @@ from hypothesis import strategies as st
 from belt import bestpractices_lint as lint
 from belt import findings, launcher
 from tests.support import prop_json, trees
+from tests.support.ended import captured
 
 CANON = "https://github.com/monumental-archive/.github/"
 PLACES = st.sampled_from([
@@ -105,15 +104,15 @@ def refusals(files: dict[str, str | bytes]) -> list[findings.RefusedError]:
     """
     with trees.standing(files):
         try:
-            with redirect_stdout(io.StringIO()) as out:
-                assert lint.main([]) == 0
+            clean = captured(lambda: lint.main([]))
         except ExceptionGroup as group:
             refused, others = group.split(findings.RefusedError)
             if refused is None or others is not None:
                 raise
             return list(launcher.leaves(refused))
     said = f"{len(files)} file(s) clean" if files else "no .bestpractices.json, skipped"
-    assert out.getvalue().endswith(f": {said}\n")
+    assert clean.returned == 0
+    assert clean.out.endswith(f": {said}\n")
     return []
 
 

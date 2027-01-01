@@ -22,7 +22,6 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import html
-import io
 import json
 import os
 import re
@@ -41,7 +40,6 @@ from hypothesis import strategies as st
 from belt import (
     decoded,
     findings,
-    launcher,
     property_seed,
     session,
     shard,
@@ -51,7 +49,7 @@ from belt import (
 from belt.testing import property_runner
 from tests.support import shared as support
 from tests.support.answering import Answer, Call, answering
-from tests.support.ended import Ended, ended
+from tests.support.ended import Ended, captured, ended
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -557,13 +555,16 @@ def unlabelled(word: str) -> bool:
 )
 def test_a_usage_error_is_two(argv: list[str]) -> None:
     """R: argparse's exit 2 with its usage, and nothing run."""
-    err = io.StringIO()
-    with pytest.MonkeyPatch.context() as patched, contextlib.redirect_stderr(err):
-        patched.setattr(property_runner, "run", nothing_run)
-        with pytest.raises(SystemExit) as ended:
+
+    def refused() -> None:
+        with pytest.raises(SystemExit) as ending:
             property_runner.main(argv)
-    assert ended.value.code == support.USAGE
-    assert err.getvalue().startswith("usage: belt property-runner ")
+        assert ending.value.code == support.USAGE
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(property_runner, "run", nothing_run)
+        said = captured(refused)
+    assert said.err.startswith("usage: belt property-runner ")
 
 
 @given(
@@ -604,17 +605,20 @@ def test_the_shards_partition_the_files(files: list[str], n: int) -> None:
 @example(f"1/{LONG}")
 def test_a_malformed_shard_is_refused_by_name(spec: str) -> None:
     """R: a value that is not k/n is exit 2, the value named; k/n is read."""
-    err = io.StringIO()
-    with pytest.MonkeyPatch.context() as patched, contextlib.redirect_stderr(err):
+    with pytest.MonkeyPatch.context() as patched:
         patched.setattr(property_runner, "run", nothing_run)
         patched.setenv("ORG_SHARD", spec)
         patched.setenv("ORG_SHARD_REPORTS", "")
-        patched.setenv("ORG_FINDINGS", "")
-        status = launcher.ended(lambda: property_runner.main(["gate", "prop_x.py"]))
-    if status == property_runner.EXIT_USAGE:
-        refusal = findings.RefusedError(
-            f"ORG_SHARD={spec!r} is not a shard (k/n, 1 <= k <= n)"
+        said = ended(
+            property_runner.LABELS["gate"],
+            lambda: property_runner.main(["gate", "prop_x.py"]),
         )
-        assert err.getvalue() == f"{refusal.said()}\n"
+    if said.status:
+        refusal = f"ORG_SHARD={spec!r} is not a shard (k/n, 1 <= k <= n)"
+        assert said == Ended(
+            property_runner.EXIT_USAGE,
+            "",
+            f"{property_runner.LABELS['gate']}: {refusal}\n",
+        )
     else:
-        assert (status, err.getvalue()) == (0, "")
+        assert (said.status, said.err) == (0, "")

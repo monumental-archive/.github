@@ -40,7 +40,6 @@ from tests.support.planted import held
 from tests.support.prop_cargo_metadata import WORKSPACES, Workspace
 from tests.support.prop_log import LINES, log, text
 from tests.support.prop_toml import document, written
-from tests.support.workflow_command import printed
 
 TASK = {"MISE_TASK_NAME": "lint:fuzz-build", "ORG_FINDINGS": ""}
 STATUS = st.one_of(st.just(0), st.just(0), st.integers(1, 255))
@@ -242,7 +241,7 @@ def test_a_workspace_that_does_not_resolve_is_red_in_cargo_s_words(
         if stale
         else "the workspace does not resolve — cargo says:"
     )
-    words = printed(decoded.shown_text(log(said)))
+    words = decoded.shown_text(log(said))
     wanted = f"lint:fuzz-build: {head}\n{words}" if status else ""
     assert tools.err == wanted
 
@@ -313,7 +312,7 @@ class Built:
                     " corpus — libFuzzer says:"
                 ),
                 *(f"  {remedy}" for remedy in fc.FIX),
-                *printed(decoded.shown_text(log(said))).split("\n")[:-1],
+                *decoded.lines(decoded.shown_text(log(said))),
             )
         ]
 

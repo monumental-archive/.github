@@ -15,18 +15,15 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import contextlib
-import io
 import subprocess
-import sys
 from pathlib import Path
 from unittest import mock
 
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import launcher
 from belt.release.pgrx import glibc_floor
+from tests.support.ended import Ended, ended
 
 # Above every part drawn, so a version's worth is its parts as digits.
 BASE = 1000
@@ -93,7 +90,7 @@ LIBRARY = st.tuples(
 )
 
 
-def judged(packaged: list[Library], floor: tuple[int, ...]) -> tuple[int, str, str]:
+def judged(packaged: list[Library], floor: tuple[int, ...]) -> Ended:
     """Hold a package of these libraries, `0.so` on, to a floor.
 
     Returns:
@@ -114,18 +111,13 @@ def judged(packaged: list[Library], floor: tuple[int, ...]) -> tuple[int, str, s
         del capture_output
         return subprocess.CompletedProcess(argv, 0, tables[argv[-1]].encode(), b"")
 
-    out, err = io.StringIO(), io.StringIO()
     with (
         mock.patch.object(
             glibc_floor, "libraries", return_value=[Path(name) for name in tables]
         ),
         mock.patch.object(subprocess, "run", readelf),
-        mock.patch.object(sys, "argv", ["glibc-floor"]),
-        contextlib.redirect_stdout(out),
-        contextlib.redirect_stderr(err),
     ):
-        status = launcher.ended(lambda: glibc_floor.main(["root", spelled(floor)]))
-    return status, out.getvalue(), err.getvalue()
+        return ended("glibc-floor", lambda: glibc_floor.main(["root", spelled(floor)]))
 
 
 @given(st.lists(LIBRARY, min_size=1, max_size=3), VERSION)

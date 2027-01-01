@@ -59,7 +59,7 @@ import pytest
 from hypothesis import assume, example, given
 from hypothesis import strategies as st
 
-from belt import decoded, go_toolchain, mutation_diff, workflow_command
+from belt import decoded, go_toolchain, mutation_diff
 from belt import mutants_go as mg
 from belt.typed_std import group, required
 from tests.support import trees
@@ -838,8 +838,8 @@ def owed(tree: Tree) -> tuple[Counter[str], Counter[str]]:
             f" reach (unreachable): {mg.FORM}"
         )
     return (
-        Counter(workflow_command.plain(f"{LABEL}: {line}") for line in log),
-        Counter(workflow_command.plain(f"{LABEL}: {line}") for line in red),
+        Counter(f"{LABEL}: {line}" for line in log),
+        Counter(f"{LABEL}: {line}" for line in red),
     )
 
 

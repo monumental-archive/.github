@@ -24,7 +24,6 @@ from belt import decoded, go_fuzz_seeds, launcher
 from tests.support import trees
 from tests.support.answering import Answer, Call, answering
 from tests.support.prop_log import LINE, log, text
-from tests.support.workflow_command import printed
 
 TASK = {"MISE_TASK_NAME": "lint:go-fuzz-seeds", "ORG_FINDINGS": ""}
 IMPORT = st.from_regex(r"x\.org/[a-z]{1,3}(/[a-z]{1,3})?", fullmatch=True)
@@ -152,7 +151,7 @@ class Module:
 
         """
         said = log(x for package in self.packages for x in package.lines())
-        listing = printed(decoded.shown_text(said))
+        listing = decoded.shown_text(said)
         owned = owning(self.packages)
         if not self.listing and (at := undecodable(said)) is not None:
             return f"lint:go-fuzz-seeds: not UTF-8: byte {at} cannot be decoded\n"

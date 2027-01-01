@@ -130,23 +130,24 @@ def request(
             alone.
 
     """
-    scheme, _, rest = url.partition("://")
     given = dict(headers or {})
     for name, value in given.items():
         if not sendable(value):
             raise NotHttpError(f"{url}: the {name} header holds what HTTP cannot carry")
     try:
-        if scheme == "https":
-            return urllib.request.Request(
-                f"https://{rest}", data=data, headers=given, method=method
-            )
-        if scheme == "http":
-            return urllib.request.Request(
-                f"http://{rest}", data=data, headers=given, method=method
-            )
+        match url.partition("://"):
+            case "https", "://", rest:
+                return urllib.request.Request(
+                    f"https://{rest}", data=data, headers=given, method=method
+                )
+            case "http", "://", rest:
+                return urllib.request.Request(
+                    f"http://{rest}", data=data, headers=given, method=method
+                )
+            case _:
+                raise NotHttpError(f"{url} is not an http or https URL")
     except ValueError as error:
         raise NotHttpError(f"{url}: {error}") from None
-    raise NotHttpError(f"{url} is not an http or https URL")
 
 
 def urlopen(

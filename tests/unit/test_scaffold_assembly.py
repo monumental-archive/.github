@@ -755,5 +755,5 @@ def test_a_failed_task_is_named_beside_one_whose_words_are_not_utf8(
     with answering(mise) as tools:
         assert not inner.green(red)
     assert tools.err == (
-        f"{TASK}: lint:one spoke:\n    a\\rb \\xff\n{TASK}: lint:two spoke:\n    red\n"
+        f"{TASK}: lint:one spoke:\n    a\rb \\xff\n{TASK}: lint:two spoke:\n    red\n"
     )

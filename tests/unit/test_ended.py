@@ -1,8 +1,9 @@
-"""tests/support/ended.py: the three ways a command's body ends (#3686).
+"""tests/support/ended.py: how a command's body ends, and what it said (#3686).
 
 A body that returns, one that refuses and one that raises, each with the
 status and the streams a property reads, and nothing of the call left in
-the caller's own.
+the caller's own. What it says is given as it was said (#3975), by `ended`
+and by `captured`, and the writer escapes again once the call is over.
 """
 
 import os
@@ -11,8 +12,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings
-from tests.support.ended import Ended, ended
+from belt import findings, workflow_command
+from tests.support.ended import Captured, Ended, captured, ended
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -105,3 +106,49 @@ def test_a_surrogate_that_is_no_byte_cannot_be_printed() -> None:
 
     with pytest.raises(UnicodeEncodeError):
         ended(TASK, cannot)
+
+
+def test_a_command_s_words_are_given_as_it_said_them() -> None:
+    """A line that reads as a command, a mark within one, and a message's break."""
+
+    def says() -> int:
+        workflow_command.say("::notice::a")
+        workflow_command.say("a ##[group]b")
+        raise findings.RefusedError("100%\nb", ["::c"], subject="a", annotate=True)
+
+    told = "::notice::a\na ##[group]b\n"
+    refusal = f"::error::{TASK}: a: 100%\nb\n  ::c\n"
+    assert ended(TASK, says) == Ended(1, told, refusal)
+
+
+def test_a_call_gives_what_it_returned_and_each_stream() -> None:
+    """Its words as said, a command's property among them."""
+
+    def says() -> str:
+        workflow_command.say("::a\rb")
+        workflow_command.warning("c\nd", file="e:f,g", stream=sys.stderr)
+        return "h"
+
+    told = ("::a\rb\n", "::warning file=e:f,g::c\nd\n")
+    assert captured(says) == Captured("h", *told)
+
+
+def test_a_character_no_stream_takes_is_still_its_escape() -> None:
+    """A lone surrogate, which the writer spells for the stream's sake."""
+    assert captured(lambda: workflow_command.say("\ud800")).out == "\\ud800\n"
+
+
+def test_the_writer_escapes_again_after_a_call(
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """One that returns, and one that raises."""
+
+    def dies() -> None:
+        raise KeyError("gone")
+
+    captured(lambda: None)
+    with pytest.raises(KeyError, match="gone"):
+        captured(dies)
+    workflow_command.error("a\nb")
+    workflow_command.say("::c")
+    assert capfd.readouterr() == ("::error::a%0Ab\n\\::c\n", "")

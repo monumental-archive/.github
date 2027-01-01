@@ -35,7 +35,6 @@ from tests.support.answering import Answer, Call, answering
 from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
 from tests.support.prop_log import LINE, LINES, log, text
-from tests.support.workflow_command import printed
 
 STATUS = st.sampled_from([0, 0, 0, 1, 101])
 READS_NOTHING = (
@@ -59,7 +58,7 @@ def test_a_failed_step_prints_its_last_lines(
         assert fuzz_measure.logged(kept, ["tool"]) is (status == 0)
         assert kept.read_bytes() == log(said)
     tail = said[-40:] if status else []
-    assert (tools.out, tools.err) == ("", printed(decoded.shown_text(log(tail))))
+    assert (tools.out, tools.err) == ("", decoded.shown_text(log(tail)))
 
 
 INTEGER = st.integers() | st.integers(0, 100)

@@ -12,15 +12,14 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import argparse
-import io
 import sys
-from contextlib import redirect_stderr
 
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import arguments
+from tests.support.ended import captured
 
 USAGE = 2
 
@@ -61,11 +60,13 @@ def test_a_positive_whole_number_is_read(number: int, zeros: int) -> None:
 @example("9" * (sys.get_int_max_str_digits() + 1))
 def test_any_other_text_is_a_usage_error(text: str) -> None:
     """A number for decimal digits alone, else exit 2 naming the argument."""
-    said = io.StringIO()
     if text.isdecimal() and len(text) <= sys.get_int_max_str_digits() and int(text):
         assert parsed(text) == int(text)
         return
-    with redirect_stderr(said), pytest.raises(SystemExit) as ended:
-        parsed(text)
-    assert ended.value.code == USAGE
-    assert "belt x: error: argument OF: " in said.getvalue()
+
+    def refused() -> None:
+        with pytest.raises(SystemExit) as ended:
+            parsed(text)
+        assert ended.value.code == USAGE
+
+    assert "belt x: error: argument OF: " in captured(refused).err

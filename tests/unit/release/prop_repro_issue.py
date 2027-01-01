@@ -22,7 +22,6 @@ import dataclasses
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings
 from belt.release import repro_issue as repro
 from tests.support.answering import Answer, answering
 from tests.support.ended import ended
@@ -108,6 +107,8 @@ def test_the_step_writes_the_finding(env: dict[str, str]) -> None:
         return
     run = repro.Run(env["TAG"], env["CLASS"], env["MANIFEST"], env["COMPARE"])
     message, detail = repro.finding(run)
-    wanted = findings.RefusedError(message, detail, subject=f"{run.tag} {run.cls}")
-    wanted.task = "repro-check"
-    assert said.err == f"{wanted.said()}\n"
+    lines = [
+        f"repro-check: {run.tag} {run.cls}: {message}",
+        *(f"  {line}" for line in detail),
+    ]
+    assert said.err == "".join(f"{line}\n" for line in lines)

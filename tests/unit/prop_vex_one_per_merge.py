@@ -22,7 +22,7 @@ from pathlib import Path
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import vex_one_per_merge
+from belt import vex_one_per_merge, workflow_command
 from tests.support import histories
 from tests.support.ended import ended
 from tests.support.prop_decisions import FOLDER, SUFFIX, Change, change
@@ -88,10 +88,9 @@ def test_more_than_one_decision_is_red(
         assert got.out.startswith(f"{TASK}: {why}")
         assert got.out.endswith(", skipped\n")
     elif len(names) > 1:
-        assert (got.status, got.out) == (1, "")
-        head_line, *listed = got.err.splitlines()
-        assert head_line == f"{TASK}: {vex_one_per_merge.SENTENCE}:"
-        assert len(listed) == len(names)
+        listed = "".join(f"  {workflow_command.encodable(name)}\n" for name in names)
+        head = f"{TASK}: {vex_one_per_merge.SENTENCE}:\n"
+        assert got == (1, "", f"{head}{listed}")
     else:
         said = f"{len(names)} VEX decision(s) changed ahead of origin/main"
         assert got == (0, f"{TASK}: {said}\n", "")

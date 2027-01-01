@@ -12,8 +12,8 @@ the first line only, a trailing comma dropped):
   such field, spaces removed — whatever known fields surround it; for
   the majors, a field that is not a number is refused by name the same
   way.
-- R: on any request text at all, `main` plans (exit 0, outputs on
-  stdout) or refuses (exit 1, one `::error::` line, nothing on stdout).
+- R: on any request text at all, `main` plans (exit 0, its step
+  outputs written) or refuses (exit 1, one `::error::`, no output).
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -27,25 +27,10 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded
+from belt import decoded, workflow_command
 from belt.release import matrix, targets
-from belt.workflow_command import escape_data
 from tests.support.ended import ended
 from tests.support.workflow_command import runner_in
-
-
-def escaped(text: str) -> str:
-    """Write the caller's text as the writer prints it.
-
-    A character UTF-8 cannot carry becomes its backslash escape
-    (#1984), then the runner's escaping applies (#1660).
-
-    Returns:
-        The text as it appears in the `::error::` line.
-
-    """
-    return escape_data(text.encode(errors="backslashreplace").decode())
-
 
 CLASS = st.sampled_from(sorted(targets.TARGETS))
 MAJOR = st.integers(10, 99).map(str)
@@ -157,6 +142,7 @@ def test_majors(majors: list[str], data: st.DataObject) -> None:
 @example("go-binary", "linux-386", None)
 @example("go-binary", "-=", None)
 @example("go-binary", "-:", None)
+@example("go-binary", "\ud800", None)
 def test_unknown_target(cls: str, stranger: str, data: st.DataObject | None) -> None:
     """Known fields around it do not hide it."""
     runners, hint = targets.TARGETS[cls]
@@ -165,10 +151,11 @@ def test_unknown_target(cls: str, stranger: str, data: st.DataObject | None) -> 
     after = data.draw(st.lists(st.sampled_from(known), max_size=2)) if data else []
     request = ",".join([*before, stranger, *after])
     code, out, err = planned("targets", cls, "--", request)
+    named = workflow_command.encodable(stranger)
     assert (code, out, err) == (
         1,
         "",
-        f"::error::matrix.py: unknown target {escaped(stranger)}; {hint}\n",
+        f"::error::matrix.py: unknown target {named}; {hint}\n",
     )
 
 
@@ -178,17 +165,18 @@ def test_a_major_that_is_not_a_number(stranger: str, data: st.DataObject) -> Non
     before = data.draw(st.lists(MAJOR, max_size=2, unique=True))
     request = ",".join([*before, stranger])
     code, out, err = planned("pgrx-images", "--", request)
+    named = workflow_command.encodable(stranger)
     assert (code, out, err) == (
         1,
         "",
-        f"::error::matrix.py: {escaped(stranger)} is not a PG major\n",
+        f"::error::matrix.py: {named} is not a PG major\n",
     )
 
 
 # R: any request text is planned or refused by name.
 @given(st.sampled_from(["go-binary", "rust-binary", None]), st.text())
 def test_plans_or_refuses(cls: str | None, request: str) -> None:
-    """Exit 0 with outputs, or 1 with one error line and no output."""
+    """Exit 0 with outputs, or 1 with one error and no output."""
     # The workflows pass the caller's text after `--`, so no request is an option.
     argv = ["targets", cls, "--", request] if cls else ["pgrx-images", "--", request]
     code, out, err = planned(*argv)
@@ -197,4 +185,4 @@ def test_plans_or_refuses(cls: str | None, request: str) -> None:
     else:
         assert (code, out) == (1, "")
         assert err.startswith("::error::matrix.py: "), err
-        assert err.count("\n") == 1, err
+        assert err.count("::error::") == 1, err

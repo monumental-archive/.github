@@ -35,7 +35,6 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import contextlib
 import dataclasses
-import io
 import re
 import tempfile
 from dataclasses import dataclass
@@ -47,6 +46,7 @@ from hypothesis import strategies as st
 
 from belt import findings, sql_tokens
 from belt.release.pgrx import upgrade_script as upgrade
+from tests.support.ended import captured
 
 RELEASE = upgrade.Release("demo", "1.0.0", "1.1.0")
 WORD = st.from_regex(r"[a-z][a-z0-9_]{0,5}", fullmatch=True)
@@ -394,10 +394,7 @@ def test_a_script_is_written_or_each_change_refused(
     """The author's fragment, however empty, declares what is left."""
     prev, new = pair(data, drawn)
     drops, body, underived = owed(drawn)
-    with (
-        tempfile.TemporaryDirectory() as tmp,
-        contextlib.redirect_stderr(io.StringIO()) as err,
-    ):
+    with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "prev.sql").write_text(prev)
         (root / "new.sql").write_text(new)
@@ -412,10 +409,10 @@ def test_a_script_is_written_or_each_change_refused(
                 upgrade.write(RELEASE, *files)
             assert not out.exists()
             return
-        upgrade.write(RELEASE, *files)
+        said = captured(lambda: upgrade.write(RELEASE, *files))
         script = out.read_text()
     # What the fragment is assumed to handle is warned of, a line each.
-    assert err.getvalue().count("::warning::") == underived
+    assert said.err.count("::warning::") == underived
     declared = (fragment or "").strip()
     wanted = [*drops, *body, declared]
     read = plain(script)
@@ -505,10 +502,7 @@ def test_the_guard_fits_or_the_name_is_refused(ext: str) -> None:
 @given(st.binary(max_size=30), st.binary(max_size=30))
 def test_any_bytes_are_read_or_refused(prev: bytes, new: bytes) -> None:
     """A script is written whole, or a refusal leaves none."""
-    with (
-        tempfile.TemporaryDirectory() as tmp,
-        contextlib.redirect_stderr(io.StringIO()),
-    ):
+    with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / "prev.sql").write_bytes(prev)
         (root / "new.sql").write_bytes(new)

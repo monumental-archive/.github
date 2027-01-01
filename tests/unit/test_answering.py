@@ -14,7 +14,7 @@ from typing import IO, TYPE_CHECKING, NamedTuple, Unpack
 
 import pytest
 
-from belt import pinned
+from belt import pinned, workflow_command
 from tests.support.answering import (
     Answer,
     Call,
@@ -344,6 +344,14 @@ def test_what_nobody_takes_reaches_the_blocks_own_streams(
     assert (tools.out, tools.err) == (f"before\n{out}after\n", err)
     assert real.out == out.encode(errors="surrogateescape")
     assert real.err == err.replace("\\xff", "\udcff").encode(errors="surrogateescape")
+
+
+def test_what_the_block_says_is_kept_as_it_was_said() -> None:
+    """A line that reads as a command, and a command's own message (#3975)."""
+    with answering(answer) as tools:
+        workflow_command.say("::notice::a")
+        workflow_command.error("a\nb", stream=sys.stderr)
+    assert (tools.out, tools.err) == ("::notice::a\n", "::error::a\nb\n")
 
 
 def test_a_stream_put_in_the_blocks_place_is_the_one_reached(

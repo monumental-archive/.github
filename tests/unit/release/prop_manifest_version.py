@@ -64,7 +64,7 @@ def test_the_release_is_held_to_the_members(
         assert said == (0, "", "")
         return
     assert (said.status, said.out) == (1, "")
-    assert said.err.count("\n") == 1
+    assert said.err.count(f"{TASK}: ") == 1
     if not stated:
         assert "no workspace member is released" in said.err
     elif len(stated) > 1:

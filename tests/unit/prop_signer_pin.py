@@ -156,7 +156,7 @@ def literals(tree: dict[str, Flow]) -> list[str]:
     """
     return [
         f"{f'{name}:' if len(tree) > 1 else ''}{number}:"
-        + "".join(piece.text for piece in line).replace("\r", "\\r")
+        + "".join(piece.text for piece in line)
         for name, flow in tree.items()
         for number, line in enumerate(flow.lines, 1)
         if any(piece.kind == "literal" for piece in line)

@@ -219,7 +219,8 @@ def test_an_http_url_is_built_as_it_was_given(url: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "url", ["file:///etc/passwd", "ftp://a.invalid/x", "a.invalid/x", ""]
+    "url",
+    ["file:///etc/passwd", "ftp://a.invalid/x", "a.invalid/x", "", "http", "https"],
 )
 def test_any_other_url_is_refused_by_name(url: str) -> None:
     """Another scheme, or none: refused, naming the URL, never opened."""

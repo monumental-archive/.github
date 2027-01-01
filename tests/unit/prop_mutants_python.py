@@ -18,14 +18,13 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import codecs
-import contextlib
-import io
 import itertools
 import json
 import os
 import shlex
 import signal
 import tempfile
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -46,10 +45,10 @@ from belt.python_source import Comment
 from belt.skipped import Skip
 from tests.support import trees
 from tests.support.answering import Answer, answering
+from tests.support.ended import captured
 from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
 from tests.support.prop_session import PLAYED, Played, playing
-from tests.support.workflow_command import printed
 
 # A name of Python's, some of mutmut's own mangling's characters in it.
 NAME = st.from_regex(r"[a-zé_][a-z0-9_]{0,5}", fullmatch=True)
@@ -102,18 +101,17 @@ def test_every_line_passes_and_a_status_a_minute(
     output = text.encode()
     now = 0
     progress = mutants_python.Progress(lambda: now)
-    out = io.StringIO()
+    heard = ""
     # When each status was written while mutmut ran.
     written: list[int] = []
     ends = [0, *sorted(min(cut, len(output)) for cut in cuts), len(output)]
-    with contextlib.redirect_stdout(out):
-        for (start, end), wait in zip(itertools.pairwise(ends), waits, strict=False):
-            now += wait
-            before = out.getvalue().count("⠋")
-            progress.read(output[start:end])
-            written += [now] * (out.getvalue().count("⠋") - before)
-        progress.end()
-    said = decoded.lines(out.getvalue())
+    for (start, end), wait in zip(itertools.pairwise(ends), waits, strict=False):
+        now += wait
+        read = captured(partial(progress.read, output[start:end])).out
+        written += [now] * read.count("⠋")
+        heard += read
+    heard += captured(progress.end).out
+    said = decoded.lines(heard)
     assert [x for x in said if "⠋" not in x] == [f"line {n}" for e, n in drawn if e]
     statuses = iter([f"⠋ {n}/99" for ends, n in drawn if not ends])
     assert all(x in statuses for x in said if "⠋" in x)
@@ -135,21 +133,23 @@ def shown(line: str) -> str:
 
 @given(PLAYED)
 @example(Played([b"\r1/9\r", b"\n"], 0, 0))
+@example(Played([b":", b":"], 0, 0))
 def test_any_output_reads_as_a_terminal_shows_it(run: Played) -> None:
     """Within the first minute: however it is cut, and whatever its bytes."""
     clock = itertools.chain([1.0], itertools.repeat(0.0))
     progress = mutants_python.Progress(lambda: next(clock))
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
+
+    def play() -> None:
         for write in run.writes:
             progress.read(write)
         progress.end()
+
     # A character the output ends inside was never whole.
     decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     *lines, last = decoder.decode(b"".join(run.writes)).split("\n")
     want = "".join(f"{shown(line)}\n" for line in lines)
     ended = shown(f"{last}\r")
-    assert out.getvalue() == want + (f"{ended}\n" if ended else "")
+    assert captured(play).out == want + (f"{ended}\n" if ended else "")
 
 
 @given(run=PLAYED, named=st.lists(MUTANT, max_size=3))
@@ -158,12 +158,13 @@ def test_a_run_is_its_status_and_what_the_cap_ended(
 ) -> None:
     """Whatever it writes, and mutmut handed each name as it is."""
     names = [*itertools.starmap(mangled, named)]
-    out = io.StringIO()
-    with playing(run) as commands, contextlib.redirect_stdout(out):
-        done = mutants_python.logged("python", Path.cwd(), "run", *names)
-    assert done == (run.status, run.ended)
+    with playing(run) as commands:
+        said = captured(
+            lambda: mutants_python.logged("python", Path.cwd(), "run", *names)
+        )
+    assert said.returned == (run.status, run.ended)
     assert commands == [["python", "-m", "mutmut", "run", *names]]
-    assert out.getvalue().count("\n") >= b"".join(run.writes).count(b"\n")
+    assert said.out.count("\n") >= b"".join(run.writes).count(b"\n")
 
 
 SETTING = st.text(
@@ -268,7 +269,6 @@ def test_the_gates_shards_share_the_touched_functions_mutants(
     with (
         tempfile.TemporaryDirectory() as tree,
         pytest.MonkeyPatch.context() as patched,
-        contextlib.redirect_stdout(io.StringIO()),
     ):
         patched.chdir(tree)
         patched.delenv("MUTANTS_SUMMARY_DIR", raising=False)
@@ -279,7 +279,9 @@ def test_the_gates_shards_share_the_touched_functions_mutants(
         patched.setattr(mutants_python, "touched", lambda _files, _base: touched)
         patched.setattr(mutants_python, "generated", lambda _venv, _sources: [*names])
         patched.setattr(mutants_python, "ran", ran)
-        assert {mutants_python.gate("python", k, n, []) for k in range(1, n + 1)} == {0}
+        for k in range(1, n + 1):
+            leg = captured(partial(mutants_python.gate, "python", k, n, []))
+            assert leg.returned == 0
     want = sorted(name for name, function in names.items() if function in functions)
     assert sorted(name for share in shares for name in share) == want
     sizes = sorted([*map(len, shares), *[0] * (n - len(shares))])
@@ -311,12 +313,13 @@ def test_the_gate_takes_each_mutant_from_the_run_that_judged_it(
     with (
         trees.standing({str(mutants_python.MAP): "{}"} if kept else {}),
         pytest.MonkeyPatch.context() as patched,
-        contextlib.redirect_stdout(io.StringIO()),
     ):
         patched.setattr(mutants_python, "population", lambda _venv, _files: names)
         patched.setattr(mutants_python, "ran", ran)
         patched.setattr(mutants_python, "judge", judge)
-        got = outcome(lambda: mutants_python.gate("python", 1, 1, []))
+        got = captured(
+            lambda: outcome(lambda: mutants_python.gate("python", 1, 1, []))
+        ).returned
     listed = dict(zip(names, first[1], strict=True))
     left = [name for name in names if listed[name] not in mutants_python.KILLED]
     again = kept and bool(left) and not first[0]
@@ -445,8 +448,7 @@ def test_the_tests_that_ran_are_named_or_a_failure_refused(
         assert (found.detail, tools.err) == (tuple(lines), "")
     else:
         named = lines or ["none recorded"]
-        ran = "\n".join(f"    tests ran: {test}" for test in named)
-        assert tools.err == printed(ran)
+        assert tools.err == "".join(f"    tests ran: {test}\n" for test in named)
 
 
 CODE = st.none() | st.integers(-70, 255) | JSON
@@ -586,15 +588,12 @@ def test_a_build_is_a_preparation_that_ended_well_and_lists_a_mutant(
         return done
 
     listing = "".join(f"    {mangled(*one)}: not checked\n" for one in list_)
-    with (
-        pytest.MonkeyPatch.context() as patched,
-        contextlib.redirect_stdout(io.StringIO()),
-    ):
+    with pytest.MonkeyPatch.context() as patched:
         patched.setattr(mutants_python, "prepare", list)
         patched.setattr(pytest_env, "python", lambda subject: subject)
         patched.setattr(mutants_python, "logged", logged)
         patched.setattr(mutants_python, "listing", lambda _venv, _tree: listing)
-        got = outcome(lambda: mutants_python.main(["build"]))
+        got = captured(lambda: outcome(lambda: mutants_python.main(["build"]))).returned
     assert ran == [("prepare",)]
     if done != (0, 0):
         assert isinstance(got, mutants_python.RunFailedError)
@@ -620,14 +619,13 @@ def test_the_command_runs_the_shard_and_the_mode_it_is_given(
         ran.append((k, n, gating))
         return status
 
-    err = io.StringIO()
-    with pytest.MonkeyPatch.context() as patched, contextlib.redirect_stderr(err):
+    with pytest.MonkeyPatch.context() as patched:
         patched.setattr(mutants_python, "run", run)
         if named is not None:
             patched.setenv("MUTANTS_SHARD", named)
         if argv not in ([], ["gate"]):
             with pytest.raises(SystemExit) as ended:
-                mutants_python.main(argv)
+                captured(lambda: mutants_python.main(argv))
             assert (ended.value.code, ran) == (2, [])
             return
         done = outcome(lambda: mutants_python.main(argv))

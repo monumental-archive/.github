@@ -31,7 +31,6 @@ from belt.tree import MISE
 from tests.support import trees
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
-from tests.support.workflow_command import printed
 
 TASK = "lint:python-types"
 VERSION = st.from_regex(r"[0-9]\.[0-9]{1,2}", fullmatch=True)
@@ -86,8 +85,8 @@ def test_a_red_run_and_a_config_not_loaded(
     assert ran.status == int(warned or status != 0)
     assert ("did not load" in ran.err) == warned
     assert (f"mypy exited {status}" in ran.err) == (status != 0)
-    shown = out.decode(errors="backslashreplace")
-    assert ran.out == printed(shown.replace("\r\n", "\n"))
+    lines = decoded.lines(decoded.shown_text(out))
+    assert ran.out == "".join(f"{line}\n" for line in lines)
 
 
 SEAM = "x = 1  # type: ignore\n"

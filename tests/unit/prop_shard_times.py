@@ -15,7 +15,6 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import contextlib
-import io
 import json
 import math
 import signal
@@ -29,6 +28,7 @@ from hypothesis import strategies as st
 
 from belt import decoded, shard, shard_times
 from tests.support import shared as support
+from tests.support.ended import captured
 from tests.support.prop_json import JSON
 
 # What an XML attribute can hold.
@@ -256,9 +256,8 @@ def test_what_a_run_keeps_the_next_run_reads(
             (reports / f"{STEM}{suffix}").write_bytes(own_report(runner, units))
         timed = {"name": "lint:x", "status": "passed", "duration_ms": 1500}
         (reports / lint).write_text(json.dumps({"tasks": [timed]}))
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            assert shard_times.main(["merge", str(reports), str(kept)]) == 0
+        merged = ["merge", str(reports), str(kept)]
+        said = captured(lambda: shard_times.main(merged))
         read = shard.stored(kept)
         measured = {
             unit: decoded.as_number(seconds, unit) for unit, seconds in units.items()
@@ -272,7 +271,8 @@ def test_what_a_run_keeps_the_next_run_reads(
         want["ci:lint"] = {"lint:x": 1.5}
     assert read == want
     count = sum(map(len, want.values()))
-    assert out.getvalue() == f"shard-times: {count} units in {len(want)} tasks\n"
+    done = f"shard-times: {count} units in {len(want)} tasks\n"
+    assert (said.returned, said.out) == (0, done)
 
 
 PACKAGE = st.from_regex(r"[a-z]{1,4}(/[a-z]{1,4}){0,2}", fullmatch=True)

@@ -23,7 +23,6 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import contextlib
 import functools
 import io
 import json
@@ -38,6 +37,7 @@ from hypothesis import strategies as st
 from belt import decoded, findings, pinned
 from belt.release import coverage_figures as figures
 from belt.release import derive_coverage_floor
+from tests.support.ended import captured
 from tests.support.outcome import outcome
 from tests.support.prop_json import JSON, SCALAR
 from tests.unit.release.test_coverage_figures import (
@@ -182,15 +182,12 @@ def test_a_read_when_some_run_passes(
             for ident in kept
         },
     }
-    with (
-        pytest.MonkeyPatch.context() as patched,
-        contextlib.redirect_stderr(io.StringIO()),
-    ):
+    with pytest.MonkeyPatch.context() as patched:
         patched.setenv("GITHUB_REPOSITORY", "o/r")
         patched.setenv("GH_TOKEN", "any")
         patched.setattr(pinned, "tool", str)
         patched.setattr(derive_coverage_floor, "forge", answers.__getitem__)
-        got = derive_coverage_floor.read(SHA)
+        got = captured(lambda: derive_coverage_floor.read(SHA)).returned
     passing = sorted((run, ident) for ident, run in kept.items() if passes(runs[run]))
     assert got == (f"python {passing[0][1]}\n" if passing else "")
 

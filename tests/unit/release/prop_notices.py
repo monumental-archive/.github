@@ -21,7 +21,6 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import contextlib
-import io
 import operator
 import tempfile
 from pathlib import Path
@@ -33,6 +32,7 @@ from hypothesis import strategies as st
 
 from belt import tracked
 from belt.release import notices
+from tests.support.ended import captured
 from tests.support.outcome import words
 from tests.unit.release import texts
 
@@ -244,9 +244,9 @@ def test_each_package_s_files_are_carried_or_it_is_refused(
             for index, source in enumerate(packages)
         ]
         stage = beside / "stage"
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            said = words(lambda: notices.carry(given_packages, stage / "out"))
+        said = captured(
+            lambda: words(lambda: notices.carry(given_packages, stage / "out"))
+        )
         written = texts.names(stage)
     # Each text a package's own file or directory stands in the place of.
     hidden = [
@@ -256,8 +256,8 @@ def test_each_package_s_files_are_carried_or_it_is_refused(
         and named.rpartition("/")[2] == source.beside
         and any(f"{file}/".startswith(f"{source.beside}/") for file in source.files)
     ]
-    assert out.getvalue().count("::warning::") == len(hidden)
-    assert said == [
+    assert said.out.count("::warning::") == len(hidden)
+    assert said.returned == [
         f"{ours} ships no licence file, and this repository tracks none for it"
         f" at THIRD-PARTY-LICENSES/{ours}/"
         for ours in refused

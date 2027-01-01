@@ -9,16 +9,13 @@ over generated crate manifests, majors and document prefixes:
   prefix, and only the document name carries the prefix, once, in
   front.
 - R: on any TOML manifest, whatever its `[package]` holds, the step
-  writes a plan or refuses by name (exit 1, one `::error::` line); it
+  writes a plan or refuses by name (exit 1, one `::error::`); it
   never dies with anything else.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import contextlib
-import io
-import sys
 import tempfile
 from pathlib import Path
 
@@ -26,9 +23,10 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, launcher
+from belt import decoded
 from belt.release.pgrx import inventory_plan as inventory
 from tests.support import prop_toml
+from tests.support.ended import ended
 
 CRATE = st.from_regex(r"[A-Za-z][A-Za-z0-9_-]{0,15}", fullmatch=True)
 MAJOR = st.integers(10, 99).map(str)
@@ -68,31 +66,22 @@ def test_prefix_moves_only_the_document(
 @example(1, "16")
 @example("edtf", "16")
 def test_plans_or_refuses(package: object, major: str) -> None:
-    """Exit 0 with a plan, or 1 with one error line and no plan."""
-    said = io.StringIO()
+    """Exit 0 with a plan, or 1 with one error and no plan."""
     with (
         tempfile.TemporaryDirectory() as tmp,
         pytest.MonkeyPatch.context() as patched,
-        contextlib.redirect_stdout(said),
-        contextlib.redirect_stderr(said),
     ):
         (Path(tmp) / "crate").mkdir()
         manifest = f"package = {prop_toml.inline(package)}\n"
         (Path(tmp) / "crate" / "Cargo.toml").write_text(manifest)
-        # A run outside mise, recording nothing (#1934): named by its file.
-        patched.setenv("MISE_TASK_NAME", "")
-        patched.setenv("ORG_FINDINGS", "")
-        patched.setattr(sys, "argv", ["inventory_plan.py"])
         patched.setenv("PLAN_DOC_PREFIX", "p:")
         patched.chdir(tmp)
-        code = launcher.ended(lambda: inventory.main(["crate", major]))
+        said = ended("inventory_plan.py", lambda: inventory.main(["crate", major]))
         written = Path(tmp) / "plan" / "plan.json"
         plan = decoded.load_json(written.read_bytes()) if written.is_file() else None
-    out = said.getvalue()
-    if code == 0:
+    if said.status == 0:
         assert isinstance(plan, list)
     else:
-        assert code == 1
-        assert plan is None
-        assert out.startswith("::error::inventory_plan.py: "), out
-        assert out.count("\n") == 1, out
+        assert (said.status, said.out, plan) == (1, "", None)
+        assert said.err.startswith("::error::inventory_plan.py: "), said
+        assert said.err.count("::error::") == 1, said
