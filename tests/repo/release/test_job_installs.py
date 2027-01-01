@@ -125,6 +125,8 @@ CALLER_COMMANDS = {
     "npx": "node",
     "go": "go",
     "wasm-pack": "wasm-pack",
+    "wasm-bindgen": "wasm-bindgen",
+    "wasm-opt": "binaryen",
     "cargo-auditable": "cargo-auditable",
     "cargo-pgrx": "cargo-pgrx",
     "postgresql-binaries": "postgresql-binaries",
@@ -1162,6 +1164,16 @@ def test_a_dropped_caller_input_is_named(env: support.Env) -> None:
     )
     assert uninstalled("build-rust-binary.yml", "build", job, env=env) == [
         "build-rust-binary.yml build: calls cargo-auditable and does not install it"
+    ]
+
+
+def test_a_dropped_pin_is_named_by_what_the_caller_pins(env: support.Env) -> None:
+    """Planted: the wasm build without binaryen, which brings wasm-opt (#3963)."""
+    job = planted_job(
+        "build-wasm-npm.yml", "build", " wasm-bindgen binaryen\n", " wasm-bindgen\n"
+    )
+    assert uninstalled("build-wasm-npm.yml", "build", job, env=env) == [
+        "build-wasm-npm.yml build: calls binaryen and does not install it"
     ]
 
 
