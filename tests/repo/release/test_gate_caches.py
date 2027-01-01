@@ -90,9 +90,13 @@ mise under the repository's config restores it first and exactly, and the
 hold that no other workflow has it, and that the pinned mise keeps what it
 fetches in the directories the action names (#3820).
 
-What a push replaced, one job deletes (#3908). `prune_findings` holds it: when
-it runs and after which jobs, that it alone may write to the caches' API, and
-that nothing of the caller's runs beside that permission.
+What a save replaced, the next step deletes (#3951). `delete_findings` holds it
+in ci.yml and test-platform.yml: on the save's condition, with the save's key;
+and that the jobs that save, and no others but the prune's, may write to the
+caches' API, and give the token to those steps and the merge queue's check of
+its head alone, no install among them. What no save of the
+gate's replaced, one job deletes (#3908). `prune_findings` holds when it runs
+and after which jobs, and that nothing of the caller's runs in it.
 
 The planted rows each break one property on the real file and assert the
 message that names it.
@@ -110,11 +114,20 @@ import pytest
 from belt import decoded, gate_shard, gate_table, identity, tracked, workflow_yaml
 from tests.repo import support as repo_support
 from tests.repo.release import test_job_installs as job_installs
-from tests.repo.release.test_job_installs import Job, Step, field, inputs, parsed, table
+from tests.repo.release.test_job_installs import (
+    JOB_TOKENS,
+    Job,
+    Step,
+    field,
+    inputs,
+    parsed,
+    table,
+)
 from tests.support import shared as support
 from tests.support.workflow_command import read_back
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
     from tests.support import standins
@@ -919,6 +932,7 @@ GO_SAVE_KEY = "          key: ${{ steps.go-cache.outputs.cache-primary-key }}\n"
 TOOL_SAVE = "'Save the tool cache (default branch only)'"
 TOOL_RESTORE = "'Restore the tool cache (unsigned gate only)'"
 GO_SAVE = "'Save the Go caches (default branch only)'"
+GO_DELETE = "'Delete the entry the Go caches replaced (default branch only)'"
 GO_RESTORE = "'Restore the Go caches (unsigned gate only)'"
 EVERY_REF = "writes a cache from every ref"
 
@@ -1305,7 +1319,7 @@ def build_step(workflow: str, job_id: str) -> Step:
 def test_the_mutation_build_is_saved_whole_and_on_a_miss() -> None:
     """Restored, made and then saved, the last two only on a miss (#3370)."""
     job = workflow_yaml.jobs(parsed(real()))[BUILD_SAVER]
-    restore, _fresh, make, save = workflow_yaml.steps(job)[-4:]
+    restore, _fresh, make, save, _delete = workflow_yaml.steps(job)[-5:]
     assert restore == build_step(CI, BUILD_SAVER)
     missed = f"steps.{field(restore, 'id')}.outputs.cache-hit != 'true'"
     assert field(make, "if") == f"${{{{ {missed} }}}}"
@@ -2834,12 +2848,23 @@ def test_the_pinned_mise_keeps_what_it_fetches_where_the_action_says(
     assert [name for name in names if not (cache / name).is_dir()] == []
 
 
-# The entries a push replaced, and the one job that deletes them (#3908).
+# The entries a push replaced: the step after each save, which deletes its own
+# (#3951), and the job that deletes the rest (#3908).
 PRUNER = "cache-prune"
 PRUNE_IF = f"${{{{ always() && {SAVE.removeprefix('${{ ')}"
 PRUNE_HOLDS = {"actions": "write", "contents": "read"}
 PRUNE_RUN = 'python -I "${CANON_PATH:?}" gate-cache-prune'
 LOCAL_CALL = "$/.github/workflows/"
+# The delete after a save, where the belt comes through mise and where it is the
+# canon's tree.
+DELETE_RUNS = {
+    'mise run belt -- gate-cache-prune "${SAVED}"',
+    f'{PRUNE_RUN} "${{SAVED}}"',
+}
+# The one other step given the token: it reads the pull request's head, in a row
+# whose mise is held to the canon's config.
+QUEUE_HEAD = "A merge group is the pull request's current head"
+GRANT = "    permissions:\n      actions: write\n      contents: read\n"
 
 
 def saves_any(job: Job) -> bool:
@@ -2866,24 +2891,105 @@ def holds(document: dict[str, object], job: Job) -> dict[str, str]:
     return table(job if "permissions" in job else document, "permissions")
 
 
+def deletes(step: Step) -> bool:
+    """Say whether a step deletes what the key it is given replaced.
+
+    Returns:
+        True for the command, in either way a job has the belt.
+
+    """
+    return field(step, "run") in DELETE_RUNS
+
+
+def given_token(given: Mapping[str, object]) -> bool:
+    """Say whether a step, or an `env`, names the job's token.
+
+    Returns:
+        True where any value under it does.
+
+    """
+    return any(token in str(given) for token in JOB_TOKENS)
+
+
+def delete_step_findings(job_id: str, job: Job) -> list[str]:
+    """Hold each save of a job to its delete, and the token to those steps.
+
+    Returns:
+        One message per save whose next step is not its delete, and per other
+        step that is given the token.
+
+    """
+    out = []
+    after: list[int] = []
+    steps = workflow_yaml.steps(job)
+    for at, step in enumerate(steps):
+        where = f"{job_id}: '{field(step, 'name') or '?'}'"
+        if writes(step) == "save":
+            (following,) = steps[at + 1 : at + 2] or [{}]
+            if not deletes(following):
+                out.append(f"{where} is followed by no delete of what it replaced")
+                continue
+            after.append(at + 1)
+            if flat(field(following, "if")) != flat(field(step, "if")):
+                out.append(f"{where} is followed by a delete on another condition")
+            if table(following, "env").get("SAVED") != inputs(step)["key"]:
+                out.append(f"{where} is followed by a delete with another key")
+        elif (
+            at not in after
+            and given_token(step)
+            and (job_id, field(step, "name")) != ("gate", QUEUE_HEAD)
+        ):
+            out.append(f"{where} is given the job's token")
+    return out
+
+
+def delete_findings(text: str) -> list[str]:
+    """Hold every save to the delete of what it replaced (#3951).
+
+    Returns:
+        One message per breach of `delete_step_findings`, per job that may
+        write to the caches' API and saves nothing, or saves and may not, per
+        install of a job that saves that takes the token (its default), and per
+        `env` that gives it to more than a step.
+
+    """
+    document = parsed(text)
+    out = []
+    if given_token(table(document, "env")):
+        out.append("every job is given the token")
+    for job_id, job in workflow_yaml.jobs(document).items():
+        if job_id == PRUNER:
+            continue
+        may = holds(document, job).get("actions") == "write"
+        if may and not saves_any(job):
+            out.append(f"{job_id}: holds actions: write and saves nothing")
+        if saves_any(job) and not may:
+            out.append(f"{job_id}: saves an entry and does not hold actions: write")
+        if saves_any(job):
+            out.extend(
+                f"{job_id}: '{field(step, 'name')}' takes the job's token by default"
+                for step in workflow_yaml.steps(job)
+                if "jdx/mise-action@" in field(step, "uses")
+                and inputs(step).get("github_token") != ""
+            )
+        if given_token(table(job, "env")):
+            out.append(f"{job_id}: every step is given the token")
+        out.extend(delete_step_findings(job_id, job))
+    return out
+
+
 def prune_findings(text: str) -> list[str]:
     """Hold the job that deletes what a push replaced (#3908).
 
     Returns:
-        One message per other job that may write to the caches' API; and for
-        the job itself, one per breach in when it runs, what it waits for,
-        what it holds and what it runs.
+        One message per breach in when it runs, what it waits for, what it
+        holds and what it runs.
 
     """
-    document = parsed(text)
-    jobs = workflow_yaml.jobs(document)
-    out = [
-        f"{job_id}: holds actions: write"
-        for job_id, job in jobs.items()
-        if job_id != PRUNER and holds(document, job).get("actions") == "write"
-    ]
+    jobs = workflow_yaml.jobs(parsed(text))
     if PRUNER not in jobs:
-        return [*out, f"{PRUNER}: no such job"]
+        return [f"{PRUNER}: no such job"]
+    out = []
     job = jobs[PRUNER]
     if flat(field(job, "if")) != PRUNE_IF:
         out.append(f"{PRUNER}: does not run on {PRUNE_IF}")
@@ -2914,21 +3020,40 @@ def test_the_push_deletes_what_it_replaced() -> None:
     assert "timeout-minutes" in job
 
 
-@pytest.mark.parametrize("job_id", ["gate", "test-platform"])
-def test_a_caller_job_that_may_delete_entries_is_named(job_id: str) -> None:
-    """Planted: a pull request's code beside `actions: write`."""
-    job = job_text(real(), job_id)
-    if "    permissions:\n" in job:
-        held = job.replace(
-            "    permissions:\n", "    permissions:\n      actions: write\n"
-        )
-    else:
-        held = job.replace(
-            "    needs: plan\n",
-            "    needs: plan\n    permissions:\n      actions: write\n",
-        )
+@pytest.mark.parametrize("workflow", [CI, PLATFORM])
+def test_each_save_deletes_what_it_replaced(workflow: str) -> None:
+    """In the next step, with the token, in a job that may (#3951)."""
+    assert delete_findings(real(workflow)) == NONE
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job_id"), [(CI, "rust-mutants"), (PLATFORM, "shards")]
+)
+def test_a_job_that_saves_nothing_and_may_delete_is_named(
+    workflow: str, job_id: str
+) -> None:
+    """Planted: a pull request's code beside a grant it has no use for."""
+    job = job_text(real(workflow), job_id)
+    held = job.replace("    steps:\n", f"{GRANT}    steps:\n", 1)
     assert held != job
-    assert prune_findings(plant(job, held)) == [f"{job_id}: holds actions: write"]
+    assert delete_findings(plant(job, held, workflow)) == [
+        f"{job_id}: holds actions: write and saves nothing"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job_id"), [(CI, "gate"), (CI, "test-platform"), (PLATFORM, PACKED)]
+)
+def test_a_job_that_saves_and_may_not_delete_is_named(
+    workflow: str, job_id: str
+) -> None:
+    """Planted: the grant gone, from a job that saves and from a call of one."""
+    job = job_text(real(workflow), job_id)
+    bare = re.sub(r"      actions: write .*\n", "", job)
+    assert bare != job
+    assert delete_findings(plant(job, bare, workflow)) == [
+        f"{job_id}: saves an entry and does not hold actions: write"
+    ]
 
 
 def test_a_workflow_that_lets_every_job_delete_entries_is_named() -> None:
@@ -2936,10 +3061,111 @@ def test_a_workflow_that_lets_every_job_delete_entries_is_named() -> None:
     top = "\npermissions:\n"
     jobs = workflow_yaml.jobs(parsed(real()))
     taking = [job_id for job_id, job in jobs.items() if "permissions" not in job]
-    assert {"gate", "pgrx", "python-mutants"} <= set(taking)
-    assert prune_findings(plant(top, f"{top}  actions: write\n")) == [
-        f"{job_id}: holds actions: write" for job_id in taking
+    assert {"rust-mutants", "python-mutants"} <= set(taking)
+    assert delete_findings(plant(top, f"{top}  actions: write\n")) == [
+        f"{job_id}: holds actions: write and saves nothing" for job_id in taking
     ]
+
+
+def deletion(job_id: str, entry: str) -> str:
+    """Cut the delete after one save out of the real ci.yml.
+
+    Returns:
+        The step's text.
+
+    """
+    return block(job_text(real(), job_id), f"- name: Delete the entry {entry} replaced")
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        (None, "", "is followed by no delete of what it replaced"),
+        (
+            "env.ORG_GATE_CACHE_SAVE == 'true' && ",
+            "",
+            "is followed by a delete on another condition",
+        ),
+        (
+            "SAVED: ${{ steps.go-cache.",
+            "SAVED: partial-${{ steps.go-cache.",
+            "is followed by a delete with another key",
+        ),
+        (
+            'gate-cache-prune "${SAVED}"',
+            "gate-cache-prune",
+            "is followed by no delete of what it replaced",
+        ),
+    ],
+    ids=["none", "a condition", "a key", "every key"],
+)
+def test_a_save_whose_delete_is_otherwise_is_named(
+    old: str | None, new: str, message: str
+) -> None:
+    """Planted: each property of the step after a save, broken once."""
+    step = deletion("gate", "the Go caches")
+    text = plant(step, new if old is None else step.replace(old, new, 1))
+    assert text != real()
+    assert f"gate: {GO_SAVE} {message}" in delete_findings(text)
+
+
+def test_a_delete_apart_from_its_save_is_named() -> None:
+    """Planted: a step between the two, which the entry and its old one outlive."""
+    step = deletion("gate", "the Go caches")
+    between = "      - name: Wait\n        run: sleep 600\n\n"
+    assert delete_findings(plant(step, between + step)) == [
+        f"gate: {GO_SAVE} is followed by no delete of what it replaced",
+        f"gate: {GO_DELETE} is given the job's token",
+    ]
+
+
+@pytest.mark.parametrize("token", JOB_TOKENS)
+def test_a_task_given_the_token_is_named(token: str) -> None:
+    """Planted: on the step that runs the repository's tasks."""
+    env = "          LEG: ${{ matrix.leg }}\n"
+    text = plant(env, f"{env}          GH_TOKEN: ${{{{ {token} }}}}\n")
+    assert delete_findings(text) == ["gate: 'Run the gate' is given the job's token"]
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job_id"),
+    [
+        (CI, "gate"),
+        (CI, "pgrx"),
+        (CI, BUILD_SAVER),
+        (CI, "go-mutants-build"),
+        (CI, KEPT_SAVER),
+        (PLATFORM, PACKED),
+    ],
+)
+def test_an_install_that_takes_the_token_is_named(workflow: str, job_id: str) -> None:
+    """Planted: the action's default, which a pull request's mise config could read."""
+    job = job_text(real(workflow), job_id)
+    bare = job.replace('          github_token: ""\n', "")
+    (got,) = delete_findings(plant(job, bare, workflow))
+    assert got.startswith(f"{job_id}: 'Install mise and the belt's Python")
+    assert got.endswith("' takes the job's token by default")
+
+
+def test_the_queues_step_is_given_the_token_in_its_own_job_alone() -> None:
+    """Planted: a step of that name in another job that saves."""
+    job = job_text(real(), "pgrx")
+    step = block(job_text(real(), "gate"), f"- name: {QUEUE_HEAD}")
+    moved = job.replace("    steps:\n", f"    steps:\n{step}", 1)
+    assert delete_findings(plant(job, moved)) == [
+        f"pgrx: '{QUEUE_HEAD}' is given the job's token"
+    ]
+
+
+def test_a_token_every_step_is_given_is_named() -> None:
+    """Planted: in the environment of the job, and of the workflow."""
+    job = job_text(real(), "gate")
+    env = "    env:\n"
+    given = job.replace(env, f"{env}      GH_TOKEN: ${{{{ github.token }}}}\n", 1)
+    assert delete_findings(plant(job, given)) == ["gate: every step is given the token"]
+    top = "\nenv:\n"
+    text = plant(top, f"{top}  GH_TOKEN: ${{{{ github.token }}}}\n")
+    assert delete_findings(text) == ["every job is given the token"]
 
 
 @pytest.mark.parametrize(

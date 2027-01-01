@@ -25,11 +25,20 @@ are one set (`src/overlay/caching.ts` in github/codeql-action, read at
 6530cf33). A key of a family with any other ending is a set of its own: where
 the party changes its spelling, nothing of its is deleted.
 
+THE KEY JUST SAVED. Given one, it deletes every other entry of that key's set
+and nothing of another's (#3951). ci.yml and test-platform.yml run it so right
+after each save: a push's jobs can end half an hour apart, and until the last
+did, the repository held both generations and GitHub ejected what it chose.
+The key given is kept whichever entry was read last, since a pull request can
+read the old one after the new is saved, and its set is read from its own
+text, so the new entry need not be listed yet.
+
 WHOSE ENTRIES. Every one on the ref the run is of, whichever workflow saved
-it. `gate (cache prune)` in ci.yml runs this on a push to the default branch
-alone, so that ref is the default branch's. The entries are listed oldest
-first, so one saved while the pages are read lands after them all and moves
-none.
+it. The gate runs this on a push to the default branch alone, so that ref is
+the default branch's. `gate (cache prune)` in ci.yml gives no key, after every
+job that saves: what is left to it is what no save of the gate's replaced. The
+entries are listed oldest first, so one saved while the pages are read lands
+after them all and moves none.
 
 Each key deleted is said with its size, and then what the ref holds, in the
 binary units GitHub counts its limit in. An entry already gone is no failure.
@@ -39,7 +48,7 @@ GH_TOKEN needs `actions: write`. The repository is GITHUB_REPOSITORY, the ref
 GITHUB_REF; belt/github_api.py says how GitHub is asked.
 
 Usage:
-  belt gate-cache-prune
+  belt gate-cache-prune [<key just saved>]
 """
 
 import argparse
@@ -86,19 +95,21 @@ class Entry(NamedTuple):
     read: dt.datetime
     made: dt.datetime
 
-    @property
-    def replaces(self) -> tuple[str, bool]:
-        """What it shares with the entries it replaces, and whether any part moves.
 
-        Where none does it is the whole key, which another's shared part may
-        spell too: the two are no set.
-        """
-        moving = next(
-            (part for begins, part in MOVING.items() if self.key.startswith(begins)),
-            LAST_PART,
-        )
-        moved = moving.search(self.key)
-        return (self.key[: moved.start()], True) if moved else (self.key, False)
+def shared(key: str) -> tuple[str, bool]:
+    """Take what moves off a key: what is left names the set its entry is of.
+
+    Returns:
+        What the keys of the set share, and whether any part moves. Where none
+        does it is the whole key, which another's shared part may spell too:
+        the two are no set.
+
+    """
+    moving = next(
+        (part for begins, part in MOVING.items() if key.startswith(begins)), LAST_PART
+    )
+    moved = moving.search(key)
+    return (key[: moved.start()], True) if moved else (key, False)
 
 
 def moment(value: object, where: str) -> dt.datetime:
@@ -165,8 +176,23 @@ def replaced(held: list[Entry]) -> list[Entry]:
         Every entry but the one read last of each set, in the order given.
 
     """
-    kept = {entry.replaces: entry for entry in sorted(held, key=recency)}
-    return [entry for entry in held if kept[entry.replaces] is not entry]
+    kept = {shared(entry.key): entry for entry in sorted(held, key=recency)}
+    return [entry for entry in held if kept[shared(entry.key)] is not entry]
+
+
+def replaced_by(saved: str, held: list[Entry]) -> list[Entry]:
+    """Find the entries the one just saved under a key has replaced.
+
+    Returns:
+        Every other entry of the key's set, in the order given, whether or not
+        the new one is among them yet.
+
+    """
+    return [
+        entry
+        for entry in held
+        if entry.key != saved and shared(entry.key) == shared(saved)
+    ]
 
 
 def ask(method: str, rest: str, about: str) -> answers.Answer:
@@ -237,19 +263,35 @@ def delete(entry: Entry) -> None:
         raise UnsuccessfulError(about, answer)
 
 
+class Args(argparse.Namespace):
+    """What the command line gives."""
+
+    saved: str | None
+
+
 def main(argv: list[str]) -> int:
-    """Delete each entry of the run's ref that another has replaced.
+    """Delete each entry of the run's ref that another, or the named one, replaced.
 
     Returns:
         0.
 
     """
-    argparse.ArgumentParser(
+    parser = argparse.ArgumentParser(
         prog="belt gate-cache-prune", description=__doc__.splitlines()[0]
-    ).parse_args(argv)
+    )
+    parser.add_argument(
+        "saved",
+        nargs="?",
+        metavar="KEY",
+        help="the key just saved: delete what it replaced, and nothing else",
+    )
+    saved = parser.parse_args(
+        argv,
+        namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike; mypy needs Args
+    ).saved
     ref = inputs.required("GITHUB_REF")
     held = holding(ref)
-    gone = replaced(held)
+    gone = replaced(held) if saved is None else replaced_by(saved, held)
     for entry in gone:
         delete(entry)
         time.sleep(PAUSE_SECONDS)

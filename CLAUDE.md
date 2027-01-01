@@ -171,8 +171,10 @@ shared lives here and nowhere else. Five layers:
    nothing.
 4. **Shared workflows**: `ci.yml` (the reusable gate — callers pin one
    SHA, and `$/.github/actions/canon` delivers the toolbelt at that same
-   resolution, #165; its job `gate (cache prune)` deletes the cache
-   entries a push to the default branch replaced, #3908),
+   resolution, #165; on a push to the default branch the step after
+   each cache save deletes the entry it replaced, #3951, and the job
+   `gate (cache prune)` the replaced ones no save of the gate's did,
+   #3908),
    `test-platform.yml` (which it calls for each
    platform a Rust test task is split on, #3384),
    `gate.yml`

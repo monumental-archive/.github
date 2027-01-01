@@ -75,12 +75,26 @@ permissions:
 # back. Mise's copy of the canon (#3594) has no fallback on any ref: mise
 # reads nothing of another commit's copy.
 #
-# AND THE PUSH DELETES WHAT IT REPLACED (#3908). GitHub ejects the entry
-# read longest ago, and a replaced one was often read by the push that
-# replaced it, so it outlived entries a pull request still needs. The job
-# `gate (cache prune)` runs after every job that saves and keeps, of the
-# entries whose keys differ in their last part alone, the one read last. An
-# entry CodeQL's default setup saved is judged too, by what moves in its key.
+# AND EACH SAVE IS FOLLOWED BY THE DELETE OF WHAT IT REPLACED (#3908,
+# #3951). GitHub ejects the entry read longest ago, and a replaced one was
+# often read by the push that replaced it, so it outlived entries a pull
+# request still needs. So the step after every save, on the save's own
+# condition, hands `belt gate-cache-prune` the key just saved, and it deletes
+# the other entries whose keys differ from that one in their last part alone.
+# An entry and its replacement are never both held for longer than that: the
+# jobs of one push can end half an hour apart, and a repository that held both
+# generations until the last did was over the limit on every push that built.
+# The job `gate (cache prune)` then deletes what no save here replaced.
+#
+# WHO HOLDS `actions: write`. The delete needs it, so each job that saves an
+# entry asks for it, as do the call of test-platform.yml, whose `build` saves,
+# and the prune job. A job's permissions cannot depend on the event, so on a
+# pull request those jobs are given it too. No step that runs the repository's
+# tasks or code is handed the token: the delete steps are, on a push to the
+# default branch, and the merge queue's check of its own head. mise-action
+# would take it by default, so in those jobs it is given none. That is what the
+# steps are handed and no more: code with root on the runner can read a job's
+# token from memory, whatever its steps are given.
 # tests/repo/release/test_gate_caches.py holds each cache step in ci.yml and
 # repo-mutants.yml to this.
 env:
@@ -322,6 +336,9 @@ jobs:
     # repos, 167 runs): the slowest gate anywhere took 5m56s, so 30 is five
     # times the worst case and leaves room for a cold cache.
     timeout-minutes: 30
+    permissions:
+      actions: write # deletes the entry each save replaced, on the default branch alone
+      contents: read # checkout of the caller and of the toolbelt
     env:
       # The checkout is the one trusted mise config root.
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
@@ -377,6 +394,8 @@ jobs:
           environments: ""
           gate-config: true
 
+      # Without the job's token, which may delete entries (#3951): this installs
+      # under the checkout's own mise config, whose `[env]` can run a command.
       - name: Install mise and the belt's Python (every other row)
         if: ${{ matrix.task != 'ci:lint' }}
         uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
@@ -384,6 +403,7 @@ jobs:
           version: 2026.12.22
           cache: false
           install_args: python
+          github_token: ""
 
       # A MERGE GROUP IS ITS PULL REQUEST'S CURRENT HEAD (#1422). On
       # edtf#265 a push landed in the second the pull request was queued,
@@ -393,9 +413,12 @@ jobs:
       # else, or anything unverifiable, is red by name. The group is read
       # from the runner's event file, as lint:commits reads its base
       # (#2454). A base that landed the layers below a stacked pull request
-      # is known to hold them (#3408). The token is the job's own
-      # `contents: read`, for git to fetch refs/pull/<n>/head and to ask for
-      # the heads of what the base landed: the checkout keeps no credentials.
+      # is known to hold them (#3408). The token is the job's own, for git to
+      # fetch refs/pull/<n>/head and to ask for the heads of what the base
+      # landed: the checkout keeps no credentials. It reads the contents, which
+      # is all this asks of it, and may delete cache entries too (#3951). A
+      # merge group alone runs this, in a lint row, whose mise reads the
+      # canon's own config.
       # Once per run: the lint leg's (#1740), its first shard's (#2049).
       - name: A merge group is the pull request's current head
         if: ${{ matrix.task == 'ci:lint' && matrix.shard == 1 && github.event_name == 'merge_group' }}
@@ -846,6 +869,13 @@ jobs:
           path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-cache.outputs.cache-primary-key }}
 
+      - name: Delete the entry the tool cache replaced (default branch only)
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.built.outputs.built == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAVED: ${{ steps.tool-cache.outputs.cache-primary-key }}
+        run: mise run belt -- gate-cache-prune "${SAVED}"
+
       # MISE'S COPY OF THE CANON, KEPT FOR EVERY LATER JOB (#3594). After the
       # gate, since mise copies an environment's file out of its clone when a
       # task first names it. Every platform has a row here that is first of its
@@ -874,6 +904,15 @@ jobs:
         with:
           path: ${{ steps.includes.outputs.path }}
           key: ${{ steps.includes-cache.outputs.cache-primary-key }}
+
+      - name: Delete the entry mise's copy of the canon replaced (default branch only)
+        if: >-
+          ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.includes-cache.outputs.cache-hit != 'true'
+          && steps.includes-kept.outputs.kept == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAVED: ${{ steps.includes-cache.outputs.cache-primary-key }}
+        run: mise run belt -- gate-cache-prune "${SAVED}"
 
       # A SPLIT TEST ROW'S MEASUREMENT, KEPT FOR THE COVERAGE JOB (#2049,
       # #2160): the run directory every measured command of this row
@@ -977,6 +1016,15 @@ jobs:
             ~/.cache/go-build
           key: ${{ steps.go-cache.outputs.cache-primary-key }}
 
+      - name: Delete the entry the Go caches replaced (default branch only)
+        if: >-
+          ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.go-cache.outputs.cache-hit != 'true'
+          && matrix.leg != 'properties' && hashFiles('go.sum') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAVED: ${{ steps.go-cache.outputs.cache-primary-key }}
+        run: mise run belt -- gate-cache-prune "${SAVED}"
+
       # unattested-path: on the save's own standing: what a row that
       # ended red or was cut off had built, kept for the next one (#3421).
       # Only where the build began, never where the whole or this part is
@@ -995,6 +1043,18 @@ jobs:
             ~/.cache/go-build
           key: partial-${{ steps.go-cache.outputs.cache-primary-key }}
 
+      - name: Delete the entry a part of the Go caches replaced (default branch only)
+        if: >-
+          ${{ env.ORG_GATE_CACHE_SAVE == 'true' && always() && job.status != 'success'
+          && steps.gate.outcome != 'skipped' && steps.go-cache.outputs.cache-hit != 'true'
+          && steps.go-cache.outputs.cache-matched-key
+          != format('partial-{0}', steps.go-cache.outputs.cache-primary-key)
+          && matrix.leg != 'properties' && hashFiles('go.sum') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAVED: partial-${{ steps.go-cache.outputs.cache-primary-key }}
+        run: mise run belt -- gate-cache-prune "${SAVED}"
+
       # unattested-path: the write half of the cargo caches restored
       # above, on their standing: a push to the default branch that
       # missed them saves them, and every other ref writes nothing
@@ -1010,6 +1070,15 @@ jobs:
             target
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
+      - name: Delete the entry the cargo caches replaced (default branch only)
+        if: >-
+          ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.cargo-cache.outputs.cache-hit != 'true'
+          && matrix.leg != 'properties' && hashFiles('Cargo.lock') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAVED: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+        run: mise run belt -- gate-cache-prune "${SAVED}"
+
       # unattested-path: as the Go caches' part above (#3421).
       - name: Save a part of the cargo caches (default branch only)
         if: >-
@@ -1024,6 +1093,18 @@ jobs:
             ~/.cargo/registry
             target
           key: partial-${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+      - name: Delete the entry a part of the cargo caches replaced (default branch only)
+        if: >-
+          ${{ env.ORG_GATE_CACHE_SAVE == 'true' && always() && job.status != 'success'
+          && steps.gate.outcome != 'skipped' && steps.cargo-cache.outputs.cache-hit != 'true'
+          && steps.cargo-cache.outputs.cache-matched-key
+          != format('partial-{0}', steps.cargo-cache.outputs.cache-primary-key)
+          && matrix.leg != 'properties' && hashFiles('Cargo.lock') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAVED: partial-${{ steps.cargo-cache.outputs.cache-primary-key }}
+        run: mise run belt -- gate-cache-prune "${SAVED}"
 
   # A SPLIT RUST TEST TASK IS BUILT ONCE A PLATFORM (#3384), and its shards
   # run that build. Each shard used to build the whole workspace to run its
@@ -1042,6 +1123,7 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.platforms) }}
     uses: $/.github/workflows/test-platform.yml
     permissions:
+      actions: write # its `build` job's, which saves entries
       contents: read # checkout of the caller and of the toolbelt
     with:
       platform: ${{ matrix.platform }}
@@ -1065,6 +1147,9 @@ jobs:
     if: ${{ needs.plan.outputs.pgrx != '[]' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    permissions:
+      actions: write # deletes the entry each save replaced, on the default branch alone
+      contents: read # checkout of the caller and of the toolbelt
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.pgrx) }}
@@ -1091,12 +1176,15 @@ jobs:
           path: ${{ steps.includes.outputs.path }}
           key: ${{ steps.includes.outputs.key }}
 
+      # Without the job's token, which may delete entries (#3951): this installs
+      # under the checkout's own mise config, whose `[env]` can run a command.
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           version: 2026.12.22
           cache: false
           install_args: python
+          github_token: ""
 
       # The major this row's Postgres is of. The caches, the artifacts and
       # the coverage leg are named for it, so a pin's bump within a major
@@ -1205,6 +1293,13 @@ jobs:
           path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-cache.outputs.cache-primary-key }}
 
+      - name: Delete the entry the tool cache replaced (default branch only)
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.built.outputs.built == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAVED: ${{ steps.tool-cache.outputs.cache-primary-key }}
+        run: mise run belt -- gate-cache-prune "${SAVED}"
+
       # This major's figure, for the release job (#1692): the
       # `pgrx-pgNN <percent>` line the suite held to the floor above,
       # written beside its report, kept under the major's and the
@@ -1254,6 +1349,14 @@ jobs:
             target
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
+      - name: Delete the entry the cargo caches replaced (default branch only)
+        if: >-
+          ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAVED: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+        run: mise run belt -- gate-cache-prune "${SAVED}"
+
       # unattested-path: as the `gate` job's part (#3421).
       - name: Save a part of the cargo caches (default branch only)
         if: >-
@@ -1267,6 +1370,17 @@ jobs:
             ~/.cargo/registry
             target
           key: partial-${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+      - name: Delete the entry a part of the cargo caches replaced (default branch only)
+        if: >-
+          ${{ env.ORG_GATE_CACHE_SAVE == 'true' && always() && job.status != 'success'
+          && steps.suite.outcome != 'skipped' && steps.cargo-cache.outputs.cache-hit != 'true'
+          && steps.cargo-cache.outputs.cache-matched-key
+          != format('partial-{0}', steps.cargo-cache.outputs.cache-primary-key) }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAVED: partial-${{ steps.cargo-cache.outputs.cache-primary-key }}
+        run: mise run belt -- gate-cache-prune "${SAVED}"
 
   # THE FLOOR OVER EVERY TEST ROW, AND EVERY SHARD'S UNION (#2049,
   # #2160). A split test leg measures each task and each shard on its own
@@ -1292,6 +1406,9 @@ jobs:
       && (needs.test-platform.result == 'success' || needs.plan.outputs.packed == 'false') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    permissions:
+      actions: write # deletes the entry each save replaced, on the default branch alone
+      contents: read # checkout of the caller and of the toolbelt
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -1397,6 +1514,13 @@ jobs:
           path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-cache.outputs.cache-primary-key }}
 
+      - name: Delete the entry the tool cache replaced (default branch only)
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.built.outputs.built == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAVED: ${{ steps.tool-cache.outputs.cache-primary-key }}
+        run: mise run belt -- gate-cache-prune "${SAVED}"
+
       - name: Keep the coverage reports for the badge (default branch only)
         if: >-
           ${{ needs.plan.outputs.test-split == 'true' && github.event_name == 'push'
@@ -1442,6 +1566,9 @@ jobs:
       && (needs.test-platform.result == 'success' || needs.plan.outputs.packed == 'false') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    permissions:
+      actions: write # deletes the entry each save replaced, on the default branch alone
+      contents: read # checkout of the caller and of the toolbelt
     steps:
       - name: Check out caller repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1487,6 +1614,13 @@ jobs:
           path: ${{ runner.temp }}/shard-times.json
           key: shard-times-${{ github.sha }}
 
+      - name: Delete the entry the shard times replaced
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+          GH_TOKEN: ${{ github.token }}
+          SAVED: shard-times-${{ github.sha }}
+        run: python -I "${CANON_PATH:?}" gate-cache-prune "${SAVED}"
+
       # What the lints found (#3462): every lint row's results as one entry.
       # Each lint ran in this push, so it holds nothing older.
       - name: Gather every lint row's results
@@ -1504,16 +1638,23 @@ jobs:
           path: ~/.cache/mise/task-artifacts
           key: lint-results-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
 
-  # THE ENTRIES THIS PUSH REPLACED ARE DELETED (#3908), once every job that
-  # saves one has ended, whatever its result: an entry a red row saved
-  # replaces an older one too. `belt gate-cache-prune` says which go and
-  # why. It reads every entry of the default branch, so those the weekly
-  # mutation run, the deep tests and CodeQL's default setup saved are pruned
-  # here as well.
+      - name: Delete the entry the lints' results replaced
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+          GH_TOKEN: ${{ github.token }}
+          SAVED: lint-results-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+        run: python -I "${CANON_PATH:?}" gate-cache-prune "${SAVED}"
+
+  # THE REPLACED ENTRIES NO SAVE OF THE GATE'S DELETED (#3908). Each save
+  # above is followed by the delete of what it replaced (#3951); this is for
+  # the rest: what CodeQL's default setup, the deep tests or another workflow
+  # saved on the default branch, and the newer entry of a set when this push
+  # restored an older one exactly and saved nothing. `belt gate-cache-prune`,
+  # given no key, says which go and why. It runs once every job that saves has
+  # ended, whatever its result: an entry a red row restored was read too.
   #
-  # `actions: write` is this job's alone. It checks out nothing and runs
-  # none of the caller's code: the belt is the canon's tree, so nothing a
-  # pull request writes ever holds the permission.
+  # It holds `actions: write`, as the jobs that save do. It checks out nothing
+  # and runs none of the caller's code: the belt is the canon's tree.
   cache-prune:
     name: gate (cache prune)
     needs:
@@ -1890,6 +2031,9 @@ jobs:
     runs-on: ubuntu-26.04
     # The runners' own. iiif-server's five packages took ten minutes to build.
     timeout-minutes: 60
+    permissions:
+      actions: write # deletes the entry each save replaced, on the default branch alone
+      contents: read # checkout of the caller and of the toolbelt
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -1916,12 +2060,15 @@ jobs:
           path: ${{ steps.includes.outputs.path }}
           key: ${{ steps.includes.outputs.key }}
 
+      # Without the job's token, which may delete entries (#3951): this installs
+      # under the checkout's own mise config, whose `[env]` can run a command.
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           version: 2026.12.22
           cache: false
           install_args: python
+          github_token: ""
 
       # The entry Rust's mutation jobs restore, here and in repo-mutants.yml
       # (#3460): a pull request saves none, so this push does.
@@ -1977,6 +2124,13 @@ jobs:
           path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-cache.outputs.cache-primary-key }}
 
+      - name: Delete the entry the tool cache replaced (default branch only)
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.built.outputs.built == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAVED: ${{ steps.tool-cache.outputs.cache-primary-key }}
+        run: mise run belt -- gate-cache-prune "${SAVED}"
+
       # unattested-path: same standing as the `gate` job's cargo caches: this
       # job signs and publishes nothing, and cargo checks every registry
       # source against Cargo.lock. An exact hit or nothing: a fallback saved
@@ -2011,6 +2165,13 @@ jobs:
             ~/.cargo/registry
             target
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+      - name: Delete the entry the mutation build replaced (default branch only)
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.cargo-cache.outputs.cache-hit != 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAVED: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+        run: mise run belt -- gate-cache-prune "${SAVED}"
 
   # HOW MANY GO MUTANTS A CHANGE HOLDS, ASKED ONCE (#3176). The plan
   # cannot list the mutants, since it installs no tool, so every runner
@@ -2360,6 +2521,9 @@ jobs:
       && needs.plan.outputs.go-mutants != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    permissions:
+      actions: write # deletes the entry each save replaced, on the default branch alone
+      contents: read # checkout of the caller and of the toolbelt
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -2383,12 +2547,15 @@ jobs:
           path: ${{ steps.includes.outputs.path }}
           key: ${{ steps.includes.outputs.key }}
 
+      # Without the job's token, which may delete entries (#3951): this installs
+      # under the checkout's own mise config, whose `[env]` can run a command.
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           version: 2026.12.22
           cache: false
           install_args: python
+          github_token: ""
 
       # The entry Go's mutation jobs restore, here and in repo-mutants.yml
       # (#3460): a pull request saves none, so this push does.
@@ -2434,6 +2601,13 @@ jobs:
         with:
           path: ${{ steps.tool-key.outputs.paths }}
           key: ${{ steps.tool-cache.outputs.cache-primary-key }}
+
+      - name: Delete the entry the tool cache replaced (default branch only)
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' && steps.built.outputs.built == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAVED: ${{ steps.tool-cache.outputs.cache-primary-key }}
+        run: mise run belt -- gate-cache-prune "${SAVED}"
 
   # HOW MANY PYTHON MUTANTS A CHANGE'S FUNCTIONS HOLD, ASKED ONCE (#3829).
   # The plan knows which functions the change touches, and not their
@@ -2636,6 +2810,9 @@ jobs:
       && needs.plan.outputs.python-mutants != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    permissions:
+      actions: write # deletes the entry each save replaced, on the default branch alone
+      contents: read # checkout of the caller and of the toolbelt
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -2661,12 +2838,15 @@ jobs:
           path: ${{ steps.includes.outputs.path }}
           key: ${{ steps.includes.outputs.key }}
 
+      # Without the job's token, which may delete entries (#3951): this installs
+      # under the checkout's own mise config, whose `[env]` can run a command.
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           version: 2026.12.22
           cache: false
           install_args: python
+          github_token: ""
 
       # The first test row's entry (#3460): this job compiles no belt tool,
       # and what its suite starts is what that row installed.
@@ -2707,6 +2887,13 @@ jobs:
         with:
           path: mutants
           key: mutants-python-${{ runner.os }}-${{ steps.mutmut.outputs.digest }}-${{ github.sha }}
+
+      - name: Delete the entry the kept mutants replaced (default branch only)
+        if: ${{ env.ORG_GATE_CACHE_SAVE == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAVED: mutants-python-${{ runner.os }}-${{ steps.mutmut.outputs.digest }}-${{ github.sha }}
+        run: mise run belt -- gate-cache-prune "${SAVED}"
 
   # WHETHER THE TYPESCRIPT A CHANGE TOUCHES HOLDS A MUTANT, ASKED ONCE
   # (#3115). The plan cannot list the mutants, since it installs nothing

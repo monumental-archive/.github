@@ -836,6 +836,21 @@ def test_ci_needs_the_cache_prune() -> None:
     assert required("cache prune", "cache-prune", asked)
 
 
+def without_the_token(steps: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Take the job's token from each install, as a job that saves does (#3951).
+
+    Returns:
+        The steps, each mise-action given no token.
+
+    """
+    return [
+        step | {"with": decoded.as_object(step["with"], "with") | {"github_token": ""}}
+        if "jdx/mise-action@" in decoded.as_str(step.get("uses", ""), "uses")
+        else step
+        for step in steps
+    ]
+
+
 def test_the_build_is_made_as_a_runner_makes_it() -> None:
     """The runners' steps and environment, less the install of cargo-mutants."""
     jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
@@ -847,7 +862,7 @@ def test_the_build_is_made_as_a_runner_makes_it() -> None:
     # Less the restore of the build, the step after it, and the leg.
     shared = runners[:-3]
     assert shared[-1]["name"] == "Name the compiler the cargo caches hold"
-    assert workflow_yaml.steps(jobs[BUILD])[: len(shared)] == shared
+    assert workflow_yaml.steps(jobs[BUILD])[: len(shared)] == without_the_token(shared)
     assert jobs[BUILD]["env"] == jobs["rust-mutants"]["env"]
 
 
@@ -859,8 +874,8 @@ def test_the_kept_mutants_are_made_as_a_runner_starts() -> None:
     """
     jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOW))
     *shared, _, leg = workflow_yaml.steps(jobs["python-mutants"])
-    *first, make, save = workflow_yaml.steps(jobs[KEPT])
-    assert first == shared
+    *first, make, save, _delete = workflow_yaml.steps(jobs[KEPT])
+    assert first == without_the_token(shared)
     assert (make["run"], "env" in make) == (f"{leg['run']} build", False)
     assert save["name"] == "Save the kept mutants (default branch only)"
     assert jobs[KEPT]["env"] == jobs["python-mutants"]["env"]

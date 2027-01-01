@@ -525,6 +525,7 @@ holds the texts, red on any identifier a `REUSE.toml` names without its
 [#3907]: https://github.com/monumental-archive/.github/issues/3907
 [#3908]: https://github.com/monumental-archive/.github/issues/3908
 [#3934]: https://github.com/monumental-archive/.github/issues/3934
+[#3951]: https://github.com/monumental-archive/.github/issues/3951
 
 ### A random test varies everything its boundary takes
 
@@ -832,7 +833,9 @@ The gate judges only what a pull request touches, on the pull request's own run
 (#3059). The merge queue and the push to the default branch mutate nothing: they
 would judge the same lines again. The push builds what the Rust mutation jobs
 start from, each package alone and all together, and judges nothing ([#3370]).
-It deletes the cache entries it has replaced ([#3908]). It saves a Rust test
+It deletes a cache entry it has replaced in the step after the one that saves
+its replacement ([#3951]), and once its jobs have ended, what no save of its own
+replaced ([#3908]). It saves a Rust test
 build and a Go build again where the repository's own code changed ([#3934]). It
 fills what the Python mutation jobs start from too: mutmut's mutants of the
 whole package and its map of which tests reach which function ([#3310]). A
