@@ -1,5 +1,10 @@
 DO $pgrx_floor$
 BEGIN
+  IF current_setting('server_encoding') <> 'UTF8' THEN
+    RAISE EXCEPTION '@EXT@ @VERSION@ needs a database whose encoding is UTF8;'
+      ' the encoding of this one is %.',
+      current_setting('server_encoding');
+  END IF;
   IF current_setting('server_version_num')::int < @NUM@ THEN
     RAISE WARNING '@EXT@ @VERSION@ was built against PostgreSQL @XY@; this server is %.'
       ' If loading fails below, update PostgreSQL to @XY@ or newer.',

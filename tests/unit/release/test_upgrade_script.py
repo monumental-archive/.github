@@ -861,6 +861,22 @@ def floor_block(version: str = "0.27.0") -> str:
     return block + "\n\n"
 
 
+# The block a release cut before #3959 carries, which asks for the
+# server alone: release/pgrx/floor.sql.in at v10.0.0, filled.
+FLOOR_ALONE = (
+    "DO $pgrx_floor$\n"
+    "BEGIN\n"
+    "  IF current_setting('server_version_num')::int < 180007 THEN\n"
+    "    RAISE WARNING 'lab_pg 0.27.0 was built against PostgreSQL 18.7;"
+    " this server is %.'\n"
+    "      ' If loading fails below, update PostgreSQL to 18.7 or newer.',\n"
+    "      current_setting('server_version');\n"
+    "  END IF;\n"
+    "END\n"
+    "$pgrx_floor$;\n\n"
+)
+
+
 PREV_REFUSED = (
     "generate-pgrx-upgrade: previous schema lab_pg--0.27.0.sql uses the reserved"
     " $pgrx_floor$ tag other than as its one leading floor block\n"
@@ -881,11 +897,12 @@ NEW_REFUSED = (
 def test_a_leading_block_derives_what_the_bare_pair_derives(
     derive: Derive, real: Real
 ) -> None:
-    """The block changes nothing: the real oracle pair, and a delta."""
+    """A block of either form changes nothing: the real pair, and a delta."""
     for new in (real.new, real.new + a_function("lab_extra")):
         bare = derive(real.prev, new)
         assert bare.returncode == 0, bare.stderr
-        assert derive(floor_block() + real.prev, new) == bare
+        for block in (FLOOR_ALONE, floor_block()):
+            assert derive(block + real.prev, new) == bare
 
 
 @pytest.mark.parametrize(

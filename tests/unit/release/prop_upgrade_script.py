@@ -19,7 +19,7 @@ both or changed, so what the upgrade owes is known without reading SQL.
   otherwise it writes nothing and refuses each change by name.
 - V: the psql guard is one line within the column rule, or the
   extension's name is refused.
-- V: the PostgreSQL floor block is dropped where it leads the previous
+- V: the floor block is dropped where it leads the previous
   schema, and refused anywhere else, in either schema.
 - V: the statements split from a schema, joined, are its tokens, and the
   tokens of any text, joined, are the text.
@@ -425,13 +425,21 @@ def test_a_script_is_written_or_each_change_refused(
 
 
 # V: the floor block leads the previous schema, or is refused.
-@given(st.data(), SLOTS, st.sampled_from(["lead", "tail", "candidate"]))
+@given(
+    st.data(),
+    SLOTS,
+    st.text().filter(lambda body: upgrade.FLOOR_TAG not in body),
+    st.sampled_from(["lead", "tail", "candidate"]),
+)
 def test_the_floor_block_is_packaging(
-    data: st.DataObject, drawn: tuple[Slot, ...], where: str
+    data: st.DataObject, drawn: tuple[Slot, ...], body: str, where: str
 ) -> None:
-    """Dropped before the diff in its one place, never diffed elsewhere."""
+    """Dropped before the diff in its one place, never diffed elsewhere.
+
+    Whatever it asks: each release's block is its own.
+    """
     prev, new = pair(data, drawn)
-    block = "DO $pgrx_floor$\nBEGIN\n  NULL;\nEND;\n$pgrx_floor$;\n\n"
+    block = f"DO $pgrx_floor$\n{body}\n$pgrx_floor$;\n\n"
     if where == "lead":
         bare = upgrade.derive(prev, new, RELEASE)
         assert upgrade.derive(block + prev, new, RELEASE) == bare

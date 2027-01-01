@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import launcher
+from belt import launcher, sql_tokens
 from belt.release.pgrx import previous_release
 from belt.tree import RELEASE
 from tests.support import shared as support
@@ -88,8 +88,8 @@ def run(
 
 
 # --------------------------------------------------------------------
-# floor.sh: the PostgreSQL floor block heads every script that installs
-# or updates TO this release (#1274).
+# floor.sh: the floor block heads every script that installs or updates
+# TO this release (#1274, #3959).
 # --------------------------------------------------------------------
 
 GENERATED = "CREATE FUNCTION demo() RETURNS int LANGUAGE sql AS 'SELECT 1';\n"
@@ -183,6 +183,26 @@ def test_the_filled_block_names_the_floor(floor_block: FloorBlock) -> None:
     assert text.startswith("DO $pgrx_floor$\n")
     assert "< 180007 THEN" in text
     assert "'demo_ext 1.2.0 was built against PostgreSQL 18.7;" in text
+
+
+def test_the_filled_block_refuses_any_encoding_but_utf8(
+    floor_block: FloorBlock,
+) -> None:
+    """One statement under the tag, which raises outside UTF8 (#3959)."""
+    floor_block.floor()
+    text = (floor_block.extdir / "demo_ext--1.2.0.sql").read_text()
+    block, generated = sql_tokens.split_statements(text)
+    assert f"{sql_tokens.spell(generated)};\n" == GENERATED
+    (body,) = [token.text for token in block if token.kind is sql_tokens.Kind.STRING]
+    assert body.startswith("$pgrx_floor$\nBEGIN\n")
+    assert (
+        "  IF current_setting('server_encoding') <> 'UTF8' THEN\n"
+        "    RAISE EXCEPTION"
+        " 'demo_ext 1.2.0 needs a database whose encoding is UTF8;'\n"
+        "      ' the encoding of this one is %.',\n"
+        "      current_setting('server_encoding');\n"
+        "  END IF;\n"
+    ) in body
 
 
 @pytest.mark.parametrize(
