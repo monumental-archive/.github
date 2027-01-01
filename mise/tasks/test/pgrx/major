@@ -5,10 +5,10 @@
 #MISE mise_env="rust,pgrx"
 # gate: repository-toolchain
 #
-# One cell of the matrix (#3463): the suite at the one Postgres
-# MISE_TASK_MATRIX names. It declares no `matrix` of its own, because mise
-# takes one as written and cannot read a pin there: whoever starts it
-# hands the pins over with `--matrix` (belt/pgrx_test.py). No leg collects
-# it: a leg names `test:pgrx`.
+# One cell of the matrix (#3463): the suite at the one Postgres that
+# `MISE_TASK_MATRIX` names. It declares no `matrix` of its own, because
+# mise takes one as written and cannot read a pin there: whoever starts
+# it hands the pins over with `--matrix` (belt/pgrx_test.py). No leg
+# collects it: a leg names `test:pgrx`.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../../.." pgrx-test --cell

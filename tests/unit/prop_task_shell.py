@@ -11,6 +11,9 @@
   is every other line that is neither blank nor a comment.
 - `excused` takes a marker on the run's own line or in the comment lines
   against its command, and nowhere else.
+- `misread` finds a comment that opens as mise's directives do, whatever it
+  says, and passes over a directive written as the canon writes one, and over
+  any other comment.
 - `main` names each fault a tree's tasks were given, and no other; any
   config at all is a verdict or a refusal.
 
@@ -20,7 +23,7 @@ the ordinary suite (`mise run test`) never imports this file.
 
 import contextlib
 
-from hypothesis import example, given
+from hypothesis import assume, example, given
 from hypothesis import strategies as st
 
 from belt import decoded, shell_tree, task_shell
@@ -143,6 +146,38 @@ def test_any_other_first_line_does_not_open(first: str, rest: list[str]) -> None
     assert task_shell.opens(source) == (first == SHEBANG)
 
 
+# A line's text: no newline, which would end it.
+SAYING = st.text(st.characters(exclude_characters="\n", codec="utf-8"), max_size=20)
+TAKEN = st.from_regex(r"(#|//)[ \t]{0,3}(MISE|\[MISE\])", fullmatch=True)
+CLEAR = st.sampled_from(["# a ", "# `MISE", "## MISE", " # MISE", "# [MISE ", "true #"])
+
+
+@given(st.data(), st.lists(st.sampled_from(["taken", "clear", "directive", "array"])))
+def test_a_comment_is_misread_by_how_it_opens(
+    data: st.DataObject, kinds: list[str]
+) -> None:
+    """Whatever it goes on to say; and a directive's own lines never are."""
+    lines: list[str] = []
+    expected: list[int] = []
+    for kind in kinds:
+        if kind == "taken":
+            lines.append(data.draw(TAKEN) + " " + data.draw(SAYING))
+            # The one line of these that the canon writes is a directive.
+            assume(not task_shell.KEYED.match(lines[-1]))
+            expected.append(len(lines))
+        elif kind == "clear":
+            lines.append(data.draw(CLEAR) + data.draw(SAYING))
+        elif kind == "array":
+            items = data.draw(st.lists(st.text(max_size=5), max_size=3))
+            said = [f"#MISE   {prop_toml.string(item)}," for item in items]
+            lines += ["#MISE depends=[", *said, "#MISE ]"]
+        else:
+            table = data.draw(prop_toml.document("depends", "env", size=3))
+            written = prop_toml.written(table).split("\n")[:-1]
+            lines += [f"#MISE {line}" for line in written]
+    assert task_shell.misread("\n".join(lines)) == expected
+
+
 MARKER = " nested-mise: the job"
 COMMENTS = st.dictionaries(
     st.integers(1, 8),
@@ -176,8 +211,17 @@ FAULTS = {
     "unopened": "a task file opens `",
     "nested": "the task executes `mise run`",
     "lost": "the task sets X and starts `mise run`",
+    "misread": "mise reads this line as a directive",
     "oversized": "holds a body of 16 lines",
     "unparsed": "`if` must be followed by a statement list",
+}
+
+# The lines a task's file has past its own where a fault is in its shell.
+ADDED = {
+    "nested": ["mise run y"],
+    "misread": ["# MISE_TASK_DIR names it"],
+    "oversized": ["true"] * 15,
+    "unparsed": ["if"],
 }
 
 
@@ -191,7 +235,7 @@ def planting(faults: list[str]) -> dict[str, str]:
     tasks: dict[str, object] = {}
     files: dict[str, str] = {}
     for n, fault in enumerate(["", *faults]):
-        lines = [STRICT, "mise run belt -- x"]
+        lines = [STRICT, "mise run belt -- x", *ADDED.get(fault, [])]
         task: dict[str, object] = {"file": f"mise-tasks/t{n}"}
         if fault == "shell in run":
             task = {"run": ["true"]}
@@ -199,14 +243,8 @@ def planting(faults: list[str]) -> dict[str, str]:
             task["file"] = f"mise-tasks/none{n}"
         elif fault == "unopened":
             lines[0] = "set -eu"
-        elif fault == "nested":
-            lines.append("mise run y")
         elif fault == "lost":
             task["env"] = {"X": "1", "Y": "1"}
-        elif fault == "oversized":
-            lines += ["true"] * 15
-        elif fault == "unparsed":
-            lines.append("if")
         tasks[f"t{n}"] = task
         if fault not in {"shell in run", "no file"}:
             files[f"mise-tasks/t{n}"] = "\n".join([SHEBANG, *lines, ""])

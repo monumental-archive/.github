@@ -149,8 +149,8 @@ def test_an_undecodable_config_does_not_hide_the_rest(
         ),
         (
             "lint:task-shell: 2 finding(s) — task shell lives in a file that opens "
-            "strict and holds at most 15 lines, and no task runs `mise run` unanswered"
-            " or sets a variable it loses there"
+            "strict and holds at most 15 lines, no task runs `mise run` unanswered"
+            " or sets a variable it loses there, and no comment opens as a directive"
         ),
     ]
 
@@ -172,8 +172,8 @@ def test_a_body_over_the_ceiling_is_red_by_name(
         ),
         (
             "lint:task-shell: 1 finding(s) — task shell lives in a file that opens "
-            "strict and holds at most 15 lines, and no task runs `mise run` unanswered"
-            " or sets a variable it loses there"
+            "strict and holds at most 15 lines, no task runs `mise run` unanswered"
+            " or sets a variable it loses there, and no comment opens as a directive"
         ),
     ]
 
@@ -246,8 +246,9 @@ def test_shell_in_a_short_task_is_red_by_name(
             " to an executable file and name it with `file =` (a `run` may only list"
             " task references, #2189)\n"
             "lint:task-shell: 1 finding(s) — task shell lives in a file that opens"
-            " strict and holds at most 15 lines, and no task runs `mise run`"
-            " unanswered or sets a variable it loses there\n"
+            " strict and holds at most 15 lines, no task runs `mise run`"
+            " unanswered or sets a variable it loses there, and no comment"
+            " opens as a directive\n"
         ),
     )
 
@@ -400,8 +401,9 @@ def test_a_task_file_with_no_shebang_is_red_by_name(
         (
             f"lint:task-shell: mise-tasks/lint/x{UNOPENED}"
             "lint:task-shell: 1 finding(s) — task shell lives in a file that opens"
-            " strict and holds at most 15 lines, and no task runs `mise run`"
-            " unanswered or sets a variable it loses there\n"
+            " strict and holds at most 15 lines, no task runs `mise run`"
+            " unanswered or sets a variable it loses there, and no comment"
+            " opens as a directive\n"
         ),
     )
 
@@ -485,8 +487,9 @@ def test_a_long_task_file_is_red_though_a_debt_file_lists_it(
             "lint:task-shell: mise.toml: task 'lint:a' holds a body of 16 lines, over"
             " the 15-line ceiling — move the logic out (CONTRIBUTING.md)\n"
             "lint:task-shell: 1 finding(s) — task shell lives in a file that opens"
-            " strict and holds at most 15 lines, and no task runs `mise run`"
-            " unanswered or sets a variable it loses there\n"
+            " strict and holds at most 15 lines, no task runs `mise run`"
+            " unanswered or sets a variable it loses there, and no comment"
+            " opens as a directive\n"
         ),
     )
 
@@ -979,8 +982,9 @@ def test_a_variable_a_task_sets_and_loses_is_red(
             ' measured env X=<value> <command>` (CONTRIBUTING.md, "Coverage comes'
             ' from the one test run")\n'
             "lint:task-shell: 1 finding(s) — task shell lives in a file that opens"
-            " strict and holds at most 15 lines, and no task runs `mise run`"
-            " unanswered or sets a variable it loses there\n"
+            " strict and holds at most 15 lines, no task runs `mise run`"
+            " unanswered or sets a variable it loses there, and no comment"
+            " opens as a directive\n"
         ),
     )
 
@@ -1147,3 +1151,107 @@ def test_a_task_file_that_is_no_file_is_passed_over() -> None:
     ):
         said = ended("lint:task-shell", lambda: task_shell.main([]))
     assert said == (0, "task-shell: every task body fits 15 lines\n", "")
+
+
+# A line mise takes for a directive (#3969), by how it opens: each opening
+# measured on mise 2026.12.22, which warned of an invalid usage spec.
+STRAY = (
+    ": mise reads this line as a directive, by how it opens, and warns where it is"
+    " none. Wrap the comment so that no line opens with that word; a directive is"
+    " written `#MISE <key>=<value>`\n"
+)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "# MISE names it",
+        "# [MISE] names it",
+        "#[MISE] names it",
+        "//MISE names it",
+        "#  MISE names it",
+        "# MISERY names it",
+        "#MISE_TASK names it",
+        "#\tMISE names it",
+        "#MISE names it",
+        "#MISE",
+        "# MISE hide=true",
+        "#MISE  hide=true",
+        "#MISE [env]",
+        "#MISE # a=1",
+        "#MISE hide=",
+    ],
+)
+def test_a_comment_mise_reads_as_a_directive_is_red_by_line(
+    planted: Planted, capfd: pytest.CaptureFixture[str], line: str
+) -> None:
+    """The file and the line are named, whether or not the header still reads."""
+    source = f"#!/usr/bin/env bash\n#MISE quiet=true\n# It is what\n{line}\n"
+    assert opened(planted, f"{source}set -euo pipefail\n") == 1
+    err = capfd.readouterr().err
+    assert err.count(f"lint:task-shell: mise-tasks/lint/x:4{STRAY}") == 1
+    assert err.count(STRAY) == 1
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        pytest.param('#MISE description="a MISE b"', id="a string"),
+        pytest.param('#MISE env={ X = "1" }\n#MISE hide=true', id="two"),
+        pytest.param('#MISE tools."a:b".version="1"', id="a dotted key"),
+        pytest.param('#MISE "depends"=[\n#MISE   "x",\n#MISE ]', id="several lines"),
+        pytest.param("# The MISE_TASK_DIR\n# `MISE_TASK_DIR`", id="not at the start"),
+        pytest.param("# [MISE names it\n## MISE\n # MISE", id="what mise passes over"),
+    ],
+)
+def test_a_directive_as_the_canon_writes_it_is_clean(
+    planted: Planted, capfd: pytest.CaptureFixture[str], lines: str
+) -> None:
+    """And so is a comment that holds the word anywhere else."""
+    source = f"#!/usr/bin/env bash\n{lines}\nset -euo pipefail\n"
+    assert (opened(planted, source), capfd.readouterr()) == (
+        0,
+        ("task-shell: every task body fits 15 lines\n", ""),
+    )
+
+
+@pytest.mark.parametrize(
+    ("lines", "found"),
+    [
+        pytest.param(["#MISE a=[", "#MISE   1,", "true"], [1, 2], id="never closed"),
+        pytest.param(["#MISE a=[", "# x", "#MISE ]"], [1, 3], id="broken off"),
+        pytest.param(["#MISE a=", "#MISE b=1", "# MISE"], [1, 3], id="no value"),
+        pytest.param(["#MISE a=[", "#MISE ]", "#MISE ]"], [3], id="closed twice"),
+        pytest.param(["true", "//MISE", "", "# MISE"], [2, 4], id="each line"),
+    ],
+)
+def test_each_misread_line_is_found(lines: list[str], found: list[int]) -> None:
+    """A value's own lines are the directive's, and no line after it is."""
+    assert task_shell.misread("\n".join(lines)) == found
+
+
+def test_a_header_that_stops_reading_hides_no_stray_comment(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The header's refusal is said, and the line of every file."""
+    planted.write("mise-tasks/a", OPENING + "# MISE names it\n")
+    planted.write("mise-tasks/b", OPENING + "#MISE_TASK_DIR\n")
+    assert planted.task("lint:task-shell") == 1
+    refusal, one, two, tally = capfd.readouterr().err.splitlines(keepends=True)
+    assert refusal.startswith("lint:task-shell: mise-tasks/a: ")
+    assert one == f"lint:task-shell: mise-tasks/a:3{STRAY}"
+    assert two == f"lint:task-shell: mise-tasks/b:3{STRAY}"
+    assert tally.startswith("lint:task-shell: 3 finding(s) — ")
+
+
+def test_a_stanzas_file_is_searched_for_a_stray_comment_once(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Mise reads its lines too, though it takes no header there."""
+    planted.write("scripts/x", OPENING + "#MISE names it\n")
+    stanzas = "".join(f'[tasks."{n}"]\nfile = "scripts/x"\n' for n in ("x", "y"))
+    planted.write("mise.toml", stanzas)
+    assert planted.task("lint:task-shell") == 1
+    found, tally = capfd.readouterr().err.splitlines(keepends=True)
+    assert found == f"lint:task-shell: scripts/x:3{STRAY}"
+    assert tally.startswith("lint:task-shell: 1 finding(s) — ")
