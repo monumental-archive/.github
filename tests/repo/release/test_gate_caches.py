@@ -93,7 +93,8 @@ fetches in the directories the action names (#3820).
 What a save replaced, the next step deletes (#3951). `delete_findings` holds it
 in ci.yml and test-platform.yml: on the save's condition, with the save's key;
 and that the jobs that save, and no others but the prune's, may write to the
-caches' API, and give the token to those steps alone. What no save of the
+caches' API, and give the token to those steps and the merge queue's check of
+its head alone, no install among them. What no save of the
 gate's replaced, one job deletes (#3908). `prune_findings` holds when it runs
 and after which jobs, and that nothing of the caller's runs in it.
 
@@ -2859,6 +2860,9 @@ DELETE_RUNS = {
     'mise run belt -- gate-cache-prune "${SAVED}"',
     f'{PRUNE_RUN} "${{SAVED}}"',
 }
+# The one other step given the token: it reads the pull request's head, in a row
+# whose mise is held to the canon's config.
+QUEUE_HEAD = "A merge group is the pull request's current head"
 GRANT = "    permissions:\n      actions: write\n      contents: read\n"
 
 
@@ -2929,7 +2933,11 @@ def delete_step_findings(job_id: str, job: Job) -> list[str]:
                 out.append(f"{where} is followed by a delete on another condition")
             if table(following, "env").get("SAVED") != inputs(step)["key"]:
                 out.append(f"{where} is followed by a delete with another key")
-        elif at not in after and given_token(step):
+        elif (
+            at not in after
+            and given_token(step)
+            and (job_id, field(step, "name")) != ("gate", QUEUE_HEAD)
+        ):
             out.append(f"{where} is given the job's token")
     return out
 
@@ -2939,8 +2947,9 @@ def delete_findings(text: str) -> list[str]:
 
     Returns:
         One message per breach of `delete_step_findings`, per job that may
-        write to the caches' API and saves nothing, or saves and may not, and
-        per `env` that gives the token to more than a step.
+        write to the caches' API and saves nothing, or saves and may not, per
+        install of a job that saves that takes the token (its default), and per
+        `env` that gives it to more than a step.
 
     """
     document = parsed(text)
@@ -2955,6 +2964,13 @@ def delete_findings(text: str) -> list[str]:
             out.append(f"{job_id}: holds actions: write and saves nothing")
         if saves_any(job) and not may:
             out.append(f"{job_id}: saves an entry and does not hold actions: write")
+        if saves_any(job):
+            out.extend(
+                f"{job_id}: '{field(step, 'name')}' takes the job's token by default"
+                for step in workflow_yaml.steps(job)
+                if "jdx/mise-action@" in field(step, "uses")
+                and inputs(step).get("github_token") != ""
+            )
         if given_token(table(job, "env")):
             out.append(f"{job_id}: every step is given the token")
         out.extend(delete_step_findings(job_id, job))
@@ -3108,6 +3124,36 @@ def test_a_task_given_the_token_is_named(token: str) -> None:
     env = "          LEG: ${{ matrix.leg }}\n"
     text = plant(env, f"{env}          GH_TOKEN: ${{{{ {token} }}}}\n")
     assert delete_findings(text) == ["gate: 'Run the gate' is given the job's token"]
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job_id"),
+    [
+        (CI, "gate"),
+        (CI, "pgrx"),
+        (CI, BUILD_SAVER),
+        (CI, "go-mutants-build"),
+        (CI, KEPT_SAVER),
+        (PLATFORM, PACKED),
+    ],
+)
+def test_an_install_that_takes_the_token_is_named(workflow: str, job_id: str) -> None:
+    """Planted: the action's default, which a pull request's mise config could read."""
+    job = job_text(real(workflow), job_id)
+    bare = job.replace('          github_token: ""\n', "")
+    (got,) = delete_findings(plant(job, bare, workflow))
+    assert got.startswith(f"{job_id}: 'Install mise and the belt's Python")
+    assert got.endswith("' takes the job's token by default")
+
+
+def test_the_queues_step_is_given_the_token_in_its_own_job_alone() -> None:
+    """Planted: a step of that name in another job that saves."""
+    job = job_text(real(), "pgrx")
+    step = block(job_text(real(), "gate"), f"- name: {QUEUE_HEAD}")
+    moved = job.replace("    steps:\n", f"    steps:\n{step}", 1)
+    assert delete_findings(plant(job, moved)) == [
+        f"pgrx: '{QUEUE_HEAD}' is given the job's token"
+    ]
 
 
 def test_a_token_every_step_is_given_is_named() -> None:

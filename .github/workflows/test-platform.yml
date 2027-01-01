@@ -103,12 +103,15 @@ jobs:
           path: ${{ steps.includes.outputs.path }}
           key: ${{ steps.includes.outputs.key }}
 
+      # Without the job's token, which may delete entries (#3951): this installs
+      # under the checkout's own mise config, whose `[env]` can run a command.
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           version: 2026.12.22
           cache: false
           install_args: python
+          github_token: ""
 
       # This row's own entry, as each row of the `gate` job has (#3460): the
       # plan gives a packed task no row there, so no other row saves it.

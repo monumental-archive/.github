@@ -89,8 +89,12 @@ permissions:
 # WHO HOLDS `actions: write`. The delete needs it, so each job that saves an
 # entry asks for it, as do the call of test-platform.yml, whose `build` saves,
 # and the prune job. A job's permissions cannot depend on the event, so on a
-# pull request those jobs are given it too. No step of such a run is handed the
-# token: the delete steps are, and they run on a push to the default branch.
+# pull request those jobs are given it too. No step that runs the repository's
+# tasks or code is handed the token: the delete steps are, on a push to the
+# default branch, and the merge queue's check of its own head. mise-action
+# would take it by default, so in those jobs it is given none. That is what the
+# steps are handed and no more: code with root on the runner can read a job's
+# token from memory, whatever its steps are given.
 # tests/repo/release/test_gate_caches.py holds each cache step in ci.yml and
 # repo-mutants.yml to this.
 env:
@@ -390,6 +394,8 @@ jobs:
           environments: ""
           gate-config: true
 
+      # Without the job's token, which may delete entries (#3951): this installs
+      # under the checkout's own mise config, whose `[env]` can run a command.
       - name: Install mise and the belt's Python (every other row)
         if: ${{ matrix.task != 'ci:lint' }}
         uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
@@ -397,6 +403,7 @@ jobs:
           version: 2026.12.22
           cache: false
           install_args: python
+          github_token: ""
 
       # A MERGE GROUP IS ITS PULL REQUEST'S CURRENT HEAD (#1422). On
       # edtf#265 a push landed in the second the pull request was queued,
@@ -406,9 +413,12 @@ jobs:
       # else, or anything unverifiable, is red by name. The group is read
       # from the runner's event file, as lint:commits reads its base
       # (#2454). A base that landed the layers below a stacked pull request
-      # is known to hold them (#3408). The token is the job's own
-      # `contents: read`, for git to fetch refs/pull/<n>/head and to ask for
-      # the heads of what the base landed: the checkout keeps no credentials.
+      # is known to hold them (#3408). The token is the job's own, for git to
+      # fetch refs/pull/<n>/head and to ask for the heads of what the base
+      # landed: the checkout keeps no credentials. It reads the contents, which
+      # is all this asks of it, and may delete cache entries too (#3951). A
+      # merge group alone runs this, in a lint row, whose mise reads the
+      # canon's own config.
       # Once per run: the lint leg's (#1740), its first shard's (#2049).
       - name: A merge group is the pull request's current head
         if: ${{ matrix.task == 'ci:lint' && matrix.shard == 1 && github.event_name == 'merge_group' }}
@@ -1166,12 +1176,15 @@ jobs:
           path: ${{ steps.includes.outputs.path }}
           key: ${{ steps.includes.outputs.key }}
 
+      # Without the job's token, which may delete entries (#3951): this installs
+      # under the checkout's own mise config, whose `[env]` can run a command.
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           version: 2026.12.22
           cache: false
           install_args: python
+          github_token: ""
 
       # The major this row's Postgres is of. The caches, the artifacts and
       # the coverage leg are named for it, so a pin's bump within a major
@@ -2047,12 +2060,15 @@ jobs:
           path: ${{ steps.includes.outputs.path }}
           key: ${{ steps.includes.outputs.key }}
 
+      # Without the job's token, which may delete entries (#3951): this installs
+      # under the checkout's own mise config, whose `[env]` can run a command.
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           version: 2026.12.22
           cache: false
           install_args: python
+          github_token: ""
 
       # The entry Rust's mutation jobs restore, here and in repo-mutants.yml
       # (#3460): a pull request saves none, so this push does.
@@ -2531,12 +2547,15 @@ jobs:
           path: ${{ steps.includes.outputs.path }}
           key: ${{ steps.includes.outputs.key }}
 
+      # Without the job's token, which may delete entries (#3951): this installs
+      # under the checkout's own mise config, whose `[env]` can run a command.
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           version: 2026.12.22
           cache: false
           install_args: python
+          github_token: ""
 
       # The entry Go's mutation jobs restore, here and in repo-mutants.yml
       # (#3460): a pull request saves none, so this push does.
@@ -2819,12 +2838,15 @@ jobs:
           path: ${{ steps.includes.outputs.path }}
           key: ${{ steps.includes.outputs.key }}
 
+      # Without the job's token, which may delete entries (#3951): this installs
+      # under the checkout's own mise config, whose `[env]` can run a command.
       - name: Install mise and the belt's Python
         uses: jdx/mise-action@186c1e6956aee58542de6e7351b962c1cfdb5f59 # v5.9.0
         with:
           version: 2026.12.22
           cache: false
           install_args: python
+          github_token: ""
 
       # The first test row's entry (#3460): this job compiles no belt tool,
       # and what its suite starts is what that row installed.
