@@ -10,13 +10,16 @@ A unit row starts no belt in a child, and the belt is what readies a
 session's scope on Linux (#3211), so a leg's unit rows start their tools
 `bare`: as anywhere else, with each cap the leg asks for noted, and written to
 as if it had ended something where a row says so. A row that starts a real
-scope hands its session `reachable`.
+scope hands its session `reachable`, which refuses by name a machine where no
+user manager answers (#4022).
 """
 
 import os
+import subprocess
 from typing import TYPE_CHECKING
 
 from belt import limits, session
+from tests.support import machine
 
 if TYPE_CHECKING:
     import contextlib
@@ -71,17 +74,16 @@ class Tree:
 
 
 def there(pid: int) -> bool:
-    """Whether a process exists.
+    """Whether a process is running.
 
     Returns:
-        True until it is reaped.
+        False once it has ended, reaped or not: an orphan is the machine's
+        first process to reap, and one of them takes two seconds (#4022).
 
     """
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
+    listed = session.ps("-A", "-o", "pid=,stat=").splitlines()
+    states = dict(line.split() for line in listed)
+    return not states.get(b"%d" % pid, b"Z").startswith(b"Z")
 
 
 class Caps:
@@ -127,5 +129,23 @@ def reachable() -> dict[str, str]:
     Returns:
         The variable systemd-run reads, as pam_systemd sets it.
 
+    Raises:
+        LackingError: a session's tool starts in a scope here, and no user
+            manager answers.
+
     """
-    return {"XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
+    where = {"XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
+    if limits.enforced():
+        asked = subprocess.run(
+            ["systemd-run", "--user", "--scope", "--quiet", "true"],
+            env=os.environ | where,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+        )
+        if asked.returncode != 0:
+            raise machine.LackingError(
+                "no systemd user manager answers, and this row starts a tool in"
+                f" a scope of it: {asked.stderr.strip()}"
+            )
+    return where

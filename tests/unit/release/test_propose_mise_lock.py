@@ -23,6 +23,7 @@ import pytest
 
 from belt import decoded, lock_follow, lock_idempotent
 from belt.release import propose_mise_lock
+from tests.support import machine
 from tests.support import shared as support
 from tests.unit.release import stub_forge
 
@@ -338,7 +339,7 @@ def test_a_summary_that_is_no_file_is_refused(forge: Forge, shape: str) -> None:
 def test_a_summary_that_cannot_be_read_is_refused(forge: Forge, mode: str) -> None:
     """Named before the mint and before any call (#3650)."""
     forge.plant("mise.lock")
-    forge.summary.chmod(0)
+    machine.seal(forge.summary)
     said = f"{COMMAND}: {forge.summary} cannot be read; nothing is committed\n"
     assert forge.run(mode) == (1, "", said)
     assert forge.calls() == []
@@ -593,7 +594,7 @@ def test_a_list_that_is_no_file_is_refused(forge: Forge, shape: str) -> None:
 def test_a_list_that_cannot_be_read_is_refused(forge: Forge, mode: str) -> None:
     """Named before any call; it ended in a `PermissionError` (#3650)."""
     listed = gone(forge, f"{GRAPH}\n")
-    listed.chmod(0)
+    machine.seal(listed)
     said = f"{COMMAND}: {listed} cannot be read; nothing is committed\n"
     assert forge.run(mode) == (1, "", said)
     assert forge.calls() == []

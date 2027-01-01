@@ -28,6 +28,7 @@ import pytest
 
 from belt import decoded, mise_config, scratch, tracked_copy
 from tests.repo import support as repo_support
+from tests.support import machine
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -301,14 +302,16 @@ def test_a_belt_run_file_is_no_source_of_a_cached_lint(
 
 @LINUX
 @pytest.mark.parametrize("named", ["--no-relative-paths", "--relative-paths"])
-def test_a_cached_lint_runs_in_a_linked_worktree(own: Trees, named: str) -> None:
+def test_a_cached_lint_runs_in_a_linked_worktree(
+    own: Trees, named: machine.Link
+) -> None:
     """`.git` is a file there, and what git reads of its own is outside the tree.
 
     The file names that place whole or from where it stands. The worktree
     has settings of its own, a file more that git opens.
     """
     linked = own.canon.parent / "linked"
-    own.git(own.canon, "worktree", "add", "-q", named, str(linked))
+    machine.linked_worktree(own.canon, linked, own.env, named)
     own.git(own.canon, "config", "extensions.worktreeConfig", "true")
     own.git(linked, "config", "--worktree", "advice.detachedHead", "false")
     first = own.lint(linked)

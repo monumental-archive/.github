@@ -16,8 +16,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import coverage_run, findings, pinned
+from tests.support import machine, standins
 from tests.support import shared as support
-from tests.support import standins
 from tests.support.processes import dead_pid
 
 if TYPE_CHECKING:
@@ -228,11 +228,8 @@ def test_a_run_that_cannot_be_removed_is_passed_over(tmp_path: Path) -> None:
     for one in (stuck, dead, this):
         (one / "python").mkdir(parents=True)
     (stuck / "python" / "data").write_text("")
-    (stuck / "python").chmod(0o500)
-    try:
+    with machine.sealed(stuck / "python", 0o500):
         coverage_run.sweep(str(this))
-    finally:
-        (stuck / "python").chmod(0o700)
     assert sorted(p.name for p in tmp_path.iterdir()) == sorted([
         stuck.name,
         this.name,

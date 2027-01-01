@@ -5,7 +5,8 @@ The tool is a shell that leaves real processes behind
 shell signals its parent, and `outer_stops` holds what a stop would do
 outside a session. A row starts its tool bare, as on a platform with no
 cgroups, unless it asks what Linux is given: the scope's first process is the
-belt, and rows that start it are tests/repo/test_limited.py's.
+belt, and rows that start it are tests/repo/test_limited.py's. What the
+helpers themselves answer is held here too (#4022).
 """
 
 import os
@@ -19,7 +20,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, limits, session
-from tests.support import sessions
+from tests.support import machine, sessions
 from tests.support.processes import dead_pid
 
 if TYPE_CHECKING:
@@ -66,6 +67,69 @@ def _bare(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 pytestmark = pytest.mark.usefixtures("_bare")
+
+
+def test_an_ended_process_is_not_there_before_it_is_reaped(
+    alive: subprocess.Popen[bytes],
+) -> None:
+    """One that runs is there; one nobody has waited for, and one gone, are not."""
+    assert sessions.there(alive.pid)
+    with subprocess.Popen(["true"]) as child:
+        os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+        assert not sessions.there(child.pid)
+    assert not sessions.there(child.pid)
+
+
+@pytest.fixture
+def manager(
+    session_tree: sessions.Tree, monkeypatch: pytest.MonkeyPatch
+) -> Callable[[str], None]:
+    """Stand in a Linux whose systemd-run is the row's.
+
+    Returns:
+        A function that takes the shell systemd-run runs.
+
+    """
+    monkeypatch.setattr(limits, "enforced", lambda: True)
+    monkeypatch.setenv("PATH", str(session_tree.folder), prepend=os.pathsep)
+
+    def planted(body: str) -> None:
+        session_tree.store.plant(
+            session_tree.folder / "systemd-run", f"#!/bin/sh\n{body}"
+        )
+
+    return planted
+
+
+def test_a_user_manager_that_answers_is_reachable(
+    manager: Callable[[str], None],
+) -> None:
+    """It is asked for a scope, where it is said to be."""
+    where = f"/run/user/{os.getuid()}"
+    manager(f'[ "${{XDG_RUNTIME_DIR}} $*" = "{where} --user --scope --quiet true" ]\n')
+    assert sessions.reachable() == {"XDG_RUNTIME_DIR": where}
+
+
+def test_a_machine_with_no_user_manager_is_red_by_name(
+    manager: Callable[[str], None],
+) -> None:
+    """In systemd's own words, before any tool is started (#4022)."""
+    manager("echo 'Failed to connect to bus: No medium found' >&2\nexit 1\n")
+    with pytest.raises(machine.LackingError) as raised:
+        sessions.reachable()
+    assert str(raised.value) == (
+        "no systemd user manager answers, and this row starts a tool in a scope"
+        " of it: Failed to connect to bus: No medium found"
+    )
+
+
+def test_no_user_manager_is_asked_where_there_are_no_cgroups(
+    manager: Callable[[str], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A tool starts bare there, so none is needed."""
+    manager("exit 1\n")
+    monkeypatch.setattr(limits, "enforced", lambda: False)
+    assert sessions.reachable() == {"XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}"}
 
 
 def ran(tree: sessions.Tree, body: str) -> tuple[int, str]:

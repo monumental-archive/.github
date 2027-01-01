@@ -51,6 +51,10 @@ THE RENOVATE CONFIG, `renovate.json`, is the repository's file (#3884). The
 canon holds one thing in it, that it extends the canon's preset, at whatever
 version it names, and writes the master where there is no file.
 
+CLAUDE CODE'S SETTINGS, ATTRIBUTION, take away the line it adds below a pull
+request's body (#4022): the body is the squash commit's, and its last line is
+the author's. What one person sets is in files of their own beside it.
+
 THE SETTINGS, SETTINGS, are what the canon decides of a repository's mise
 config, a file of mise's own beside the repository's `mise.toml` (#3598).
 mise gives every other config of the tree rank over it and says nothing, so
@@ -121,6 +125,8 @@ SCAFFOLD = ROOT / "scaffold"
 STATEMENT = "SECURITY-INSIGHTS.yml"
 # The fragment of mise's config that holds the settings the canon decides.
 SETTINGS = ".config/mise/conf.d/canon.toml"
+# Claude Code's settings for everyone who runs it in the repository.
+ATTRIBUTION = ".claude/settings.json"
 # The security statement's `repository.release`, to the next key.
 RELEASE = re.compile(r"^  release:\n(?:    .*\n)+", re.MULTILINE)
 FIX = "mise run fix:canon-files"
@@ -451,6 +457,7 @@ def extending(master: str, held: Held) -> str:
 # and what the repository holds. An environment's mise config is one more
 # where the repository tracks it (`environments`).
 RENDERED: dict[str, Callable[[str, Held], str]] = {
+    ATTRIBUTION: whole,
     SETTINGS: whole,
     ".editorconfig": marked,
     ".github/CODEOWNERS": whole,
@@ -461,10 +468,10 @@ RENDERED: dict[str, Callable[[str, Held], str]] = {
     "mise.toml": marked,
     "renovate.json": extending,
 }
-# Those the canon's own tree takes too (#3598): what the canon decides of a
-# tree's mise config, since mise runs the canon as it runs any repository.
-# The canon's other files of these names are its own.
-CANONS = (SETTINGS, ".miserc.toml", "mise.linux.toml")
+# Those the canon's own tree takes too: what the canon decides of a tree's
+# mise config (#3598) and of Claude Code (#4022), since each runs the canon as
+# it runs any repository. The canon's other files of these names are its own.
+CANONS = (ATTRIBUTION, SETTINGS, ".miserc.toml", "mise.linux.toml")
 
 
 def named(workflow: str, canon: str) -> str | None:

@@ -18,6 +18,7 @@ import pytest
 
 from belt import decoded, findings
 from belt.release import proposal
+from tests.support import machine
 from tests.unit.release import stub_forge
 
 if TYPE_CHECKING:
@@ -161,12 +162,8 @@ def test_entries_raises_on_a_directory_it_cannot_read(tmp_path: Path) -> None:
     """An unreadable directory is the walk's OSError, never an empty list."""
     sealed = tmp_path / "sealed"
     sealed.mkdir()
-    sealed.chmod(0)
-    try:
-        with pytest.raises(PermissionError):
-            proposal.entries(tmp_path)
-    finally:
-        sealed.chmod(0o755)
+    with machine.sealed(sealed), pytest.raises(PermissionError):
+        proposal.entries(tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -255,12 +252,8 @@ def test_check_refuses_an_artifact_it_cannot_list(tmp_path: Path) -> None:
     """A directory that cannot be read fails by name, never as empty."""
     sealed = tmp_path / "d"
     sealed.mkdir()
-    sealed.chmod(0)
-    try:
-        with pytest.raises(findings.RefusedError) as refused:
-            proposal.check(tmp_path, only_txt)
-    finally:
-        sealed.chmod(0o755)
+    with machine.sealed(sealed), pytest.raises(findings.RefusedError) as refused:
+        proposal.check(tmp_path, only_txt)
     assert str(refused.value) == f"could not list {tmp_path}"
 
 
@@ -269,7 +262,7 @@ def test_check_names_a_file_it_cannot_read(tmp_path: Path) -> None:
     (tmp_path / "a.md").write_text("x")
     sealed = tmp_path / "b.txt"
     sealed.write_text("x")
-    sealed.chmod(0)
+    machine.seal(sealed)
     with pytest.raises(findings.RefusedError) as refused:
         proposal.check(tmp_path, only_txt)
     assert str(refused.value) == REFUSED_WHOLE
@@ -288,7 +281,7 @@ def test_a_handed_over_text_is_read_or_refused_by_name(tmp_path: Path) -> None:
     link.symlink_to(good)
     sealed = tmp_path / "sealed"
     sealed.write_text("x")
-    sealed.chmod(0)
+    machine.seal(sealed)
     for file, why in (
         (link, "is not the word"),
         (tmp_path, "is not the word"),

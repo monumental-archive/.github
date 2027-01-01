@@ -385,7 +385,11 @@ what the text above says of the same things.
 
 Setup: before anything else, run CONTRIBUTING.md's three
 once-per-clone lines: `mise trust`, `mise install`, `mise x lefthook
--- lefthook install`. Read CONTRIBUTING.md from
+-- lefthook install`. Docker's daemon is not started: where a test
+needs it, run `dockerd` in the background. The environment has to
+allow pkg-containers.githubusercontent.com, the host `belt
+fetch-images` takes a test's image from; where it refuses it, report
+that as a blocker. Read CONTRIBUTING.md from
 https://raw.githubusercontent.com/monumental-archive/.github/main/CONTRIBUTING.md.
 You start on main: where you build on a branch, fetch it and branch
 from it.
@@ -406,7 +410,13 @@ Signed-off-by: <name> <email>
 Checks: this machine is yours alone, so the limits above that spare a
 shared machine do not hold here. Run a suite, a leg or a whole
 property file where your change needs it, in the background where it
-outlasts a command. The pull request's gate is still the judge. Push
+outlasts a command. The pull request's gate is still the judge.
+You are root here, and systemd has no user manager. So run no
+mutation: its tools cannot start, and the gate's own job judges it. A
+test that needs what this machine lacks is red by name, in words that
+say what is missing (`LackingError`, `MissingToolError`): that red is
+the machine's, not your change's, and you neither fix it nor run main
+to compare. Any other red is yours to read. Push
 each commit as you make it: an idle machine is reclaimed, and what
 is not pushed is lost with it.
 
