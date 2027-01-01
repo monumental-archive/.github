@@ -283,11 +283,8 @@ def judged(pair: Pair) -> bool:
             for file in named
         ),
     ]
-    here = pathlib.Path.cwd()
     # One that is not on disk is mise's to name.
-    untracked = [
-        str(file) for file in files if file.is_file() and not has(str(file), root=here)
-    ]
+    untracked = [str(file) for file in files if file.is_file() and not has(str(file))]
     if untracked:
         findings.finding(
             "", "git does not track what mise reads to install; commit:", untracked
@@ -310,15 +307,14 @@ def main(argv: list[str]) -> int:
         prog="belt toolbelt-lock",
         description="A locked install takes every pinned tool, on every platform",
     ).parse_args(argv)
-    configs = mise_config.tree_configs(pathlib.Path.cwd())
+    configs = mise_config.tree_configs()
     if not configs:
         return skipped("no mise config")
     pairs = read_pairs(configs)
     # A config that pins nothing owes no lock.
     pinning = [pair for pair in pairs if pair.pinned]
     if not pinning:
-        here = pathlib.Path.cwd()
-        if not any(has(str(pair.lock), root=here) for pair in pairs):
+        if not any(has(str(pair.lock)) for pair in pairs):
             return skipped("no tool pinned and no mise.lock")
         raise findings.RefusedError(f"no tools parsed from {', '.join(configs)}")
     # mise's red hides none of the lint's own, and no pair's hides another's.

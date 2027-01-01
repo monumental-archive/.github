@@ -22,6 +22,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -296,22 +297,25 @@ def test_the_configs_digest_moves_with_all_but_the_belts_commit(
         assert call.program == "git"
         return git_lists.listed(call, files)
 
-    def digest(root: Path, ref: str, extra: bytes = b"") -> str:
+    def digest(ref: str, extra: bytes = b"") -> str:
         for name, content in files.items():
-            (root / name).parent.mkdir(exist_ok=True)
-            (root / name).write_bytes(content + f"{include}{ref}".encode() + extra)
-        return gk.config_digest(root)
+            Path(name).parent.mkdir(exist_ok=True)
+            Path(name).write_bytes(content + f"{include}{ref}".encode() + extra)
+        return gk.config_digest()
 
-    with tempfile.TemporaryDirectory() as scratch, answering(listed):
-        root = Path(scratch)
-        first = digest(root, old)
-        assert digest(root, new) == first
-        assert (digest(root, new, b"#") == first) is (not files)
-        spelt = gk.contents(root, "*")
+    with (
+        tempfile.TemporaryDirectory() as scratch,
+        contextlib.chdir(scratch),
+        answering(listed),
+    ):
+        first = digest(old)
+        assert digest(new) == first
+        assert (digest(new, b"#") == first) is (not files)
+        spelt = gk.contents("*")
         assert spelt == b"".join(
             name.encode()
             + b"\0"
-            + hashlib.sha256((root / name).read_bytes()).hexdigest().encode()
+            + hashlib.sha256(Path(name).read_bytes()).hexdigest().encode()
             + b"\n"
             for name in sorted(files)
         )

@@ -364,7 +364,7 @@ def main(argv: list[str]) -> int:
     # Each listing left unread added its refusal.
     if tags is None or repos is None:
         raise ExceptionGroup("the tags or the org cannot be read", unread)
-    status = roster.reconcile(repos, Path.cwd())
+    status = roster.reconcile(repos)
     if status:
         return status
     walk = Walk(given.canon, tags, env)

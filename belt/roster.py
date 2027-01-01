@@ -20,6 +20,7 @@ names the caller's task.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from belt import decoded, findings, tracked
@@ -27,7 +28,6 @@ from belt.stele_findings import POLICY
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
-    from pathlib import Path
 
 # Equal sets; a difference, each named; a roster that cannot be read,
 # which is a refusal and never a fallback to trusting the listing.
@@ -36,7 +36,7 @@ DIFFERENT = 1
 REFUSED = 2
 
 
-def members(root: Path) -> set[str]:
+def members() -> set[str]:
     """Read the names the roster lists.
 
     Returns:
@@ -47,14 +47,14 @@ def members(root: Path) -> set[str]:
             names none, ending REFUSED.
 
     """
-    if not tracked.has(POLICY, root):
+    if not tracked.has(POLICY):
         raise findings.RefusedError(
             f"no roster at {POLICY} — the population is named there, and",
             ["without it an unseen repository cannot be told from a clean one."],
             status=REFUSED,
         )
     try:
-        policy = decoded.as_object(decoded.json_file(root / POLICY), "the policy")
+        policy = decoded.as_object(decoded.json_file(Path.cwd() / POLICY), "the policy")
         population = decoded.as_object(policy.get("population"), "population")
         listed = decoded.as_array(population.get("repositories"), "repositories")
         names = {
@@ -76,8 +76,8 @@ def members(root: Path) -> set[str]:
     return names
 
 
-def reconcile(listing: Iterable[str], root: Path) -> int:
-    """Compare the token's listing with the roster in `root`, by name.
+def reconcile(listing: Iterable[str]) -> int:
+    """Compare the token's listing with the roster of the tree the run is in, by name.
 
     A blank name in the listing is no name; a roster that cannot be
     read is `members`' refusal, ending REFUSED.
@@ -87,7 +87,7 @@ def reconcile(listing: Iterable[str], root: Path) -> int:
         named.
 
     """
-    named = members(root)
+    named = members()
     seen = {name for name in listing if name.strip()}
     for repo in sorted(seen - named):
         findings.finding(

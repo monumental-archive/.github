@@ -500,9 +500,7 @@ CARGO_FILES = (
 BELT_REF = re.compile(rb"(\.git//mise/[^?\"]*\?ref=)[0-9a-f]{40}")
 
 
-def contents(
-    root: Path, *pathspecs: str, without: re.Pattern[bytes] | None = None
-) -> bytes:
+def contents(*pathspecs: str, without: re.Pattern[bytes] | None = None) -> bytes:
     r"""Spell the tracked files the pathspecs match, for a digest.
 
     `without` is what is left out of each: every match but its first group.
@@ -511,21 +509,20 @@ def contents(
         Each file as `<path>\0<sha256>\n`, paths sorted.
 
     """
-    return spelt(root, tracked.tracked(*pathspecs, root=root), without)
+    return spelt(tracked.tracked(*pathspecs), without)
 
 
-def spelt(
-    root: Path, paths: Iterable[str], without: re.Pattern[bytes] | None = None
-) -> bytes:
+def spelt(paths: Iterable[str], without: re.Pattern[bytes] | None = None) -> bytes:
     r"""Spell files of the tree for a digest, as `contents` does.
 
     Returns:
         Each file as `<path>\0<sha256>\n`, paths sorted, each once.
 
     """
+    here = Path.cwd()
     lines = b""
     for path in sorted(set(paths)):
-        text = (root / path).read_bytes()
+        text = (here / path).read_bytes()
         if without is not None:
             text = without.sub(rb"\1", text)
         digest = hashlib.sha256(text).hexdigest().encode()
@@ -533,7 +530,7 @@ def spelt(
     return lines
 
 
-def config_digest(root: Path) -> str:
+def config_digest() -> str:
     """Digest the repository's tracked mise configs (#3158).
 
     The canon commit one takes the belt at is left out (#1414).
@@ -543,7 +540,7 @@ def config_digest(root: Path) -> str:
 
     """
     return hashlib.sha256(
-        contents(root, *mise_config.MISE_CONFIGS, without=BELT_REF)
+        contents(*mise_config.MISE_CONFIGS, without=BELT_REF)
     ).hexdigest()
 
 
@@ -631,7 +628,7 @@ def toolchain(env: Mapping[str, str]) -> str:
     return "".join(f"{name}\0{identity}\n" for name, identity in entries)
 
 
-def cargo_inputs(root: Path, env: Mapping[str, str]) -> str:
+def cargo_inputs(env: Mapping[str, str]) -> str:
     r"""Digest what decides a cargo cache's contents, besides the compiler.
 
     Returns:
@@ -641,7 +638,7 @@ def cargo_inputs(root: Path, env: Mapping[str, str]) -> str:
 
     """
     taken = f"{image(env)}\0{toolchain(env)}".encode()
-    held = contents(root, *CARGO_FILES, *mise_config.MISE_CONFIGS)
+    held = contents(*CARGO_FILES, *mise_config.MISE_CONFIGS)
     return hashlib.sha256(taken + held).hexdigest()
 
 
@@ -665,7 +662,7 @@ def member_directories(document: Mapping[str, object]) -> list[str]:
     return [manifest.parent.relative_to(root).as_posix() for manifest in manifests]
 
 
-def crate_sources(root: Path) -> str:
+def crate_sources() -> str:
     r"""Digest the code of the workspace's own crates (#3934).
 
     Returns:
@@ -674,8 +671,8 @@ def crate_sources(root: Path) -> str:
         members is refused.
 
     """
-    members = member_directories(cargo_workspace.workspace(cwd=root))
-    return hashlib.sha256(contents(root, *members)).hexdigest()
+    members = member_directories(cargo_workspace.workspace())
+    return hashlib.sha256(contents(*members)).hexdigest()
 
 
 # The question whose answer is every package of a module and its files, read
@@ -733,7 +730,7 @@ def package_files(package: object) -> list[Path]:
     ]
 
 
-def go_sources(root: Path) -> str:
+def go_sources() -> str:
     r"""Digest the code of the repository's Go packages (#3934).
 
     Returns:
@@ -742,16 +739,16 @@ def go_sources(root: Path) -> str:
         cannot list the packages is refused.
 
     """
-    modules = selections.selected("go-modules", root)
+    modules = selections.selected("go-modules")
     # Go names a directory by its real path.
-    top = root.resolve()
+    top = Path.cwd().resolve()
     named = [
         path.relative_to(top).as_posix()
         for module in modules
         for package in go_packages((top / module).parent)
         for path in package_files(package)
     ]
-    return hashlib.sha256(spelt(root, [*modules, *named])).hexdigest()
+    return hashlib.sha256(spelt([*modules, *named])).hexdigest()
 
 
 class Args(argparse.Namespace):
@@ -809,10 +806,9 @@ def cargo(env: Mapping[str, str], *, own_crates: bool) -> int:
     """
     verbose = rustc_verbose()
     digest = rustc_digest(verbose)
-    root = Path.cwd()
     try:
-        named = cargo_inputs(root, env)
-        content = f"{named}_{crate_sources(root)}" if own_crates else named
+        named = cargo_inputs(env)
+        content = f"{named}_{crate_sources()}" if own_crates else named
     except OSError as err:
         raise findings.RefusedError(str(err)) from err
     workflow_command.assign(
@@ -835,10 +831,9 @@ def go() -> int:
         findings.RefusedError: a file the key names cannot be read.
 
     """
-    root = Path.cwd()
     try:
-        named = hashlib.sha256(contents(root, "go.sum", "*/go.sum")).hexdigest()
-        content = f"{named}_{go_sources(root)}"
+        named = hashlib.sha256(contents("go.sum", "*/go.sum")).hexdigest()
+        content = f"{named}_{go_sources()}"
     except OSError as err:
         raise findings.RefusedError(str(err)) from err
     workflow_command.assign(
@@ -953,7 +948,7 @@ def main(argv: list[str]) -> int:
         return 0
     try:
         plat = target(platform.system(), platform.machine())
-        config = config_digest(Path.cwd())
+        config = config_digest()
     except OSError as err:
         raise findings.RefusedError(str(err)) from err
     mise = reported()

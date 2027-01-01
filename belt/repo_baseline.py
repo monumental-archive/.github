@@ -1445,7 +1445,7 @@ def reconcile(names: list[str]) -> int:
         belt/roster.py's status: 0 when the sets are equal.
 
     """
-    return roster.reconcile(names, Path.cwd())
+    return roster.reconcile(names)
 
 
 def covered(baseline: Baseline, repos: int) -> str:

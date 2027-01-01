@@ -195,7 +195,7 @@ def entries_of(path: Path, name: str) -> list[Entry]:
     ]
 
 
-def caller_places(root: Path, names: list[str], input_of: str) -> list[Place]:
+def caller_places(names: list[str], input_of: str) -> list[Place]:
     """Read every pin of the caller's mise configs, for `names`.
 
     Returns:
@@ -206,7 +206,7 @@ def caller_places(root: Path, names: list[str], input_of: str) -> list[Place]:
             holds a control character, or a `tools` that is not a table.
 
     """
-    configs = mise_config.tree_configs(root)
+    configs = mise_config.tree_configs()
     if not configs:
         raise findings.RefusedError(
             "no mise config is tracked in this repository (mise.toml,"
@@ -222,7 +222,7 @@ def caller_places(root: Path, names: list[str], input_of: str) -> list[Place]:
                 " line end and no other control character",
                 annotate=True,
             )
-        tools = tools_of(root / config)
+        tools = tools_of(Path.cwd() / config)
         if tools is None:
             raise findings.RefusedError(
                 f"tools in {config} is not a table, so no tool is pinned"
@@ -280,7 +280,7 @@ def missing(name: str, input_of: str) -> str:
     )
 
 
-def read_keys(root: Path, keys: list[str], input_of: str) -> dict[str, str]:
+def read_keys(keys: list[str], input_of: str) -> dict[str, str]:
     """Read the version each exact `[tools]` key puts on PATH.
 
     Returns:
@@ -292,7 +292,7 @@ def read_keys(root: Path, keys: list[str], input_of: str) -> dict[str, str]:
             config that cannot be read is `caller_places`'s one refusal.
 
     """
-    places = caller_places(root, keys, input_of)
+    places = caller_places(keys, input_of)
     versions: dict[str, str] = {}
     errors: list[str] = []
     for key in keys:
@@ -312,7 +312,7 @@ def read_keys(root: Path, keys: list[str], input_of: str) -> dict[str, str]:
 
 
 def read_pins(
-    root: Path, needed: list[str], optional: list[str], input_of: str
+    needed: list[str], optional: list[str], input_of: str
 ) -> dict[str, Chosen]:
     """Resolve each named tool to the caller's own key and version.
 
@@ -328,7 +328,7 @@ def read_pins(
 
     """
     places: dict[str, list[Place]] = {}
-    for place in caller_places(root, needed, input_of):
+    for place in caller_places(needed, input_of):
         places.setdefault(tool_name(place.key), []).append(place)
     errors: list[str] = []
     pins: dict[str, Chosen] = {}
@@ -399,7 +399,7 @@ def install(parser: argparse.ArgumentParser, args: Args) -> dict[str, str]:
     """
     if not args.tools and not args.if_pinned:
         parser.error("install names at least one tool")
-    pins = read_pins(Path.cwd(), args.tools, args.if_pinned, args.input_of)
+    pins = read_pins(args.tools, args.if_pinned, args.input_of)
     if args.plain:
         refuse_unplain(pins, args.input_of)
     listed = [f"{pin.key}@{pin.version}" for pin in pins.values()]
@@ -419,7 +419,7 @@ def env(parser: argparse.ArgumentParser, args: Args) -> dict[str, str]:
     pairs = [p.partition("=") for p in args.pairs]
     if any(not var or not key for var, _, key in pairs):
         parser.error("env takes VAR=KEY pairs")
-    versions = read_keys(Path.cwd(), [key for _, _, key in pairs], args.input_of)
+    versions = read_keys([key for _, _, key in pairs], args.input_of)
     return {var: versions[key] for var, _, key in pairs}
 
 

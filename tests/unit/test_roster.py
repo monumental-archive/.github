@@ -63,8 +63,13 @@ def policy(names: Sequence[object]) -> str:
 
 
 @pytest.fixture
-def tree(tmp_path: Path, track: support.Track, as_task: Callable[[str], None]) -> Path:
-    """Give each row an empty git tree, findings named for `probe`.
+def tree(
+    tmp_path: Path,
+    track: support.Track,
+    as_task: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> Path:
+    """Stand each row in an empty git tree, findings named for `probe`.
 
     Returns:
         The tree.
@@ -73,6 +78,7 @@ def tree(tmp_path: Path, track: support.Track, as_task: Callable[[str], None]) -
     as_task("probe")
     (tmp_path / PATH).parent.mkdir()
     track(tmp_path)
+    monkeypatch.chdir(tmp_path)
     return tmp_path
 
 
@@ -100,20 +106,21 @@ def rostered(tree: Path, track: support.Track) -> Path:
 
 
 def reconciled(
-    tree: Path, listing: list[str], capfd: pytest.CaptureFixture[str]
+    listing: list[str], capfd: pytest.CaptureFixture[str]
 ) -> tuple[int, str]:
-    """Reconcile `listing` against the tree's roster, ended as a command is.
+    """Reconcile `listing` against the roster of the row's tree, ended as a command is.
 
     Returns:
         The status and what was printed on stderr.
 
     """
-    status = launcher.ended(lambda: roster.reconcile(listing, tree))
+    status = launcher.ended(lambda: roster.reconcile(listing))
     out, err = capfd.readouterr()
     assert not out
     return status, err
 
 
+@pytest.mark.usefixtures("rostered")
 @pytest.mark.parametrize(
     ("listing", "status", "want"),
     [
@@ -153,11 +160,10 @@ def test_the_listing_is_reconciled_by_name(
     listing: list[str],
     status: int,
     want: str,
-    rostered: Path,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Each difference is red by its name; equal sets pass silently."""
-    assert reconciled(rostered, listing, capfd) == (status, want)
+    assert reconciled(listing, capfd) == (status, want)
 
 
 @pytest.mark.parametrize(
@@ -206,12 +212,13 @@ def test_an_unreadable_roster_refuses(
 ) -> None:
     """A roster that names no population refuses, never trusts the listing."""
     planted(tree, track, text)
-    assert reconciled(tree, ["alpha"], capfd) == (roster.REFUSED, want)
+    assert reconciled(["alpha"], capfd) == (roster.REFUSED, want)
 
 
-def test_no_roster_refuses(tree: Path, capfd: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.usefixtures("tree")
+def test_no_roster_refuses(capfd: pytest.CaptureFixture[str]) -> None:
     """A tree with no roster refuses by name."""
-    assert reconciled(tree, ["alpha"], capfd) == (roster.REFUSED, NO_ROSTER)
+    assert reconciled(["alpha"], capfd) == (roster.REFUSED, NO_ROSTER)
 
 
 def test_an_untracked_roster_is_no_roster(
@@ -219,7 +226,7 @@ def test_an_untracked_roster_is_no_roster(
 ) -> None:
     """The roster is the file git tracks, not one lying in the tree (#2013)."""
     (tree / PATH).write_text(policy(ROSTER))
-    assert reconciled(tree, ROSTER, capfd) == (roster.REFUSED, NO_ROSTER)
+    assert reconciled(ROSTER, capfd) == (roster.REFUSED, NO_ROSTER)
 
 
 def test_a_tracked_roster_gone_from_disk_is_unreadable(
@@ -228,13 +235,14 @@ def test_a_tracked_roster_gone_from_disk_is_unreadable(
     """Tracked but deleted: the read fails, and the refusal says why."""
     planted(tree, track).joinpath(PATH).unlink()
     gone = f"[Errno 2] No such file or directory: '{tree / PATH}'"
-    assert reconciled(tree, ROSTER, capfd) == (roster.REFUSED, UNREADABLE.format(gone))
+    assert reconciled(ROSTER, capfd) == (roster.REFUSED, UNREADABLE.format(gone))
 
 
-def test_an_unreadable_roster_is_the_one_refusal(tree: Path) -> None:
+@pytest.mark.usefixtures("tree")
+def test_an_unreadable_roster_is_the_one_refusal() -> None:
     """The refusal carries the roster's words, no subject, and REFUSED."""
     with pytest.raises(findings.RefusedError) as refused:
-        roster.members(tree)
+        roster.members()
     assert str(refused.value) == (
         "no roster at slsa/policy.json — the population is named there, and"
     )
@@ -245,10 +253,11 @@ def test_an_unreadable_roster_is_the_one_refusal(tree: Path) -> None:
     )
 
 
+@pytest.mark.usefixtures("rostered")
 def test_no_message_asks_for_a_number(
-    rostered: Path, capfd: pytest.CaptureFixture[str]
+    capfd: pytest.CaptureFixture[str],
 ) -> None:
     """No red tells the reader to edit a count."""
-    _, err = reconciled(rostered, ["alpha", "delta"], capfd)
+    _, err = reconciled(["alpha", "delta"], capfd)
     for word in ("count", "number", "constant"):
         assert word not in err

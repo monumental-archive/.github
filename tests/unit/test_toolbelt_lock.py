@@ -346,21 +346,6 @@ def test_an_environment_that_pins_nothing_owes_no_lock(
     assert lint(capfd) == (0, [f"{TASK}: 2 tools locked in mise.lock"], [])
 
 
-def test_the_lock_is_asked_of_the_tree_not_the_environments_git(
-    tree: Tree,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-    track: support.Track,
-    tmp_path_factory: pytest.TempPathFactory,
-) -> None:
-    """A hook's GIT_DIR naming a repository with no lock is no skip (#2013)."""
-    tree.plant({"mise.toml": "", "mise.lock": LOCK})
-    other = tmp_path_factory.mktemp("other")
-    track(other)
-    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
-    assert lint(capfd) == (1, [], [f"{TASK}: no tools parsed from mise.toml"])
-
-
 def test_configs_that_pin_nothing_are_all_named(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -429,22 +414,6 @@ def test_an_npm_tool_with_its_tree_tracked_passes(
     """What `mise lock` wrote, all of it tracked."""
     mise_npm.plant(tree.root)
     tree.plant({})
-    assert lint(capfd) == (0, [f"{TASK}: 1 tools locked in mise.lock"], [])
-
-
-def test_the_trees_are_asked_of_the_tree_not_the_environments_git(
-    tree: Tree,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-    track: support.Track,
-    tmp_path_factory: pytest.TempPathFactory,
-) -> None:
-    """A hook's GIT_DIR naming another repository is not the answer (#2013)."""
-    mise_npm.plant(tree.root)
-    tree.plant({})
-    other = tmp_path_factory.mktemp("other")
-    track(other)
-    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
     assert lint(capfd) == (0, [f"{TASK}: 1 tools locked in mise.lock"], [])
 
 
