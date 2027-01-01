@@ -34,9 +34,10 @@ one tree and nothing else, and the belt composes them with the policy,
 `mise/deny-org.toml` (#3861). A second Cargo workspace copies `deny.toml`
 beside its own manifest (`lint:deny` and `audit:deny` check each workspace
 with the file beside it, #2009; a cargo-fuzz harness is a member of the one
-workspace and has none, #2930);
-`.golangci.yml` names the module path (gci's import prefix) and, in
-stele, wrapcheck globs for that module's own packages. The belt can
+workspace and has none, #2930).
+A Go module's `.golangci.yml` holds the bans that are its own, and the belt
+composes them with the policy, `mise/golangci-org.yml` (#3864); there is no
+stub, because a module with none has no file. The belt can
 deliver a config; it cannot invent a repo's identity. A repo may still
 keep its own `_typos.toml` for domain jargon: typos merges it with the
 org vocabulary the belt supplies.
@@ -214,15 +215,37 @@ it and never will; see the entry below.
   description, `depends` or `env` is a `#MISE` line between the two. The
   stub fails on purpose until the repository writes its suite
 
-- `.golangci.yml` — the Go canon (#392): golangci-lint v2 at
-  `default: all` with per-rule written disables, gofumpt (extra rules)
-  and gci as formatters, and the depguard ban on `encoding/json`
-  outside `internal/jsonx`. Copy it and fill the two `<module-path>`
-  holes. `lint:go` fails the gate if Go is tracked without it —
-  golangci-lint's default selection is five linters of ~105, so a
-  missing config yields a green gate that checked almost nothing (the
-  ruff trap, again). The belt's Go tools, govulncheck among them, are
-  its `go` environment, which `mise.go.toml` includes.
+- **No stub for Go's lint.** `lint:go` runs golangci-lint v2 in each
+  module on the org's policy, `mise/golangci-org.yml`: `default: all` with
+  per-rule written disables, gofumpt (extra rules) and gci as formatters
+  (#392, #3864). A module that bans something of its own says so in a
+  `.golangci.yml` beside its `go.mod`, which may hold three things and is
+  refused on any other key:
+
+  ```yaml
+  linters:
+    settings:
+      forbidigo:
+        forbid: # a call it bans; forbidigo is on where there is one
+          - pattern: ^gh\.Client\.ListRepos$
+            msg: enumerate through internal/population
+      depguard:
+        rules: # an import it bans, under a name the policy does not hold
+          jsonx:
+            files: [$all, "!**/internal/jsonx/**"]
+            deny:
+              - pkg: encoding/json$
+                desc: use internal/jsonx
+    exclusions:
+      rules: # where its own forbidigo ban does not apply
+        - path: internal/population/
+          linters: [forbidigo]
+  ```
+
+  A `depguard` rule's name is in lower case and holds no dot, because
+  golangci-lint reads any other as another name. The belt's Go tools,
+  govulncheck among them, are its `go` environment, which `mise.go.toml`
+  includes.
 
   Two further Go checks need **no config and no stub at all**, because
   both are subcommands of the `go` the belt already pins (#445).

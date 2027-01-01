@@ -44,7 +44,8 @@ shared lives here and nowhere else. Five layers:
    `tasks/`, its tasks, each naming in its header the environments whose
    tools it starts, and beside them the configs of the tools only the
    belt runs — `clippy.toml`, `deny-org.toml`,
-   `deny-std-replacements.toml`, `rustfmt.toml`, `arbitre.yaml`, `typos.toml`, `ruff.toml`,
+   `deny-std-replacements.toml`, `golangci-org.yml`, `rustfmt.toml`,
+   `arbitre.yaml`, `typos.toml`, `ruff.toml`,
    `mypy.ini`, `pytest.toml`, `pytest/` (the test environment's
    `pyproject.toml` and `uv.lock`, a uv project Renovate reads, #2498),
    `biome-org.json` (+ `biome-domains.tsv`,
@@ -65,7 +66,8 @@ shared lives here and nowhere else. Five layers:
    reads stays in the repo, and so does one whose CONTENT is per-repo —
    `deny.toml`, the lists that describe the repo's dependency tree, which
    the belt composes with the policy of `deny-org.toml` (#3861), and
-   `.golangci.yml`'s module path. The belt delivers a config; it cannot
+   `.golangci.yml`, a Go module's own bans, which it composes with
+   `golangci-org.yml` (#3864). The belt delivers a config; it cannot
    invent a repo's identity. The org-wide tool layer
    every repo and every machine consumes — exact pins, per-platform
    checksums, GitHub attestations. mise delivers it, to a clone and to

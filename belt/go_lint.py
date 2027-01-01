@@ -13,40 +13,48 @@ In order, for the lint:
 
   no go.mod tracked is the skip; belt/go_modules.py's red, no go;
   golangci-lint missing is refused: the belt pins it;
-  no tracked .golangci.yml is refused: without it golangci-lint runs
-  its five default linters, not the org's `default: all`; both are
-  refused together, and either keeps every module from running, since
-  a run needs the linter and the org's config to judge by;
+  the config each module is judged by is composed (#3864): the org's
+  policy, mise/golangci-org.yml, and the bans its own .golangci.yml
+  states, if it has one (belt/golangci_config.py, which refuses any
+  other key);
+  every refusal is said together, and one keeps every module from
+  running;
   each module's `golangci-lint run`, every red module named, then red
   once;
   green counts the modules.
 
-`--fix` runs `golangci-lint run --fix --issues-exit-code 0` then
-`golangci-lint fmt` in each module instead, on the fixer contract
+`--fix` starts the same way, then in each module runs `golangci-lint run
+--fix --issues-exit-code 0` and `golangci-lint fmt`, on the fixer contract
 (#2496): a finding left is lint:go's to report and is status 0, so
 `fmt` still formats after it, code that does not compile included; a
-failure (a missing config, a broken toolchain) ends the run with its
+failure (a broken toolchain) ends the run with its
 status. It says nothing on success.
 
 Usage:
   belt go-lint [--fix]                (in the repository, from its root)
 
-Exit 0 green or skipped, 1 with a finding; under `--fix`, 0 whatever
-findings remain, else the failing run's status.
+Exit 0 green or skipped, 1 with a finding or a refusal; under `--fix`, 0
+whatever findings remain, else the failing run's status.
 """
 
 import argparse
 import os
 import shutil
 import subprocess
+import tempfile
+from pathlib import Path
 
-from belt import findings, go_modules, mise_config, offline, tracked, workflow_command
-from belt.skipped import Skip, skipped
-
-CONFIG = ".golangci.yml"
-DEFAULTS = (
-    "without it golangci-lint runs its five default linters, not the org's default: all"
+from belt import (
+    findings,
+    go_modules,
+    golangci_config,
+    launcher,
+    mise_config,
+    offline,
+    tracked,
+    workflow_command,
 )
+from belt.skipped import Skip, skipped
 
 
 class Args(argparse.Namespace):
@@ -67,62 +75,75 @@ def cache() -> str:
     return f"{named.removesuffix('\n')}/golangci-lint"
 
 
-def golangci(directory: str, env: dict[str, str], *args: str) -> int:
-    """Run golangci-lint in a module's directory, in `env`.
+def configs(directories: list[str]) -> dict[str, bytes]:
+    """Compose the config of each module, once there is a linter to read it.
+
+    Returns:
+        Each module's directory, to its config.
+
+    Raises:
+        ExceptionGroup: the linter is missing or a module's file is refused,
+            a `findings.RefusedError` for each, before any module runs.
+
+    """
+    refused: list[findings.RefusedError] = []
+    composed: dict[str, bytes] = {}
+    if shutil.which("golangci-lint") is None:
+        refused.append(
+            findings.RefusedError(
+                "golangci-lint missing from the belt", mise_config.untracked("go")
+            )
+        )
+    for directory in directories:
+        try:
+            composed[directory] = golangci_config.module(directory)
+        except* findings.RefusedError as group:
+            refused += launcher.leaves(group)
+    if refused:
+        raise ExceptionGroup("golangci-lint cannot run", refused)
+    return composed
+
+
+def golangci(directory: str, config: bytes, env: dict[str, str], *args: str) -> int:
+    """Run golangci-lint in a module's directory, on its config, in `env`.
 
     Returns:
         golangci-lint's status.
 
     """
-    return subprocess.run(["golangci-lint", *args], cwd=directory, env=env).returncode
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch, "golangci.json")
+        path.write_bytes(config)
+        return subprocess.run(
+            ["golangci-lint", *args, "--config", str(path)], cwd=directory, env=env
+        ).returncode
 
 
-def fix(directories: list[str], env: dict[str, str]) -> int:
+def fix(modules: dict[str, bytes], env: dict[str, str]) -> int:
     """Apply golangci-lint's fixes and format in each module.
 
     Returns:
         0, or the first failing run's status.
 
     """
-    for directory in directories:
+    for directory, config in modules.items():
         status = golangci(
-            directory, env, "run", "--fix", "--issues-exit-code", "0"
-        ) or golangci(directory, env, "fmt")
+            directory, config, env, "run", "--fix", "--issues-exit-code", "0"
+        ) or golangci(directory, config, env, "fmt")
         if status:
             return status
     return 0
 
 
-def lint(directories: list[str], env: dict[str, str]) -> None:
+def lint(modules: dict[str, bytes], env: dict[str, str]) -> None:
     """Lint and format-check each module, past a red one.
 
     A red module is a finding, which the launcher reds (#2280); the
     modules are counted when none is.
-
-    Raises:
-        ExceptionGroup: the linter or its config is missing, one
-            `findings.RefusedError` for each, before any module runs.
-
     """
-    missing: list[findings.RefusedError] = []
-    if shutil.which("golangci-lint") is None:
-        missing.append(
-            findings.RefusedError(
-                "golangci-lint missing from the belt", mise_config.untracked("go")
-            )
-        )
-    if not tracked.has(CONFIG):
-        missing.append(
-            findings.RefusedError(
-                f"Go is tracked but no {CONFIG} is — copy scaffold/{CONFIG} (#392)",
-                [DEFAULTS],
-            )
-        )
-    if missing:
-        raise ExceptionGroup("lint:go cannot run", missing)
     before = findings.written()
-    for directory in directories:
-        if golangci(directory, env, "run"):
+    for directory, config in modules.items():
+        if golangci(directory, config, env, "run"):
             findings.finding(
                 directory,
                 "findings above — run fix:go for the fixable ones and the format;"
@@ -130,7 +151,7 @@ def lint(directories: list[str], env: dict[str, str]) -> None:
             )
     if findings.written() == before:
         workflow_command.say(
-            f"lint:go: {len(directories)} module(s) linted and format-checked"
+            f"lint:go: {len(modules)} module(s) linted and format-checked"
         )
 
 
@@ -152,12 +173,13 @@ def main(argv: list[str]) -> int:
     directories = go_modules.found()
     if isinstance(directories, Skip):
         return skipped(directories.why)
+    modules = configs(directories)
     env = {
         **os.environ,
         **offline.given(offline.GO),
         "GOLANGCI_LINT_CACHE": cache(),
     }
     if args.fix:
-        return fix(directories, env)
-    lint(directories, env)
+        return fix(modules, env)
+    lint(modules, env)
     return 0

@@ -464,7 +464,7 @@ def _only[T](answers: list[T]) -> T:
     """
     if len(answers) != 1:
         raise decoded.UndecodableError(
-            f"holds {len(answers)} YAML documents, and a workflow or an action is one"
+            f"holds {len(answers)} YAML documents, and is to hold one"
         )
     return answers[0]
 

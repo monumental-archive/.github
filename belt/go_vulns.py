@@ -37,42 +37,13 @@ import tempfile
 from pathlib import Path
 
 from belt import (
-    decoded,
     deny_audit,
     findings,
     go_modules,
     lazy_tools,
-    pinned,
     stele_findings,
 )
 from belt.skipped import Skip, skipped
-
-
-def module_path(directory: str) -> str:
-    """Read the module path the directory's go.mod declares, by go.
-
-    Returns:
-        The module's path.
-
-    Raises:
-        findings.RefusedError: go could not read the go.mod, on the
-            module's directory, in go's own words.
-
-    """
-    ran = subprocess.run(
-        [pinned.toolchain("go"), "mod", "edit", "-json"],
-        cwd=directory,
-        capture_output=True,
-    )
-    if ran.returncode:
-        raise findings.RefusedError(
-            f"go mod edit -json exited {ran.returncode}",
-            decoded.lines(decoded.shown_text(ran.stderr)),
-            subject=directory,
-        )
-    doc = decoded.as_object(decoded.load_json(ran.stdout), "go mod edit -json")
-    module = decoded.as_object(doc.get("Module"), "Module")
-    return decoded.as_str(module.get("Path"), "Module.Path")
 
 
 def scanned(scanner: str, directory: str, scan: Path) -> None:
@@ -104,7 +75,7 @@ def judged(scanner: str, directory: str, scan: Path, vex: Path) -> int:
         govulncheck's for a scan that did not complete.
 
     """
-    module = module_path(directory)
+    module = go_modules.module_path(directory)
     try:
         scanned(scanner, directory, scan)
         return stele_findings.main([

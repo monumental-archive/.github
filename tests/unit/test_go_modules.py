@@ -2,7 +2,7 @@
 
 Each row plants a git tree and stands in it, with a PATH that holds a
 `go` or does not, and calls `found`, or `directories`, which asks for no
-go (#2885), in this process.
+go (#2885), or `module_path`, which asks go alone, in this process.
 """
 
 import subprocess
@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from belt import findings, go_modules
+from belt import decoded, findings, go_modules
 from belt.skipped import Skip
 from tests.support import shared as support
 from tests.support import standins
@@ -82,3 +82,67 @@ def test_a_module_and_no_go_raises_the_refusal(
         "",
         1,
     )
+
+
+# A go that answers `go mod edit -json` with what stands beside the go.mod, and
+# ends with a status and words where a `broken` stands there too.
+GO = """#!/bin/sh
+[ "$*" = "mod edit -json" ] || exit 99
+while read -r line; do printf '%s\\n' "$line"; done < answer
+[ ! -e broken ] || { printf 'go: errors parsing go.mod:\\nbad\\n' >&2; exit 2; }
+"""
+
+
+@pytest.fixture
+def module(tree: Path, store: standins.Store) -> Path:
+    """Plant that go, and a module in `a/b`.
+
+    Returns:
+        The module's directory.
+
+    """
+    store.toolchain(tree / "go", GO)
+    directory = Path("a/b")
+    directory.mkdir(parents=True)
+    return directory
+
+
+def test_a_module_s_path_is_the_one_go_reads_in_its_directory(module: Path) -> None:
+    """From the go.mod there, and nothing else of what go says."""
+    (module / "answer").write_text(
+        '{"Module": {"Path": "example.com/it/v2"}, "Go": "1.27"}\n'
+    )
+    assert go_modules.module_path("a/b") == "example.com/it/v2"
+
+
+def test_a_go_mod_go_cannot_read_is_refused_on_the_module(module: Path) -> None:
+    """In go's own words, whatever it printed first."""
+    (module / "answer").write_text('{"Module": {"Path": "example.com/it"}}\n')
+    (module / "broken").touch()
+    with pytest.raises(findings.RefusedError) as refused:
+        go_modules.module_path("a/b")
+    assert (str(refused.value), refused.value.detail, refused.value.subject) == (
+        "go mod edit -json exited 2",
+        ("go: errors parsing go.mod:", "bad"),
+        "a/b",
+    )
+
+
+@pytest.mark.parametrize(
+    ("printed", "said"),
+    [
+        pytest.param("[]", "go mod edit -json is not an object", id="no object"),
+        pytest.param('{"Go": "1.22"}', "Module is not an object", id="no Module"),
+        pytest.param(
+            '{"Module": {"Path": 1}}', "Module.Path is not a string", id="no Path"
+        ),
+    ],
+)
+def test_an_answer_that_names_no_module_is_refused_by_where(
+    module: Path, printed: str, said: str
+) -> None:
+    """The go.mod as go reads it is decoded, and refused naming what is missing."""
+    (module / "answer").write_text(f"{printed}\n")
+    with pytest.raises(decoded.UndecodableError) as refused:
+        go_modules.module_path("a/b")
+    assert str(refused.value) == said

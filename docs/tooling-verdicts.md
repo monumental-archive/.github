@@ -1100,21 +1100,20 @@ first-party detection could have keyed on the config directory — and
 measured identical from both locations; the rest carry no paths at all.
 
 The boundary, stated once: **who reads the file, whose content it is,
-and whether the tool reads it as data.** Eleven configs are delivered —
+and whether the tool reads it as data.** Twelve configs are delivered —
 clippy, rustfmt, arbitre, typos, ruff, biome (generated in the tree, per
-above), yamllint, rumdl, sqlfluff, committed, and cargo-deny's policy,
-composed per run with the repo's own lists (#3861). Two stay repo-side
-for content rather than readership: `deny.toml` holds those lists, which
-describe one tree, and `.golangci.yml` names the module path in gci's
-import prefix (plus wrapcheck globs for that module's own packages in
-stele) — proven by
-delivering it and watching stele's imports go red against a config
-carrying another repo's identity. biome additionally forced a rename:
+above), yamllint, rumdl, sqlfluff, committed, cargo-deny's policy,
+composed per run with the repo's own lists (#3861), and golangci-lint's,
+composed per run with each module's path, read from its `go.mod`, and its
+own bans (#3864). Two stay repo-side for content rather than readership:
+`deny.toml` holds those lists, which describe one tree, and a module's
+`.golangci.yml` those bans. biome additionally forced a rename:
 it walks the tree and treats any `biome.json` below the root as a nested
 root config that hard-fails, so the belt's copy is `biome-org.json`, a
 name its discovery ignores. Otherwise: An editor
 (`.editorconfig`, and the language configs whose LSPs read them), GitHub
-(`renovate.json`), or the repo itself (`deny.toml`'s lists, licences,
+(`renovate.json`), or the repo itself (`deny.toml`'s lists,
+`.golangci.yml`'s bans, licences,
 `REUSE.toml`) — those stay in the repo. Everything else is delivered.
 *Reopen:* the language configs
 (ruff, biome, golangci, sqlfluff, yamllint) are the live question — one
@@ -1122,8 +1121,8 @@ home versus in-editor linting on a fresh checkout.
 
 **`committed.toml` is delivered, and the mixed-file case has an answer**
 (#576). It was the boundary's hardest instance: the RULES are org
-policy, but `allowed_scopes` is repo identity — the `.golangci.yml`
-module-path class — and the two lived in one file. Five copies, four
+policy, but `allowed_scopes` is repo identity — as a Go module's own
+bans are — and the two lived in one file. Five copies, four
 distinct blobs, three still citing a `cliff.toml` retired in #507. Two
 measurements decided the shape. `committed --config` REPLACES a
 repo-local `committed.toml` rather than merging with it, so the typos
@@ -2145,55 +2144,54 @@ is falsy and that empty grant is the meaningful org-wide default.
 full 105-linter catalogue was read from the pinned binary itself
 (`help linters`, v2.12.2) and the v2 reference config, and every
 departure from `all` carries a written reason in
-`scaffold/.golangci.yml` — the reasons live beside the keys they
-govern, deliberately, so a copied config carries its own record. The
+`mise/golangci-org.yml` — the reasons live beside the keys they
+govern. The file is delivered, never copied (#3864). The
 disables fall in exactly three classes, none of them reach: one winner
 per rule family (five complexity linters → gocognit; misspell → the
 belt's typos; nakedret vacuous under nonamedreturns), rules wrong for
 this org permanently (per-file headers → the reuse verdict; forbidigo →
-the ruff `T201` shape; exhaustruct → the decode layer distinguishes
+the ruff `T201` shape, and on for a module that states patterns of its own;
+exhaustruct → the decode layer distinguishes
 absent from zero by omission; tagliatelle → tag names are spec facts),
 and blank-line style with no defect story (wsl, nlreturn). Everything
 else is on, including every library-specific linter — one that finds no
 library finds nothing, and costs nothing.
 
 Three settings are not preferences: `nolintlint` requires every
-`//nolint` to name its linter and carry a reason — the disabled-rule
-law at line granularity; `depguard` bans `encoding/json` outside
-`internal/jsonx`, because a decoder that turns absent into zero is
-hostile in a tool that asserts facts are present and no linter can see
-it (a data property, made a lint the id-token way); and
+`//nolint` to name its linter and carry a reason — the disabled-rule law
+at line granularity; `depguard` bans `math/rand` for `math/rand/v2`; and
 `max-issues-per-linter`/`max-same-issues` are 0 — a capped report reads
-as complete when it is not.
+as complete when it is not. stele's ban on `encoding/json` outside its
+`internal/jsonx` is that module's own rule, in its own file (#3864): a
+decoder that turns absent into zero is hostile in a tool that asserts
+facts are present, and the package the rule names is stele's.
 
 **gosec does not run on test files.** It models input an attacker
 controls reaching a path, a subprocess or a mode, and a test's inputs
 are its own. gosec's own command leaves test files out unless `-tests`
 is given; golangci-lint analyses them for every linter (`run.tests` is
-true by default), so a repository on the scaffold runs gosec where its
+true by default), so without an exclusion gosec runs where its
 authors do not. Measured 2026-12-22 in stele at golangci-lint 2.16.0
 (monumental-archive/stele#597): 105 of gosec's 167 findings were in
 `_test.go` files, each silenced by a comment, and with the exclusion
-below the linter reported those comments unused and nothing else new. A
-repository adds it to its own `.golangci.yml`, under
-`linters.exclusions.rules`, when gosec first fires in a test:
-
-```yaml
-- path: _test\.go
-  linters: [gosec]
-```
-
-The scaffold does not carry it: under `warn-unused: true` it would be
-reported unused in a repository with no test it applies to. Production
-code stays under every gosec rule.
+the linter reported those comments unused and nothing else new. The
+policy carries the exclusion for every module, and the same one of
+`goconst` and `gochecknoglobals` (#3864); without the three, stele has
+137, 1,657 and 43 findings. Production code stays under every rule. In a
+module with no test one applies to, `warn-unused` says so in a warning,
+which is no finding.
 
 Like biome, **golangci-lint cannot be proven in this repository**: the
 canon tracks no Go, so `lint:go` skips clean here by construction and
 the rule set is exercised first in stele. Recorded rather than glossed,
-the biome precedent exactly. `lint:go` requires a tracked
-`.golangci.yml` once Go is tracked — golangci-lint's default selection
-is five linters of ~105, the ruff-defaults trap re-measured in a new
-tool.
+the biome precedent exactly. What the composed config makes of a planted
+module, the real tool says in `tests/repo/test_go_lint.py` (#3864).
+
+**A Go module's own bans are composed with the policy** (#3864), since
+golangci-lint reads one config. It reads a key in lower case and splits it
+at each dot: a `depguard` rule named `Stdlib`, or a key `stdlib.files`,
+wrote over the policy's `stdlib`, and `math/rand` passed (measured,
+2.16.0). So the belt refuses a rule name of either form.
 
 **govulncheck, and the third backend exception** (#392). No upstream
 binary releases and no aqua package exist, so the `go:` backend builds

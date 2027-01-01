@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, go_vulns, launcher
+from belt import findings, go_vulns, launcher
 from belt.tree import ROOT
 from tests.support import shared as support
 from tests.support import standins
@@ -80,12 +80,9 @@ class Modules(Tree):
 
     def module(self, where: str, path: str, *, status: int = 0) -> None:
         """Plant and track a go.mod declaring `path`, and its scan's status."""
-        root = self.dir / where
-        root.mkdir(parents=True, exist_ok=True)
-        (root / "go.mod").write_text(f"module {path}\n\ngo 1.22\n")
+        self.write({f"{where}/go.mod": f"module {path}\n\ngo 1.22\n"})
         if status:
-            (root / "rc").write_text(str(status))
-        self.git("add", "--", f"{where}/go.mod")
+            (self.dir / where / "rc").write_text(str(status))
 
     def calls(self) -> list[list[str]]:
         """Read the stubs' log.
@@ -353,28 +350,6 @@ def test_an_incomplete_scan_raises_the_refusal_on_its_directory(
         "cmd/tool",
         3,
     )
-
-
-@pytest.mark.parametrize(
-    ("printed", "refused"),
-    [
-        pytest.param("[]", "go mod edit -json is not an object", id="no object"),
-        pytest.param('{"Go": "1.22"}', "Module is not an object", id="no Module"),
-        pytest.param(
-            '{"Module": {"Path": 1}}', "Module.Path is not a string", id="no Path"
-        ),
-    ],
-)
-def test_a_module_go_cannot_name_is_refused_by_where(
-    tree: Modules, printed: str, refused: str, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """The go.mod as go reads it is decoded, and refused naming what is missing."""
-    tree.module(".", "example.com/one")
-    tree.answer("go", printed)
-    with pytest.raises(decoded.UndecodableError) as caught:
-        go_vulns.main([])
-    assert str(caught.value) == refused
-    capfd.readouterr()
 
 
 def test_a_go_that_cannot_read_the_go_mod_ends_the_run(

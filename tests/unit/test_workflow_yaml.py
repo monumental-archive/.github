@@ -1330,7 +1330,7 @@ def test_a_workflow_of_several_documents_is_refused(tmp_path: Path) -> None:
         workflow_yaml.uses(path)
     assert (refused.value.subject, str(refused.value)) == (
         str(path),
-        "holds 3 YAML documents, and a workflow or an action is one",
+        "holds 3 YAML documents, and is to hold one",
     )
 
 
@@ -1353,7 +1353,7 @@ def test_every_other_reader_takes_one_document(
         read(path)
     assert (refused.value.subject, str(refused.value)) == (
         str(path),
-        "holds 2 YAML documents, and a workflow or an action is one",
+        "holds 2 YAML documents, and is to hold one",
     )
 
 
