@@ -12,11 +12,11 @@ its arguments and answers from the row's files.
 import datetime as dt
 import os
 import sys
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, launcher
+from belt import clock, decoded, findings, launcher
 from belt.release.pgrx import previous_release as previous
 from tests.support import archives
 from tests.support import shared as support
@@ -46,24 +46,8 @@ CRATE = "crates/demo-ext"
 CELL = "demo_ext-1.1.0-pg18-linux-amd64.tar.gz"
 LISTING = f"v1.1.0\t{CELL}\nv1.1.0\tchecksums.txt\n"
 API_CALL = f"api repos/{REPO}/releases --paginate --jq {previous.LISTING_JQ}"
-# 23:30 UTC on New Year's Day is already 2 January at UTC+14.
+# The moment the belt's clock is stopped at.
 LATE = dt.datetime(2026, 1, 1, 23, 30, tzinfo=dt.UTC)
-KIRITIMATI = dt.timezone(dt.timedelta(hours=14))
-
-
-class LateClock(dt.datetime):
-    """A clock at LATE, whose local zone is UTC+14."""
-
-    @override
-    @classmethod
-    def now(cls, tz: dt.tzinfo | None = None) -> LateClock:
-        """Read the clock in `tz`, the local zone without one.
-
-        Returns:
-            LATE, in that zone.
-
-        """
-        return cls.fromtimestamp(LATE.timestamp(), tz or KIRITIMATI)
 
 
 class Forge:
@@ -274,7 +258,7 @@ def test_the_record_lists_each_extension_on_its_own_line(
     beta's one target, 1.1.0, is on no release, so it has no
     predecessor; the 1.0.0 it upgrades from is still recorded.
     """
-    monkeypatch.setattr(dt, "datetime", LateClock)
+    monkeypatch.setattr(clock, "now", lambda: LATE)
     for name in ("beta", "alpha"):
         sql = tmp_path / name / "sql"
         sql.mkdir(parents=True)

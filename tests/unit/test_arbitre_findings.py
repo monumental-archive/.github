@@ -764,7 +764,9 @@ def pinned(
 ) -> None:
     """Have GitHub answer for one pin, two days old.
 
-    `uses` ends in the file `text` is.
+    `uses` ends in the file `text` is. The dates are the real clock's:
+    arbitre, a program of its own, reads them against its own clock, which
+    no test can stop.
     """
     then = (datetime.now(UTC) - TWO_DAYS).strftime("%Y-%m-%dT%H:%M:%SZ")
     owner, name, path = uses.split("/", 2)

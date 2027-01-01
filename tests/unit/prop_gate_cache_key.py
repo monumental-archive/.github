@@ -22,6 +22,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import datetime as dt
 import hashlib
 import json
 import platform
@@ -36,7 +37,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, findings, identity
+from belt import clock, decoded, findings, identity
 from belt import gate_cache_key as gk
 from tests.support import git_lists, prop_toml, trees
 from tests.support.answering import Answer, Call, answering
@@ -327,7 +328,7 @@ class Runner(NamedTuple):
     kept: set[str]
     version: object
     machine: str
-    now: float
+    now: dt.datetime
     # What is wrong with it, if anything.
     wrong: str
     # What its mise's data directory is called.
@@ -357,8 +358,9 @@ class Runner(NamedTuple):
                 patched.setattr(platform, "system", lambda: "Linux")
                 patched.setattr(platform, "machine", lambda: self.machine)
                 patched.setattr(shutil, "which", which)
+                patched.setattr(clock, "now", lambda: self.now)
                 patched.chdir(scratch)
-                done = ended("cache", lambda: gk.main([*argv], now=self.now))
+                done = ended("cache", lambda: gk.main([*argv]))
             written = dict(read_back(out.read_text())) if out.exists() else {}
         return done.status, written, data
 
@@ -398,7 +400,7 @@ RUNNER = st.builds(
     st.sets(st.sampled_from(["cargo-x", "go-y", "aqua-z"])),
     WORD | st.just("mise 2026.1.1 x") | JSON,
     st.sampled_from(["x86_64", "AMD64", "arm64", "riscv64"]),
-    st.floats(0, 1e10),
+    st.floats(0, 1e10).map(lambda at: dt.datetime.fromtimestamp(at, dt.UTC)),
     st.sampled_from(["", "", "", "mise", "cc", "config gone"]),
     # An output of several lines, one of them the cache's own name, or one
     # that reads as another output (#3708).

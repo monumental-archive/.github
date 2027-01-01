@@ -23,13 +23,12 @@ from __future__ import annotations
 
 import re
 import subprocess
-import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import canon_pins, decoded, pinned, tracked, version_order
+from belt import canon_pins, clock, decoded, pinned, tracked, version_order
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -141,7 +140,7 @@ def age(canon: str, tag: str, env: Mapping[str, str] | None = None) -> int | Non
     except ValueError as err:
         msg = f"commit.committer.date: {err}"
         raise decoded.UndecodableError(msg) from None
-    seconds = int(time.time() - stamp.timestamp())
+    seconds = int((clock.now() - stamp).total_seconds())
     return seconds if seconds >= 0 else None
 
 

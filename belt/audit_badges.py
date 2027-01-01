@@ -62,7 +62,6 @@ import os
 import re
 import subprocess
 import tempfile
-import time
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from itertools import accumulate
@@ -71,6 +70,7 @@ from typing import TYPE_CHECKING, override
 
 from belt import (
     bestpractices_owner,
+    clock,
     decoded,
     findings,
     identity,
@@ -1030,7 +1030,7 @@ class Walk:
         ).strip()
         sha = head.partition("\t")[0]
         at = head.rpartition("\t")[2]
-        now = int(time.time())
+        now = int(clock.now().timestamp())
         answer = self.ask(f"{self.codecov_api}/{name}/branches/{branch}")
         document = self.document(repo, "codecov", answer)
         if document is None:
@@ -1175,7 +1175,7 @@ def walk(owner: str) -> int:
         codecov=identity.field("shield-codecov"),
         codecov_api=identity.field("shield-codecov-api"),
         agent=f"{owner}/.github {TASK} (https://github.com/{owner}/.github)",
-        fresh=f"fresh={int(time.time())}",
+        fresh=f"fresh={int(clock.now().timestamp())}",
     )
     listing = subprocess.run(
         [
