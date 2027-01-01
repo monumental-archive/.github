@@ -15,7 +15,8 @@ input, spends most of a large-seed target's budget there (#3378). FUZZ_TARGET,
 where set, names the one target to search, as repo-deep-tests.yml's
 matrix runs it, one runner per target on each Linux platform the
 repository names (#3910); with FUZZ_PACKAGE, the directory of its package
-(`.` at the root), as audit_legs.py's `fuzz-targets` lists it. Unset, every target is searched, as a local run does; a name
+(`.` at the root), as audit_legs.py's `fuzz-targets` lists it. Unset,
+every target is searched, as a local run does; a name
 the search cannot find is red, naming it. A failing target is named and
 the run goes on to the next, so one crash never hides another's finds.
 Each failing input staged is a finding of its own, naming it and
