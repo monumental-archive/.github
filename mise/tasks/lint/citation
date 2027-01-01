@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="CITATION.cff agrees with its sources, and a DOI-minting repo carries one"
+#MISE description="CITATION.cff agrees with its sources, and a repo carries one exactly where it mints a DOI"
 #MISE dir="{{cwd}}"
 #
 # The enforcement half of the derivation (#316 finding 6): "citable" was
@@ -9,10 +9,11 @@
 # crediting the machine account). Three silent skips and a published
 # record wrong twice over. This lint is the audit-claims contract
 # applied here: a repo whose release stub requests DOI minting MUST
-# carry the file, and a carried file MUST byte-equal what fix:citation
-# renders from its sources. Deterministic, tracked files only, skips
-# clean where neither condition applies — a linter that cannot skip
-# cannot be universal.
+# carry the file, byte-equal to what fix:citation renders from its
+# sources, and a repo that requests none MUST NOT carry one (#3886):
+# fix:citation writes none there, by the same function's answer.
+# Deterministic, tracked files only, skips clean where there is neither
+# a request nor a file — a linter that cannot skip cannot be universal.
 # The logic is belt/citation_check.py (#1911); the render it compares
 # against is belt/citation.py, fix:citation's.
 set -euo pipefail

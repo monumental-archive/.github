@@ -4,8 +4,9 @@
 # the release pipeline, the rest constants. The two human fields are
 # `title` and, after the first DOI-minting release, the CONCEPT DOI
 # under `identifiers:` (the run's summary prints it). lint:citation
-# reddens hand drift, and requires this file wherever the release stub
-# passes `mint-doi: true` (#316). No belt tool needed: the file is
+# reddens hand drift, requires this file where the release stub passes
+# `mint-doi: true` (#316), and refuses it elsewhere (#3886), where the
+# fixer writes none. No belt tool needed: the file is
 # generated, so the generator is its own validator (tooling-verdicts).
 cff-version: 1.2.0
 message: If you use this software, please cite it using these metadata.

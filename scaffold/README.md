@@ -361,7 +361,8 @@ inside an `h2` as that version's section, so an invented heading naming
 one refuses the release — #742, and `lint:release-stub` requires the
 file wherever `release.yml` exists), `CITATION.cff` where citable —
 rendered by `fix:citation` from `REUSE.toml`, and required by
-`lint:citation` wherever the stub passes `mint-doi: true` (#316) —
+`lint:citation` where the stub passes `mint-doi: true` (#316) and
+refused by it everywhere else (#3886) —
 `REUSE.toml` + `README-badges.md` for the badge surface.
 
 `SECURITY-INSIGHTS.yml` is the master of every repository's security

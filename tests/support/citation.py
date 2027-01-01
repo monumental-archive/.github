@@ -1,7 +1,8 @@
-"""citation's helpers, shared by both suites (#2706).
+"""citation's helpers, shared by its tests in both suites (#2706).
 
-tests/unit/test_citation.py and its tests/repo twin import them from
-here: a helper two suites need lives in tests/support.
+tests/unit/test_citation.py, test_citation_check.py and prop_citation.py
+and the tests/repo twins import them from here: a helper two suites need
+lives in tests/support.
 """
 
 import subprocess
@@ -18,6 +19,14 @@ if TYPE_CHECKING:
 
 
 DATE = "2026-01-02"
+# A workflow that has publish.yml mint a DOI, so a citation belongs in its
+# tree (#3886).
+WORKFLOW = ".github/workflows/publish.yml"
+PUBLISHING = (
+    "jobs:\n  r:\n"
+    "    uses: monumental-archive/.github/.github/workflows/publish.yml@v1\n"
+)
+MINT = f"{PUBLISHING}    with:\n      mint-doi: true\n"
 
 
 class Repo:
@@ -40,7 +49,9 @@ class Repo:
     def plant(self, files: dict[str, str], *, commit: bool = True) -> None:
         """Write and track the files; commit them on DATE unless told not."""
         for name, text in files.items():
-            (self.root / name).write_text(text)
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
         self.git("add", "--", *files)
         if commit:
             when = f"{DATE}T12:00:00Z"
