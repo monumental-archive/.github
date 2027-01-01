@@ -395,7 +395,7 @@ workflow test-platform.yml input majors
 workflow test-platform.yml input platform
 workflow test-platform.yml input shard-times
 workflow test-platform.yml input shards
-workflow test-platform.yml permissions contents:read
+workflow test-platform.yml permissions actions:write contents:read
 workflow test-platform.yml requires builds majors platform shard-times shards
 workflow verify-release.yml input base-majors
 workflow verify-release.yml input dry-run

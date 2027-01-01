@@ -173,7 +173,8 @@ it holds their build (#3934), or the commit, and everything before the
 last `-` names the thing kept: the row, the platform, the compiler, the mise
 version. On each push to the default branch belt/gate_cache_prune.py takes two
 entries whose keys differ in the last part alone for one thing at two
-contents, and deletes all but the one read last. So a new key, in any
+contents, and keeps one: the one just saved, right after each save (#3951), and
+at the push's end the one read last. So a new key, in any
 workflow, ends in that part, whole and with no `-` in it. One that ended in a
 row or a platform would have its rows delete each other's entries, and one
 that named its commit or its run before its end would never be pruned. The

@@ -4,6 +4,8 @@
   are the same but for what moves, the last part of a key or the last three
   of CodeQL's, and it is the set's last read, the later
   made of two read at once; each other entry is asked to be deleted, once.
+- S: given a key just saved, whatever a ref holds, each other entry of that
+  key's set is asked to be deleted, once, and nothing else is (#3951).
 - R: whatever a host answers, the listing's request or a delete's, the
   command ends in its account or in one refusal, never a traceback, and
   deletes nothing it did not list.
@@ -61,8 +63,10 @@ ENTRY: st.SearchStrategy[dict[str, object]] = st.fixed_dictionaries({
 })
 
 
-def run(host: Callable[[hosting.Asked], bytes]) -> tuple[Ended, list[hosting.Asked]]:
-    """Run the command against a host.
+def run(
+    host: Callable[[hosting.Asked], bytes], *saved: str
+) -> tuple[Ended, list[hosting.Asked]]:
+    """Run the command against a host, with the key just saved where given.
 
     Returns:
         How it ended, and what it asked.
@@ -75,7 +79,7 @@ def run(host: Callable[[hosting.Asked], bytes]) -> tuple[Ended, list[hosting.Ask
         patched.setenv("GITHUB_REF", "refs/heads/main")
         clock = SimpleNamespace(sleep=[].append)
         patched.setattr(gate_cache_prune, "time", clock)
-        return ended(TASK, lambda: gate_cache_prune.main([])), asked
+        return ended(TASK, lambda: gate_cache_prune.main(["--", *saved])), asked
 
 
 def listing(entries: list[dict[str, object]]) -> bytes:
@@ -136,6 +140,27 @@ def test_one_entry_of_each_set_is_left(drawn: list[dict[str, object]]) -> None:
             one for one in left if parted(str(one["key"])) == parted(str(entry["key"]))
         ]
         assert moment(kept) >= moment(entry)
+
+
+@given(st.lists(ENTRY, max_size=8), KEY)
+def test_a_saved_key_alone_is_left_of_its_set(
+    drawn: list[dict[str, object]], saved: str
+) -> None:
+    """Whichever was read last, and whether or not it is listed."""
+    held = [entry | {"id": at} for at, entry in enumerate(drawn)]
+
+    def host(asked: hosting.Asked) -> bytes:
+        if asked.method == "DELETE":
+            return hosting.respond(204)
+        return hosting.respond(200, listing(held))
+
+    said, asked = run(host, saved)
+    assert (said.status, said.err) == (0, "")
+    assert [int(one.target.rpartition("/")[2]) for one in asked[1:]] == [
+        entry["id"]
+        for entry in held
+        if entry["key"] != saved and parted(str(entry["key"])) == parted(saved)
+    ]
 
 
 # A page's entry with a field of any shape, and a document of any.

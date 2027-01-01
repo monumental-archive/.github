@@ -129,14 +129,16 @@ def forge(
         yield host
 
 
-def pruned(capfd: pytest.CaptureFixture[str]) -> tuple[int, list[str], list[str]]:
-    """Run the command.
+def pruned(
+    capfd: pytest.CaptureFixture[str], *saved: str
+) -> tuple[int, list[str], list[str]]:
+    """Run the command, with the key just saved where one is given.
 
     Returns:
         Its status, and the lines of both streams.
 
     """
-    status = launcher.ended(lambda: gate_cache_prune.main([]))
+    status = launcher.ended(lambda: gate_cache_prune.main([*saved]))
     out, err = capfd.readouterr()
     return status, out.splitlines(), err.splitlines()
 
@@ -287,6 +289,66 @@ def test_every_page_is_read(
     assert pruned(capfd)[0] == 0
     assert forge.keys() == [*(entry.key for entry in alone), "a-new"]
     assert [one.method for one in forge.asked] == ["GET"] * pages + ["DELETE"]
+
+
+# Given the key a step has just saved (#3951).
+def test_what_a_saved_entry_replaced_is_deleted_though_read_later(
+    forge: Forge, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The regression line: a pull request read the old one after the save.
+
+    No entry of another set goes, one that another has replaced included.
+    """
+    forge.holds(
+        Held("go-old", 1, 9),
+        Held("go-older", 0, 2),
+        Held("go-new", 6, 6),
+        Held("cargo-old", 1, 1),
+        Held("cargo-new", 2, 2),
+        Held("go", 1, 1),
+    )
+    assert pruned(capfd, "go-new") == (
+        0,
+        [
+            f"{TASK}: deleted go-older, 1.00 MiB",
+            f"{TASK}: deleted go-old, 1.00 MiB",
+            f"{TASK}: {MAIN} holds 4 entries, 0.00 GiB, after 2 replaced",
+        ],
+        NONE,
+    )
+    assert forge.keys() == ["go-new", "cargo-old", "cargo-new", "go"]
+
+
+def test_a_saved_entry_not_listed_yet_has_replaced_the_others(
+    forge: Forge, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Its set is read from its key, so the last read of the rest goes too."""
+    forge.holds(Held("go-old", 1, 9), Held("go-older", 0, 2), Held("cargo-old", 1, 1))
+    assert pruned(capfd, "go-new")[0] == 0
+    assert forge.keys() == ["cargo-old"]
+
+
+def test_what_a_saved_entry_replaced_may_be_gone_already(
+    forge: Forge, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Another row of the push deleted it since it was listed."""
+    forge.holds(Held("a-1", 1, 1), Held("a-2", 2, 2), Held("a-3", 3, 3))
+    forge.said["DELETE", "1"] = hosting.respond(404, b"Not Found")
+    status, out, err = pruned(capfd, "a-3")
+    assert (status, err) == (0, NONE)
+    assert out[:2] == [
+        f"{TASK}: a-1 was already gone",
+        f"{TASK}: deleted a-2, 1.00 MiB",
+    ]
+
+
+def test_a_saved_key_of_one_part_has_replaced_nothing(
+    forge: Forge, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Though another's earlier part spells it."""
+    forge.holds(Held("linux-aaaa", 1, 1), Held("windows", 1, 1))
+    assert pruned(capfd, "linux")[0] == 0
+    assert forge.keys() == ["linux-aaaa", "windows"]
 
 
 # What GitHub answers a delete.
