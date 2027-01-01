@@ -966,7 +966,7 @@ SHA-256 of the agreement as you accepted it. On a pull request the gate
 person it names, so nobody accepts for you. You do it once. When the
 agreement changes, your next pull request adds a row for the new text, by
 the same two commands. Only the holder, whom the record's first row names,
-changes the agreement. The release commit and Renovate need no row: they
-author no work of their own.
+changes the agreement. The release commit, the organisation's proposal
+commits and Renovate need no row: they author no work of their own.
 
 [#3906]: https://github.com/monumental-archive/.github/issues/3906

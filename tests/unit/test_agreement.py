@@ -26,7 +26,8 @@ HOLDER = "holder@example.invalid"
 ADA = "ada@example.invalid"
 BOB = "12345+bob@users.noreply.github.com"
 RENOVATE = "29139614+renovate[bot]@users.noreply.github.com"
-RELEASE = "374778355+monumental-archive-propose[bot]@users.noreply.github.com"
+RELEASE = "374778159+monumental-archive-release[bot]@users.noreply.github.com"
+PROPOSE = "374778355+monumental-archive-propose[bot]@users.noreply.github.com"
 TEXT = "I agree.\n"
 NEWER = "I agree, and more.\n"
 KEYED = 'default-branch = "main"\nagreement = "CLA.md"\n\n[workflows]\n'
@@ -235,9 +236,9 @@ def test_a_second_row_accepts_the_changed_text(repo: Repo) -> None:
     assert repo.judged() == held(3, 1)
 
 
-@pytest.mark.parametrize("bot", [RENOVATE, RELEASE])
+@pytest.mark.parametrize("bot", [RENOVATE, RELEASE, PROPOSE])
 def test_automation_needs_no_row(bot: str, repo: Repo) -> None:
-    """Renovate's commit, and the release's."""
+    """Renovate's commit, the release's, and a proposal's."""
     base = tree(record())
     repo.pull(base, (bot, base))
     assert repo.judged() == held(1, 1)

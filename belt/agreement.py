@@ -28,8 +28,9 @@ commits are dco.py's `ahead`, from queue_head.py's `base`:
   is the holder: the one the base's record names, or the head's where the
   base has no record.
 
-AUTOMATION needs no row: it signs its commits off and authors no work of
-its own. It adds no one's row either.
+AUTOMATION needs no row: the release App, the propose App and Renovate sign
+their commits off and author no work of their own. They add no one's row
+either.
 
 Everywhere else the last commit may be GitHub's squash, authored by whoever
 opened the pull request under an address GitHub chose, so no history but
@@ -54,9 +55,11 @@ from belt.workflow_command import say
 
 NAME = "lint:agreement"
 RECORD = "CLA-SIGNERS.md"
-# The automation that signs its own commits off: the App that writes the
-# release commit (belt/release/forge.py), and Renovate (default.json).
+# The automation that signs its own commits off, in order: the App that writes
+# the release commit; the one that writes proposals, and the locks on Renovate's
+# branches (belt/release/proposal.py); and Renovate (default.json).
 AUTOMATION = frozenset({
+    "374778159+monumental-archive-release[bot]@users.noreply.github.com",
     "374778355+monumental-archive-propose[bot]@users.noreply.github.com",
     "29139614+renovate[bot]@users.noreply.github.com",
 })
