@@ -63,6 +63,9 @@ exec "${PLANT_SQLFLUFF}" "$@"
 FINDINGS_ABOVE = (
     "lint:sql: findings above — run fix:sql for the fixable ones; the rest by hand"
 )
+UNJUDGED = (
+    "lint:sql: sqlfluff exited 2: it could not judge every file, and says why above\n"
+)
 
 
 class Planted:
@@ -296,6 +299,15 @@ def test_a_config_sqlfluff_refuses_is_its_status(
     planted.sql("db/up.sql", "SELECT 1 FROM a;\n")
     status, _, _ = run("fix")
     assert status == CONFIG_REFUSED
+
+
+def test_a_sqlfluff_that_did_not_judge_is_refused_by_its_status(
+    planted: Planted, run: Run, store: standins.Store
+) -> None:
+    """Sqlfluff's 2 is no finding, and names no fixer (#3999)."""
+    store.plant(planted.shims / "sqlfluff", "#!/bin/sh\nexit 2\n")
+    planted.sql("db/up.sql", CLEAN_SQL)
+    assert run("lint") == (2, "", UNJUDGED)
 
 
 @pytest.mark.parametrize("mode", ["lint", "fix"])

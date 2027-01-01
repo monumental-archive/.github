@@ -349,6 +349,31 @@ def test_a_finding_is_red_with_mypy_s_output_kept(said: str, typed: Typed) -> No
     assert typed(CLEAN, STUB_OUT=said, STUB_STATUS="1") == Run(1, f"{said}\n", EXITED)
 
 
+def test_a_mypy_that_did_not_judge_is_refused_by_its_status(typed: Typed) -> None:
+    """Mypy's 2 is no finding, and the other interpreter is not asked (#3999)."""
+    files = {**CLEAN, "test_a.py": "X: int = 1\n"}
+    done = typed(files, STUB_OUT="mypy: stopped", STUB_STATUS="2")
+    assert done == Run(
+        2,
+        "mypy: stopped\n",
+        f"{TASK}: mypy exited 2: it could not judge every file, and says why above\n",
+    )
+    assert [asked[4] for asked in typed.asked()] == ["python3"]
+
+
+def test_a_mypy_a_signal_ends_is_refused_as_the_shell_counts_it(
+    typed: Typed, store: standins.Store
+) -> None:
+    """SIGTERM is 143, 128 and its number, never -15."""
+    ended = MYPY.replace('exit "${STUB_STATUS:-0}"', "kill -TERM $$")
+    store.plant(typed.bin_dir / "mypy", ended)
+    assert typed(CLEAN) == Run(
+        143,
+        "",
+        f"{TASK}: mypy exited 143: it could not judge every file, and says why above\n",
+    )
+
+
 def test_mypy_s_errors_are_printed_with_its_output(typed: Typed) -> None:
     """What mypy writes on stderr is in the output, where the findings point."""
     done = typed(CLEAN, STUB_OUT=ERROR, STUB_ERR="mypy: stopped", STUB_STATUS="1")

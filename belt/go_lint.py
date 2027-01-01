@@ -19,8 +19,9 @@ In order, for the lint:
   other key);
   every refusal is said together, and one keeps every module from
   running;
-  each module's `golangci-lint run`, every red module named, then red
-  once;
+  each module's `golangci-lint run`, every module with findings named as
+  it ends, then every one golangci-lint did not judge refused together,
+  by its directory and golangci-lint's status (#3995);
   green counts the modules.
 
 `--fix` starts the same way, then in each module runs `golangci-lint run
@@ -33,8 +34,9 @@ status. It says nothing on success.
 Usage:
   belt go-lint [--fix]                (in the repository, from its root)
 
-Exit 0 green or skipped, 1 with a finding or a refusal; under `--fix`, 0
-whatever findings remain, else the failing run's status.
+Exit 0 green or skipped, 1 with a finding or a refusal, or the highest
+status of a run that did not judge its module; under `--fix`, 0 whatever
+findings remain, else the failing run's status.
 """
 
 import argparse
@@ -51,10 +53,15 @@ from belt import (
     launcher,
     mise_config,
     offline,
+    tool_run,
     tracked,
     workflow_command,
 )
 from belt.skipped import Skip, skipped
+
+# golangci-lint's status for findings (`exitcodes.IssuesFound`). Any other but 0
+# is a run that did not judge: a failure, a timeout, no Go file.
+ISSUES_FOUND = 1
 
 
 class Args(argparse.Namespace):
@@ -138,17 +145,31 @@ def fix(modules: dict[str, bytes], env: dict[str, str]) -> int:
 def lint(modules: dict[str, bytes], env: dict[str, str]) -> None:
     """Lint and format-check each module, past a red one.
 
-    A red module is a finding, which the launcher reds (#2280); the
-    modules are counted when none is.
+    A module with findings is a finding, which the launcher reds (#2280);
+    the modules are counted when every one passed.
+
+    Raises:
+        ExceptionGroup: golangci-lint did not judge a module, a
+            `findings.RefusedError` for each, after every module has run.
+
     """
     before = findings.written()
+    refused: list[findings.RefusedError] = []
     for directory, config in modules.items():
-        if golangci(directory, config, env, "run"):
+        status = tool_run.status(golangci(directory, config, env, "run"))
+        refusal = tool_run.unjudged(
+            "golangci-lint", status, ISSUES_FOUND, subject=directory
+        )
+        if refusal:
+            refused.append(refusal)
+        elif status:
             findings.finding(
                 directory,
                 "findings above — run fix:go for the fixable ones and the format;"
                 " the rest by hand",
             )
+    if refused:
+        raise ExceptionGroup("golangci-lint did not judge every module", refused)
     if findings.written() == before:
         workflow_command.say(
             f"lint:go: {len(modules)} module(s) linted and format-checked"

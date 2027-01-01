@@ -8,8 +8,8 @@ which is stood in for:
   order, or a refusal naming the first token that is no word.
 - Invariance (V): sqlfluff is handed every tracked file but the snapshots,
   in order, under a config that ends in the columns where there are any and
-  the delivered one where there are none; `lint` is red on any status but
-  0, and `fix` gives every status but 1 on.
+  the delivered one where there are none; `lint` ends with sqlfluff's
+  status, and `fix` with every status but 1, which is its 0.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -151,5 +151,5 @@ def test_sqlfluff_judges_every_file_but_the_snapshots(drawn: Drawn) -> None:
     if drawn.mode == "fix":
         assert done.status == (0 if drawn.status == 1 else drawn.status)
     else:
-        assert done.status == min(drawn.status, 1)
+        assert done.status == drawn.status
         assert (done.err == "") == (drawn.status == 0)

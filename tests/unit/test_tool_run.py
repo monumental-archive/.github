@@ -6,7 +6,8 @@ file handed once and in order; the worst status of the invocations is
 returned, a signal as the shell counts it; the tool's own output passes
 through; a tool not found, or not executable, is refused by name;
 and the split itself at a limit the row names. A tool given an
-environment of its own sees it, and the limit counts that one. That a
+environment of its own sees it, and the limit counts that one. A status
+that is neither a pass nor the tool's findings is a refusal. That a
 process ending in `become` is the command is read from a child, in
 tests/repo/test_measured.py and tests/repo/test_go_test_exec.py.
 """
@@ -247,6 +248,34 @@ def test_a_tool_s_own_127_does_not_stop_the_invocations(
     command = [support.tool("sh"), "-c", f'echo "$1" >> {record}; exit 127', "t"]
     assert tool_run.over(command, ["a", "b", "c"]) == 127
     assert record.read_text() == "a\nb\nc\n"
+
+
+@pytest.mark.parametrize(
+    ("status", "reported"),
+    [
+        pytest.param(0, 1, id="a pass"),
+        pytest.param(1, 1, id="findings"),
+        pytest.param(2, 2, id="findings by another status"),
+    ],
+)
+def test_a_tool_that_judged_is_no_refusal(status: int, reported: int) -> None:
+    """A pass, or the status the tool reports findings by (#3995)."""
+    assert tool_run.unjudged("tool", status, reported) is None
+
+
+@pytest.mark.parametrize("subject", ["", "a/b"])
+def test_a_tool_that_did_not_judge_is_a_refusal_with_its_status(subject: str) -> None:
+    """1 too, where findings have another; on what it was run on, if said."""
+    refusal = tool_run.unjudged("tool", 1, 2, subject=subject)
+    assert refusal is not None
+    assert (str(refusal), refusal.subject, refusal.status) == (
+        "tool exited 1: it could not judge every file, and says why above",
+        subject,
+        1,
+    )
+    unnamed = tool_run.unjudged("tool", 3, 1)
+    assert unnamed is not None
+    assert (unnamed.subject, unnamed.status) == ("", 3)
 
 
 def test_on_windows_the_command_runs_and_its_status_is_this_process_s(

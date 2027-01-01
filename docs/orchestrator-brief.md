@@ -204,10 +204,27 @@ the default, and its block. A batch has six lanes at most.
   with its row added to the plan. A new session is proposed only where
   no lane is free, with one line to the owner that its card waits. Past
   six lanes, the work is the next batch's.
-- Start each lane as its own session, yourself: model Opus, at its
-  default effort, its own worktree. Raise a lane's effort only where the
-  lane map marks it, to the level it names. Check the model and effort
-  it actually came up with.
+- Start each lane as its own session, yourself, at its default effort.
+  Raise a lane's effort only where the lane map marks it, to the level
+  it names. Check the model and effort it actually came up with.
+- A lane is a cloud session in the org's environment,
+  `monumental-archive`, unless the owner says, with the batch, that it
+  runs on this machine. You run on his machine either way: you review,
+  arm and merge from here. Where no environment has that name, start
+  no lane and tell him.
+- A cloud lane has a machine of its own, and takes your model, so the
+  owner starts you on Opus. Start it by naming its repository. It is
+  created only while your session is open on his screen: say so once,
+  with the plan. It starts on the repository's main whatever it builds
+  on, and branches from there itself.
+- A lane on this machine is started on model Opus, in its own
+  worktree.
+- A cloud lane cannot message you. A note reaches you when its first
+  turn ends, and when a turn your message began ends; the note has
+  none of its words. Read its report in its own session, and message
+  it by the session id the note gives. A turn GitHub began (Auto-fix)
+  sends no note: read the lane's session when its pull request shows
+  a push you did not ask for.
 - No agents: no background agent and no subagent fan-out, by you or by a
   lane.
 - One lane per session, one issue per lane, one pull request per issue.
@@ -339,8 +356,52 @@ body. A defect outside your files, or one whose fix changes
 behaviour in a way your issue does not decide, is reported and never
 fixed here, however small.
 
-After the merge: if the Done when names a post-merge run in this
-repository, run it right after the merge and quote it on the issue.
+After the merge: if the issue names a run in this repository that
+has to be dispatched, dispatch it, and you are done. Do not wait for
+it or quote it: a red run is a new issue.
+```
+
+A cloud lane's prompt ends with this text as well, the blank filled
+with your own `git config user.name` and `user.email`.
+
+```text
+You run in the cloud, on a machine of your own. These lines replace
+what the text above says of the same things.
+
+Setup: before anything else, run CONTRIBUTING.md's three
+once-per-clone lines: `mise trust`, `mise install`, `mise x lefthook
+-- lefthook install`. Read CONTRIBUTING.md from
+https://raw.githubusercontent.com/monumental-archive/.github/main/CONTRIBUTING.md.
+You start on main: where you build on a branch, fetch it and branch
+from it.
+
+GitHub: `gh pr`, `gh issue` and every GraphQL call are refused here.
+Use `gh api` on a REST route, which answers for this repository
+alone. Another public repository of the org is read from a clone of
+it.
+
+Commits: this machine signs each commit as its own identity, and
+GitHub shows it verified. Commit with `git commit -s`, with no `-S`
+and no identity of your own set: a commit made as anyone else is
+unverified. Never create, copy or register a key. The squash commit
+is the owner's, and the merge queue refuses it without his sign-off,
+so the pull request's body ends with this line, after a blank one:
+Signed-off-by: <name> <email>
+
+Checks: this machine is yours alone, so the limits above that spare a
+shared machine do not hold here. Run a suite, a leg or a whole
+property file where your change needs it, in the background where it
+outlasts a command. The pull request's gate is still the judge. Push
+each commit as you make it: an idle machine is reclaimed, and what
+is not pushed is lost with it.
+
+Auto-fix: right after opening the pull request, subscribe to its
+activity.
+
+Reporting: you cannot message the orchestrator. Your report, a fork,
+a blocker or a new defect is the last message of your turn, in your
+own session, and you end the turn there: the orchestrator reads it.
+Ask the user nothing.
 ```
 
 - A pull request from a lane whose report does not say it has read
@@ -350,9 +411,10 @@ repository, run it right after the merge and quote it on the issue.
 - A worker's report is a report, not proof: read the diff before
   recording anything as done.
 - Hold an issue's close for a post-merge run only where the run itself
-  is the deliverable, not a check on the change. Otherwise the pull
-  request carries `Closes #N`, and a red in that run is a new issue,
-  never a reopen.
+  is the deliverable, not a check on the change: you read that run and
+  close the issue on it, and no lane waits for it. Otherwise the pull
+  request carries `Closes #N`, nobody waits for the run, and a red in
+  it is a new issue, never a reopen.
 
 ## Commits, branches and pull requests
 
@@ -360,6 +422,11 @@ repository, run it right after the merge and quote it on the issue.
   identical to its author. Nothing is committed through the GitHub API:
   such a commit is unsigned. That includes your own trivial fixes: send
   them to the lane, or make them in a local signed commit.
+- A cloud lane's commits are signed by its machine, as that machine's
+  identity, each with the one sign-off identical to its author. The
+  squash commit is the owner's, so the pull request's body ends with
+  his `Signed-off-by:` line: without it the merge queue refuses the
+  squash, and the pull request's own run does not.
 - A branch is brought up to date by merging main in, never by a rebase
   that needs a force-push. A force-push needs the owner's word in that
   lane's session.
@@ -584,13 +651,13 @@ Runtime failures, audit reds and discoveries.
 - Review the title and body as the commit they become, and every
   commit's signature and sign-off (verified on GitHub, sign-off equal to
   author), before you arm.
-- An issue's Done when is met by its pull request's own CI, plus any
-  post-merge run in this repository the issue names, which the lane runs
-  and quotes on the issue right after merge. A bullet that waits on a
-  release, a tag, a bump, a lab run or another repository is not a
-  proof: where it would be a log read, the mechanism should assert it
-  instead, and a diff that leaves it as a read goes back to the lane.
-  There is no proof ledger.
+- An issue's Done when is met by its pull request's own CI, and by a
+  post-merge run in this repository only where that run is the
+  deliverable, which you read. A bullet that waits on a release, a
+  tag, a bump, a lab run or another repository is not a proof: where
+  it would be a log read, the mechanism should assert it instead, and
+  a diff that leaves it as a read goes back to the lane. There is no
+  proof ledger.
 - Read the diff for additions too: a new pin, gate task, tree-wide rule
   or exception that the issue's "What this adds" line does not name is a
   fork, routed as forks are, before you arm.
@@ -632,9 +699,9 @@ Runtime failures, audit reds and discoveries.
 ## Sequence
 
 - Proof routes, in the issue: its own CI and tests; a post-merge run in
-  this repository, by the lane; a change to a consumer's own file is
-  that repository's own pull request, proven by its CI. No lab release
-  is a step or a gate.
+  this repository, read by you, where the run is the deliverable; a
+  change to a consumer's own file is that repository's own pull
+  request, proven by its CI. No lab release is a step or a gate.
 - Renovate moves every repository's canon pin once a tag exists. A canon
   release that changes a consumer's own file reds that bump: the lane
   makes the hand-made bump (pin and file change, one commit).
