@@ -1,12 +1,9 @@
-# The database the repository suite's real-Postgres rows run on, those of
-# the PL/pgSQL coverage leg (#2163) and of a pgrx extension's encoding
-# (#3959), digest-pinned: the org's database image, which carries
-# plpgsql_check's files and loads it only where a test start preloads it
-# (#2106). The rows in tests/repo/test_plpgsql_coverage.py start this
-# image with the profiler on, and those in
-# tests/repo/release/test_pgrx_encoding.py as it is; every row in
-# tests/unit/test_plpgsql_coverage.py answers from a stub psql. The gate
-# pulls it, an approved cost (#2163, 2026-11-28).
+# The database the PL/pgSQL coverage leg's own tests run on (#2163),
+# digest-pinned: the org's database image, which carries plpgsql_check's
+# files and loads it only where a test start preloads it (#2106). The
+# rows in tests/repo/test_plpgsql_coverage.py start this image with the
+# profiler on; every row in tests/unit/test_plpgsql_coverage.py answers
+# from a stub psql. The gate pulls it, an approved cost (#2163, 2026-11-28).
 #
 # Renovate's custom manager in renovate.json keeps tag AND digest
 # current together, as it does for docker/pgrx-base-images.toml. The

@@ -1528,14 +1528,16 @@ class PgServer:
     num: int
     version: str
 
-    def psql(self, sql: str) -> subprocess.CompletedProcess[str]:
-        """Run one command string against the throwaway server.
+    def psql(
+        self, sql: str, database: str = "postgres"
+    ) -> subprocess.CompletedProcess[str]:
+        """Run one command string in a database of the throwaway server.
 
         Returns:
-            The completed process; stderr carries any WARNING.
+            The completed process; stderr carries any WARNING or ERROR.
 
         """
-        return psql(self.bindir, self.sock, "-c", sql)
+        return psql(self.bindir, self.sock, "-d", database, "-c", sql)
 
 
 def psql(bindir: Path, sock: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -1549,7 +1551,7 @@ def psql(bindir: Path, sock: Path, *args: str) -> subprocess.CompletedProcess[st
         [
             str(bindir / "psql"),
             *("-X", "-q", "-tA", "-v", "ON_ERROR_STOP=1"),
-            *("-h", str(sock), "-U", "postgres", "-d", "postgres"),
+            *("-h", str(sock), "-U", "postgres"),
             *args,
         ],
         capture_output=True,
@@ -1561,8 +1563,8 @@ def psql(bindir: Path, sock: Path, *args: str) -> subprocess.CompletedProcess[st
 def live_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[PgServer]:
     """Start a throwaway server on a private socket, no TCP; stop it after.
 
-    One per module, as its rows share it. Its databases are UTF8,
-    which the block asks for (#3959), whatever the machine's locale.
+    One per module, as its rows share it. Its databases are UTF8 and of
+    the C locale, which every encoding goes with, whatever the machine's.
 
     Yields:
         The running server.
@@ -1584,9 +1586,12 @@ def live_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[PgServer]:
         capture_output=True,
     )
     try:
-        num = int(psql(bindir, tmp, "-c", "SHOW server_version_num").stdout.strip())
-        version = psql(bindir, tmp, "-c", "SHOW server_version").stdout.strip()
-        yield PgServer(bindir, tmp, num, version)
+        shown = psql(
+            *(bindir, tmp, "-d", "postgres"),
+            *("-c", "SHOW server_version_num", "-c", "SHOW server_version"),
+        )
+        num, version = shown.stdout.splitlines()
+        yield PgServer(bindir, tmp, int(num), version)
     finally:
         subprocess.run(
             [str(bindir / "pg_ctl"), "-D", str(data), "-m", "immediate", "stop"],
@@ -1594,13 +1599,13 @@ def live_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[PgServer]:
         )
 
 
-# The floor block alone, against a live server (#1274).
+# The floor block alone, against a live server (#1274, #3959).
 #
 # The gate's own server stands in for the one a person installs on:
 # a floor set above its version is the older-server case and must
 # warn with the exact sentence; a floor at its version is the build's
-# own server and must say nothing. What the block says of
-# a database's encoding is tests/repo/release/test_pgrx_encoding.py's.
+# own server and must say nothing. A database of any encoding but UTF8
+# is refused, whatever the server's version.
 
 
 def block(num: int) -> str:
@@ -1640,6 +1645,25 @@ def test_above_the_floor_is_silent(live_server: PgServer) -> None:
     """A newer server than the build's prints nothing."""
     result = live_server.psql(block(live_server.num - 1))
     assert (result.returncode, result.stderr) == (0, "")
+
+
+@LINUX
+@pytest.mark.parametrize("encoding", ["LATIN1", "SQL_ASCII"])
+def test_a_database_of_another_encoding_is_refused(
+    live_server: PgServer, encoding: str
+) -> None:
+    """The script ends there, in words that name both encodings (#3959)."""
+    created = live_server.psql(
+        f"CREATE DATABASE {encoding} ENCODING '{encoding}' TEMPLATE template0"
+    )
+    assert created.returncode == 0, created.stderr
+    result = live_server.psql(block(live_server.num + 1), encoding.lower())
+    assert result.returncode == 1
+    assert result.stderr == (
+        f"ERROR:  {FLOOR_EXT} {FLOOR_VERSION} needs a database whose encoding is"
+        f" UTF8; the encoding of this one is {encoding}.\n"
+        "CONTEXT:  PL/pgSQL function inline_code_block line 4 at RAISE\n"
+    )
 
 
 PSQL_ERROR = "ERROR:  permission denied for table pg_depend\n"

@@ -62,10 +62,6 @@ package beside its own directory, finds the planted one. `belt` returns
 the `mise/` directory. A
 stub named `belt/<module>.py` replaces a module of the planted package.
 
-A row that needs a real Postgres takes the conftest fixture `server`
-(#2163, #3959): one container a module, from the image the canon pins,
-in which each row makes databases of its own (`Server`).
-
 A hand-kept list of the files a helper reads goes stale the day it
 gains an import or starts a sibling. No test links or copies a path
 from the belt or the canon itself; `test_support.py` holds them to it.
@@ -74,7 +70,6 @@ from the belt or the canon itself; `test_support.py` holds them to it.
 import ast
 import os
 import subprocess
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -341,134 +336,6 @@ def tracked(root: Path | str, *pathspecs: str, **overrides: str) -> list[str]:
             f" for {list(pathspecs) or ['(every file)']}"
         )
     return names
-
-
-# The image a row that needs a real Postgres starts (#2163, #3959): the
-# org's database image, digest-pinned.
-IMAGE_PIN = CANON / "docker" / "plpgsql-coverage-image.toml"
-# Seconds the database may take to start; its image is already fetched.
-READY = 120
-
-
-def pinned_image() -> str:
-    """Read the image a real Postgres runs on.
-
-    Returns:
-        The image reference, tag and digest.
-
-    """
-    pin = decoded.as_object(decoded.load_toml(IMAGE_PIN.read_bytes()), "the pin")
-    return decoded.as_str(pin["image"], "the pin's image")
-
-
-@dataclass(frozen=True)
-class Server:
-    """The container a module's real-database rows share."""
-
-    container: str
-    make_env: support.Env
-
-    def environment(self) -> dict[str, str]:
-        """Build the environment the container's clients run in.
-
-        Returns:
-            The `env` fixture's, with docker reachable.
-
-        """
-        return self.make_env(tools=("docker",))
-
-    def client(self) -> list[str]:
-        """Name the client a container-hosted suite's teardown names (#2114).
-
-        Returns:
-            The client's words.
-
-        """
-        return [
-            "docker",
-            *("exec", "-i", self.container, "psql"),
-            *("-h", "127.0.0.1", "-U", "postgres"),
-        ]
-
-    def psql(self, database: str, text: str) -> subprocess.CompletedProcess[str]:
-        """Run SQL in one database, which an error ends.
-
-        Returns:
-            psql's status and what it printed.
-
-        """
-        return subprocess.run(
-            [
-                *self.client(),
-                *("-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1"),
-                *("-d", database),
-            ],
-            input=text,
-            env=self.environment(),
-            capture_output=True,
-            text=True,
-        )
-
-    def sql(self, database: str, text: str) -> str:
-        """Run SQL that has to succeed in one database.
-
-        Returns:
-            What psql printed.
-
-        """
-        done = self.psql(database, text)
-        assert done.returncode == 0, done.stderr
-        return done.stdout
-
-    def database(self, *schema: str, options: str = "") -> str:
-        """Make a database of the row's own, from the schema it gives.
-
-        `options` are CREATE DATABASE's.
-
-        Returns:
-            Its name.
-
-        """
-        name = f"row_{os.urandom(6).hex()}"
-        self.sql("postgres", f"CREATE DATABASE {name} {options};")
-        self.sql(name, "".join(schema))
-        return name
-
-    def ready(self) -> None:
-        """Wait until the database takes connections over TCP.
-
-        Raises:
-            AssertionError: it took no connection in time.
-
-        """
-        # Over TCP: the image's first start serves its socket only while
-        # it initialises, then restarts; the TCP listener is the last one.
-        for _ in range(READY * 2):
-            ready = subprocess.run(
-                [
-                    "docker",
-                    "exec",
-                    self.container,
-                    "pg_isready",
-                    "-q",
-                    *("-h", "127.0.0.1", "-U", "postgres"),
-                ],
-                env=self.environment(),
-                capture_output=True,
-            )
-            if ready.returncode == 0:
-                return
-            time.sleep(0.5)
-        msg = f"the database took no connection within {READY} s"
-        raise AssertionError(msg)
-
-    def remove(self) -> None:
-        """Remove the container and its databases with it."""
-        subprocess.run(
-            ["docker", "rm", "--force", self.container],
-            env=self.environment(),
-            capture_output=True,
-        )
 
 
 class TaskRunner(Protocol):

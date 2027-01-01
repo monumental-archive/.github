@@ -4,7 +4,7 @@ The stub holds the images a row names, fails as many of an image's
 `docker pull`s as the row says, answers for no daemon where the row
 stops it, and records every call it is given. The waits asked for are
 recorded and never slept. The one fetch from a registry is the
-`server` fixture's, in tests/repo/conftest.py.
+fixture's, in tests/repo/test_plpgsql_coverage.py.
 """
 
 from __future__ import annotations
