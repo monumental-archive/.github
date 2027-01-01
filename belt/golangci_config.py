@@ -30,7 +30,7 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import decoded, findings, go_vulns, tracked, workflow_yaml
+from belt import decoded, findings, go_modules, tracked, workflow_yaml
 from belt.tree import MISE
 
 if TYPE_CHECKING:
@@ -177,7 +177,7 @@ def joined(whole: Table, own: dict[At, object]) -> None:
 def module(directory: str) -> bytes:
     """Compose the config of the module in this directory.
 
-    A go.mod that go cannot read is `go_vulns.module_path`'s refusal.
+    A go.mod that go cannot read is `go_modules.module_path`'s refusal.
 
     Returns:
         The document.
@@ -189,7 +189,7 @@ def module(directory: str) -> bytes:
             each.
 
     """
-    whole = policy(go_vulns.module_path(directory))
+    whole = policy(go_modules.module_path(directory))
     whole["run"] = {"relative-path-mode": "gomod"}
     config = Path(directory, NAME).as_posix()
     if tracked.has(config):

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, go_vulns, golangci_config
+from belt import decoded, findings, go_modules, golangci_config
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -33,7 +33,7 @@ def tree(tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch) 
     """
     track(tmp_path)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(go_vulns, "module_path", lambda _directory: MODULE)
+    monkeypatch.setattr(go_modules, "module_path", lambda _directory: MODULE)
     return tmp_path
 
 

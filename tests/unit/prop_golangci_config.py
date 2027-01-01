@@ -21,7 +21,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, go_vulns, golangci_config, tracked, workflow_yaml
+from belt import decoded, go_modules, golangci_config, tracked, workflow_yaml
 from tests.support.outcome import words
 from tests.support.prop_json import JSON
 
@@ -90,7 +90,7 @@ def composed(policy: Table, own: Table, module: str) -> Table:
     """
     with pytest.MonkeyPatch.context() as at:
         at.setattr(tracked, "has", ".golangci.yml".__eq__)
-        at.setattr(go_vulns, "module_path", lambda _directory: module)
+        at.setattr(go_modules, "module_path", lambda _directory: module)
         files = {golangci_config.POLICY: policy, ".golangci.yml": own}
         at.setattr(workflow_yaml, "document", lambda path: copy.deepcopy(files[path]))
         document = decoded.load_json(golangci_config.module("."))

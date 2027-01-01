@@ -16,12 +16,17 @@ that start, once:
 from the tree with no go asked for: belt/audit_legs.py asks it whether
 a scheduled Go job applies, before any toolchain is installed (#2885).
 
+`module_path` is the path a module's go.mod states, as go reads it: the
+subject of its advisories (belt/go_vulns.py), and what its lint config is
+filled with (belt/golangci_config.py, #3864).
+
 Not a command: the tasks' modules call it.
 """
 
+import subprocess
 from pathlib import Path
 
-from belt import pinned, selections
+from belt import decoded, findings, pinned, selections
 from belt.skipped import Skip
 
 
@@ -49,3 +54,30 @@ def found() -> list[str] | Skip:
     if not isinstance(modules, Skip):
         pinned.toolchain("go")
     return modules
+
+
+def module_path(directory: str) -> str:
+    """Read the module path the directory's go.mod declares, by go.
+
+    Returns:
+        The module's path.
+
+    Raises:
+        findings.RefusedError: go could not read the go.mod, on the
+            module's directory, in go's own words.
+
+    """
+    ran = subprocess.run(
+        [pinned.toolchain("go"), "mod", "edit", "-json"],
+        cwd=directory,
+        capture_output=True,
+    )
+    if ran.returncode:
+        raise findings.RefusedError(
+            f"go mod edit -json exited {ran.returncode}",
+            decoded.lines(decoded.shown_text(ran.stderr)),
+            subject=directory,
+        )
+    doc = decoded.as_object(decoded.load_json(ran.stdout), "go mod edit -json")
+    module = decoded.as_object(doc.get("Module"), "Module")
+    return decoded.as_str(module.get("Path"), "Module.Path")
