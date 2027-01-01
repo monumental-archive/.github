@@ -1231,6 +1231,7 @@ def test_a_directive_as_the_canon_writes_it_is_clean(
         pytest.param(["#MISE a=", "#MISE b=1", "# MISE"], [1, 3], id="no value"),
         pytest.param(["#MISE a=[", "#MISE ]", "#MISE ]"], [3], id="closed twice"),
         pytest.param(["true", "//MISE", "", "# MISE"], [2, 4], id="each line"),
+        pytest.param(["#MISE a=[ # why", "#MISE ]"], [], id="a comment in a value"),
         pytest.param(["#USAGE a", "# USAGE"], [2], id="after a declaration"),
     ],
 )
@@ -1264,3 +1265,14 @@ def test_a_stanzas_file_is_searched_for_a_stray_comment_once(
     found, tally = capfd.readouterr().err.splitlines(keepends=True)
     assert found == f"lint:task-shell: scripts/x:3{STRAY}"
     assert tally.startswith("lint:task-shell: 1 finding(s) — ")
+
+
+def test_a_config_in_a_task_directory_is_no_task_file(
+    planted: Planted, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Mise reads tasks from a `.toml` there, and no line of it as a directive."""
+    planted.write("mise-tasks/more.toml", "# MISE names it\n")
+    assert (planted.task("lint:task-shell"), capfd.readouterr()) == (
+        0,
+        ("task-shell: every task body fits 15 lines\n", ""),
+    )
