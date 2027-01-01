@@ -63,6 +63,11 @@ member's `rust-version` is EXACTLY the higher of:
   another beside that member's dependencies: those count, and the
   member's own number never does.
 
+Exactly, not at most or at least: an inequality is a number someone still
+picks, and picking is how the numbers above happened. A crate's own code
+never raises it either. Code that needs a newer compiler waits for the
+floor or a dependency to move.
+
 THE TREE SAYS WHAT IS BUILT, AND NOT THE LOCKED GRAPH (#4000). The graph
 `cargo metadata` prints, its `resolve`, is the one cargo locks: unified
 across the workspace, and holding an optional dependency that is off
@@ -71,11 +76,6 @@ a build compiles cargo decides after that, and only `cargo tree` prints
 it. A walk of the locked graph reached five crates no build of
 release-lab's `lab-cli` compiles, and took its number from one of them.
 What each package declares is still `cargo metadata`'s to say.
-
-Exactly, not at most or at least: an inequality is a number someone still
-picks, and picking is how the numbers above happened. A crate's own code
-never raises it either. Code that needs a newer compiler waits for the
-floor or a dependency to move.
 
 EVERY PUBLISHING MEMBER, DECLARING OR NOT (#1909). One that declares no
 `rust-version` is a finding naming the number it must declare, since
