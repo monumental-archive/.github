@@ -586,6 +586,20 @@ def test_a_stub_gone_from_disk_is_not_assembled(
     )
 
 
+def test_a_stub_that_is_a_link_is_assembled_as_what_it_names(
+    canon: Canon, run: Callable[[], tuple[int, str, str]]
+) -> None:
+    """A tracked link is no file gone from disk: its stub is a file."""
+    stub = canon.tree / "scaffold/deny.toml"
+    stub.rename(canon.tree / "deny.toml")
+    stub.symlink_to(canon.tree / "deny.toml")
+    status, out, err = run()
+    assert (status, err) == (0, "")
+    assert out.splitlines()[0] == ASSEMBLED
+    assert canon.git("show", "HEAD:deny.toml") == "deny.toml\n"
+    assert canon.git("ls-files", "-s", "deny.toml").startswith("100644 ")
+
+
 @pytest.mark.parametrize("name", ["LICENSE", "mise.lock", "workflow-templates/ci.yml"])
 def test_a_file_the_assembly_needs_gone_from_disk_is_red(
     name: str, canon: Canon, run: Callable[[], tuple[int, str, str]]

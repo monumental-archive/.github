@@ -266,6 +266,7 @@ def probe(tree: Path) -> None:
 def assemble(stubs: list[str], tree: Path, sha: str) -> int:
     """Copy each stub to its path in `tree`, but DECLINED's and most masters.
 
+    One gone from disk is left out, as `served` leaves it out.
     The gate stub and each mise config pin the canon at `sha`, as whoever
     copies them writes it: to list one task, mise reads every environment's.
 
@@ -275,7 +276,11 @@ def assemble(stubs: list[str], tree: Path, sha: str) -> int:
     """
     rendered = {*canon_files.RENDERED, canon_files.STATEMENT}
     left = DECLINED.keys() | rendered - BY_HAND
-    taken = [stub for stub in stubs if stub.removeprefix(SCAFFOLD) not in left]
+    taken = [
+        stub
+        for stub in stubs
+        if stub.removeprefix(SCAFFOLD) not in left and not tracked_copy.gone(stub)
+    ]
     for stub in taken:
         take(stub, tree / stub.removeprefix(SCAFFOLD).removesuffix(STUB))
     canon = identity.repository()
@@ -574,7 +579,7 @@ def main(argv: list[str]) -> int:
         prog="belt scaffold-assembly",
         description="A repository built from scaffold/ survives the org's own gate",
     ).parse_args(argv)
-    stubs = tracked.files(SCAFFOLD)
+    stubs = tracked.tracked(SCAFFOLD)
     if not stubs:
         return skipped("no tracked scaffold/, not the canon")
     with tempfile.TemporaryDirectory() as scratch:
