@@ -12,32 +12,22 @@ raises (#2905), and its rows end the call as the launcher does.
 """
 
 import json
-import os
-import sys
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import decoded, findings, launcher, pinned, stele_findings
+from belt import findings, launcher, pinned, stele_findings
+from tests.support.findings_adapter import Adapter, records
+from tests.support.stub_tool import StubTool
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     from tests.support import shared as support
     from tests.support import standins
 
 TASK = "audit:inventory"
-
-STUB = """\
-import os, sys
-with open(os.environ["STUB_LOG"], "a") as log:
-    log.write("\\t".join(sys.argv[1:]) + "\\n")
-print("stub stele: walking", file=sys.stderr)
-with open(os.environ["STUB_DOC"]) as doc:
-    sys.stdout.write(doc.read())
-sys.exit(int(os.environ["STUB_RC"]))
-"""
 
 DETAIL = (
     "a versionless PURL is invisible to every scanner, so an inventory"
@@ -110,70 +100,16 @@ def report(verdict: str, *entries: dict[str, object]) -> str:
     return json.dumps(doc)
 
 
-class Adapter:
-    """The adapter over a stub stele."""
+def refusal(file: Path) -> tuple[object, str]:
+    """Read the one record a refusal leaves: its own (#1934).
 
-    def __init__(
-        self, tmp_path: Path, *, env: support.Env, store: standins.Store
-    ) -> None:
-        """Lay out a stub stele, its log, and the findings file."""
-        self.make_env = env
-        self.dir = Path(str(tmp_path))
-        self.bin = self.dir / "bin"
-        store.plant(self.bin / "stele", f"#!{sys.executable}\n{STUB}")
-        self.log = self.dir / "stele.log"
-        self.doc = self.dir / "doc.json"
-        self.file = self.dir / "findings" / "job.jsonl"
+    Returns:
+        Its subject and message; stele's findings are never recorded.
 
-    def enter(self, monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> None:
-        """Stand in the row's directory as a task runs the adapter, under `env`."""
-        for name, value in env.items():
-            monkeypatch.setenv(name, value)
-        monkeypatch.chdir(self.dir)
-
-    def answer(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-        document: str,
-        status: int,
-        path: str | None = None,
-    ) -> None:
-        """Have the stub answer `document` and `status` when the adapter runs."""
-        self.doc.write_text(document)
-        env = self.make_env(
-            PATH=path or f"{self.bin}{os.pathsep}{os.environ['PATH']}",
-            ORG_FINDINGS=str(self.file),
-            MISE_TASK_NAME=TASK,
-            STUB_LOG=str(self.log),
-            STUB_DOC=str(self.doc),
-            STUB_RC=str(status),
-        )
-        self.enter(monkeypatch, env)
-
-    def records(self) -> list[dict[str, object]]:
-        """Read every record the adapter appended.
-
-        Returns:
-            The records, in order; none when the file was not written.
-
-        """
-        if not self.file.exists():
-            return []
-        return [
-            decoded.as_object(decoded.load_json(line), "a record")
-            for line in self.file.read_bytes().splitlines()
-        ]
-
-    def refusal(self) -> tuple[object, str]:
-        """Read the one record a refusal leaves: its own (#1934).
-
-        Returns:
-            Its subject and message; stele's findings are never recorded.
-
-        """
-        got = self.records()
-        assert len(got) == 1
-        return got[0]["subject"], str(got[0]["message"])
+    """
+    got = records(file)
+    assert len(got) == 1
+    return got[0]["subject"], str(got[0]["message"])
 
 
 @pytest.fixture
@@ -184,7 +120,8 @@ def adapter(tmp_path: Path, env: support.Env, store: standins.Store) -> Adapter:
         The row's Adapter.
 
     """
-    return Adapter(tmp_path, env=env, store=store)
+    tool = StubTool(tmp_path, "stele", "stub stele: walking", store)
+    return Adapter(tmp_path, TASK, env=env, tool=tool)
 
 
 def test_the_quoted_document_is_one_record(
@@ -195,7 +132,7 @@ def test_the_quoted_document_is_one_record(
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     out, err = capfd.readouterr()
     assert status == 1, err
-    assert adapter.records() == [QUOTED_RECORD]
+    assert records(adapter.file) == [QUOTED_RECORD]
     assert err.splitlines() == [
         "stub stele: walking",
         f"{TASK}: a.spdx.json: versioned-purl: {DETAIL}",
@@ -213,7 +150,7 @@ def test_a_pass_records_nothing(
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert adapter.records() == []
+    assert records(adapter.file) == []
     assert out == f"{TASK}: stele: PASS\n"
 
 
@@ -225,7 +162,7 @@ def test_cannot_judge_without_findings_is_one_record(
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     out, err = capfd.readouterr()
     assert status == 1, err
-    assert adapter.records() == [
+    assert records(adapter.file) == [
         {
             "v": 1,
             "task": TASK,
@@ -250,7 +187,7 @@ def test_three_findings_are_three_records_in_order(
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     _out, err = capfd.readouterr()
     assert status == 1, err
-    got = [(r["subject"], r["message"], r["detail"]) for r in adapter.records()]
+    got = [(r["subject"], r["message"], r["detail"]) for r in records(adapter.file)]
     assert got == [
         ("b", "first: one", []),
         ("a", "second", ["actual: x"]),
@@ -271,7 +208,7 @@ def test_output_that_is_not_json_is_refused_by_name(
     assert (
         f"{TASK}: stele assert inventory exited 3: the output is not stele's report"
     ) in err
-    subject, message = adapter.refusal()
+    subject, message = refusal(adapter.file)
     assert subject == ""
     assert "exited 3: the output is not stele's report" in message
 
@@ -291,7 +228,7 @@ def test_a_malformed_finding_records_none(
     _out, err = capfd.readouterr()
     assert status == 1, err
     assert "findings[1]: assertion" in err
-    _, message = adapter.refusal()
+    _, message = refusal(adapter.file)
     assert "findings[1]: assertion" in message
 
 
@@ -304,7 +241,7 @@ def test_a_report_with_no_findings_key_is_its_verdict(
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert adapter.records() == []
+    assert records(adapter.file) == []
     assert out == f"{TASK}: stele: PASS\n"
 
 
@@ -400,7 +337,7 @@ def test_stele_s_status_is_the_exit(
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     _out, err = capfd.readouterr()
     assert status == 2, err
-    assert adapter.records() == []
+    assert records(adapter.file) == []
 
 
 def test_arguments_pass_unchanged_after_json(
@@ -412,9 +349,7 @@ def test_arguments_pass_unchanged_after_json(
     status = stele_findings.main(["assert", "evidence", "--", *args])
     _out, err = capfd.readouterr()
     assert status == 0, err
-    assert adapter.log.read_text().splitlines() == [
-        "\t".join(["assert", "evidence", "--json", *args])
-    ]
+    assert adapter.tool.logged() == ["\t".join(["assert", "evidence", "--json", *args])]
 
 
 @pytest.mark.parametrize(
@@ -458,7 +393,7 @@ def test_no_stele_is_refused_by_name(
     _out, err = capfd.readouterr()
     assert status == 1, err
     assert err == f"{TASK}: stele is not on PATH\n  {pinned.FIX}\n"
-    assert adapter.refusal() == ("", "stele is not on PATH")
+    assert refusal(adapter.file) == ("", "stele is not on PATH")
 
 
 def test_no_stele_raises_the_refusal(
@@ -474,7 +409,7 @@ def test_no_stele_raises_the_refusal(
         "",
         1,
     )
-    assert adapter.records() == []
+    assert records(adapter.file) == []
 
 
 def test_the_pinned_stele_gives_the_one_record(
@@ -489,5 +424,5 @@ def test_the_pinned_stele_gives_the_one_record(
     status = stele_findings.main(["assert", "inventory", "a.spdx.json"])
     out, err = capfd.readouterr()
     assert status == 1, err
-    assert adapter.records() == [QUOTED_RECORD]
+    assert records(adapter.file) == [QUOTED_RECORD]
     assert out == f"{TASK}: stele: FAIL\n"

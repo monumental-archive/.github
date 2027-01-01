@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, installer_pinned, launcher
+from tests.support.workflow_tree import WorkflowTree
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -59,59 +60,22 @@ def red(*short: str) -> list[str]:
     ]
 
 
-class Pinned:
-    """A tracked tree of workflows; the installer pin's verdict on it."""
-
-    def __init__(self, tmp_path: Path, track: support.Track) -> None:
-        """Make an empty workflows directory."""
-        self.tree = tmp_path
-        self.track = track
-        (self.tree / ".github" / "workflows").mkdir(parents=True)
-
-    def plant(self, name: str, text: str | bytes) -> str:
-        """Write one workflow, untracked until `run`.
-
-        Returns:
-            Its path from the tree's top.
-
-        """
-        rel = f".github/workflows/{name}"
-        path = self.tree / rel
-        if isinstance(text, bytes):
-            path.write_bytes(text)
-        else:
-            path.write_text(text)
-        return rel
-
-    def run(self, capfd: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
-        """Track the tree, and run the command in it as the launcher ends it.
-
-        Returns:
-            The status, stdout and stderr.
-
-        """
-        self.track(self.tree)
-        status = launcher.ended(lambda: installer_pinned.main([]))
-        out, err = capfd.readouterr()
-        return status, out, err
-
-
 @pytest.fixture
 def pinned(
     tmp_path: Path,
     track: support.Track,
     as_task: Callable[[str], None],
     monkeypatch: pytest.MonkeyPatch,
-) -> Pinned:
+) -> WorkflowTree:
     """Give each row its own tree, stood in as the task.
 
     Returns:
-        The row's Pinned.
+        The row's WorkflowTree.
 
     """
     as_task(TASK)
     monkeypatch.chdir(tmp_path)
-    return Pinned(tmp_path, track)
+    return WorkflowTree(tmp_path, track, installer_pinned.main)
 
 
 @pytest.mark.parametrize(
@@ -144,7 +108,7 @@ def pinned(
     ],
 )
 def test_holding_workflows_are_ok(
-    text: str, pinned: Pinned, capfd: pytest.CaptureFixture[str]
+    text: str, pinned: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No step, a pin per step, spare pins, a step in a comment: ok."""
     pinned.plant("wf.yml", text)
@@ -152,7 +116,7 @@ def test_holding_workflows_are_ok(
 
 
 def test_each_unpinned_step_is_named_in_gits_order(
-    pinned: Pinned, capfd: pytest.CaptureFixture[str]
+    pinned: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No pin, a pin on another step or in a comment, a short one: each by line."""
     bare = pinned.plant("bare.yml", workflow(STEP))
@@ -183,7 +147,7 @@ def test_each_unpinned_step_is_named_in_gits_order(
     ],
 )
 def test_a_step_is_named_by_its_first_line(
-    inputs: str, pinned: Pinned, capfd: pytest.CaptureFixture[str]
+    inputs: str, pinned: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The step's line, not its `uses`: whatever its version is not (#3454)."""
     step = "      - name: tools\n        uses: jdx/mise-action@v3\n"
@@ -193,7 +157,7 @@ def test_a_step_is_named_by_its_first_line(
 
 
 def test_two_versions_of_mise_in_one_tree_are_refused(
-    pinned: Pinned, capfd: pytest.CaptureFixture[str]
+    pinned: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A bump that missed a quoted pin: each file, line and version (#3487)."""
     one = pinned.plant("a.yml", workflow(STEP, PIN))
@@ -214,7 +178,7 @@ def test_two_versions_of_mise_in_one_tree_are_refused(
 
 
 def test_an_unpinned_step_does_not_hide_two_versions(
-    pinned: Pinned, capfd: pytest.CaptureFixture[str]
+    pinned: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Both refusals are said, and the unpinned step is no version (#3487)."""
     other = "        with:\n          version: 2026.11.2\n"
@@ -231,7 +195,7 @@ def test_an_unpinned_step_does_not_hide_two_versions(
 
 
 def test_an_unpinned_step_beside_another_actions_version_is_red(
-    pinned: Pinned, capfd: pytest.CaptureFixture[str]
+    pinned: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Another action's `with.version` is no pin of mise's: the step's line (#3454)."""
     rel = pinned.plant(
@@ -247,7 +211,7 @@ def test_an_unpinned_step_beside_another_actions_version_is_red(
 
 
 def test_a_composite_actions_step_is_judged(
-    pinned: Pinned, capfd: pytest.CaptureFixture[str]
+    pinned: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """An action definition is held as a workflow is (#2970)."""
     pinned.plant("clean.yml", workflow(STEP, PIN))
@@ -261,7 +225,7 @@ def test_a_composite_actions_step_is_judged(
 
 
 def test_no_tracked_workflow_is_skipped_by_name(
-    pinned: Pinned, capfd: pytest.CaptureFixture[str]
+    pinned: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A workflow git does not track: the command says it skipped (#2706)."""
     pinned.track(pinned.tree)
@@ -274,7 +238,7 @@ def test_no_tracked_workflow_is_skipped_by_name(
 
 
 def test_only_the_tracked_workflows_are_judged(
-    pinned: Pinned, capfd: pytest.CaptureFixture[str]
+    pinned: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """An untracked short workflow beside a tracked one is not named (#2706)."""
     bad = pinned.plant("bad.yaml", workflow(STEP))
@@ -286,7 +250,7 @@ def test_only_the_tracked_workflows_are_judged(
 
 
 def test_not_utf8_is_refused_by_name(
-    pinned: Pinned, capfd: pytest.CaptureFixture[str]
+    pinned: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A workflow that is not UTF-8 is a refusal naming it, status 2."""
     rel = pinned.plant("bad.yml", b"on: \xff\n")
@@ -307,7 +271,7 @@ def test_not_utf8_is_refused_by_name(
 
 
 def test_a_tracked_workflow_that_is_gone_is_refused_by_name(
-    pinned: Pinned, capfd: pytest.CaptureFixture[str]
+    pinned: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Tracked, then removed from the tree: the read's own words, status 2."""
     rel = pinned.plant("gone.yml", workflow(STEP))

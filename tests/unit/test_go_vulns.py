@@ -14,7 +14,6 @@ the launcher ends it. Each branch's message is asserted whole.
 """
 
 import json
-import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -25,6 +24,7 @@ from belt import decoded, findings, go_vulns, launcher
 from belt.tree import ROOT
 from tests.support import shared as support
 from tests.support import standins
+from tests.support.go_tree import Tree
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -69,15 +69,8 @@ sys.exit(1 if red else 0)
 """
 
 
-class Tree:
-    """A planted repository with stub tools first on its PATH."""
-
-    def __init__(self, root: Path, bin_dir: Path, *, env: support.Env) -> None:
-        """Hold the tree, its tool directory, and its environment."""
-        self.dir = root
-        self.bin = bin_dir
-        self.env = env(root.parent / "home")
-        self.log = bin_dir / "log"
+class Modules(Tree):
+    """A planted repository of Go modules, its stubs' answers and calls."""
 
     def answer(
         self, name: str, printed: str, *, status: int = 0, words: str = ""
@@ -92,8 +85,7 @@ class Tree:
         (root / "go.mod").write_text(f"module {path}\n\ngo 1.22\n")
         if status:
             (root / "rc").write_text(str(status))
-        add = ["git", "add", "--", f"{where}/go.mod"]
-        subprocess.run(add, cwd=self.dir, env=self.env, check=True)
+        self.git("add", "--", f"{where}/go.mod")
 
     def calls(self) -> list[list[str]]:
         """Read the stubs' log.
@@ -102,10 +94,7 @@ class Tree:
             One `[tool, directory, *arguments]` per call, in order.
 
         """
-        if not self.log.exists():
-            return []
-        lines = self.log.read_text().splitlines()
-        return [line.split("|") for line in lines]
+        return [line.split("|") for line in self.runs()]
 
 
 @pytest.fixture
@@ -115,30 +104,18 @@ def tree(
     monkeypatch: pytest.MonkeyPatch,
     as_task: Callable[[str], None],
     store: standins.Store,
-) -> Tree:
+) -> Modules:
     """Plant a repository with the three stubs, and stand in it.
 
     Returns:
         The tree; nothing is on its PATH but the row's tools.
 
     """
-    base = Path(str(tmp_path)).resolve()
-    root = base / "repo"
-    root.mkdir()
-    bin_dir = base / "bin"
-    bin_dir.mkdir()
-    planted = Tree(root, bin_dir, env=env)
-    (bin_dir / "git").symlink_to(support.tool("git"))
-    for name, value in planted.env.items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.setenv("PATH", str(bin_dir))
-    monkeypatch.setenv("TOP", str(root))
+    planted = Modules(tmp_path, env=env, monkeypatch=monkeypatch)
     monkeypatch.setenv("STUB_LOG", str(planted.log))
-    monkeypatch.chdir(root)
     as_task(TASK)
-    subprocess.run(["git", "init", "-q"], cwd=root, env=planted.env, check=True)
     for name, body in (("go", GO), ("govulncheck", GOVULNCHECK), ("stele", STELE)):
-        store.toolchain(bin_dir / name, f"#!{sys.executable}\n{LOG}{body}")
+        store.toolchain(planted.bin / name, f"#!{sys.executable}\n{LOG}{body}")
     return planted
 
 
@@ -208,7 +185,7 @@ def scan_of(call: list[str]) -> str:
 
 
 def test_every_module_is_judged_in_order(
-    tree: Tree, capfd: pytest.CaptureFixture[str]
+    tree: Modules, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Two modules: each scanned in its directory, judged by path, in git's order."""
     tree.module(".", "example.com/one")
@@ -228,7 +205,7 @@ def test_every_module_is_judged_in_order(
     assert err == 'scan {"scanned": "a/b"}\nscan {"scanned": "."}\n'
 
 
-def test_the_scan_is_gone_after_the_run(tree: Tree) -> None:
+def test_the_scan_is_gone_after_the_run(tree: Modules) -> None:
     """The scan is scratch: nothing of it is left once the run ends."""
     tree.module(".", "example.com/one")
     assert go_vulns.main([]) == 0
@@ -236,7 +213,7 @@ def test_the_scan_is_gone_after_the_run(tree: Tree) -> None:
 
 
 def test_every_red_module_is_said_with_the_first_status(
-    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    tree: Modules, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An incomplete scan, a clean module, a FAIL: all three judged, both reds said.
 
@@ -267,7 +244,7 @@ def test_every_red_module_is_said_with_the_first_status(
 
 
 def test_an_incomplete_scan_is_red_with_its_status(
-    tree: Tree, capfd: pytest.CaptureFixture[str]
+    tree: Modules, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The scan exits 3: red on its directory, its status, never judged."""
     tree.module("cmd/tool", "example.com/tool", status=3)
@@ -280,7 +257,7 @@ def test_an_incomplete_scan_is_red_with_its_status(
 
 
 def test_a_module_stele_cannot_judge_does_not_end_the_walk(
-    tree: Tree, capfd: pytest.CaptureFixture[str]
+    tree: Modules, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Two modules, a stele whose output is no report: one refusal each, red."""
     tree.module(".", "example.com/one")
@@ -297,7 +274,7 @@ def test_a_module_stele_cannot_judge_does_not_end_the_walk(
     assert [call[0] for call in tree.calls()] == ["go", "govulncheck", "stele"] * 2
 
 
-def test_no_go_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
+def test_no_go_is_red(tree: Modules, capfd: pytest.CaptureFixture[str]) -> None:
     """A tracked go.mod with no go pinned: belt/pinned.py's red."""
     tree.module(".", "example.com/one")
     (tree.bin / "go").unlink()
@@ -308,7 +285,7 @@ def test_no_go_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
 
 
 def test_no_govulncheck_is_red_naming_its_environment(
-    tree: Tree, capfd: pytest.CaptureFixture[str]
+    tree: Modules, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No govulncheck on PATH: red, naming the file to include, nothing run."""
     tree.module(".", "example.com/one")
@@ -324,7 +301,7 @@ def test_no_govulncheck_is_red_naming_its_environment(
 
 
 def test_no_module_is_the_task_s_skip(
-    tree: Tree, capfd: pytest.CaptureFixture[str]
+    tree: Modules, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No go.mod tracked (a vendored one is not the repository's): the skip.
 
@@ -338,7 +315,9 @@ def test_no_module_is_the_task_s_skip(
     assert tree.calls() == []
 
 
-def test_no_govulncheck_raises_the_refusal_naming_its_environment(tree: Tree) -> None:
+def test_no_govulncheck_raises_the_refusal_naming_its_environment(
+    tree: Modules,
+) -> None:
     """The scanner missing is one refusal: the pin to add, status 1."""
     tree.module(".", "example.com/one")
     (tree.bin / "govulncheck").unlink()
@@ -361,7 +340,7 @@ def test_no_govulncheck_raises_the_refusal_naming_its_environment(tree: Tree) ->
 
 
 def test_an_incomplete_scan_raises_the_refusal_on_its_directory(
-    tree: Tree, tmp_path: Path
+    tree: Modules, tmp_path: Path
 ) -> None:
     """`scanned`: govulncheck exits 3, refused on the module with that status."""
     tree.module("cmd/tool", "example.com/tool", status=3)
@@ -387,7 +366,7 @@ def test_an_incomplete_scan_raises_the_refusal_on_its_directory(
     ],
 )
 def test_a_module_go_cannot_name_is_refused_by_where(
-    tree: Tree, printed: str, refused: str, capfd: pytest.CaptureFixture[str]
+    tree: Modules, printed: str, refused: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The go.mod as go reads it is decoded, and refused naming what is missing."""
     tree.module(".", "example.com/one")
@@ -399,7 +378,7 @@ def test_a_module_go_cannot_name_is_refused_by_where(
 
 
 def test_a_go_that_cannot_read_the_go_mod_ends_the_run(
-    tree: Tree, capfd: pytest.CaptureFixture[str]
+    tree: Modules, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A failing go is refused on the module, in its own words; no walk goes on."""
     tree.module(".", "example.com/one")
