@@ -1,8 +1,9 @@
 """lint:citation on the canon's own sources (#1911, #2706).
 
-The sources are this repository's own REUSE.toml, .badge-states and
-CITATION.cff, read from its tracked tree, so the row is the canon's
-real render: it plants them in a tracked tree, stands in it, and calls
+The sources are this repository's own REUSE.toml, .badge-states,
+CITATION.cff and self-publish.yml, the workflow that mints its DOI
+(#3886), read from its tracked tree, so the row is the canon's real
+render: it plants them in a tracked tree, stands in it, and calls
 the command's `main` in this process. The command's own rows are
 tests/unit/test_citation_check.py's.
 """
@@ -30,7 +31,9 @@ def test_the_canons_own_citation_agrees(
 ) -> None:
     """The canon's own citation against its own sources: ok."""
     as_task("lint:citation")
-    for name in ("REUSE.toml", ".badge-states", "CITATION.cff"):
+    workflow = ".github/workflows/self-publish.yml"
+    (tmp_path / workflow).parent.mkdir(parents=True)
+    for name in ("REUSE.toml", ".badge-states", "CITATION.cff", workflow):
         (tmp_path / name).write_bytes((repo_support.CANON / name).read_bytes())
     track(tmp_path)
     monkeypatch.chdir(tmp_path)

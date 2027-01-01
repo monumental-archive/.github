@@ -12,7 +12,7 @@ import json
 import os
 import re
 import subprocess
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 
 import pytest
 
@@ -67,41 +67,39 @@ MEASURED_START = "mise run belt -- measured"
 MEASURED = f"{MEASURED_START} go test -race ./..."
 
 
-class GoOneRun:
-    """coverage:check under a real mise reads the Go suite's one run (#1651)."""
+class OneRun:
+    """coverage:check under a real mise reads a suite's one run (#1651, #1653)."""
 
-    def __init__(self, *, env: support.Env, store: standins.Store) -> None:
+    # What the language's stand-ins answer, where a row says nothing else.
+    answers: ClassVar[dict[str, str]]
+
+    def __init__(
+        self, *, env: support.Env, store: standins.Store, track: support.Track
+    ) -> None:
         """Hold the conftest factories the rows' state uses."""
         self.make_env = env
         self.store = store
+        self.track = track
 
-    def plant(self, base: Path, *, command: str) -> Path:
-        """Plant a Go-shaped tree whose test task sets GOFLAGS and counts runs.
+    def planted(self, base: Path, files: dict[str, str], *, command: str) -> Path:
+        """Plant a tree of `files` whose test task, a file, counts its runs (#2189).
 
         Returns:
-            The tree.
+            The tree, tracked.
 
         """
-        tree = base / "tree"
-        tree.mkdir()
         stubs = base / "stubs"
         self.store.plant(stubs / "mise", standins.over(support.tool("mise")))
-        self.store.toolchain(stubs / "go", GO_EXEC)
         repo_support.plant_ps(self.store, stubs)
-        self.store.plant(base / "pkg.test", PKG_TEST)
-        (tree / "go.mod").write_text("module example.com/x\n")
-        (tree / ".coverage-floor").write_text(floor_of("go"))
-        (tree / "mise.toml").write_text(
-            repo_support.delivered(
-                '[tasks.test]\nenv = { GOFLAGS = "-trimpath" }\n'
-                'file = "mise-tasks/test"\n'
-            )
+        tree = base / "tree"
+        self.store.plant(
+            tree / "mise-tasks" / "test",
+            "#!/usr/bin/env bash\nset -euo pipefail\n"
+            f"echo ran >> ../counter\n{command}\n",
         )
-        plant_test_task(self.store, tree, command)
-        env = self.make_env()
-        for argv in (["git", "init", "-q"], ["git", "add", "-A"]):
-            subprocess.run(argv, cwd=tree, env=env, check=True)
-        self.stubs = stubs
+        for name, text in files.items():
+            (tree / name).write_text(text)
+        self.track(tree)
         return tree
 
     def check(self, tree: Path, **given: str) -> subprocess.CompletedProcess[str]:
@@ -116,12 +114,11 @@ class GoOneRun:
         env = repo_support.mise_env(
             base,
             env=self.make_env,
-            TMPDIR=str(base / "tmp"),
-            STUB_DIR=str(base),
-            STUB_GO="91.0",
-            **given,
+            **{"TMPDIR": str(base / "tmp"), "STUB_DIR": str(base)}
+            | self.answers
+            | given,
         )
-        env["PATH"] = f"{self.stubs}{os.pathsep}{env['PATH']}"
+        env["PATH"] = f"{base / 'stubs'}{os.pathsep}{env['PATH']}"
         return subprocess.run(
             ["mise", "run", "coverage:check"],
             cwd=tree,
@@ -133,15 +130,42 @@ class GoOneRun:
         )
 
 
+class GoOneRun(OneRun):
+    """A Go suite's one run (#1651)."""
+
+    answers: ClassVar[dict[str, str]] = {"STUB_GO": "91.0"}
+
+    def plant(self, base: Path, *, command: str) -> Path:
+        """Plant a Go-shaped tree whose test task sets GOFLAGS and counts runs.
+
+        Returns:
+            The tree.
+
+        """
+        self.store.toolchain(base / "stubs" / "go", GO_EXEC)
+        self.store.plant(base / "pkg.test", PKG_TEST)
+        files = {
+            "go.mod": "module example.com/x\n",
+            ".coverage-floor": floor_of("go"),
+            "mise.toml": repo_support.delivered(
+                '[tasks.test]\nenv = { GOFLAGS = "-trimpath" }\n'
+                'file = "mise-tasks/test"\n'
+            ),
+        }
+        return self.planted(base, files, command=command)
+
+
 @pytest.fixture
-def go_one_run(env: support.Env, store: standins.Store) -> GoOneRun:
+def go_one_run(
+    env: support.Env, store: standins.Store, track: support.Track
+) -> GoOneRun:
     """Give each row its own GoOneRun.
 
     Returns:
         The row's GoOneRun.
 
     """
-    return GoOneRun(env=env, store=store)
+    return GoOneRun(env=env, store=store, track=track)
 
 
 def test_the_task_runs_once_measured_with_its_own_goflags(
@@ -226,20 +250,11 @@ PGRX_METADATA = {
         f"path+file://<root>/crates/{name}#{name}@1.0.0" for name in ("core", "ext")
     ],
 }
-# The repository's test task, as the rows plant it (#2189): a file task
-# that counts its runs.
+# The repository's own config, naming the test task's file.
 RUST_TASK = """\
 [tasks.test]
 file = "mise-tasks/test"
 """
-
-
-def plant_test_task(store: standins.Store, tree: Path, command: str) -> None:
-    """Plant a planted repository's test task file, which counts its runs."""
-    store.plant(
-        tree / "mise-tasks" / "test",
-        f"#!/usr/bin/env bash\nset -euo pipefail\necho ran >> ../counter\n{command}\n",
-    )
 
 
 RUST_ONE_RUN_MEASURED = f"{MEASURED_START} cargo nextest run --workspace --all-features"
@@ -257,15 +272,24 @@ COVERAGE_EXCLUDE_REFUSAL = (
 )
 
 
-class RustOneRun:
-    """coverage:check under a real mise reads the Rust suite's one run (#1653)."""
+class RustOneRun(OneRun):
+    """A Rust suite's one run (#1653)."""
+
+    answers: ClassVar[dict[str, str]] = {
+        "RUSTUP_TOOLCHAIN": "stable",
+        "STUB_FILES": "crates/core/src/lib.rs:20:18",
+    }
 
     def __init__(
-        self, *, env: support.Env, rustc: support.Rustc, store: standins.Store
+        self,
+        *,
+        env: support.Env,
+        rustc: support.Rustc,
+        store: standins.Store,
+        track: support.Track,
     ) -> None:
-        """Hold the conftest factories the rows' state uses."""
-        self.make_env = env
-        self.store = store
+        """Hold the planter of the stand-in compiler beside the others."""
+        super().__init__(env=env, store=store, track=track)
         self.plant_rustc = rustc
 
     def plant(self, base: Path, *, command: str) -> Path:
@@ -275,56 +299,23 @@ class RustOneRun:
             The tree.
 
         """
-        tree = base / "tree"
-        tree.mkdir()
-        stubs = base / "stubs"
-        self.store.plant(stubs / "mise", standins.over(support.tool("mise")))
-        self.store.toolchain(stubs / "cargo", CARGO)
-        repo_support.plant_ps(self.store, stubs)
-        self.store.toolchain(stubs / "rustup", RUSTUP)
-        self.plant_rustc(stubs)
-        (tree / "Cargo.toml").write_text("[workspace]\n")
-        (tree / ".coverage-floor").write_text(floor_of("rust"))
-        (tree / "mise.toml").write_text(repo_support.delivered(RUST_TASK))
-        plant_test_task(self.store, tree, command)
-        env = self.make_env()
-        for argv in (["git", "init", "-q"], ["git", "add", "-A"]):
-            subprocess.run(argv, cwd=tree, env=env, check=True)
-        self.stubs = stubs
-        return tree
-
-    def check(self, tree: Path, **given: str) -> subprocess.CompletedProcess[str]:
-        """Run `mise run coverage:check` in the tree.
-
-        Returns:
-            The finished run.
-
-        """
-        base = tree.parent
-        (base / "tmp").mkdir()
-        env = repo_support.mise_env(
-            base,
-            env=self.make_env,
-            TMPDIR=str(base / "tmp"),
-            STUB_DIR=str(base),
-            RUSTUP_TOOLCHAIN="stable",
-            **({"STUB_FILES": "crates/core/src/lib.rs:20:18"} | given),
-        )
-        env["PATH"] = f"{self.stubs}{os.pathsep}{env['PATH']}"
-        return subprocess.run(
-            ["mise", "run", "coverage:check"],
-            cwd=tree,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=600,
-        )
+        self.store.toolchain(base / "stubs" / "cargo", CARGO)
+        self.store.toolchain(base / "stubs" / "rustup", RUSTUP)
+        self.plant_rustc(base / "stubs")
+        files = {
+            "Cargo.toml": "[workspace]\n",
+            ".coverage-floor": floor_of("rust"),
+            "mise.toml": repo_support.delivered(RUST_TASK),
+        }
+        return self.planted(base, files, command=command)
 
 
 @pytest.fixture
 def rust_one_run(
-    env: support.Env, rustc: support.Rustc, store: standins.Store
+    env: support.Env,
+    rustc: support.Rustc,
+    store: standins.Store,
+    track: support.Track,
 ) -> RustOneRun:
     """Give each row its own RustOneRun.
 
@@ -332,7 +323,7 @@ def rust_one_run(
         The row's RustOneRun.
 
     """
-    return RustOneRun(env=env, rustc=rustc, store=store)
+    return RustOneRun(env=env, rustc=rustc, store=store, track=track)
 
 
 def calls(base: Path) -> list[str]:

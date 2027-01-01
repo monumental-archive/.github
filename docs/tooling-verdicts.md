@@ -1873,7 +1873,9 @@ page says `starmap` is the slower form since Python 3.12, and the tree's
 two sites are a form a reviewer could choose; the twelve
 `suspicious-*-import` rules are audit prompts like `S404`, with no site
 in the tree that meets one; `compare-to-empty-string` keeps the scope
-of #2602; `pytest-fixture-autouse` stays (owner, 2026-12-10).
+of #2602; `pytest-fixture-autouse` stays (owner, 2026-12-10). Its one
+suppression is on `hermetic` in `tests/conftest.py` (#3881), which gives
+every test its starting state under the search that runs no hook.
 `tests/unit/test_ruff_config.py` plants an autouse fixture, red by name.
 Ruff is pre-1.0 and its **minor versions may change lint results
 deliberately** (rules promoted to stable, behaviour changed).
@@ -2031,7 +2033,10 @@ The settings below are not preferences:
   `prop_*.py`, for the same reason as `PLC1901`, and stays on
   everywhere else; `tests/repo/test_python_types.py` holds a test file
   with `== 4` clean and an autouse fixture red. `pytest-fixture-autouse`
-  stays on: what a test depends on is in its signature.
+  stays on: what a test depends on is in its signature. One fixture,
+  `hermetic` in `tests/conftest.py`, suppresses it on its own line (#3881):
+  a state every test starts in, asked for or not, is no one signature's to
+  say.
 
 - **mypy's `disallow_any_expr` and `disallow_any_decorated` are off
   for the test package** (#2706, the owner's word 2026-12-10), one
@@ -2825,6 +2830,16 @@ above. The file selection is still tsc's: the belt parses no
 monumental-archive: `biome ci` reports the same counts at every
 severity under either config.
 
+**Amended 2027-01-01 (#3976): the rule is off for a smoke file too.** A
+release of the `wasm-npm` class starts `tests/smoke.mjs` under its
+`crate-dir` with node (#3962), so the canon holds the fact a tsconfig
+would state, and the two repositories of the class track no tsconfig.
+The generator reads each such crate from the publish stub and puts its
+tracked smoke file beside the Node projects' files, in the one override.
+A project of another kind that lists the file keeps the rule on it, so
+tsc is asked for every project's files where there is a smoke file, as
+where there is a Node project.
+
 **Amended 2026-11-26 (#2137): a file-wide or range ignore is refused
 outright.** biome reports a one-line `biome-ignore` that suppresses
 nothing (`suppressions/unused`) and never a `biome-ignore-all`,
@@ -3054,8 +3069,9 @@ Two mechanics worth recording, both measured rather than assumed:
   TS18003 when asked directly) and a type package that is not installed
   stay `lint:types`' to report. A project's own files are asked apart,
   of the config itself, by the biome generator alone: of every project
-  where any is Node, since a file another project lists keeps
-  `noNodejsModules` (#2490), and of none where none is.
+  where any is Node or a `wasm-npm` smoke file is tracked (#3976), since
+  a file another project lists keeps `noNodejsModules` (#2490), and of
+  none otherwise.
   v7.1.2 also adds `--runExternalCode`, which loads plugins that execute
   code during compilation. No belt command passes it, and a config that
   states it is refused by tsc itself: `TS6266`, "can only be specified
@@ -5677,8 +5693,12 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
     loads a profile of its own with no database, and the fuzzer then
     refuses to start, so the belt's `fuzz` profile names one.
   - **It runs none of pytest's hooks around a test**, only its fixtures.
-    A repository whose hook clears the job's environment does not have it
-    cleared here, so the belt takes its own variables out first.
+    So what a test starts in is given by a fixture where the search is to
+    see it too (#3881): the canon's is an autouse session fixture, set up
+    before any other. The search itself runs in the job's environment, with
+    no list of names taken out. Nor has it pytest's `tmp_path_factory` or a
+    `request` to give a test: a property takes neither, and a fixture a
+    property takes makes its directory with `tempfile`.
   - **So the search is three steps** in `belt/testing/property_runner.py`:
     start the fuzzer over the files on every core, end its session at
     `FUZZ_SECONDS`, and read its record. The record is the verdict. A
@@ -6804,11 +6824,11 @@ otherwise easy to over-read:
   there and the check prints that exclusion on every run.
 - **Helper inputs the scaffold deliberately does not carry.**
   `REUSE.toml.stub` is declined by the assembly on purpose (its holes
-  are the licence identity only the repo can choose, #214), so
-  `fix:citation` returns at its first guard and #911's three sites were
-  never entered. Its workflows are the six tables of
-  `scaffold/.github/canon.toml`, so no level stub reaches the badge
-  derivation (#905).
+  are the licence identity only the repo can choose, #214), and its
+  workflows are the six tables of `scaffold/.github/canon.toml`, none of
+  which mints a DOI. So `fix:citation` returns at its first guard
+  (#3886) and #911's three sites were never entered, and no level stub
+  reaches the badge derivation (#905).
 - **Shapes a stub cannot have.** A repo with a Cargo workspace whose
   Rust is not yet canonical, a repo with no level stub, a repo whose
   `REUSE.toml` is half-filled — these are states of a real consumer

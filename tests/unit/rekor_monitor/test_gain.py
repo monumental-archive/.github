@@ -27,6 +27,7 @@ import pytest
 from belt import decoded
 from belt.rekor_monitor import gain
 from tests.support import shared as support
+from tests.support.findings_adapter import records
 
 COMMAND = "gain"
 
@@ -171,20 +172,6 @@ class Rows:
             monkeypatch.setenv(name, value)
         return argv
 
-    def recorded(self) -> list[dict[str, object]]:
-        """Read back every record the helper appended.
-
-        Returns:
-            Each record, decoded by decoded.load_json (strict `json.loads`).
-
-        """
-        if not self.findings.exists():
-            return []
-        lines = self.findings.read_bytes().splitlines()
-        return [
-            decoded.as_object(decoded.load_json(line), "a record") for line in lines
-        ]
-
     def detail(self) -> list[str]:
         """Read the one behind record's detail, asserting its frame.
 
@@ -192,9 +179,7 @@ class Rows:
             The detail lines.
 
         """
-        records = self.recorded()
-        assert len(records) == 1, records
-        record = records[0]
+        (record,) = records(self.findings)
         assert {k: record[k] for k in ("v", "task", "subject", "message")} == {
             "v": 1,
             "task": COMMAND,
@@ -447,7 +432,7 @@ def test_gaining(
     status = gain.main(argv)
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert rows_state.recorded() == []
+    assert records(rows_state.findings) == []
     assert "gain: green: gaining: outstanding 25,905 at the start, 15,905 now" in out
 
 
@@ -460,7 +445,7 @@ def test_caught_up(
     status = gain.main(argv)
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert rows_state.recorded() == []
+    assert records(rows_state.findings) == []
     assert "gain: the newest checkpoint: next index 448221522" in out
     assert "gain: green: judged to the head of the log" in out
 
@@ -474,7 +459,7 @@ def test_founded(
     status = gain.main(argv)
     out, err = capfd.readouterr()
     assert status == 0, err
-    assert rows_state.recorded() == []
+    assert records(rows_state.findings) == []
     assert (
         "gain: green: advanced to 448196522; no earlier count, this run founded it"
         in out

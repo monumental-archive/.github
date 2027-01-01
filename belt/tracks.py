@@ -8,14 +8,15 @@ the source; the table cells are render output. One render serves both
 halves, run in this process, so neither half runs the other (#82,
 #764). The tasks' files have the history.
 
-  belt tracks fix: no tracked slsa/levels.toml or
-  slsa/requirements.toml, a skip; otherwise every table rendered in
-  place, relative to the working directory. A render that fails is
+Both run in the canon alone, which is decided once, before either half
+(#738, #858, #3886), and skip elsewhere, by name.
+
+  belt tracks fix: every table rendered in place, relative to the
+  working directory. A render that fails, a missing input included, is
   said with why, at status 0: lint:tracks reds it, and a fixer leaves
   what it cannot write to its lint (#2496).
 
-  belt tracks lint: canon-only, on the identity guard (#738, #858): no
-  tracked security/identity.toml, a skip; an input the render reads
+  belt tracks lint: an input the render reads
   untracked, red by name, never a skip; a render that fails, red; a
   document that differs from its render, its unified diff on stdout
   and red. Each red is a `findings.RefusedError`, written by the
@@ -42,11 +43,9 @@ import json
 from pathlib import Path
 from typing import NamedTuple
 
-from belt import decoded, findings, tracked, workflow_command
+from belt import decoded, findings, identity, tracked, workflow_command
 from belt.skipped import skipped
 
-# The canon's identity: the tree that tracks it is the canon (#738).
-IDENTITY = "security/identity.toml"
 LEVELS = "slsa/levels.toml"
 REQUIREMENTS = "slsa/requirements.toml"
 
@@ -224,11 +223,9 @@ def fix() -> int:
     """Render every table in place.
 
     Returns:
-        0 on a skip, a render or a render that failed, said.
+        0 on a render, or on a render that failed, said.
 
     """
-    if not (tracked.has(LEVELS) and tracked.has(REQUIREMENTS)):
-        return skipped("no track data")
     try:
         rendered = render()
     except RenderError as error:
@@ -243,18 +240,16 @@ def fix() -> int:
 
 
 def lint() -> int:
-    """Compare every document with its render, on the canon only.
+    """Compare every document with its render.
 
     Returns:
-        0 on a skip or no drift.
+        0 on no drift.
 
     Raises:
         findings.RefusedError: an input is missing, the render failed,
             or a table drifted.
 
     """
-    if not tracked.has(IDENTITY):
-        return skipped(f"no tracked {IDENTITY}, not the canon")
     missing = "".join(f" {each}" for each in INPUTS if not tracked.has(each))
     if missing:
         raise findings.RefusedError(
@@ -299,7 +294,8 @@ def main(argv: list[str]) -> int:
     """Render the track tables, or check the rendered ones.
 
     Returns:
-        The half's status; argparse's 2 on a usage error.
+        The half's status; 0 when it does not apply, after its skip
+        line; argparse's 2 on a usage error.
 
     """
     parser = argparse.ArgumentParser(
@@ -311,4 +307,6 @@ def main(argv: list[str]) -> int:
         argv,
         namespace=Args(),  # pragma: no mutate -- argparse fills a plain Namespace alike
     )
+    if not identity.is_canon():
+        return skipped(f"no tracked {identity.DECLARATION}, not the canon")
     return fix() if args.half == "fix" else lint()

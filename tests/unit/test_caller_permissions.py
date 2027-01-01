@@ -13,9 +13,6 @@ its findings, each a refusal; and a call with an argument.
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
 
-import json
-import subprocess
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -23,6 +20,7 @@ import pytest
 from belt import caller_permissions, findings, launcher, pinned
 from belt.tree import ROOT
 from tests.support import shared as support
+from tests.support.stele_tree import SteleTree
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -34,15 +32,7 @@ TASK = "lint:caller-permissions"
 # The canon tree the package sits in: the call names it, and the stub
 # stele reads no policy.
 CANON = str(ROOT)
-STUB = """\
-import os, sys
-with open(os.environ["STUB_LOG"], "a") as log:
-    log.write("\\t".join(sys.argv[1:]) + "\\n")
-print("stub stele: walking", file=sys.stderr)
-with open(os.environ["STUB_DOC"]) as doc:
-    sys.stdout.write(doc.read())
-sys.exit(int(os.environ["STUB_RC"]))
-"""
+CI = ".github/workflows/ci.yml"
 PASS: dict[str, object] = {
     "target": "assert permissions",
     "subject": ".",
@@ -68,82 +58,6 @@ FIX = [
 ]
 
 
-class Planted:
-    """A planted git tree, and a stub stele first on PATH."""
-
-    def __init__(
-        self,
-        tmp_path: Path,
-        *,
-        env: support.Env,
-        store: standins.Store,
-    ) -> None:
-        """Plant an empty tree and the stub, which answers PASS."""
-        self.make_env = env
-        self.tree = tmp_path / "tree"
-        self.tree.mkdir()
-        self.bin = tmp_path / "bin"
-        store.plant(self.bin / "stele", f"#!{sys.executable}\n{STUB}")
-        self.log = self.bin / "log"
-        self.doc = self.bin / "doc.json"
-        base = self.make_env(
-            MISE_TASK_NAME=TASK,
-            ORG_FINDINGS="",
-            STUB_LOG=str(self.log),
-            STUB_DOC=str(self.doc),
-        )
-        self.env = base | {"PATH": f"{self.bin}:{base.get('PATH', '')}"}
-        self.answer(PASS, 0)
-        self.git("init", "-q")
-
-    def answer(self, doc: dict[str, object], status: int) -> None:
-        """Set what the stub prints and exits with."""
-        self.doc.write_text(json.dumps(doc))
-        self.env["STUB_RC"] = str(status)
-
-    def git(self, *args: str) -> None:
-        """Run git in the planted tree."""
-        subprocess.run(
-            ["git", *args],
-            cwd=self.tree,
-            env=self.env,
-            capture_output=True,
-            check=True,
-        )
-
-    def plant(self, name: str, *, track: bool = True) -> str:
-        """Write one workflow, tracked unless asked otherwise.
-
-        Returns:
-            Its path from the tree's top.
-
-        """
-        rel = f".github/workflows/{name}"
-        path = self.tree / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("on: push\n")
-        if track:
-            self.git("add", "--", rel)
-        return rel
-
-    def logged(self) -> list[str]:
-        """Read the stub's argument log.
-
-        Returns:
-            One line per call, its arguments tab-joined.
-
-        """
-        if not self.log.exists():
-            return []
-        return self.log.read_text().splitlines()
-
-    def enter(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Stand in the planted tree as the task's main meets it."""
-        for name, value in self.env.items():
-            monkeypatch.setenv(name, value)
-        monkeypatch.chdir(self.tree)
-
-
 def run(capfd: pytest.CaptureFixture[str]) -> tuple[int, list[str], list[str]]:
     """Run the command in the working directory, as the launcher ends it.
 
@@ -162,14 +76,15 @@ def planted(
     env: support.Env,
     monkeypatch: pytest.MonkeyPatch,
     store: standins.Store,
-) -> Planted:
-    """Give each row its own Planted, stood in as the task.
+) -> SteleTree:
+    """Give each row its own tree, stele answering PASS, stood in as the task.
 
     Returns:
-        The row's Planted.
+        The row's SteleTree.
 
     """
-    state = Planted(tmp_path, env=env, store=store)
+    state = SteleTree(tmp_path, TASK, env=env, store=store)
+    state.answer(PASS, 0)
     state.enter(monkeypatch)
     return state
 
@@ -190,13 +105,11 @@ SKIPPED = ["lint:caller-permissions: no workflows, skipped"]
 
 def no_stele(bin_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Put on PATH only git, which the selection runs: no stele."""
-    bin_dir.mkdir()
-    (bin_dir / "git").symlink_to(support.tool("git"))
-    monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.setenv("PATH", support.git_only(bin_dir))
 
 
 def test_no_workflows_is_skipped_by_name(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
+    planted: SteleTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No tracked workflow: the command says it skipped, stele never runs (#2706)."""
     assert caller_permissions.main([]) == 0
@@ -205,19 +118,19 @@ def test_no_workflows_is_skipped_by_name(
 
 
 def test_an_untracked_workflow_is_no_workflow(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
+    planted: SteleTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A workflow git does not track: still skipped, stele never runs (#2706)."""
-    planted.plant("ci.yml", track=False)
+    planted.plant(CI, track=False)
     assert run(capfd) == (0, SKIPPED, [])
     assert planted.logged() == []
 
 
 def test_stele_missing_is_refused(
-    planted: Planted, monkeypatch: pytest.MonkeyPatch
+    planted: SteleTree, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No stele on PATH: a refusal by name, nothing run."""
-    planted.plant("ci.yml")
+    planted.plant(CI)
     no_stele(planted.tree / "bin", monkeypatch)
     with pytest.raises(findings.RefusedError) as refused:
         caller_permissions.main([])
@@ -232,10 +145,12 @@ def test_stele_missing_is_refused(
 
 
 def test_stele_missing_is_red_by_name(
-    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    planted: SteleTree,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The launcher writes it, under the task's name, with no fix for a grant."""
-    planted.plant("ci.yml")
+    planted.plant(CI)
     no_stele(planted.tree / "bin", monkeypatch)
     expected = [
         "lint:caller-permissions: stele is not on PATH",
@@ -245,10 +160,12 @@ def test_stele_missing_is_red_by_name(
 
 
 def test_a_short_grant_is_red_with_the_fix(
-    planted: Planted, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    planted: SteleTree,
+    capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A FAIL from stele: its findings, its verdict, then the fix."""
-    planted.plant("ci.yml")
+    planted.plant(CI)
     planted.answer(FAIL, 1)
     planted.enter(monkeypatch)
     expected = [
@@ -262,9 +179,9 @@ def test_a_short_grant_is_red_with_the_fix(
     assert planted.logged() == [CALL]
 
 
-def test_a_pass_is_quiet(planted: Planted, capfd: pytest.CaptureFixture[str]) -> None:
+def test_a_pass_is_quiet(planted: SteleTree, capfd: pytest.CaptureFixture[str]) -> None:
     """A PASS from stele: its report alone, exit 0."""
-    planted.plant("ci.yml")
+    planted.plant(CI)
     assert run(capfd) == (
         0,
         ["lint:caller-permissions: stele: PASS"],
@@ -274,18 +191,18 @@ def test_a_pass_is_quiet(planted: Planted, capfd: pytest.CaptureFixture[str]) ->
 
 
 def test_every_workflow_is_one_call(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
+    planted: SteleTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Two workflows: one call, judging the tree's callers."""
-    planted.plant("ci.yml")
-    planted.plant("release.yml")
+    planted.plant(CI)
+    planted.plant(".github/workflows/release.yml")
     status, out, _err = run(capfd)
     assert (status, out) == (0, ["lint:caller-permissions: stele: PASS"])
     assert planted.logged() == [CALL]
 
 
 def test_an_argument_is_a_usage_error(
-    planted: Planted, capfd: pytest.CaptureFixture[str]
+    planted: SteleTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """An argument: argparse's exit 2, its usage and error; stele never runs.
 

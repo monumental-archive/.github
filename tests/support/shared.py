@@ -1,7 +1,7 @@
 """The utilities both suites share (#1508, #1514, #1684, #2177, #2706).
 
 The rule that holds every test, its process environment cleared and its
-directory held, is tests/conftest.py's hooks. What is here is what a
+directory held, is tests/conftest.py's. What is here is what a
 test of either suite asks for and needs no canon tree for: the
 environment a process it starts is given, the tools it runs, the
 stand-ins it plants, and their protocols. What reads the canon as a
@@ -27,11 +27,11 @@ An ALLOW-list on purpose. The deny-lists it replaced (drop `GIT_*`,
 drop the forge's and the runner's) kept everything else, and missed
 the next variable a job exported. A row that needs a variable states
 it in its overrides; a tool that needs one gets it in its extension,
-with why. tests/conftest.py's hooks clear every test's own process to
-this same environment, unasked; the `env` fixture (conftest.py, built
-by `environment` here) is for the processes a test starts: git, stele,
-a shell body, a tool. It names no tree to start the belt as: a task's
-file finds its own by MISE_TASK_DIR, which `task_run` gives it.
+with why. tests/conftest.py clears every test's own process to this same
+environment, unasked, by its hooks and its session fixture; the `env`
+fixture (conftest.py, built by `environment` here) is for the processes a
+test starts: git, stele, a shell body, a tool. It names no tree to start
+the belt as: a task's file finds its own by MISE_TASK_DIR, which `task_run` gives it.
 
 A test starts a tool by its bare name, as the belt starts one it does not
 pin (`subprocess.run(["git", ...])`): the child's PATH finds it, and a
