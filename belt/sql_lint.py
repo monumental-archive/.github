@@ -15,10 +15,11 @@ alone, `schema.snapshot.sql`, so nothing here starts the repository's cargo;
 not words is refused before sqlfluff runs.
 
 No SQL tracked is a skip; only snapshots tracked is a skip that says so.
-`lint` reds with a finding when sqlfluff does and otherwise counts what
-it linted; `fix` runs sqlfluff's non-interactive fixer on the fixer
-contract (#2496): sqlfluff's 1, violations left once the fixable ones
-are written, is 0, because what remains is lint:sql's to report; any
+`lint` reds with a finding, status 1, for sqlfluff's 1, violations, and
+with sqlfluff's own status where it could not judge (#3999), and otherwise
+counts what it linted; `fix` runs sqlfluff's non-interactive fixer on the
+fixer contract (#2496): sqlfluff's 1, violations left once the fixable
+ones are written, is 0, because what remains is lint:sql's to report; any
 other status is the task's, a config it cannot use among them (none
 there, or no dialect named: 2).
 
@@ -57,7 +58,7 @@ from belt import (
 from belt.skipped import skipped
 from belt.tree import MISE
 
-# sqlfluff fix's status for violations it left; its fixes are written.
+# sqlfluff's status for violations: what lint found, or what fix left.
 VIOLATIONS_LEFT = 1
 # The tool's arguments, per mode, before the config and the files.
 MODES = {"lint": ["lint"], "fix": ["fix"]}
@@ -127,7 +128,8 @@ def sqlfluff(mode: str, files: list[str], left: int, config: Path) -> int:
         with the count said.
 
     Raises:
-        findings.RefusedError: there is no sqlfluff, or `lint` found.
+        findings.RefusedError: there is no sqlfluff, or `lint` found
+            violations or could not judge.
 
     """
     argv = [
@@ -145,6 +147,8 @@ def sqlfluff(mode: str, files: list[str], left: int, config: Path) -> int:
     status = tool_run.over(argv, files)
     if mode == "fix":
         return 0 if status == VIOLATIONS_LEFT else status
+    if refused := tool_run.unjudged("sqlfluff", status, VIOLATIONS_LEFT):
+        raise refused
     if status != 0:
         raise findings.RefusedError(
             "findings above — run fix:sql for the fixable ones; the rest by hand"
@@ -159,8 +163,9 @@ def sqlfluff(mode: str, files: list[str], left: int, config: Path) -> int:
 def main(argv: list[str]) -> int:
     """Run sqlfluff over the tracked SQL the belt does not own.
 
-    A lint finding or no sqlfluff is `sqlfluff`'s refusal, and a
-    keyword-named column that is not a word `keyword_columns`'.
+    A lint finding, a sqlfluff that could not judge (its own status) or no
+    sqlfluff is `sqlfluff`'s refusal, and a keyword-named column that is not
+    a word `keyword_columns`'.
 
     Returns:
         0 on a skip or a pass, `fix`'s status from `sqlfluff`;

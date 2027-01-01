@@ -54,6 +54,7 @@ YAML = ["a.yml", "b.yaml"]
 FIX_MARKDOWN = (
     "findings above — run fix:markdown for the fixable ones; the rest by hand"
 )
+UNJUDGED_MARKDOWN = "rumdl exited 2: it could not judge every file, and says why above"
 FIX_PYTHON = "findings above — run fix:python for ruff's safe fixes; the rest by hand"
 FORMAT = "formatting differs from the org's — run fix:python"
 # What each planted file holds. No tool reads it, but lint:yaml's own
@@ -299,10 +300,21 @@ def test_a_red_rumdl_is_lint_markdown_s_refusal(
     ran: Ran, record: support.Record, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The report is rumdl's own; the task's one finding names the fixer."""
-    record(2)
+    record(1)
     assert (ran("lint:markdown", MARKDOWN), capfd.readouterr()) == (
         1,
         ("", f"lint:markdown: {FIX_MARKDOWN}\n"),
+    )
+
+
+def test_a_rumdl_that_did_not_judge_is_refused_by_its_status(
+    ran: Ran, record: support.Record, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Rumdl's 2 is no finding, and names no fixer (#3999)."""
+    record(2)
+    assert (ran("lint:markdown", MARKDOWN), capfd.readouterr()) == (
+        2,
+        ("", f"lint:markdown: {UNJUDGED_MARKDOWN}\n"),
     )
 
 

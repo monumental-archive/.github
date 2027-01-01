@@ -42,6 +42,9 @@ CHECK = (
     " the rest by hand\n"
 )
 FORMAT = "lint:python: formatting differs from the org's — run fix:python\n"
+UNJUDGED = (
+    "lint:python: ruff {} exited 2: it could not judge every file, and says why above\n"
+)
 CLEAN = '"""A clean module."""\n'
 # A project file uv reads, with nothing of ruff's in it.
 PROJECT = '[project]\nname = "validator"\nversion = "0.0.0"\n'
@@ -123,6 +126,27 @@ def test_a_ruff_config_is_linted_with_no_python_tracked(
     assert status == 1
     assert finding in out
     assert err == CHECK
+
+
+@pytest.mark.parametrize(
+    ("statuses", "err"),
+    [
+        pytest.param((2, 0), [UNJUDGED.format("check")], id="check"),
+        pytest.param((0, 2), [UNJUDGED.format("format")], id="format"),
+        pytest.param((2, 1), [UNJUDGED.format("check"), FORMAT], id="beside a finding"),
+    ],
+)
+def test_a_ruff_that_did_not_judge_is_refused_by_its_status(
+    statuses: tuple[int, int],
+    err: list[str],
+    linted: Callable[[dict[str, str]], int],
+    record: support.Record,
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """Ruff's 2 is no finding, and the other check still runs (#3999)."""
+    calls = record(*statuses)
+    status = linted({"a.py": CLEAN})
+    assert (status, len(calls), capfd.readouterr()) == (2, 2, ("", "".join(err)))
 
 
 def test_each_red_check_raises_its_refusal(

@@ -20,7 +20,9 @@ Usage:
   belt python-lint
 
 Exit 0 when both are clean; otherwise each red check's report, in
-ruff's words, then its refusal naming fix:python, status 1.
+ruff's words, then its refusal: one naming fix:python, status 1, for a
+check that reported findings, and ruff's own status for one that could
+not judge, a config it cannot read among the causes (#3999).
 """
 
 import argparse
@@ -29,6 +31,9 @@ from pathlib import Path
 from belt import decoded, findings, selections, tool_run
 from belt.skipped import Skip, skipped
 from belt.tree import MISE
+
+# ruff's status for findings, and for a file it would reformat.
+REPORTED = 1
 
 
 def has_ruff_table(pyproject: Path) -> bool:
@@ -85,17 +90,24 @@ def main(argv: list[str]) -> int:
         return skipped(files.why)
     config = str(MISE / "ruff.toml")
     refused: list[findings.RefusedError] = []
-    if tool_run.over(["ruff", "check", "--config", config], files) != 0:
-        refused.append(
-            findings.RefusedError(
-                "findings above — run fix:python for ruff's safe fixes;"
-                " the rest by hand"
+    for check, options, found in (
+        (
+            "check",
+            [],
+            "findings above — run fix:python for ruff's safe fixes; the rest by hand",
+        ),
+        (
+            "format",
+            ["--check"],
+            "formatting differs from the org's — run fix:python",
+        ),
+    ):
+        status = tool_run.over(["ruff", check, "--config", config, *options], files)
+        if status != 0:
+            refused.append(
+                tool_run.unjudged(f"ruff {check}", status, REPORTED)
+                or findings.RefusedError(found)
             )
-        )
-    if tool_run.over(["ruff", "format", "--config", config, "--check"], files) != 0:
-        refused.append(
-            findings.RefusedError("formatting differs from the org's — run fix:python")
-        )
     if refused:
         raise ExceptionGroup("lint:python is red", refused)
     return 0

@@ -14,7 +14,9 @@ itself lets through are red here, each measured on mypy 2.4.1
 
 A mypy that is not the belt's pin is red by name: a stale install would
 check against another version's rules. A delivered config that is
-missing is mypy's own refusal (`Cannot find config file`, exit 2).
+missing is mypy's own refusal (`Cannot find config file`, exit 2), and a
+mypy that could not judge ends the command with its status, no later run
+started (#3999).
 
 mypy is run once per environment the code runs in (#2229), each run
 resolving imports and the Python version from that environment's
@@ -35,7 +37,8 @@ would be one module are red by name, before mypy is asked.
     belt python-types
 
 Skips clean, by name, when no Python is tracked. Prints mypy's output
-on stdout and each refusal as a finding; exits 1 when any is red.
+on stdout and each refusal as a finding; exits 1 when any is red, and
+with mypy's own status when it could not judge.
 """
 
 import argparse
@@ -53,10 +56,14 @@ from belt import (
     python_roots,
     python_types_seams,
     selections,
+    tool_run,
     workflow_command,
 )
 from belt.skipped import skipped
 from belt.tree import MISE
+
+# mypy's status for type errors.
+REPORTED = 1
 
 
 def pinned(belt: Path) -> str:
@@ -104,7 +111,10 @@ def seams(files: list[str]) -> None:
 
 
 def check(cfg: Path, exe: str, files: list[str], roots: str) -> None:
-    """Run mypy once, on one interpreter, its output printed, a red run a finding."""
+    """Run mypy once, on one interpreter, its output printed, type errors a finding.
+
+    A mypy that could not judge them is `tool_run.unjudged`'s refusal.
+    """
     done = subprocess.run(
         ["mypy", "--config-file", str(cfg), "--python-executable", exe, *files],
         env={**os.environ, "MYPYPATH": roots},
@@ -118,11 +128,14 @@ def check(cfg: Path, exe: str, files: list[str], roots: str) -> None:
             "",
             f"mypy did not load {cfg} cleanly (above) — its defaults would be in force",
         )
-    if done.returncode != 0:
+    status = tool_run.status(done.returncode)
+    if refused := tool_run.unjudged("mypy", status, REPORTED):
+        raise refused
+    if status != 0:
         findings.finding(
             "",
-            f"mypy exited {done.returncode}; findings above, fixed in the"
-            " code, never by lowering a level",
+            f"mypy exited {status}; findings above, fixed in the code, never by"
+            " lowering a level",
         )
 
 
@@ -205,7 +218,8 @@ def main(argv: list[str]) -> int:
     """Type-check every tracked Python file on its own interpreter.
 
     Returns:
-        0 when every run is clean; 1 when any check is red.
+        0 when every run is clean; 1 when any check is red. A mypy that
+        could not judge is `check`'s refusal, with mypy's own status.
 
     """
     parser = argparse.ArgumentParser(
