@@ -127,7 +127,7 @@ jobs:
   # `digest` holds the host the compiler builds for. fail-fast off: one
   # platform's failed build never cancels another's.
   fuzz-build:
-    name: "build what the fuzz searches start from${{ matrix.where }}"
+    name: build what the fuzz searches start from${{ matrix.where }}
     needs: applies
     if: ${{ needs.applies.outputs.fuzz-build != 'false' }}
     runs-on: ${{ matrix.image }}

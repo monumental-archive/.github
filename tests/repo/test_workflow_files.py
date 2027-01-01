@@ -251,9 +251,13 @@ def test_audit_scheduled_has_no_workflows(planted: Planted) -> None:
         pytest.param(
             "repo-own-audits.yml",
             "audit",
-            "task",
+            "name",
             "",
-            {"audit:a": "audit:a", "audit:web:links": "audit:web:links"},
+            {
+                "audit:a": "audit:a",
+                "audit:web:links (linux-x64)": "audit:web:links",
+                "audit:web:links (linux-arm64)": "audit:web:links",
+            },
             id="own-audits",
         ),
         pytest.param(
@@ -263,17 +267,23 @@ def test_audit_scheduled_has_no_workflows(planted: Planted) -> None:
             "fuzz search survives a bounded run: ",
             {
                 "fuzz-parse": "fuzz search survives a bounded run: fuzz-parse",
-                "fuzz-render": "fuzz search survives a bounded run: fuzz-render",
+                "fuzz-render (linux-x64)": (
+                    "fuzz search survives a bounded run: fuzz-render"
+                ),
+                "fuzz-render (linux-arm64)": (
+                    "fuzz search survives a bounded run: fuzz-render"
+                ),
             },
             id="deep-tests",
         ),
     ],
 )
-def test_no_scheduled_matrix_over_different_checks_carries_a_bracketed_name(
+def test_each_check_of_a_scheduled_matrix_is_read_as_one_on_every_platform(
     workflow: str, job: str, key: str, opening: str, checks: dict[str, str]
 ) -> None:
-    """Each leg's name, as the report job reads it, is its own check's (#3305).
+    """Each leg's name, as the report job reads it, is its check's (#3305, #3910).
 
+    Two checks are never one, and one check's platforms are never two.
     What opens the name is what the report takes a skipped matrix to
     hide. Only the own-audit job's opens with its expression: it is
     skipped where no task is defined, or where the listing failed and
