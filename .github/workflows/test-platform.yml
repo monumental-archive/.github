@@ -212,15 +212,16 @@ jobs:
           SAVED: ${{ steps.tool-cache.outputs.cache-primary-key }}
         run: mise run belt -- gate-cache-prune "${SAVED}"
 
-      # The archive, which is compressed already, and the cargo options it was
-      # built with, which each shard holds its own command to (#4014).
+      # The archive, which is compressed already, and what it was built with,
+      # the cargo options and the values of the command, which each shard holds
+      # its own command to (#4014).
       - name: Hand the build to its shards
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.archive }}
           path: |
             ${{ runner.temp }}/test-build.tar.zst
-            ${{ runner.temp }}/test-build.tar.zst.cargo.json
+            ${{ runner.temp }}/test-build.tar.zst.json
           compression-level: 0
           if-no-files-found: error
           retention-days: 1

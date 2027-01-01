@@ -52,8 +52,10 @@ write (belt/shard_times.py reads each). Each runner in its own terms:
               (#4014). nextest takes none of cargo's own options beside
               it (CARGO_VALUED, CARGO_SWITCHES): `pack` gave the build
               those of the one command it was handed, and wrote them
-              beside it (`options_file`), and a command that names others
-              is refused, since it would run a build it did not ask for.
+              beside it with the values set on that command
+              (`build_file`). `measured` has `hold_build` refuse a
+              command that differs in either, since it would run a build
+              it did not ask for.
     pytest    no shard of its own (#2177): a run is `pytest …`. The
               population is the test files its own arguments collect, on
               the belt's pytest environment (`--collect-only
@@ -109,7 +111,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from belt import (
     cargo_workspace,
@@ -480,8 +482,7 @@ def nextest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
 
     Its listing builds every test, so in `env`, the one the command will
     run in, that build is the run's own (#3390). Where `env` names a
-    packed build, both read that one and build nothing (#3384), once it is
-    known to be the one the command names (#4014).
+    packed build, both read that one and build nothing (#3384).
 
     Returns:
         The command with the profile that selects this shard's tests;
@@ -500,9 +501,7 @@ def nextest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
         )
     words = run.rest
     if archive := env.get(shard.ARCHIVE):
-        cargo, own = nextest_parted(run.rest)
-        hold_build(cargo, archive)
-        words = [*unpacked(archive, env), *own]
+        words = [*unpacked(archive, env), *nextest_parted(run.rest)[1]]
     listing = [*run.head, "list", *words, "--message-format", "json"]
     every = matching(run_out(listing, env))
     mine = shard.dealt(every, k, n)
@@ -558,17 +557,46 @@ def packable(command: Sequence[str]) -> Run:
     return run
 
 
-def options_file(archive: str) -> Path:
+class Build(NamedTuple):
+    """What a nextest command asks to have built (#4014)."""
+
+    # cargo's own options, as they are written.
+    cargo: list[str]
+    # Every value set on the command, read by cargo or not: a build script
+    # may read any name, so no list says which decide a build.
+    values: dict[str, str]
+
+    def shown(self) -> str:
+        """Write it for a refusal.
+
+        Returns:
+            Each `NAME=value`, then cargo's options.
+
+        """
+        return " ".join([*(f"{n}={v}" for n, v in self.values.items()), *self.cargo])
+
+
+def build_of(run: Run, values: dict[str, str]) -> Build:
+    """Read the build a nextest run asks for, `values` the ones set on it.
+
+    Returns:
+        The build.
+
+    """
+    return Build(nextest_parted(run.rest)[0], values)
+
+
+def build_file(archive: str) -> Path:
     """Name the file that says what a packed build is a build of (#4014).
 
     Returns:
-        The file beside the archive: cargo's own options, as a JSON list.
+        The file beside the archive: a Build, as a JSON object.
 
     """
-    return Path(f"{archive}.cargo.json")
+    return Path(f"{archive}.json")
 
 
-def pack(command: Sequence[str], archive: str) -> list[str]:
+def pack(command: Sequence[str], values: dict[str, str], archive: str) -> list[str]:
     """Make a nextest run the build its platform's test tasks run from (#3384).
 
     What is built is written beside the archive, for `hold_build`.
@@ -579,30 +607,39 @@ def pack(command: Sequence[str], archive: str) -> list[str]:
 
     """
     run = packable(command)
-    cargo, _ = nextest_parted(run.rest)
-    options_file(archive).write_text(json.dumps(cargo))
-    return [*run.head, "archive", *cargo, "--archive-file", archive]
+    build = build_of(run, values)
+    build_file(archive).write_text(json.dumps(build._asdict()))
+    return [*run.head, "archive", *build.cargo, "--archive-file", archive]
 
 
-def hold_build(cargo: list[str], archive: str) -> None:
-    """Hold a command's cargo options to those its packed build was made with.
+def hold_build(command: Sequence[str], values: dict[str, str], archive: str) -> None:
+    """Hold what a command asks to have built to what its packed build is.
 
     Raises:
         findings.RefusedError: they differ, naming both (#4014).
 
     """
-    path = options_file(archive)
-    written = decoded.as_array(decoded.json_file(path), str(path))
-    built = [decoded.as_str(word, str(path)) for word in written]
-    if cargo != built:
+    asked = build_of(packable(command), values)
+    path = build_file(archive)
+    where = str(path)
+    written = decoded.as_object(decoded.json_file(path), where)
+    cargo = decoded.as_array(written.get("cargo"), f"{where}: cargo")
+    named = decoded.as_object(written.get("values"), f"{where}: values")
+    built = Build(
+        [decoded.as_str(word, f"{where}: cargo") for word in cargo],
+        {n: decoded.as_str(v, f"{where}: {n}") for n, v in named.items()},
+    )
+    if asked != built:
         raise findings.RefusedError(
-            f"the command's cargo options are `{' '.join(cargo)}`, and the build"
-            f" it is handed was made with `{' '.join(built)}`",
+            f"the command asks for the build `{asked.shown()}`, and the one it is"
+            f" handed was made with `{built.shown()}`",
             [
                 (
-                    "the test tasks that run from a platform's build name the same"
-                    " cargo options, in the same order, and choose their tests by"
-                    " nextest's own -E"
+                    "the test tasks that run from a platform's build set the same"
+                    " values on their commands and name the same cargo options, in"
+                    " the same order, and choose their tests by nextest's own -E; a"
+                    " task that needs another build drops"
+                    f" `{mise_config.PLATFORM_BUILD}`"
                 )
             ],
         )
@@ -857,8 +894,7 @@ def share(
     """Hand the command's runner this shard.
 
     `env` is the environment the command will run in, and its listing runs
-    in it. One that names a packed build is a nextest run's alone, as the
-    build is (`packable`).
+    in it.
 
     Returns:
         The command with its share, in the spelling it was given.
@@ -867,7 +903,7 @@ def share(
         findings.RefusedError: the command runs none of the four runners.
 
     """
-    run = packable(command) if env.get(shard.ARCHIVE) else runner(command)
+    run = runner(command)
     if run is None:
         raise findings.RefusedError(
             f"shard {k}/{n}: `{' '.join(command)}` runs no runner the belt can"

@@ -124,10 +124,13 @@ executable form:
    `# gate: platform-build` (#4014). In the gate, the tasks that say so are
    built once on each platform, and each runs that build and compiles
    nothing. Such a task runs `measured cargo nextest run`. All of them name
-   the same cargo options, in the same order, and each chooses its tests in
+   the same cargo options, in the same order, and set the same values on the
+   command (`measured env NAME=value …`), and each chooses its tests in
    nextest's own words (`-E 'binary(=conformance_jxl)'`), never in cargo's
    (`--test conformance_jxl`): a task that names another build is red, and the
-   refusal shows both. Doc tests are no part of a nextest build, so
+   refusal shows both. Any value can decide a build, so a task whose command
+   sets one the others do not carries no such line, and keeps a build of its
+   own. Doc tests are no part of a nextest build, so
    `test:doc` carries no such line. Where the whole test leg is one job, the
    line changes nothing.
 

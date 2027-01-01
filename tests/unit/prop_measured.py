@@ -371,6 +371,7 @@ def became(tree: Tree, root: Path, command: list[str]) -> Became | str:
         patched.setattr(os, "execvpe", recorded)
         patched.setattr(measured, "follow_go", followed.append)
         patched.setattr(shard_runner, "share", lambda *_: SHARED)
+        patched.setattr(shard_runner, "hold_build", lambda *_: None)
         patched.setattr(pytest_env, "python", lambda: VENV)
         try:
             status = launcher.ended(lambda: measured.main(command))

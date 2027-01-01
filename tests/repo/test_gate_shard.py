@@ -154,7 +154,7 @@ def test_a_planted_trees_marked_task_is_packed(
 
 
 def test_a_platforms_build_is_kept_with_what_it_is_a_build_of() -> None:
-    """Each shard holds its command to the options beside the archive (#4014)."""
+    """Each shard holds its command to what is beside the archive (#4014)."""
     document = workflow_yaml.document(WORKFLOWS / "test-platform.yml")
     build, shards = (workflow_yaml.jobs(document)[job] for job in ("build", "shards"))
     [archive] = {
@@ -170,7 +170,7 @@ def test_a_platforms_build_is_kept_with_what_it_is_a_build_of() -> None:
     ]
     assert str(kept).split("\n") == [
         f"{archive}",
-        str(shard_runner.options_file(str(archive))),
+        str(shard_runner.build_file(str(archive))),
         "",
     ]
 

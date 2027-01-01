@@ -839,7 +839,7 @@ def test_cargos_options_are_told_from_nextests(line: str, cargo: str, own: str) 
 def test_a_build_of_no_nextest_run_is_refused(line: str) -> None:
     """No runner, and another one: only nextest packs a build (#3384)."""
     with pytest.raises(findings.RefusedError, match=r".") as refused:
-        shard_runner.pack(line.split(), "/kept/build.tar.zst")
+        shard_runner.pack(line.split(), {}, "/kept/build.tar.zst")
     assert str(refused.value) == (
         f"`{line}` is no `cargo nextest run`, whose build is the only one the belt"
         " can pack, for a test task whose file says `# gate: platform-build` or that"
@@ -851,55 +851,88 @@ def test_a_build_of_no_nextest_run_is_refused(line: str) -> None:
 def test_a_task_handed_a_build_it_cannot_run_is_refused(line: str) -> None:
     """A packed task that is not the one that built: in the same words (#4014)."""
     with pytest.raises(findings.RefusedError, match=r".") as built:
-        shard_runner.pack(line.split(), "/kept/build.tar.zst")
-    env = {shard.ARCHIVE: "/kept/build.tar.zst"}
+        shard_runner.pack(line.split(), {}, "/kept/build.tar.zst")
     with pytest.raises(findings.RefusedError, match=r".") as handed:
-        shard_runner.share(line.split(), 1, 1, env)
+        shard_runner.hold_build(line.split(), {}, "/kept/build.tar.zst")
     assert str(handed.value) == str(built.value)
 
 
+RUN = ["cargo", "nextest", "run"]
+
+
 @pytest.mark.parametrize(
-    ("asked", "said"),
+    ("asked", "values", "said"),
     [
-        ("--workspace --test it", "--workspace --test it"),
-        ("-E all()", ""),
-        ("--locked --workspace", "--locked --workspace"),
+        ("--workspace --test it", {"A": "1"}, "A=1 --workspace --test it"),
+        ("-E all()", {"A": "1"}, "A=1"),
+        ("--locked --workspace", {"A": "1"}, "A=1 --locked --workspace"),
+        (
+            "--workspace --locked",
+            {"A": "1", "RUSTFLAGS": "-Cx"},
+            "A=1 RUSTFLAGS=-Cx --workspace --locked",
+        ),
+        ("--workspace --locked", {"A": "2"}, "A=2 --workspace --locked"),
+        ("--workspace --locked", {}, "--workspace --locked"),
     ],
-    ids=["one more", "none", "another order"],
+    ids=[
+        "one option more",
+        "no option",
+        "another order",
+        "one value more",
+        "another value",
+        "no value",
+    ],
 )
-def test_a_command_of_another_build_is_refused_by_both_their_options(
-    asked: str, said: str, tmp_path: Path
+def test_a_command_of_another_build_is_refused_by_what_both_ask(
+    asked: str, values: dict[str, str], said: str, tmp_path: Path
 ) -> None:
-    """It would run a build it did not ask for, and nothing is started (#4014)."""
+    """It would run a build it did not ask for: options and values, whole (#4014)."""
     archive = str(tmp_path / "build.tar.zst")
-    run = ["cargo", "nextest", "run"]
-    shard_runner.pack([*run, "--workspace", "--locked", "--no-fail-fast"], archive)
+    own = [*RUN, "--workspace", "--locked", "--no-fail-fast"]
+    shard_runner.pack(own, {"A": "1"}, archive)
     with pytest.raises(findings.RefusedError, match=r".") as refused:
-        shard_runner.share([*run, *asked.split()], 1, 1, {shard.ARCHIVE: archive})
+        shard_runner.hold_build([*RUN, *asked.split()], values, archive)
     assert str(refused.value) == (
-        f"the command's cargo options are `{said}`, and the build it is handed was"
-        " made with `--workspace --locked`"
+        f"the command asks for the build `{said}`, and the one it is handed was made"
+        " with `A=1 --workspace --locked`"
     )
     [remedy] = refused.value.detail
     assert remedy == (
-        "the test tasks that run from a platform's build name the same cargo"
-        " options, in the same order, and choose their tests by nextest's own -E"
+        "the test tasks that run from a platform's build set the same values on their"
+        " commands and name the same cargo options, in the same order, and choose"
+        " their tests by nextest's own -E; a task that needs another build drops"
+        " `# gate: platform-build`"
     )
 
 
+def test_a_command_of_the_same_build_is_held_and_let_go(tmp_path: Path) -> None:
+    """Its own tests and another order of its values ask for no other build."""
+    archive = str(tmp_path / "build.tar.zst")
+    shard_runner.pack([*RUN, "--locked"], {"A": "1", "B": ""}, archive)
+    asked = [*RUN, "-E", "all()", "--locked"]
+    shard_runner.hold_build(asked, {"B": "", "A": "1"}, archive)
+
+
 @pytest.mark.parametrize(
-    ("text", "why"), [('"--locked"', "is not a list"), ("[1]", "is not a string")]
+    ("text", "why"),
+    [
+        ("[]", " is not an object"),
+        ('{"values": {}}', ": cargo is not a list"),
+        ('{"cargo": [1], "values": {}}', ": cargo is not a string"),
+        ('{"cargo": []}', ": values is not an object"),
+        ('{"cargo": [], "values": {"A": 1}}', ": A is not a string"),
+    ],
 )
-def test_a_builds_options_off_their_shape_are_refused_by_file(
+def test_a_builds_file_off_its_shape_is_refused_by_its_name(
     text: str, why: str, tmp_path: Path
 ) -> None:
     """No build is taken for the one a command names on a file nobody can read."""
     archive = str(tmp_path / "build.tar.zst")
-    path = shard_runner.options_file(archive)
+    path = shard_runner.build_file(archive)
     path.write_text(text)
     with pytest.raises(decoded.UndecodableError, match=r".") as refused:
-        shard_runner.hold_build(["--locked"], archive)
-    assert str(refused.value) == f"{path} {why}"
+        shard_runner.hold_build(RUN, {}, archive)
+    assert str(refused.value) == f"{path}{why}"
 
 
 @pytest.mark.usefixtures("machine_pins")
@@ -917,7 +950,7 @@ def test_a_shard_lists_and_runs_the_packed_build(
     """
     archive = str(tmp_path / "build.tar.zst")
     asked = ["cargo", "nextest", "run", "--workspace", "-E", "package(beta)"]
-    packing = shard_runner.pack(asked, archive)
+    packing = shard_runner.pack(asked, {}, archive)
     assert packing == [
         *("cargo", "nextest", "archive", "--workspace", "--archive-file", archive)
     ]

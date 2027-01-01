@@ -117,18 +117,20 @@ the leg is split and its shard where it has several. `plan` and `plan
 mutants` print the first test row's as `test-slot`, so the jobs that
 mutate Go restore the entry the test leg saves, in either workflow.
 
-A PLATFORM'S PACKED TEST TASKS ARE BUILT ONCE (#3384, #4014). A test task
-is packed where its own file carries the line `# gate: platform-build`
-(belt/mise_config.py's PLATFORM_BUILD), and, in a tree that tracks a crate,
-where it is on several shards. A platform with a packed task has one row
-more, which builds the tests and packs them (belt/shard.py's ARCHIVE), and
-each row of a packed task, one on one runner included, runs its share of
-that build and compiles nothing. The plan still reads no command: the build
-row runs the first packed task, whose command says what is built; every
-other command is held to name the same build, and a task that runs no
-nextest is refused where its build is asked for (belt/shard_runner.py's
-`hold_build` and `packable`). A leg that is one row in all shares its build
-with none, and stays `ci:test`, marked or not.
+A PLATFORM'S PACKED TEST TASKS ARE BUILT ONCE (#3384, #4014). A test
+task is packed where its own file carries the line
+`# gate: platform-build` (belt/mise_config.py's PLATFORM_BUILD), and, in
+a tree that tracks a crate, where it is on several shards. A platform with a
+packed task has one row more, which builds the tests and packs them
+(belt/shard.py's ARCHIVE), and each row of a packed task, one on one
+runner included, runs its share of that build and compiles nothing. The
+plan still reads no command: the build row runs the first packed task,
+whose command, its cargo options and the values set on it, says what is
+built; every other command is held to name the same build, and a task
+that runs no nextest is refused where its build is asked for
+(belt/shard_runner.py's `hold_build` and `packable`). A leg that is one
+row in all shares its build with none, and stays `ci:test`, marked or
+not.
 
 No row of a matrix can wait for another, so each row names its `job`
 (JOBS): `legs` are the `gate` job's, and `builds` and `shards` the two of

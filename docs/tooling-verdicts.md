@@ -3945,8 +3945,11 @@ A platform's tests are built once for every task split across runners
 (`--archive-file`), so the plan gives each platform one build row, and each
 shard runs the share the belt deals it from that build and compiles nothing.
 nextest takes none of cargo's own options beside an archive, so the belt
-writes the ones the build was made with beside it, and refuses a task whose
-command names others: such tasks choose their tests by `-E`. Probed, nextest
+writes the ones the build was made with beside it, and every value set on the
+command (`measured env RUSTFLAGS=…`), and refuses a task whose command has
+others: such tasks choose their tests by `-E`. The values are compared whole,
+with no list of the names cargo reads, since a build script can read any.
+Probed, nextest
 0.9.154 on a workspace of two test binaries and a program one of them
 starts: with the target directory moved away, a run from the archive started
 that program and compiled nothing. nextest unpacks into a temporary directory
