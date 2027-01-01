@@ -7,28 +7,21 @@ wrote. The helper's rows on a stub `psql` are
 tests/unit/test_plpgsql_coverage.py's.
 """
 
-import os
-import subprocess
-import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import pytest
 
 from belt import coverage_floor as cf
-from belt import fetch_images, launcher
+from belt import launcher
 from belt import plpgsql_coverage as pc
-from belt.decoded import as_object, as_str, load_toml
 from tests.repo import support as repo_support
 from tests.support.plpgsql_coverage import TASK, as_the_child, totals
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable
     from pathlib import Path
-
-    from tests.support import shared as support
 
 
 @pytest.fixture
@@ -40,8 +33,6 @@ def _task(as_task: Callable[[str], None]) -> None:
 pytestmark = pytest.mark.usefixtures("_task")
 
 CANON = repo_support.CANON
-# The database the real rows start (#2163): the org's image, digest-pinned.
-IMAGE_PIN = CANON / "docker" / "plpgsql-coverage-image.toml"
 # The image's own preloads, then the extension's, and the profiler on.
 POSTGRES = (
     "postgres",
@@ -50,8 +41,6 @@ POSTGRES = (
     "-c",
     "plpgsql_check.profiler=on",
 )
-# Seconds the database may take to start; its image is already fetched.
-READY = 120
 
 # The fixture schema every real database is built from: one function
 # with two branches, clean under every static check plpgsql_check has.
@@ -112,17 +101,6 @@ $$;
 """
 
 
-def pinned_image() -> str:
-    """Read the image the real rows run on.
-
-    Returns:
-        The image reference, tag and digest.
-
-    """
-    pin = as_object(load_toml(IMAGE_PIN.read_bytes()), "the pin")
-    return as_str(pin["image"], "the pin's image")
-
-
 # The leg on a real Postgres with plpgsql_check (#2163).
 #
 # One container from the digest-pinned org image serves every row;
@@ -130,164 +108,33 @@ def pinned_image() -> str:
 # profile (plpgsql_check keys its profile by database).
 
 
-@dataclass(frozen=True)
-class Server:
-    """The container a module's real-database rows share."""
-
-    container: str
-    make_env: support.Env
-
-    def environment(self) -> dict[str, str]:
-        """Build the environment the container's clients run in.
-
-        Returns:
-            The `env` fixture's, with docker reachable.
-
-        """
-        return self.make_env(tools=("docker",), MISE_TASK_NAME=TASK)
-
-    def client(self) -> list[str]:
-        """Name the client a container-hosted suite's teardown names (#2114).
-
-        Returns:
-            The client's words.
-
-        """
-        return [
-            "docker",
-            *("exec", "-i", self.container, "psql"),
-            *("-h", "127.0.0.1", "-U", "postgres"),
-        ]
-
-    def sql(self, database: str, text: str) -> str:
-        """Run SQL in one database, as the suite does.
-
-        Returns:
-            What psql printed.
-
-        """
-        done = subprocess.run(
-            [
-                *self.client(),
-                *("-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1"),
-                *("-d", database),
-            ],
-            input=text,
-            env=self.environment(),
-            capture_output=True,
-            text=True,
-        )
-        assert done.returncode == 0, done.stderr
-        return done.stdout
-
-    def database(self, *schema: str) -> str:
-        """Make a database of the row's from the fixture schema.
-
-        Returns:
-            Its name.
-
-        """
-        name = f"row_{os.urandom(6).hex()}"
-        self.sql("postgres", f"CREATE DATABASE {name};")
-        self.sql(name, "".join(schema or (FIXTURE,)))
-        return name
-
-    def ready(self) -> None:
-        """Wait until the database takes connections over TCP.
-
-        Raises:
-            AssertionError: it took no connection in time.
-
-        """
-        # Over TCP: the image's first start serves its socket only while
-        # it initialises, then restarts; the TCP listener is the last one.
-        for _ in range(READY * 2):
-            ready = subprocess.run(
-                [
-                    "docker",
-                    "exec",
-                    self.container,
-                    "pg_isready",
-                    "-q",
-                    *("-h", "127.0.0.1", "-U", "postgres"),
-                ],
-                env=self.environment(),
-                capture_output=True,
-            )
-            if ready.returncode == 0:
-                return
-            time.sleep(0.5)
-        msg = f"the database took no connection within {READY} s"
-        raise AssertionError(msg)
-
-    def remove(self) -> None:
-        """Remove the container and its databases with it."""
-        subprocess.run(
-            ["docker", "rm", "--force", self.container],
-            env=self.environment(),
-            capture_output=True,
-        )
-
-
 @pytest.fixture(scope="module")
-def server(env: support.Env) -> Iterator[Server]:
-    """Fetch the image, start the database, remove it after.
+def server_command() -> tuple[str, ...]:
+    """Start the shared server with the profiler on (tests/repo/conftest.py).
 
-    The start never pulls, so one that fails is never a fetch (#3227):
-    an image the registry does not give is `fetch`'s refusal, by name.
-
-    Yields:
-        The server, once it takes connections.
-
-    Raises:
-        AssertionError: it did not start, or took no connection in
-            time; docker's own words are the message.
+    Returns:
+        The command the container runs.
 
     """
-    up = Server(f"plpgsql-coverage-{os.getpid()}-{os.urandom(4).hex()}", env)
-    image = pinned_image()
-    fetch_images.fetch([image], up.environment())
-    started = subprocess.run(
-        [
-            "docker",
-            "run",
-            *("--pull", "never"),
-            "--detach",
-            "--rm",
-            "--name",
-            up.container,
-            "--env",
-            "POSTGRES_HOST_AUTH_METHOD=trust",
-            image,
-            *POSTGRES,
-        ],
-        env=up.environment(),
-        capture_output=True,
-        text=True,
-    )
-    if started.returncode != 0:
-        msg = f"the database did not start: {started.stderr}"
-        raise AssertionError(msg)
-    try:
-        up.ready()
-        yield up
-    finally:
-        up.remove()
+    return POSTGRES
 
 
 @pytest.fixture
-def served(server: Server, monkeypatch: pytest.MonkeyPatch) -> Server:
+def served(
+    server: repo_support.Server, monkeypatch: pytest.MonkeyPatch
+) -> repo_support.Server:
     """Run the row as the teardown does, against the real database.
 
     Returns:
         The server.
 
     """
-    as_the_child(monkeypatch, server.environment(), CANON)
+    task = {"MISE_TASK_NAME": TASK}
+    as_the_child(monkeypatch, server.environment() | task, CANON)
     return server
 
 
-def teardown(server: Server, database: str) -> list[str]:
+def teardown(server: repo_support.Server, database: str) -> list[str]:
     """Name the teardown's collect from one real database.
 
     Returns:
@@ -297,27 +144,27 @@ def teardown(server: Server, database: str) -> list[str]:
     return ["collect", f"dbname={database}", "--", *server.client()]
 
 
-def two_databases(server: Server) -> tuple[str, str]:
+def two_databases(server: repo_support.Server) -> tuple[str, str]:
     """Run a different branch of sign in each of two databases.
 
     Returns:
         The two databases.
 
     """
-    ahead, behind = server.database(), server.database()
+    ahead, behind = server.database(FIXTURE), server.database(FIXTURE)
     server.sql(ahead, "SELECT public.sign(1);")
     server.sql(behind, "SELECT public.sign(-1);")
     return ahead, behind
 
 
 def test_two_databases_merge_to_one_database_running_both(
-    served: Server,
+    served: repo_support.Server,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """Each branch in its own database reads as one database running both."""
-    both = served.database()
+    both = served.database(FIXTURE)
     served.sql(both, "SELECT public.sign(1); SELECT public.sign(-1);")
     alone, two = tmp_path / "alone", tmp_path / "two"
     monkeypatch.setenv("ORG_PLPGSQL_COVERAGE", str(alone))
@@ -339,7 +186,7 @@ def test_two_databases_merge_to_one_database_running_both(
 
 
 def test_coverage_check_holds_the_branch_floor_over_two_databases(
-    served: Server,
+    served: repo_support.Server,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
@@ -376,7 +223,7 @@ def test_coverage_check_holds_the_branch_floor_over_two_databases(
 
 
 def test_the_branches_counted_are_the_extensions_own(
-    served: Server,
+    served: repo_support.Server,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
@@ -400,10 +247,10 @@ def test_the_branches_counted_are_the_extensions_own(
 
 
 def test_two_concurrent_collects_leave_two_reports(
-    served: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    served: repo_support.Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Teardowns at the same moment write a report each."""
-    ahead, behind = served.database(), served.database()
+    ahead, behind = served.database(FIXTURE), served.database(FIXTURE)
     reports = tmp_path / "reports"
     monkeypatch.setenv("ORG_PLPGSQL_COVERAGE", str(reports))
     client = tuple(served.client())
@@ -415,7 +262,7 @@ def test_two_concurrent_collects_leave_two_reports(
 
 
 def test_a_function_no_database_runs_is_red_by_name(
-    served: Server,
+    served: repo_support.Server,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
@@ -489,7 +336,7 @@ $$;
 """
 
 
-def collected(served: Server, database: str, reports: Path) -> pc.Report:
+def collected(served: repo_support.Server, database: str, reports: Path) -> pc.Report:
     """Collect one real database and read the report it wrote.
 
     Returns:
@@ -504,7 +351,7 @@ def collected(served: Server, database: str, reports: Path) -> pc.Report:
 
 
 def test_a_name_with_a_tab_or_a_newline_reads_intact(
-    served: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    served: repo_support.Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Each is a reading under its exact signature, never a failed listing."""
     reports = tmp_path / "reports"
@@ -517,7 +364,7 @@ def test_a_name_with_a_tab_or_a_newline_reads_intact(
 
 
 def test_one_function_whose_check_raises_leaves_the_others_read(
-    served: Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    served: repo_support.Server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The raising function is unreadable by the extension's words alone.
 

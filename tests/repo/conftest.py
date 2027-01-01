@@ -9,21 +9,26 @@ suite's alone, so a unit row cannot reach the tree:
   with nothing of its own to set up or tear down, so each is
   session-scoped, which a Hypothesis property can take too;
 - `task_run`: how mise runs a belt task's file (#1934, #2189), for a
-  row that runs the task itself.
+  row that runs the task itself;
+- `server`: a real Postgres in a container, one a module (#2163, #3959),
+  started with what the module's `server_command` names.
 """
 
 from __future__ import annotations
 
+import os
+import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
+from belt import fetch_images
 from tests.repo import support as repo_support
 from tests.support import shared as support
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterator, Mapping
 
     from tests.support import standins
 
@@ -145,3 +150,66 @@ def task_run(
         return repo_support.TaskRun([bash, str(path)], env)
 
     return run
+
+
+@pytest.fixture(scope="module")
+def server_command() -> tuple[str, ...]:
+    """Name what the module's server container runs: the image's own command.
+
+    A module whose rows need the server started otherwise defines a
+    fixture of this name.
+
+    Returns:
+        The command's words.
+
+    """
+    return ()
+
+
+@pytest.fixture(scope="module")
+def server(
+    env: support.Env, server_command: tuple[str, ...]
+) -> Iterator[repo_support.Server]:
+    """Fetch the image, start the database, remove it after.
+
+    The start never pulls, so one that fails is never a fetch (#3227):
+    an image the registry does not give is `fetch`'s refusal, by name.
+
+    Yields:
+        The server, once it takes connections.
+
+    Raises:
+        AssertionError: it did not start, or took no connection in
+            time; docker's own words are the message.
+
+    """
+    name = f"canon-postgres-{os.getpid()}-{os.urandom(4).hex()}"
+    up = repo_support.Server(name, env)
+    image = repo_support.pinned_image()
+    fetch_images.fetch([image], up.environment())
+    started = subprocess.run(
+        [
+            "docker",
+            "run",
+            *("--pull", "never"),
+            "--detach",
+            "--rm",
+            "--name",
+            up.container,
+            "--env",
+            "POSTGRES_HOST_AUTH_METHOD=trust",
+            image,
+            *server_command,
+        ],
+        env=up.environment(),
+        capture_output=True,
+        text=True,
+    )
+    if started.returncode != 0:
+        msg = f"the database did not start: {started.stderr}"
+        raise AssertionError(msg)
+    try:
+        up.ready()
+        yield up
+    finally:
+        up.remove()
