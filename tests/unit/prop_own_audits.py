@@ -1,8 +1,10 @@
 """own_audits.py's matrix, on the tasks any repository could define.
 
 - `main` (V): the audits listed are those the root config and `mise-tasks`
-  define, by the name each has there, the config's over the file's; none
-  that is hidden, none of a belt audit's name, none from an untracked file.
+  define, by the name each has there, the config's over the file's, each on
+  every Linux platform `shards.toml` names and on the default where it names
+  none, no two rows of one name; none that is hidden, none of a belt audit's
+  name, none from an untracked file.
 - `main` (R): a root config that is any TOML at all is a matrix or a
   refusal that names it.
 
@@ -18,7 +20,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from belt import mise_config, own_audits
+from belt import gate_table, mise_config, own_audits
 from tests.support import prop_toml, trees
 from tests.support.ended import ended
 from tests.support.workflow_command import read_back, runner_in
@@ -30,6 +32,11 @@ HIDDEN = st.sampled_from([True, False, None])
 TASKS = st.dictionaries(st.sampled_from(NAMES), HIDDEN)
 # As files, no name is the directory of another.
 FILES = st.dictionaries(st.sampled_from([n for n in NAMES if n != "audit"]), HIDDEN)
+# The platforms `shards.toml` names; none is a tree without the file.
+PLATFORMS = st.lists(
+    st.sampled_from(["linux-x64", "linux-arm64", "macos-arm64", "windows-x64"]),
+    unique=True,
+)
 
 
 def body(*, hide: bool | None) -> str:
@@ -61,11 +68,13 @@ def wrote() -> tuple[int, list[tuple[str, str]], str]:
         return status, read_back(runner.outputs()), err
 
 
-@given(TASKS, FILES)
+@given(TASKS, FILES, PLATFORMS)
 def test_the_visible_audits_of_the_repository_are_the_matrix(
-    tables: dict[str, bool | None], files: dict[str, bool | None]
+    tables: dict[str, bool | None],
+    files: dict[str, bool | None],
+    platforms: list[str],
 ) -> None:
-    """Sorted, one row each."""
+    """Sorted, one row each on each Linux platform."""
     stanzas: dict[str, object] = {
         name: {"run": "true"} | ({} if hide is None else {"hide": hide})
         for name, hide in tables.items()
@@ -73,16 +82,26 @@ def test_the_visible_audits_of_the_repository_are_the_matrix(
     planting = {"mise.toml": prop_toml.written({"tasks": stanzas})}
     for name, hide in files.items():
         planting[f"mise-tasks/{name.replace(':', '/')}"] = body(hide=hide)
+    if platforms:
+        planting[gate_table.FILE] = prop_toml.written({"platforms": platforms})
     untracked = {"mise-tasks/audit/untracked": body(hide=None)}
     with trees.standing(planting, untracked=untracked):
         status, found, err = wrote()
     belts = {name for name in mise_config.belt_tasks() if name.startswith("audit:")}
     assert "audit:mutants" in belts
+    linux = [each for each in platforms if each.startswith("linux-")] or ["linux-x64"]
+    images = gate_table.images()
     own = [
-        {"task": name}
+        {
+            "task": name,
+            "name": name if len(linux) == 1 else f"{name} ({platform})",
+            "image": images[platform],
+        }
         for name, hide in sorted({**files, **tables}.items())
         if name.startswith("audit:") and name not in belts and not hide
+        for platform in linux
     ]
+    assert len({row["name"] for row in own}) == len(own)
     said = "true" if own else "false"
     listed = json.dumps(own, separators=(",", ":"))
     assert (status, found, err) == (0, [("any", said), ("tasks", listed)], "")

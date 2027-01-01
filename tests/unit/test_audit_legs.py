@@ -5,7 +5,9 @@ tree, a Rust-only tree shaped like edtf, and a Go tree. What each
 command's first step reads is its own unit file's; here a row holds the
 job to that step's answer, its words and its refusal (#2885). The fuzz
 job's runner list (#1899) has rows of its own: every target a planted
-tree declares, each with the leg name the search reports it by. A fuzz
+tree declares, each with the leg name the search reports it by, on each
+Linux platform the tree names, as the repository's own audits are planned
+(#3910). A fuzz
 manifest or a `_test.go` the helper cannot read is the one refusal
 (#2706), written as an error annotation by `launcher.ended`.
 
@@ -23,7 +25,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import audit_legs, coverage_floor, decoded, findings, launcher
+from belt import (
+    audit_legs,
+    coverage_floor,
+    decoded,
+    findings,
+    gate_table,
+    launcher,
+    own_audits,
+)
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -84,6 +94,17 @@ def written(out: str) -> dict[str, str]:
 
     """
     return dict(line.split("=", 1) for line in out.splitlines())
+
+
+def matrix(outputs: dict[str, str], output: str) -> list[dict[str, object]]:
+    """Read one output as the workflow's `fromJSON` reads it.
+
+    Returns:
+        The matrix's rows.
+
+    """
+    rows = decoded.as_array(decoded.load_json(outputs[output].encode()), output)
+    return [decoded.as_object(row, output) for row in rows]
 
 
 # Plants a tree's files, tracks them, and stands in it.
@@ -228,6 +249,7 @@ def test_an_empty_tree_runs_no_job(asked: Asked) -> None:
             "typescript-properties": f"{none} fast-check in a tracked lockfile",
             "rust-properties": f"{none} tracked Cargo.lock locks proptest",
             "speed": f"{none} speed.toml tracked",
+            "fuzz-build": f"{none} Rust fuzz target is declared",
             "fuzz": f"{none} fuzz target is declared",
         },
         "repo-mutants": {
@@ -534,22 +556,89 @@ def test_two_bins_and_one_go_target_emit_three_entries(asked: Asked) -> None:
         "internal/policy/x_test.go": GO_FUZZ_TEST,
     }
     got = asked(files, "repo-deep-tests").outputs
-    entries = decoded.as_array(decoded.load_json(got["fuzz-targets"].encode()), "list")
-    got_entries: list[dict[str, object]] = [
-        decoded.as_object(e, "entry") for e in entries
-    ]
-    assert got_entries == [
-        {"kind": "rust", "target": "parse", "leg": "fuzz-parse"},
-        {"kind": "rust", "target": "roundtrip", "leg": "fuzz-roundtrip"},
+    image = gate_table.images()["linux-x64"]
+    assert matrix(got, "fuzz-targets") == [
+        {"kind": "rust", "target": "parse", "leg": "fuzz-parse", "image": image},
+        {
+            "kind": "rust",
+            "target": "roundtrip",
+            "leg": "fuzz-roundtrip",
+            "image": image,
+        },
         {
             "kind": "go",
             "target": "FuzzLoad",
             "leg": "fuzz-internal-policy-load",
             "package": "internal/policy",
             "module": ".",
+            "image": image,
         },
     ]
     assert got["fuzz"] == "true"
+
+
+# The platforms a repository's `shards.toml` names, and what each Linux one
+# adds to its rows' names (#3910).
+NAMED = [
+    pytest.param("", {"linux-x64": ""}, id="none"),
+    pytest.param('platforms = ["linux-x64"]\n', {"linux-x64": ""}, id="x64 alone"),
+    pytest.param(
+        'platforms = ["linux-x64", "macos-arm64", "linux-arm64"]\n',
+        {"linux-x64": " (linux-x64)", "linux-arm64": " (linux-arm64)"},
+        id="both",
+    ),
+]
+
+
+@pytest.mark.parametrize(("shards", "where"), NAMED)
+def test_each_target_is_searched_on_each_linux_platform(
+    shards: str, where: dict[str, str], go: dict[str, str], asked: Asked
+) -> None:
+    """A leg of each on each, and a build of Rust's on each, on its image."""
+    files = {**go, "fuzz/Cargo.toml": fuzz_manifest("parse"), "shards.toml": shards}
+    got = asked(files, "repo-deep-tests").outputs
+    images = gate_table.images()
+    searched: list[tuple[object, ...]] = [
+        (row["target"], row["leg"], row["image"]) for row in matrix(got, "fuzz-targets")
+    ]
+    assert searched == [
+        (target, f"{leg}{named}", images[platform])
+        for target, leg in (
+            ("parse", "fuzz-parse"),
+            ("FuzzLoad", "fuzz-internal-policy-load"),
+        )
+        for platform, named in where.items()
+    ]
+    assert got["fuzz-build"] == "true"
+    assert matrix(got, "fuzz-builds") == [
+        {"image": images[platform], "where": named} for platform, named in where.items()
+    ]
+
+
+@pytest.mark.parametrize(("shards", "where"), NAMED)
+def test_each_own_audit_runs_on_each_linux_platform(
+    shards: str, where: dict[str, str], planted: Planted, runner: Runner
+) -> None:
+    """A row of each on each, planned as the fuzz search's legs are."""
+    tasks = "".join(f'[tasks."audit:{name}"]\nrun = "true"\n' for name in ("b", "a"))
+    planted({"mise.toml": tasks, "shards.toml": shards})
+    assert own_audits.main([]) == 0
+    images = gate_table.images()
+    assert matrix(written(runner.outputs()), "tasks") == [
+        {"task": task, "name": f"{task}{named}", "image": images[platform]}
+        for task in ("audit:a", "audit:b")
+        for platform, named in where.items()
+    ]
+
+
+def test_a_tree_of_go_targets_alone_makes_no_rust_build(
+    go: dict[str, str], asked: Asked
+) -> None:
+    """The searches run, and the job that builds for Rust's is skipped (#3530)."""
+    got = asked(go, "repo-deep-tests")
+    assert (got.outputs["fuzz"], got.outputs["fuzz-build"]) == ("true", "false")
+    assert got.outputs["fuzz-builds"] == "[]"
+    assert got.reasons["fuzz-build"] == "skipped: no Rust fuzz target is declared"
 
 
 def test_a_tree_with_no_target_emits_an_empty_list(
@@ -680,16 +769,23 @@ def test_a_bad_call_names_the_command(
 def test_each_reason_and_the_list_are_printed_whole(
     planted: Planted, capfd: pytest.CaptureFixture[str], runner: Runner
 ) -> None:
-    """A reason per job on stderr; the list on stdout, compact JSON."""
+    """A reason per job on stderr, in order; each list its output, compact JSON."""
     planted({"fuzz/Cargo.toml": fuzz_manifest("parse")})
     assert audit_legs.main(["repo-deep-tests"]) == 0
     out, err = runner.outputs(), capfd.readouterr().err
-    jobs = [line.partition("=")[0] for line in out.splitlines()[:-1]]
+    outputs = written(out)
+    image = gate_table.images()["linux-x64"]
+    lists = {
+        "fuzz-builds": f'[{{"image":"{image}","where":""}}]',
+        "fuzz-targets": (
+            f'[{{"kind":"rust","target":"parse","leg":"fuzz-parse","image":"{image}"}}]'
+        ),
+    }
+    assert {name: outputs[name] for name in lists} == lists
     reasons = [line.removeprefix("audit-legs: ") for line in err.splitlines()]
+    jobs = [name for name in outputs if name not in lists]
     assert [r.partition(": ")[0] for r in reasons] == jobs
     assert "fuzz: applies" in reasons
-    listed = '[{"kind":"rust","target":"parse","leg":"fuzz-parse"}]'
-    assert out.splitlines()[-1] == f"fuzz-targets={listed}"
 
 
 def test_a_workflow_with_no_job_to_ask_is_a_usage_error(

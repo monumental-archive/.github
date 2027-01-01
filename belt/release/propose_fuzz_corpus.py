@@ -8,10 +8,11 @@ only job of that workflow to mint a token.
     belt propose-fuzz-corpus plan      (propose) work out the proposal
     belt propose-fuzz-corpus propose   rebuild the PR, or close it
 
-The fuzz job is one runner per target (#1899), and a matrix job's
-outputs are last-writer-wins, so nothing reaches `propose` through
-them. Each runner uploads up to two artifacts of its own, named for the
-target's leg, unique per target: `fuzz-corpus-candidates-<leg>` when it
+The fuzz job is one runner per target (#1899) on each Linux platform the
+repository names (#3910), and a matrix job's outputs are
+last-writer-wins, so nothing reaches `propose` through them. Each runner
+uploads up to two artifacts of its own, named for its leg, which no other
+runner has: `fuzz-corpus-candidates-<leg>` when it
 staged something, and `fuzz-corpus-summary-<leg>` when its search
 reached the judging, kept or not. `propose` downloads every one of each
 into two trees. CANDIDATES is the merged candidates tree: each file at
@@ -33,11 +34,13 @@ does not. A file the default branch has since removed is on the branch
 because the branch was cut from an older one, and is not the proposal's.
 Each of its directories has one of three ends:
 
-- its target reported tonight (SUMMARIES holds `<leg>.md`): the search
-  judged those inputs again, so what the runner staged is the
-  directory's whole proposal, beside the old crash files, which no
-  search replays;
-- its target did not report: every old file is carried as it is;
+- its target reported tonight (SUMMARIES holds `<leg>.md` for every leg
+  of it): each platform's search judged those inputs again, so what the
+  runners staged is the directory's whole proposal, beside the old crash
+  files, which no search replays;
+- its target did not report, one of its legs silent: every old file is
+  carried as it is, since an input may reach new code on that platform
+  alone (#3910);
 - no target of today's tree (FUZZ_TARGETS, the fuzz job's matrix) reads
   it: its files are dropped, each named.
 
@@ -123,14 +126,16 @@ class Target:
     """One fuzz target of today's tree, as the pull request names it."""
 
     name: str
-    leg: str
+    # The legs that search it, one a platform (#3910).
+    legs: tuple[str, ...]
 
 
 def corpora(matrix: str) -> dict[str, Target]:
-    """Read the fuzz job's matrix (belt/audit_legs.py's `fuzz_targets`).
+    """Read the fuzz job's matrix (belt/audit_legs.py's `fuzz_legs`).
 
     Returns:
-        Each target by the directory its corpus is tracked in.
+        Each target, with every leg the matrix gives it, by the directory
+        its corpus is tracked in.
 
     """
     where = "FUZZ_TARGETS"
@@ -144,7 +149,8 @@ def corpora(matrix: str) -> dict[str, Target]:
             directory = fuzz_search.go_corpus(package, name)
         else:
             directory = fuzz_search.rust_corpus(name)
-        found[directory] = Target(name, leg)
+        legs = found[directory].legs if directory in found else ()
+        found[directory] = Target(name, (*legs, leg))
     return found
 
 
@@ -154,7 +160,7 @@ class Ends:
 
     # Each file kept as it is, its blob id by its path.
     carried: dict[str, str]
-    # The targets that hold files and did not report.
+    # The targets that hold files and did not report, each with its silent legs.
     silent: list[Target]
     # Each path no target of today's tree reads.
     dropped: list[str]
@@ -180,8 +186,8 @@ def ends(
         target = targets.get(directory)
         if target is None:
             dropped.append(path)
-        elif target.leg not in reported:
-            silent[target.leg] = target
+        elif missing := tuple(leg for leg in target.legs if leg not in reported):
+            silent[directory] = Target(target.name, missing)
             carried[path] = oid
         elif name.startswith(fuzz_search.CRASHES):
             carried[path] = oid
@@ -233,8 +239,9 @@ def carry(repo: str, carried: Mapping[str, str], candidates: Path) -> None:
 def body(summaries: Mapping[str, str], old: Ends) -> str:
     """Write the pull request's body.
 
-    Every reporting runner's summary, in name order; then each target
-    carried because it did not report, and each path dropped.
+    Every reporting runner's summary under its leg, in name order, since two
+    platforms' summaries of one target name it alike (#3910); then each
+    target carried because it did not report, and each path dropped.
 
     Returns:
         The body.
@@ -243,9 +250,12 @@ def body(summaries: Mapping[str, str], old: Ends) -> str:
     paragraphs = [
         "The scheduled fuzz search kept these inputs (#1897):",
         "each raised its target's corpus coverage, or crashed it.",
-        "".join(summaries.values()).rstrip("\n"),
+        *(
+            f"`{workflow_command.encodable(leg)}`:\n\n{text}".rstrip("\n")
+            for leg, text in summaries.items()
+        ),
         "\n".join(
-            f"- `{target.name}` ({target.leg}): did not report on this run;"
+            f"- `{target.name}` ({', '.join(target.legs)}): did not report on this run;"
             " what was proposed for it is carried as it was"
             for target in old.silent
         ),
@@ -341,7 +351,8 @@ def plan_mode() -> int:
         workflow_command.say(f"dropped {path}: no target reads it")
     for target in old.silent:
         workflow_command.say(
-            f"{target.leg} did not report: what was proposed for it is carried"
+            f"{', '.join(target.legs)} did not report: what was proposed for"
+            f" {target.name} is carried"
         )
     # What a runner staged tonight stands over an old file of its name.
     unstaged = {path: oid for path, oid in old.carried.items() if path not in staged}

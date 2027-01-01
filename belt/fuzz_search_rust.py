@@ -10,7 +10,8 @@ target, which is red, naming it (#2706). FUZZ_SECONDS is each target's whole
 budget, the repository's own where it names one (#3807): 18000 by default,
 and one run gets all of it; less than one is refused, since libFuzzer reads
 0 as no limit. FUZZ_TARGET, where set, names the one target to
-search, as repo-deep-tests.yml's matrix runs it, one runner per target.
+search, as repo-deep-tests.yml's matrix runs it, one runner per target on
+each Linux platform the repository names (#3910).
 Unset, every target is searched, as a local run does; a name the search
 cannot find is red, naming it. A failing target is named and the run
 goes on to the next, so one crash never hides another's finds. An input

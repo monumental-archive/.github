@@ -372,7 +372,7 @@ own work and adds the task that runs it to its row.
 | 2 | Takes every decision both ways | the untaken `else` | branch coverage | Python [#1331], Rust [#1359], TypeScript [#1357], PL/pgSQL (`plpgsql-branches`, plpgsql_check in the repository's test stack; adopt with one teardown call per test database, every database's report merged, statements and branches alike [#2163] [#2169]; its static check of every function body, every check on, rides the same report [#1605]) [#1547], Go: `audit:coverage-go-branches` (gobco's condition coverage, the `go-branches` floor; [tooling verdict][go-branches]) [#1546] |
 | 3 | Varies its inputs | the input nobody wrote down | property and fuzz testing | Rust, Go and Python exist (`lint:fuzz-build`, `audit:fuzz`, `audit:go-fuzz`; Rust proptest in the repository's own `test` task and in a pgrx extension's suite, `test:pgrx`, at the belt's seed in the gate, `lint:rust-properties`, and both at a drawn seed in `audit:rust-properties`, [#1930] [#3958]; Hypothesis in `prop_*.py` files, `test:python-properties` and `audit:python-properties`, and `audit:python-fuzz`, which searches them by coverage from what the last search found, [#1332] [#3671] [#3808]); TypeScript in `*.prop.test.*` files (fast-check, the repository's own; `test:typescript-properties` and `audit:typescript-properties`, [#1549]); what a random test owes is a written rule, below |
 | 4 | Asserts the exact outcome | tests green for the wrong reason | a written rule; property 1's mechanism catches a breach | this section |
-| 5 | Runs on real artifacts, on both platforms | the fixture's imagined world | a written rule: a recorded real artifact outranks a hand-written fixture; the gate runs the suite on every platform the repository's `shards.toml` names, x86-64 Linux where it names none (#2932) | this section |
+| 5 | Runs on real artifacts, on both platforms | the fixture's imagined world | a written rule: a recorded real artifact outranks a hand-written fixture; the gate runs the suite on every platform the repository's `shards.toml` names, x86-64 Linux where it names none (#2932), and the fuzz search and the repository's own audits on each Linux one of them (#3910) | this section |
 | 6 | Reproduces each bug before the fix | the same bug, twice | the regression line in every defect's Done-when; a weekly report; a backfill per repository | [#1335], the canon [#1360], [signer#86], [iiif-server#212] |
 | 7 | Is not slower than its last release | a slowdown nobody chose | `audit:speed`, nightly in the deep tests: the last release and the tree, each built with its own pins on one machine and timed on the repository's cases, red past 1.25 times as long; and a case that is a command is counted, red past 1.05 times as many instructions (adopt with a root `speed.toml`) | [#3296] [#3313] |
 
@@ -528,6 +528,7 @@ holds the texts, red on any identifier a `REUSE.toml` names without its
 [#3926]: https://github.com/monumental-archive/.github/issues/3926
 [#3907]: https://github.com/monumental-archive/.github/issues/3907
 [#3908]: https://github.com/monumental-archive/.github/issues/3908
+[#3910]: https://github.com/monumental-archive/.github/issues/3910
 [#3934]: https://github.com/monumental-archive/.github/issues/3934
 [#3951]: https://github.com/monumental-archive/.github/issues/3951
 [#3958]: https://github.com/monumental-archive/.github/issues/3958
@@ -868,10 +869,14 @@ commitment point. Every other commit, and every pull-request run, stays
 deterministic.
 
 Each search of the deep tests that steers by coverage (`audit:fuzz` and
-`audit:go-fuzz` for one target, `audit:python-fuzz` for every
-`prop_*.py`) runs for five hours, the largest round figure that leaves room
-in GitHub's six for what the job does outside its search (#3807). A repository
-whose runner minutes are billed names another in the GitHub Actions variable
+`audit:go-fuzz` for one target, `audit:python-fuzz` for every `prop_*.py`)
+runs for five hours, the largest round figure that leaves room in GitHub's
+six for what the job does outside its search (#3807). Code that takes a
+processor's own path runs other instructions on each, so the searches of one
+target run on a runner of each Linux platform the repository's `shards.toml`
+names, and so does each audit the repository defines itself; one that names
+no Linux platform has the canon's default ([#3910]). A repository whose
+runner minutes are billed names another in the GitHub Actions variable
 `FUZZ_SECONDS`, a whole number of seconds, set on a repository or on the
 organisation, a repository's own value winning. It holds from the next run
 that starts. It is not a switch: a value that leaves a search no second is

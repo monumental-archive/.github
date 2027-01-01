@@ -1,9 +1,10 @@
 ---
 # A repository's tests run deeper than the gate can afford: bounded
-# fuzz runs, one runner per target (audit:fuzz, audit:go-fuzz, #316,
-# #445, #1899), the Rust branch and
-# Go condition coverage floors (audit:coverage-branches, #1359;
-# audit:coverage-go-branches, #1546), every property at a fresh
+# fuzz runs, one runner per target on each Linux platform the repository's
+# shards.toml names (audit:fuzz, audit:go-fuzz, #316, #445, #1899,
+# #3910), the Rust branch and Go condition coverage floors
+# (audit:coverage-branches, #1359; audit:coverage-go-branches,
+# #1546), every property at a fresh
 # random seed (audit:python-properties, #1332; audit:typescript-
 # properties, #1549; audit:rust-properties, #1930), the Python ones by
 # coverage too (audit:python-fuzz, #3671), and the
@@ -55,8 +56,10 @@ jobs:
   # skipped, not run-and-skipped, and a job nobody answered for runs. A
   # job of its own because a job's `if:` reads another job's outputs and
   # runs nothing. `fuzz-targets` is the fuzz job's matrix (#1899): every
-  # fuzz target the tree declares, and `fuzz` is false where there are
-  # none; `fuzz-build` runs where one of them is Rust's (#3530).
+  # fuzz target the tree declares, on each Linux platform it names (#3910),
+  # and `fuzz` is false where there are none; `fuzz-builds` is that of the
+  # build they start from, and `fuzz-build` is false where no target is
+  # Rust's (#3530).
   # `<language>-shards` and `-of` are each property job's matrix
   # (#2160): how many legs the repository's Actions variable GATE_SHARDS
   # asks for (`[deep-tests] <language>`, #3245), else the canon's default
@@ -67,6 +70,8 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     outputs:
+      fuzz-build: ${{ steps.applies.outputs.fuzz-build }}
+      fuzz-builds: ${{ steps.applies.outputs.fuzz-builds }}
       fuzz: ${{ steps.applies.outputs.fuzz }}
       fuzz-targets: ${{ steps.applies.outputs.fuzz-targets }}
       coverage-branches: ${{ steps.applies.outputs.coverage-branches }}
@@ -110,19 +115,26 @@ jobs:
         if: ${{ always() }}
         uses: $/.github/actions/findings
 
-  # ONE FUZZ BUILD A REPOSITORY, KEPT FROM NIGHT TO NIGHT (#3530). Every
+  # ONE FUZZ BUILD A PLATFORM, KEPT FROM NIGHT TO NIGHT (#3530). Every
   # target's runner built the whole fuzz workspace, the standard library
   # with it, from nothing before it searched. This job makes that build
   # when what decides it has moved, and saves it; each Rust runner below
   # restores it, and builds the repository's own crates alone. No other
   # job saves the entry, so runners side by side never race to write it.
   # Go's targets have no such build, and a tree with no Rust target skips
-  # this job.
+  # this job. One row on each platform the searches run on (#3910), named
+  # for it where there are several; the key tells their entries apart, since
+  # `digest` holds the host the compiler builds for. fail-fast off: one
+  # platform's failed build never cancels another's.
   fuzz-build:
-    name: build what the fuzz searches start from
+    name: build what the fuzz searches start from${{ matrix.where }}
     needs: applies
-    if: ${{ contains(fromJSON(needs.applies.outputs.fuzz-targets).*.kind, 'rust') }}
-    runs-on: ubuntu-26.04
+    if: ${{ needs.applies.outputs.fuzz-build != 'false' }}
+    runs-on: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.applies.outputs.fuzz-builds) }}
     env:
       MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
       MISE_LOCKED: "1"
@@ -215,17 +227,20 @@ jobs:
         if: ${{ always() }}
         uses: $/.github/actions/findings
 
-  # One runner per fuzz target (#1899), each searched for FUZZ_SECONDS (the
-  # repository's Actions variable, else the belt's five hours, #3807; Go
-  # halves it between its plain and race passes), so the wall time no
-  # longer grows with the number of targets. fail-fast off: one target's
-  # crash never cancels another's search. Each target is a check of its
-  # own, so its name has no bracket and the report job gives each red one
-  # an issue (#3305). The fixed words come first: a skipped matrix job is
-  # listed by its unexpanded name, and the report reads what is before the
-  # expression as all it could hide. It runs where `fuzz-build` was
-  # skipped, for Go's targets, and where it failed: a target that does not
-  # build stops no other's search, and each runner then builds its own.
+  # One runner per fuzz target (#1899) on each Linux platform the repository
+  # names (#3910), each searched for FUZZ_SECONDS (the repository's Actions
+  # variable, else the belt's five hours, #3807; Go halves it between its
+  # plain and race passes), so the wall time no longer grows with the number
+  # of targets. fail-fast off: one target's crash never cancels another's
+  # search. Each target is a check of its own, and the report job gives each
+  # red one an issue (#3305). Where there are several platforms its leg ends
+  # with a bracket that names one, which the report reads as a leg of that
+  # check, so its issue names each platform it is red on. The fixed words
+  # come first: a skipped matrix job is listed by its unexpanded name, and
+  # the report reads what is before the expression as all it could hide. It
+  # runs where `fuzz-build` was skipped, for Go's targets, and where it
+  # failed: a target that does not build stops no other's search, and each
+  # runner then builds its own.
   fuzz:
     name: "fuzz search survives a bounded run: ${{ matrix.leg }}"
     needs:
@@ -234,7 +249,7 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.applies.result == 'success'
       && needs.applies.outputs.fuzz != 'false' }}
-    runs-on: ubuntu-26.04
+    runs-on: ${{ matrix.image }}
     strategy:
       fail-fast: false
       matrix:
@@ -352,11 +367,12 @@ jobs:
           SUMMARY: ${{ runner.temp }}/fuzz-corpus-summary/${{ matrix.leg }}.md
         run: mise run belt -- propose-fuzz-corpus handover
 
-      # One artifact per target (#1897, #1899), replacing the two 30-day
+      # One artifact per runner (#1897, #1899), replacing the two 30-day
       # reproducer uploads: every staged file at its repository path.
-      # Named by the target's leg, which audit_legs.py's `fuzz_targets`
-      # holds unique by refusing two targets of one, so two Go packages
-      # sharing a Fuzz name never share an artifact.
+      # Named by the runner's leg, which audit_legs.py holds unique: two
+      # targets of one leg are refused, so two Go packages sharing a Fuzz
+      # name never share an artifact, and one target's legs each name their
+      # platform (#3910).
       - name: Upload what the search kept
         id: candidates
         if: ${{ always() && steps.kept.outputs.staged == 'true' }}
@@ -367,7 +383,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # This runner's summary, a file named for its target, so the
+      # This runner's summary, a file named for its leg, so the
       # propose job's merged download keeps every runner's. It is this
       # target's word that its old proposal was judged again (#3257), so
       # it goes up whether or not anything was kept, and never where what
@@ -423,8 +439,9 @@ jobs:
         id: canon
         uses: $/.github/actions/canon
 
-      # Every target's artifact into one tree (#1899): each file is at
-      # its repository path, so the targets' files never collide.
+      # Every runner's artifact into one tree (#1899): each file is at its
+      # repository path, so the targets' files never collide, and is named
+      # for its content, so an input two platforms found is one file (#3910).
       - name: Download what the search kept
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

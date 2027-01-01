@@ -10,6 +10,9 @@ manifests, trees and first steps:
   owns, wherever it is and whatever else the file holds; a file that is
   not UTF-8, or no TOML, is refused by its name, and so are two targets
   of one leg.
+- Invariance (V): no two legs of the nightly search share a name, whatever
+  the targets and the platforms a tree names (#3910): each target has one
+  on each Linux platform, on its image.
 - Invariance (V): a leg's name holds one character for each of the
   target's, a lower-case letter, a digit or `-`.
 - Invariance (V): the command writes one output for each job, in order,
@@ -28,7 +31,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import audit_legs, decoded, findings
+from belt import audit_legs, decoded, findings, gate_table
 from belt.skipped import Skip
 from tests.support import trees
 from tests.support.ended import ended
@@ -236,6 +239,43 @@ def test_a_tree_s_targets_are_the_ones_it_declares(
             f"two fuzz targets share the leg {shared}: {both[0]} in "
         )
         assert f", and {both[1]} in " in str(said.value)
+
+
+# The platforms `shards.toml` names; none is a tree without the file.
+PLATFORMS = st.lists(
+    st.sampled_from(["linux-x64", "linux-arm64", "macos-arm64", "windows-x64"]),
+    unique=True,
+)
+
+
+@given(
+    st.lists(NAME, max_size=3, unique_by=audit_legs.leg_name),
+    st.lists(IDENTIFIER.map("_{}".format), max_size=3, unique_by=audit_legs.leg_name),
+    PLATFORMS,
+)
+@example(["a"], ["_a"], ["linux-x64", "linux-arm64"])
+def test_no_two_planned_legs_share_a_name(
+    bins: list[str], tests: list[str], platforms: list[str]
+) -> None:
+    """Each target once on each Linux platform, its leg told apart there."""
+    declared = "\n".join(f"func Fuzz{name}(f *testing.F) {{" for name in tests)
+    tree = {
+        "fuzz/Cargo.toml": written({"bin": [{"name": name} for name in bins]}),
+        "go.mod": "module x\n",
+        "x_test.go": declared,
+    }
+    if platforms:
+        tree[gate_table.FILE] = written({"platforms": platforms})
+    linux = [each for each in platforms if each.startswith("linux-")] or ["linux-x64"]
+    images = [gate_table.images()[platform] for platform in linux]
+    with trees.standing(tree):
+        legs = audit_legs.fuzz_legs()
+    assert len({leg["leg"] for leg in legs}) == len(legs)
+    assert [(leg["target"], leg["image"]) for leg in legs] == [
+        (target, image)
+        for target in [*bins, *(f"Fuzz{name}" for name in tests)]
+        for image in images
+    ]
 
 
 @given(st.text(max_size=20))

@@ -7,33 +7,38 @@
 # branch's last push, which the gate keeps in an Actions cache
 # (belt/shard_times.py, #2664): no cost is written here.
 
-# The canon's DEFAULTS (#2160). A repository states its own counts in its
-# Actions variable GATE_SHARDS, in TOML (#3245), and its platforms in its
-# tracked root `shards.toml` (belt/gate_shard.py says how each is read);
-# these are what a repository gets for anything they do not name.
-# `platforms` are the test leg's (#2932), the whole leg on each; the lint
-# and properties legs run on the first, whatever a repository names, but
-# for clippy, which runs on each platform the test leg does (#3361). The
-# lint leg's shards; one shard per test or properties task, so no test
-# count lives here (a Rust test task on several has one row more on each
-# platform, which builds what they run, #3384); and one count per
-# language for its mutation, weekly (repo-mutants.yml) and in the gate
-# (ci.yml's mutation jobs, #2977), and for repo-deep-tests.yml's
-# properties. `ceiling` is the most any count may be, here or in a
-# repository's variable, so every matrix stays under GitHub's 256 jobs.
+# The canon's DEFAULTS (#2160). A repository states its own counts in
+# its Actions variable GATE_SHARDS, in TOML (#3245), and its platforms
+# in its tracked root `shards.toml` (belt/gate_shard.py says how each is
+# read); these are what a repository gets for anything they do not name.
+# `platforms` are the test leg's (#2932), the whole leg on each, and
+# those the own audits and the fuzz search run on where a repository
+# names no Linux one (#3910); the lint and properties legs run on the
+# first, whatever a repository names, but for clippy, which runs on each
+# platform the test leg does (#3361). The lint leg's shards; one shard
+# per test or properties task, so no test count lives here (a Rust test
+# task on several has one row more on each platform, which builds what
+# they run, #3384); and one count per language for its mutation, weekly
+# (repo-mutants.yml) and in the gate (ci.yml's mutation jobs, #2977),
+# and for repo-deep-tests.yml's properties. `ceiling` is the most any
+# count may be, here or in a repository's variable, so every matrix
+# stays under GitHub's 256 jobs.
 [shards]
 platforms = ["linux-x64"]
 lint = 4
 ceiling = 128
 
 # The hosted image that serves each platform, the one place its label is
-# written: for the gate's rows (#2940) and for the release legs, each on
+# written: for the gate's rows (#2940), for the release legs, each on
 # the image of the platform its target names (belt/release/matrix.py,
-# #3381). A platform is mise's own lock platform name, and a repository
-# names only that; the belt's tools that ship nothing for one say so in
-# their `os` (mise/include/base.toml), and are not installed there (#3303).
-# Renovate moves each label through the marker above it (renovate.json),
-# on the branch that moves the workflows' `runs-on` literals.
+# #3381), and for a repository's own audits and its fuzz search, each on
+# every Linux platform the repository names (belt/gate_table.py's
+# `linux_runners`, #3910). A platform is mise's own lock platform name,
+# and a repository names only that; the belt's tools that ship nothing
+# for one say so in their `os` (mise/include/base.toml), and are not
+# installed there (#3303). Renovate moves each label through the marker
+# above it (renovate.json), on the branch that moves the workflows'
+# `runs-on` literals.
 [shards.images]
 # renovate: gate-image
 linux-x64 = "ubuntu-26.04"
