@@ -416,6 +416,37 @@ def test_the_items_of_an_input(inputs: dict[str, str], items: set[str]) -> None:
     assert gate_surface.items(inputs, "classes") == items
 
 
+@pytest.mark.parametrize(
+    ("inputs", "klass", "where"),
+    [
+        pytest.param(
+            {"classes": "rust-crate, wasm-npm", "crate-dir": "crates/wasm/"},
+            "wasm-npm",
+            "crates/wasm",
+            id="named, its slash left out",
+        ),
+        pytest.param({"classes": "wasm-npm"}, "wasm-npm", ".", id="by default"),
+        pytest.param(
+            {"classes": "pgrx-extension", "crate-dir": "crates/wasm"},
+            "pgrx-extension",
+            "",
+            id="the extension has no default, and a key of its own",
+        ),
+        pytest.param(
+            {"classes": "rust-crate", "crate-dir": "crates/wasm"},
+            "wasm-npm",
+            "",
+            id="a class the stub does not request",
+        ),
+    ],
+)
+def test_the_crate_directory_of_a_class(
+    inputs: dict[str, str], klass: str, where: str
+) -> None:
+    """One class's crate, or nothing."""
+    assert gate_surface.crate_dir(inputs, klass) == where
+
+
 # Which crates get built. Mutation: take every member.
 def surface() -> list[gate_surface.Crate]:
     """Build the three-crate workspace these rows share.
