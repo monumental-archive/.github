@@ -8,7 +8,7 @@ empty file is a tree with nothing to list.
 
 cargo-deny reads one file, so every task that starts it hands it what
 `repository` composes, written outside the tree: the repository's file,
-byte for byte, then the policy with its two lines filled. The repository's
+byte for byte, then the policy with its three lines filled. The repository's
 is first, so the line cargo-deny names is that line of its file.
 
 - `targets` is `targets()`: those the repository tests or ships, since a
@@ -19,6 +19,15 @@ is first, so the line cargo-deny names is that line of its file.
 - `allow-build-scripts` is `[]` where the repository lists none, and left
   out where it lists one, whose header defines the key. With no key at all
   cargo-deny lets every build script run, so no list has to say none.
+- `exclude` is the crate cargo-hakari generates, and left out where the
+  workspace has none (#3949): `generated()` finds it. Its manifest names each
+  outside package the members use with a version and features of its own, and
+  the tool has no form that takes them from the workspace's table, which the
+  policy asks of a manifest a person writes. No repository names a crate to
+  leave out. The crate is given by the id cargo gives it, which no other
+  crate has: its name alone is also the name of any crate of the registry
+  called so. It goes with the tool, when a stable cargo unifies features
+  itself (rust-lang/cargo#14774).
 
 A key that is not a list is the org's, and is refused by name before
 cargo-deny starts. So an advisory `ignore` is refused too (#1926): the
@@ -27,7 +36,7 @@ version, and an ignore would be a second copy keyed by the advisory alone.
 A list written in another form (`skip = [...]` under `[bans]`) opens a table
 the policy opens, so the two are no TOML document, and the file is refused.
 
-The readers here start no tool but git and yq.
+The readers here start no tool but git, yq and cargo.
 
 Imported, never run; stdlib only.
 """
@@ -35,14 +44,25 @@ Imported, never run; stdlib only.
 import json
 from pathlib import Path, PurePosixPath
 
-from belt import decoded, findings, gate_table, tracked
+from belt import (
+    cargo_workspace,
+    decoded,
+    findings,
+    gate_surface,
+    gate_table,
+    tracked,
+)
 from belt.release import targets as release_targets
 from belt.tree import MISE
 
 POLICY = MISE / "deny-org.toml"
-# The policy's two lines to fill.
+# The policy's three lines to fill.
 TARGETS = 'targets = "<targets>"\n'
 SCRIPTS = 'allow-build-scripts = "<none>"\n'
+EXCLUDE = 'exclude = "<generated>"\n'
+# cargo-hakari's config, and the line its section of a manifest opens with.
+HAKARI = ".config/hakari.toml"
+SECTION = "### BEGIN HAKARI SECTION"
 # What a repository's file may hold, each an array of tables.
 ALLOWED = "bans.build.allow-build-scripts"
 LISTS = (
@@ -71,13 +91,13 @@ HOSTS = {
 
 
 def beside(manifest: str, name: str) -> str:
-    """Name a file beside a workspace's manifest.
+    """Name a file of a workspace, by its path from the workspace's manifest.
 
     Returns:
         Its path, relative to the tree's top.
 
     """
-    return str(PurePosixPath(manifest).with_name(name))
+    return str(PurePosixPath(manifest).parent / name)
 
 
 def targets() -> list[str]:
@@ -122,10 +142,54 @@ def named(table: dict[str, object], above: str = "") -> list[str]:
     return found
 
 
-def policy(built: list[str], *, scripts: bool) -> str:
-    """Fill the policy's two lines.
+def generated(manifest: str) -> str:
+    """Find the crate cargo-hakari generates in a workspace.
 
-    `scripts` says that the repository's file lists a build script.
+    A cargo that cannot name the members is `cargo_workspace.workspace`'s
+    refusal, and a member's manifest that cannot be read `decoded`'s.
+
+    Returns:
+        The id cargo gives the crate; "" where the workspace tracks no
+        config of the tool's.
+
+    Raises:
+        findings.RefusedError: the config does not read, or the crate it
+            names is no member or is not generated; on the config.
+
+    """
+    config = beside(manifest, HAKARI)
+    if not tracked.has(config):
+        return ""
+    try:
+        held = decoded.toml_file(Path(config))
+        name = decoded.as_str(held.get("hakari-package"), "hakari-package")
+    except decoded.UndecodableError as bad:
+        raise findings.RefusedError(str(bad), subject=config) from bad
+    workspace = gate_surface.metadata(
+        cargo_workspace.workspace(("--manifest-path", manifest))
+    )
+    crates = {crate.name: crate for crate in gate_surface.members(workspace)}
+    crate = crates.get(name)
+    if crate is None:
+        raise findings.RefusedError(
+            f"hakari-package names {name}, which is no member of the workspace",
+            subject=config,
+        )
+    source = decoded.text_file(Path(crate.manifest_path))
+    if SECTION not in decoded.lines(source):
+        raise findings.RefusedError(
+            f"hakari-package names {name}, which cargo-hakari does not generate:"
+            f" its manifest has no line `{SECTION}`",
+            subject=config,
+        )
+    return crate.id
+
+
+def policy(built: list[str], *, scripts: bool, left_out: str = "") -> str:
+    """Fill the policy's three lines.
+
+    `scripts` says that the repository's file lists a build script, and
+    `left_out` is `generated`'s answer.
 
     Returns:
         The policy, whole.
@@ -136,11 +200,15 @@ def policy(built: list[str], *, scripts: bool) -> str:
         .read_text()
         .replace(TARGETS, f"targets = {json.dumps(built)}\n")
         .replace(SCRIPTS, "" if scripts else "allow-build-scripts = []\n")
+        .replace(EXCLUDE, f"exclude = [{json.dumps(left_out)}]\n" if left_out else "")
     )
 
 
 def repository(manifest: str, built: list[str]) -> bytes:
     """Compose one workspace's config, from the file beside its manifest.
+
+    A config of cargo-hakari's that names no generated crate is
+    `generated`'s refusal.
 
     Returns:
         The document.
@@ -173,7 +241,7 @@ def repository(manifest: str, built: list[str]) -> bytes:
                 for name in own
             ],
         )
-    rest = policy(built, scripts=ALLOWED in held)
+    rest = policy(built, scripts=ALLOWED in held, left_out=generated(manifest))
     document = Path(config).read_bytes() + f"\n{rest}".encode()
     try:
         decoded.load_toml(document)

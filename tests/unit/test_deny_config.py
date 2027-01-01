@@ -5,6 +5,8 @@ tree of its own. What cargo-deny says of the result is
 tests/repo/test_deny_lint.py's.
 """
 
+import json
+import os
 from typing import TYPE_CHECKING
 
 import pytest
@@ -16,6 +18,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from tests.support import shared as support
+    from tests.support import standins
 
 LINUX = ["x86_64-unknown-linux-gnu"]
 # One entry of each list, a comment above one, and no line end at the end.
@@ -39,6 +42,21 @@ allow-globs = ["crypto/**/*.pl"]
 allow = ["NCSA"]
 crate = "libfuzzer-sys" # its runtime"""
 
+# cargo's account of a workspace whose one generated crate is `hack`, and a
+# stand-in that gives it to the one question it is asked.
+MEMBERS = {
+    "app": '[package]\nname = "app"\n',
+    "hack": (
+        '[package]\nname = "hack"\n\n### BEGIN HAKARI SECTION\n[dependencies]\n'
+        'dep = { version = "1" }\n\n### END HAKARI SECTION\n'
+    ),
+}
+CARGO = """\
+#!/usr/bin/env bash
+asked="metadata --no-deps --format-version 1 --locked --manifest-path ${PLANT_MANIFEST}"
+[ "$*" = "${asked}" ] && printf '%s' "${PLANT_OUT}"
+"""
+
 
 @pytest.fixture
 def plant(
@@ -58,6 +76,53 @@ def plant(
             path.write_bytes(content)
         track(tmp_path)
         monkeypatch.chdir(tmp_path)
+
+    return planted
+
+
+@pytest.fixture
+def hakari(
+    tmp_path: Path,
+    plant: Callable[[dict[str, bytes]], None],
+    store: standins.Store,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Callable[[bytes, str], dict[str, str]]:
+    """Give a row a workspace of MEMBERS that tracks the tool's config.
+
+    Returns:
+        A function that plants it under a directory, "" or one that ends in
+        a slash, and gives each member's id.
+
+    """
+
+    def planted(config: bytes, under: str) -> dict[str, str]:
+        plant(
+            {
+                f"{under}deny.toml": b"",
+                f"{under}.config/hakari.toml": config,
+            }
+            | {
+                f"{under}{name}/Cargo.toml": text.encode()
+                for name, text in MEMBERS.items()
+            }
+        )
+        ids = {name: f"path+file:///w/{name}#0.1.0" for name in MEMBERS}
+        packages = [
+            {
+                "name": name,
+                "version": "0.1.0",
+                "id": ids[name],
+                "manifest_path": str(tmp_path / f"{under}{name}/Cargo.toml"),
+            }
+            for name in MEMBERS
+        ]
+        account = {"packages": packages, "workspace_members": list(ids.values())}
+        store.toolchain(tmp_path / "bin" / "cargo", CARGO)
+        path = f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}"
+        monkeypatch.setenv("PATH", path)
+        monkeypatch.setenv("PLANT_MANIFEST", f"{under}Cargo.toml")
+        monkeypatch.setenv("PLANT_OUT", json.dumps(account))
+        return ids
 
     return planted
 
@@ -120,7 +185,60 @@ def test_an_empty_file_is_the_policy_with_no_build_script_allowed(
     assert decoded.as_object(bans["build"], "build")["allow-build-scripts"] == []
 
 
-@pytest.mark.parametrize("line", [deny_config.TARGETS, deny_config.SCRIPTS])
+@pytest.mark.parametrize("under", ["", "a/b/"])
+def test_the_crate_the_tool_generates_is_left_out_by_its_id(
+    hakari: Callable[[bytes, str], dict[str, str]], under: str
+) -> None:
+    """The one crate, and no other key of the policy changes."""
+    ids = hakari(b'hakari-package = "hack"\nresolver = "3"\n', under)
+    whole = decoded.load_toml(deny_config.repository(f"{under}Cargo.toml", LINUX))
+    policy = filled(scripts=False)
+    graph = decoded.as_object(policy["graph"], "graph")
+    assert whole == policy | {"graph": graph | {"exclude": [ids["hack"]]}}
+
+
+def test_a_workspace_that_does_not_track_the_tool_s_config_leaves_out_nothing(
+    plant: Callable[[dict[str, bytes]], None], tmp_path: Path
+) -> None:
+    """Not for an untracked one, nor for the one of the tree above."""
+    plant({".config/hakari.toml": b'hakari-package = "hack"\n', "a/deny.toml": b""})
+    (tmp_path / "a" / ".config").mkdir()
+    (tmp_path / "a" / ".config" / "hakari.toml").write_text('hakari-package = "hack"\n')
+    whole = decoded.load_toml(deny_config.repository("a/Cargo.toml", LINUX))
+    assert whole == filled(scripts=False)
+    assert "exclude" not in decoded.as_object(whole["graph"], "graph")
+
+
+@pytest.mark.parametrize(
+    ("config", "said"),
+    [
+        (
+            b'hakari-package = "gone"\n',
+            "hakari-package names gone, which is no member of the workspace",
+        ),
+        (
+            b'hakari-package = "app"\n',
+            (
+                "hakari-package names app, which cargo-hakari does not generate: its"
+                " manifest has no line `### BEGIN HAKARI SECTION`"
+            ),
+        ),
+        (b'resolver = "3"\n', "hakari-package is not a string"),
+        (b"# \xff\n", "not UTF-8: byte 2 cannot be decoded"),
+    ],
+)
+def test_a_tool_s_config_that_names_no_generated_crate_is_refused_on_it(
+    hakari: Callable[[bytes, str], dict[str, str]], config: bytes, said: str
+) -> None:
+    """No member, a member a person writes, no name, or no document."""
+    hakari(config, "a/")
+    [refused] = refusals("a/Cargo.toml")
+    assert (str(refused), refused.subject) == (said, "a/.config/hakari.toml")
+
+
+@pytest.mark.parametrize(
+    "line", [deny_config.TARGETS, deny_config.SCRIPTS, deny_config.EXCLUDE]
+)
 def test_the_policy_holds_each_line_to_fill_once(line: str) -> None:
     """Whole, so that nothing is left of it when it is filled."""
     assert deny_config.POLICY.read_text().splitlines(keepends=True).count(line) == 1

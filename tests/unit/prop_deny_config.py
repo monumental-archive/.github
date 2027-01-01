@@ -8,6 +8,9 @@ The properties of `test_deny_config.py`'s fixed rows:
 - Refusal (R): a file with any other key is refused, each such key named
   once; any other bytes are answered with a config that holds the policy, or
   with refusals on the file.
+- The one crate left out (L), #3949: of any workspace, only a member whose
+  manifest holds cargo-hakari's section, by its id; any other name, and any
+  other bytes in the tool's config, are refused.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -20,9 +23,10 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, deny_config, tracked
+from belt import cargo_workspace, decoded, deny_config, tracked
 from tests.support import prop_toml
 from tests.support.outcome import words
+from tests.support.prop_cargo_metadata import NAME, WORKSPACES, Workspace
 
 BUILT = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
 type Table = dict[str, object]
@@ -69,7 +73,7 @@ def composed(content: bytes) -> bytes:
     with tempfile.TemporaryDirectory() as scratch, pytest.MonkeyPatch.context() as at:
         Path(scratch, "deny.toml").write_bytes(content)
         at.chdir(scratch)
-        at.setattr(tracked, "has", lambda _path: True)
+        at.setattr(tracked, "has", "deny.toml".__eq__)
         return deny_config.repository("Cargo.toml", BUILT)
 
 
@@ -77,7 +81,7 @@ def policy_of(document: Table) -> Table:
     """Take the lists out of a composed document.
 
     Returns:
-        What is left: the policy, its two lines filled.
+        What is left: the policy, its lines filled.
 
     """
     kept: Table = {}
@@ -161,3 +165,70 @@ def test_any_file_composes_or_is_refused(content: bytes) -> None:
     assert bool(refused) != bool(documents)
     for document in documents:
         assert policy_of(decoded.load_toml(document)) == policy()
+
+
+def left_out(config: bytes, workspace: Workspace, sections: dict[str, str]) -> object:
+    """Compose the config of a drawn workspace whose tool's config holds this.
+
+    `sections` is what each member's manifest holds, by the crate's name.
+
+    Returns:
+        What the document has under `graph.exclude`.
+
+    """
+    manifests = {
+        Path(crate.manifest_directory, "Cargo.toml"): sections[crate.name]
+        for crate in workspace.members
+    }
+    with tempfile.TemporaryDirectory() as scratch, pytest.MonkeyPatch.context() as at:
+        Path(scratch, "deny.toml").write_bytes(b"")
+        Path(scratch, ".config").mkdir()
+        Path(scratch, deny_config.HAKARI).write_bytes(config)
+        at.chdir(scratch)
+        at.setattr(tracked, "has", lambda _path: True)
+        at.setattr(cargo_workspace, "workspace", lambda _where: workspace.document())
+        at.setattr(decoded, "text_file", manifests.__getitem__)
+        document = deny_config.repository("Cargo.toml", BUILT)
+    return under(decoded.load_toml(document), "graph.exclude")
+
+
+@given(WORKSPACES, st.data())
+def test_only_a_generated_member_is_left_out(
+    workspace: Workspace, data: st.DataObject
+) -> None:
+    """The section is a line of its own; a name in the registry is no member."""
+    line = st.sampled_from([
+        "[dependencies]",
+        deny_config.SECTION,
+        f"# {deny_config.SECTION}",
+        f"{deny_config.SECTION} of a tool",
+    ])
+    source = st.lists(line, max_size=3).map("\n".join)
+    sections = {crate.name: data.draw(source) for crate in workspace.members}
+    named = [crate.name for crate in workspace.packages]
+    name = data.draw(st.sampled_from(named) | NAME if named else NAME)
+    config = f'hakari-package = "{name}"\n'.encode()
+    want = [
+        crate.id
+        for crate in workspace.members
+        if crate.name == name
+        and deny_config.SECTION in sections[crate.name].split("\n")
+    ]
+    found: list[object] = []
+    refused = words(lambda: found.append(left_out(config, workspace, sections)))
+    assert found == ([want] if want else [])
+    assert [f"hakari-package names {name}, " in said for said in refused] == (
+        [] if want else [True]
+    )
+
+
+@given(
+    st.binary()
+    | prop_toml.document("hakari-package").map(prop_toml.written).map(str.encode)
+)
+def test_any_config_of_the_tool_s_that_names_no_member_is_refused(
+    content: bytes,
+) -> None:
+    """Of a workspace with no member: once, and never with a traceback."""
+    alone = Workspace((), {}, ())
+    assert len(words(lambda: left_out(content, alone, {}))) == 1

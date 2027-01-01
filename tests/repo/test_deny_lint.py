@@ -55,6 +55,27 @@ CRATE = {
 }
 
 
+# The member cargo-hakari generates, as the tool writes its manifest: a package
+# named for each platform's table, and never from the workspace's.
+GENERATED = """\
+[package]
+name = "workspace-hack"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+### BEGIN HAKARI SECTION
+[target.x86_64-unknown-linux-gnu.dependencies]
+shared = { version = "1.0.0" }
+
+[target.x86_64-unknown-linux-gnu.build-dependencies]
+shared = { version = "1.0.0" }
+
+### END HAKARI SECTION
+"""
+HAKARI = {".config/hakari.toml": 'hakari-package = "workspace-hack"\n'}
+
+
 class Linted(Protocol):
     """The `linted` fixture: a task on a workspace with this deny.toml."""
 
@@ -106,6 +127,32 @@ def vendored(name: str, version: str, use: str, **more: str) -> dict[str, str]:
             '[source.beside]\ndirectory = "vendor"\n'
         ),
         **{f"vendor/{name}/{path}": text for path, text in crate.items()},
+    }
+
+
+def hacked(files: dict[str, str]) -> dict[str, str]:
+    """Add the generated member to a workspace that takes `shared`.
+
+    The package depends on it as a member does, for its tests and by path.
+
+    Returns:
+        The workspace's files.
+
+    """
+    needs = ' "shared",\n'
+    lock = files["Cargo.lock"].replace(needs, f'{needs} "workspace-hack",\n')
+    return files | {
+        "Cargo.toml": (
+            f"{files['Cargo.toml']}[dev-dependencies]\n"
+            'workspace-hack = { path = "workspace-hack" }\n'
+            '[workspace]\nmembers = ["workspace-hack"]\n'
+        ),
+        "Cargo.lock": (
+            f'{lock}\n[[package]]\nname = "workspace-hack"\nversion = "0.1.0"\n'
+            f"dependencies = [\n{needs}]\n"
+        ),
+        "workspace-hack/Cargo.toml": GENERATED,
+        "workspace-hack/src/lib.rs": "",
     }
 
 
@@ -244,3 +291,55 @@ def test_the_scaffold_s_stub_is_green(linted: Linted) -> None:
     done = linted((repo_support.CANON / "scaffold" / "deny.toml").read_text())
     assert done.returncode == 0, done.stdout + done.stderr
     assert done.stdout == "bans ok, licenses ok, sources ok\n"
+
+
+@pytest.mark.parametrize("tracked", [True, False])
+def test_a_crate_cargo_hakari_generates_is_left_out_with_the_tool_s_config(
+    linted: Linted, *, tracked: bool
+) -> None:
+    """It names a package twice; without the config it is any other crate."""
+    files = hacked(vendored("shared", "1.0.0", ""))
+    done = linted("", files | (HAKARI if tracked else {}))
+    assert done.returncode == int(not tracked), done.stdout + done.stderr
+    assert ("error[workspace-duplicate]: crate shared" in done.stderr) is not tracked
+
+
+def test_a_registry_s_crate_of_the_generated_one_s_name_is_judged(
+    linted: Linted,
+) -> None:
+    """The member is left out by its id, which no other crate has."""
+    manifest = (
+        '[package]\nname = "workspace-hack"\nversion = "1.0.0"\nedition = "2024"\n'
+        'license = "NCSA"\n'
+    )
+    files = vendored("workspace-hack", "1.0.0", "", **{"Cargo.toml": manifest})
+    top, used, other = files["Cargo.lock"].split("\n[[package]]\n")
+    done = linted(
+        "",
+        files
+        | HAKARI
+        | {
+            "Cargo.toml": (
+                f"{files['Cargo.toml']}[dev-dependencies]\n"
+                'generated = { path = "hack", package = "workspace-hack" }\n'
+                '[workspace]\nmembers = ["hack"]\n'
+            ),
+            "Cargo.lock": "\n[[package]]\n".join([
+                top,
+                used.replace(
+                    ' "workspace-hack",\n',
+                    ' "workspace-hack 0.1.0",\n "workspace-hack 1.0.0",\n',
+                ),
+                'name = "workspace-hack"\nversion = "0.1.0"\n',
+                other,
+            ]),
+            "hack/Cargo.toml": (
+                '[package]\nname = "workspace-hack"\nversion = "0.1.0"\n'
+                'edition = "2024"\npublish = false\n\n'
+                "### BEGIN HAKARI SECTION\n\n### END HAKARI SECTION\n"
+            ),
+            "hack/src/lib.rs": "",
+        },
+    )
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "error[rejected]" in done.stderr

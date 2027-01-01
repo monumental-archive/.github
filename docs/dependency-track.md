@@ -41,10 +41,24 @@ else, each entry a table under a header of its own with its reason:
 `[[licenses.exceptions]]`. A workspace with nothing to list has an empty
 file, and any other key is refused by name before cargo-deny starts.
 `belt/deny_config.py` composes what cargo-deny reads, outside the tree:
-the repository's lists, then the policy, two lines of which it fills: the
-targets, and an empty list of build scripts where the repository lists
-none, since cargo-deny lets every one run with no list. The lists are
-first, so a line cargo-deny names is that line of the repository's file.
+the repository's lists, then the policy, three lines of which it fills:
+the targets, an empty list of build scripts where the repository lists
+none, since cargo-deny lets every one run with no list, and the crate
+cargo-hakari generates, below. The lists are first, so a line cargo-deny
+names is that line of the repository's file.
+
+**A crate cargo-hakari generates is left out of the graph, and no list
+names it (#3949).** The tool writes the crate's manifest, with a version
+and features of its own for each outside package the members use, and the
+policy asks a person to write each once, in the workspace's table. Where
+`.config/hakari.toml` is tracked beside a workspace's manifest, the belt
+leaves out the one crate its `hakari-package` names. That crate has to be
+a member of the workspace whose manifest holds the tool's section
+(`### BEGIN HAKARI SECTION`), or the config is refused by name. The
+packages it names are in the graph through the members that use them, and
+are judged there. It ends when a stable cargo has
+`resolver.feature-unification = "workspace"` (rust-lang/cargo#14774): the
+repositories then drop the tool, and the canon this rule.
 
 The targets are derived: the one each platform of the repository's
 `shards.toml` compiles for (x86-64 Linux where it names none), and each

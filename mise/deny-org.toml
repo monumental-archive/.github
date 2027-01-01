@@ -2,8 +2,8 @@
 # licences and sources in `lint:deny`, advisories in `audit:deny`. It is
 # delivered, never copied. A repository's deny.toml holds the lists that
 # describe its tree, and belt/deny_config.py hands cargo-deny those lists
-# and this file as one config. Two lines here are the belt's to fill, and
-# each stands once: `targets = "<targets>"` and
+# and this file as one config. Three lines here are the belt's to fill, and
+# each stands once: `targets = "<targets>"`, `exclude = "<generated>"` and
 # `allow-build-scripts = "<none>"`.
 # docs/dependency-track.md, "The gate: lint:deny", says what each part is
 # for.
@@ -15,6 +15,10 @@ all-features = true
 # The targets the repository tests or ships. A crate only another target
 # compiles is in no build of the repository's.
 targets = "<targets>"
+# The crate cargo-hakari generates, where the workspace has one (#3949), and
+# no line where it has none. A tool writes its manifest, with versions of its
+# own, and `[bans.workspace-dependencies]` is for one a person writes.
+exclude = "<generated>"
 
 [advisories]
 # The only exit is a decision in security/vex/, keyed by advisory, package
