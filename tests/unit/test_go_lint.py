@@ -36,6 +36,10 @@ RED = (
     "lint:go: {}: findings above — run fix:go for the fixable ones and the"
     " format; the rest by hand\n"
 )
+UNJUDGED = (
+    "lint:go: {}: golangci-lint exited {}: it could not judge every file, and says"
+    " why above\n"
+)
 NO_LINTER = "lint:go: golangci-lint missing from the belt\n"
 NO_GO = standins.refused("lint:go", "go")
 # The planted go: `go mod edit -json`, of a go.mod that is its one line.
@@ -45,9 +49,10 @@ read -r _ module < go.mod
 printf '{"Module": {"Path": "%s"}}' "$module"
 """
 # The planted golangci-lint: log where it ran, its cache and arguments, the
-# config last, and keep that config, a line with no end; then exit 3 in each
-# module RED_IN names, paths from the tree's top. It reads a config's format
-# from the ending of its name, as the real one does, and here only JSON's.
+# config last, and keep that config, a line with no end; then end as ENDS says,
+# each a module's path from the tree's top, a colon and its status. It reads a
+# config's format from the ending of its name, as the real one does, and here
+# only JSON's.
 LINTER = """#!/bin/sh
 here=$(pwd -P)
 for config; do :; done
@@ -56,8 +61,8 @@ given="$*"
 printf '%s|%s|%s\\n' "$here" "$GOLANGCI_LINT_CACHE" "${given% "$config"}" >> "$LINT_LOG"
 read -r held < "$config"
 printf '%s\\n' "$held" >> "$CONFIGS"
-for red in ${RED_IN:-}; do
-  [ "$here" != "$(cd "$TOP/$red" 2> /dev/null && pwd -P)" ] || exit 3
+for end in ${ENDS:-}; do
+  [ "$here" != "$(cd "$TOP/${end%:*}" 2> /dev/null && pwd -P)" ] || exit "${end##*:}"
 done
 """
 BANNED = """\
@@ -146,7 +151,7 @@ def test_every_red_module_is_named_in_one_run(
 ) -> None:
     """A red module does not stop the run: each red one is the subject."""
     tree.track("a/go.mod", "b/go.mod", "c/go.mod")
-    monkeypatch.setenv("RED_IN", "a c")
+    monkeypatch.setenv("ENDS", "a:1 c:1")
     assert judged(capfd) == (1, "", RED.format("a") + RED.format("c"))
     assert [run.split("|")[0] for run in tree.runs()] == ["./a", "./b", "./c"]
 
@@ -156,8 +161,33 @@ def test_a_red_root_module_is_named_as_the_top(
 ) -> None:
     """The root module's directory is `.`, as dirname names it."""
     tree.track("go.mod")
-    monkeypatch.setenv("RED_IN", ".")
+    monkeypatch.setenv("ENDS", ".:1")
     assert judged(capfd) == (1, "", RED.format("."))
+
+
+def test_a_run_that_did_not_judge_is_refused_by_its_status(
+    tree: Tree, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Status 1 alone is findings; every module runs, then each refusal (#3995)."""
+    tree.track("a/go.mod", "b/go.mod", "c/go.mod", "d/go.mod")
+    monkeypatch.setenv("ENDS", "a:3 b:1 c:5")
+    said = RED.format("b") + UNJUDGED.format("a", 3) + UNJUDGED.format("c", 5)
+    assert judged(capfd) == (5, "", said)
+    assert [run.split("|")[0] for run in tree.runs()] == ["./a", "./b", "./c", "./d"]
+    with pytest.RaisesGroup(
+        *[findings.RefusedError] * 2,
+        match=r"^golangci-lint did not judge every module$",
+    ):
+        go_lint.main([])
+
+
+def test_a_run_a_signal_ends_is_refused_as_the_shell_counts_it(
+    tree: Tree, capfd: pytest.CaptureFixture[str], store: standins.Store
+) -> None:
+    """A killed linter judged nothing: 128 and the signal's number."""
+    tree.track("go.mod")
+    store.plant(tree.bin / "golangci-lint", '#!/bin/sh\nkill -TERM "$$"\n')
+    assert judged(capfd) == (143, "", UNJUDGED.format(".", 143))
 
 
 def linters(config: dict[str, object], *keys: str) -> object:
@@ -188,7 +218,7 @@ def test_a_module_with_no_file_is_linted_by_the_policy(
     assert policy.count(f"- prefix({HOLE})\n") == 1
     assert tree.configs() == [
         workflow_yaml.load_document(policy.replace(HOLE, module).encode())
-        | {"run": {"relative-path-mode": "gomod"}}
+        | {"run": {"relative-path-mode": "gomod", "allow-parallel-runners": True}}
         for module in ("example.com/it", "example.com/it/tools")
     ]
 
@@ -404,7 +434,7 @@ def test_fix_stops_at_the_first_failure_with_its_status(
 ) -> None:
     """A failing fix ends the run with the linter's own status (#2496)."""
     tree.track("a/go.mod", "b/go.mod")
-    monkeypatch.setenv("RED_IN", "a")
+    monkeypatch.setenv("ENDS", "a:3")
     assert judged(capfd, "--fix") == (3, "", "")
     assert tree.runs() == [f"./a|{cache(tree)}|run --fix --issues-exit-code 0 --config"]
 
