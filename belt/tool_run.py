@@ -32,6 +32,10 @@ the history, trivy over a scratch tree), starts it with `run`, the one
 start `over` makes per invocation. A tool that cannot be started is
 the same refusal.
 
+A tool that reports findings by a status of its own is read by
+`unjudged` (#3995): 0 is a pass, that status is findings, which the
+command words, and any other is a run that did not judge, a refusal.
+
 No file is no invocation and 0: a tool started with no file argument
 walks the directory, and a belt linter lints tracked files only
 (#1986). A command skips before it gets here (belt/skipped.py).
@@ -145,6 +149,29 @@ def run(
         return status(subprocess.run(command, env=env, input=stdin).returncode)
     except OSError as err:
         unstarted(err, command[0])
+
+
+def unjudged(
+    tool: str, status: int, reported: int, *, subject: str = ""
+) -> findings.RefusedError | None:
+    """Tell a tool that did not judge from one that passed or reported findings.
+
+    `status` is the finished tool's, and `reported` the one it gives for
+    findings. `subject` is what it was run on, where a command runs it on
+    several.
+
+    Returns:
+        The refusal, for the caller to raise, with the tool's own status;
+        None for 0 and for `reported`.
+
+    """
+    if status in {0, reported}:
+        return None
+    return findings.RefusedError(
+        f"{tool} exited {status}: it could not judge every file, and says why above",
+        subject=subject,
+        status=status,
+    )
 
 
 def become(command: list[str], env: Mapping[str, str] = os.environ) -> NoReturn:

@@ -6,6 +6,7 @@ pins, and the machine's own go. The module takes nothing but itself, so nothing
 is fetched. The decisions of the belt's own code are tests/unit/'s.
 """
 
+import fcntl
 import subprocess
 from typing import TYPE_CHECKING
 
@@ -87,10 +88,6 @@ def linted(
 
     """
     del machine_pins
-    # golangci-lint holds one lock in the temporary directory while it runs, and
-    # refuses to start beside another: each row has a directory of its own.
-    scratch = tmp_path / "scratch"
-    scratch.mkdir()
 
     def run(path: str, text: str) -> subprocess.CompletedProcess[str]:
         tree = tmp_path / "tree"
@@ -102,8 +99,7 @@ def linted(
         return subprocess.run(
             as_mise.argv,
             cwd=tree,
-            env=env(MISE_OFFLINE="1", GOTOOLCHAIN="local", TMPDIR=str(scratch))
-            | as_mise.env,
+            env=env(MISE_OFFLINE="1", GOTOOLCHAIN="local") | as_mise.env,
             capture_output=True,
             text=True,
         )
@@ -136,3 +132,15 @@ def test_a_module_is_judged_by_the_policy_and_its_own_bans(
     assert done.returncode == int(bool(said)), done.stdout + done.stderr
     assert said in done.stdout
     assert ("1 module(s) linted" in done.stdout) is not bool(said)
+
+
+def test_a_clean_module_is_green_while_the_lock_is_held(
+    linted: Linted, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another golangci-lint holds its lock for as long as it runs (#3995)."""
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    with (tmp_path / "golangci-lint.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        done = linted("gh/gh.go", MODULE["gh/gh.go"])
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "lint:go: 1 module(s) linted and format-checked" in done.stdout

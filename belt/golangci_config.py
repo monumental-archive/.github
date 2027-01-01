@@ -19,7 +19,11 @@ What a pattern, a rule or an entry says past that is golangci-lint's to judge.
 
 golangci-lint reads one file, so each task that starts it hands it what `module`
 composes, written outside the tree. That is JSON, which golangci-lint reads too.
-A path in it is held to the module's directory, by `relative-path-mode`.
+How a run behaves is the belt's, in the config's `run` table, and never the
+policy's: a path in the config is held to the module's directory
+(`relative-path-mode`), and a run takes no lock (`allow-parallel-runners`).
+golangci-lint's own is one for a whole machine, so two checkouts linted at once
+would meet on it (#3995).
 
 The readers here start no tool but git, yq and go.
 
@@ -190,7 +194,7 @@ def module(directory: str) -> bytes:
 
     """
     whole = policy(go_modules.module_path(directory))
-    whole["run"] = {"relative-path-mode": "gomod"}
+    whole["run"] = {"relative-path-mode": "gomod", "allow-parallel-runners": True}
     config = Path(directory, NAME).as_posix()
     if tracked.has(config):
         own = dict(held(workflow_yaml.document(config)))
