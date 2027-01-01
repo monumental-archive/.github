@@ -2,14 +2,14 @@
 
 `belt rust-properties` is called in process, from a planted git tree.
 `mise` is a STUB on PATH, a child as the real one is: the audit runs
-the repository's own `test` task through it, and the stub records each
-call, the ORG_PROPERTY_SEED it was handed and whether a PROPTEST_CASES
-reached it. A refusal is raised (#2706), and the rows end the call as
-the launcher does. The skip where no Cargo.lock is tracked is the
-command's, its task file one command. What proptest does with the seed
-the belt's `[env]` hands it was measured on real crates and is
-recorded in docs/tooling-verdicts.md; the rows that hold the two
-`[env]` lines to exactly what was measured are
+the repository's own `test` task and the belt's `test:pgrx` through it,
+and the stub records each call, and for each task the ORG_PROPERTY_SEED
+it was handed and whether a PROPTEST_CASES reached it. A refusal is
+raised (#2706), and the rows end the call as the launcher does. The skip
+where no Cargo.lock is tracked is the command's, its task file one
+command. What proptest does with the seed the belt's `[env]` hands it
+was measured on real crates and is recorded in docs/tooling-verdicts.md;
+the rows that hold the two `[env]` lines to exactly what was measured are
 tests/repo/test_rust_properties.py's.
 
 Each red row asserts its message, not just the exit status: a planted
@@ -66,9 +66,10 @@ def lock(*packages: tuple[str, str]) -> str:
 # A tree whose one lock holds proptest at what edtf locks.
 LOCKED = {"Cargo.lock": lock(("proptest", "1.12.0"))}
 
-# The repository's mise: records each call and what `run test` was
-# handed, lists a `test` task to `tasks ls` with STUB_HAS_TEST (or
-# cannot list with STUB_LS_FAILS), and exits STUB_EXIT from `run test`.
+# The repository's mise: records each call and what each `run` was handed,
+# a line a task, lists a `test` task to `tasks ls` with STUB_HAS_TEST (or
+# cannot list with STUB_LS_FAILS), and exits STUB_EXIT from `run test` and
+# STUB_PGRX_EXIT from `run test:pgrx`.
 STUB = """\
 #!/usr/bin/env bash
 out="${STUB_OUT:?}"
@@ -78,9 +79,10 @@ if [[ $* == "tasks ls --hidden --json" ]]; then
   if [[ ${STUB_HAS_TEST:-1} == 1 ]]; then echo '[{"name": "test"}]'; else echo '[]'; fi
   exit
 fi
-echo "${ORG_PROPERTY_SEED-unset}" > "${out}/seed"
-echo "${PROPTEST_CASES-unset}" > "${out}/cases"
-echo "${GIT_DIR-unset} ${GIT_INDEX_FILE-unset}" > "${out}/git"
+echo "${ORG_PROPERTY_SEED-unset}" >> "${out}/seeds"
+echo "${PROPTEST_CASES-unset}" >> "${out}/cases"
+echo "${GIT_DIR-unset} ${GIT_INDEX_FILE-unset}" >> "${out}/git"
+[[ $* == "run test" ]] || exit "${STUB_PGRX_EXIT:-0}"
 exit "${STUB_EXIT:-0}"
 """
 
@@ -93,8 +95,8 @@ class Ran:
     stdout: str
     stderr: str
     calls: list[str]
-    seed: str | None
-    cases: str | None
+    seeds: list[str]
+    cases: list[str]
 
 
 @dataclass(frozen=True)
@@ -118,14 +120,17 @@ class Tree:
         self.monkeypatch.chdir(self.root)
         code = launcher.ended(lambda: rp.main([profile]))
         said = self.capfd.readouterr()
-        calls, seed, cases = (self.out / n for n in ("calls", "seed", "cases"))
+        calls, seeds, cases = (
+            path.read_text().splitlines() if path.exists() else []
+            for path in (self.out / n for n in ("calls", "seeds", "cases"))
+        )
         return Ran(
             returncode=code,
             stdout=said.out,
             stderr=said.err,
-            calls=calls.read_text().splitlines() if calls.exists() else [],
-            seed=seed.read_text().strip() if seed.exists() else None,
-            cases=cases.read_text().strip() if cases.exists() else None,
+            calls=calls,
+            seeds=seeds,
+            cases=cases,
         )
 
 
@@ -303,26 +308,30 @@ SEED_LINE = re.compile(
 )
 
 
-# audit:rust-properties: the repository's test task at a drawn seed.
+# What the audit starts where a lock holds proptest and a `test` task is there.
+BOTH = ["tasks ls --hidden --json", "run test", "run test:pgrx"]
+
+
+# audit:rust-properties: what the gate's test leg runs, at a drawn seed.
 def test_an_unset_seed_is_drawn_printed_and_handed_on(tree: Planter) -> None:
-    """The printed seed is the one `mise run test` receives."""
+    """The printed seed is the one both tasks receive, `test` first (#3958)."""
     got = tree(LOCKED).run("audit")
     assert (got.returncode, got.stderr) == (0, "")
     found = SEED_LINE.fullmatch(got.stdout.rstrip("\n"))
     if found is None:
         pytest.fail(f"no seed line: {got.stdout}")
     assert typed_std.group(found, 1) == typed_std.group(found, 2)
-    assert typed_std.group(found, 1) == got.seed
+    assert got.seeds == [typed_std.group(found, 1)] * 2
     assert int(typed_std.group(found, 1) or "") < rp.SEED_BOUND
-    assert got.calls == ["tasks ls --hidden --json", "run test"]
-    assert got.cases == "unset"
+    assert got.calls == BOTH
+    assert got.cases == ["unset"] * 2
 
 
-def test_the_test_task_is_given_none_of_git_s_variables(tree: Planter) -> None:
-    """It asks git about the repository; its `measured` sets them (#3943)."""
+def test_each_task_is_given_none_of_git_s_variables(tree: Planter) -> None:
+    """It asks git about the repository, and sets them for its tests (#3943)."""
     planted = tree(LOCKED)
     assert planted.run("audit").returncode == 0
-    assert (planted.out / "git").read_text() == "unset unset\n"
+    assert (planted.out / "git").read_text() == "unset unset\n" * 2
 
 
 def test_the_seed_line_is_flushed_before_the_test_task_runs(
@@ -340,8 +349,9 @@ def test_the_seed_line_is_flushed_before_the_test_task_runs(
 def test_two_unset_runs_draw_two_seeds(tree: Planter) -> None:
     """64 random bits: two draws that agree would be a fixed seed."""
     planted_tree = tree(LOCKED)
-    seeds = {planted_tree.run("audit").seed for _ in range(DRAWS)}
-    assert len(seeds) == DRAWS, seeds
+    planted_tree.run("audit")
+    got = planted_tree.run("audit")
+    assert len(set(got.seeds)) == DRAWS, got.seeds
 
 
 @pytest.mark.parametrize("given", ["0", "7", "18446744073709551615"])
@@ -352,8 +362,8 @@ def test_a_given_seed_is_the_one_handed_on(given: str, tree: Planter) -> None:
     assert got.stdout == (
         f"audit:rust-properties: seed {given} (reproduce: ORG_PROPERTY_SEED={given})\n"
     )
-    assert got.seed == given
-    assert got.cases == "unset"
+    assert got.seeds == [given] * 2
+    assert got.cases == ["unset"] * 2
 
 
 @pytest.mark.parametrize("given", ["notanumber", "-1", str(1 << 64), "9" * 5000])
@@ -370,30 +380,54 @@ def test_a_seed_proptest_would_not_read_is_a_usage_error(
     assert got.calls == []
 
 
-@pytest.mark.parametrize("status", [0, 1, 101])
-def test_the_test_task_status_is_the_task_status(status: int, tree: Planter) -> None:
-    """A failing test task fails the audit and says where it lands."""
-    got = tree(LOCKED).run("audit", STUB_EXIT=str(status), ORG_PROPERTY_SEED="9")
-    assert got.returncode == status
-    landed = (
-        "audit:rust-properties: seed 9 — ORG_PROPERTY_SEED=9 mise run test"
-        " reproduces it and\n"
-        "  writes proptest's line into <file>.proptest-regressions beside"
-        " a test under tests/,\n"
-        "  or proptest-regressions/<the test's path under src>.txt at the"
-        " crate's root for a test under src/;\n"
-        "  commit that line with the fix: it is a seed, and every `test` run,"
-        " the gate's included, replays it first\n"
-        "  while the test keeps its path and its strategy; an input that has"
-        " to keep holding is a test of its own\n"
+# What the audit says of each red task at seed 9.
+RED_TEST = (
+    "audit:rust-properties: mise run test failed at seed 9:"
+    " ORG_PROPERTY_SEED=9 mise run test reproduces it\n"
+    "  that run writes proptest's line into <file>.proptest-regressions beside a\n"
+    "  test under tests/, or proptest-regressions/<the test's path under src>.txt at\n"
+    "  the crate's root for one under src/; commit that line with the fix: it is a\n"
+    "  seed, and every `test` run, the gate's included, replays it first while the\n"
+    "  test keeps its path and its strategy; an input that has to keep holding is a\n"
+    "  test of its own\n"
+)
+RED_PGRX = (
+    "audit:rust-properties: mise run test:pgrx failed at seed 9:"
+    " ORG_PROPERTY_SEED=9 mise run test:pgrx reproduces it\n"
+    "  pgrx's runner keeps no line of a property's failing input, so the log alone\n"
+    "  has it; an input that has to keep holding is a test of its own\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("test", "pgrx", "status", "said"),
+    [
+        (0, 0, 0, ""),
+        (1, 0, 1, RED_TEST),
+        (101, 0, 101, RED_TEST),
+        (0, 1, 1, RED_PGRX),
+        (0, 101, 101, RED_PGRX),
+        (101, 3, 101, RED_TEST + RED_PGRX),
+    ],
+)
+def test_each_red_task_is_named_and_reds_the_audit(
+    test: int, pgrx: int, status: int, said: str, tree: Planter
+) -> None:
+    """Both run whatever the first ended with; the first red one's status."""
+    got = tree(LOCKED).run(
+        "audit",
+        STUB_EXIT=str(test),
+        STUB_PGRX_EXIT=str(pgrx),
+        ORG_PROPERTY_SEED="9",
     )
-    assert got.stderr == (landed if status else "")
+    assert (got.returncode, got.stderr) == (status, said)
+    assert (got.calls, got.seeds) == (BOTH, ["9", "9"])
 
 
 NO_TEST = (
     " locks proptest, but the repository defines no test task —\n"
-    "  nothing runs its properties; the gate's and this run's seed reach"
-    " proptest through mise run test\n"
+    "  nothing runs a property outside a pgrx extension; the gate's and this"
+    " run's seed reach one through mise run test\n"
 )
 
 

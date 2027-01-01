@@ -36,7 +36,7 @@ honestly blocked on.
 | Hypothesis (`pipx:` backend via aqua-backed uv) | Python property testing (#1332): every tracked `prop_*.py`, fixed seed in the gate (`test:python-properties`), random seed and wider bounds in the deep tests (`audit:python-properties`) |
 | HypoFuzz (Hypothesis's own `fuzz` extra, in the belt's pytest environment) | Coverage-guided search over the same `prop_*.py` files (#3671): `audit:python-fuzz`, for `FUZZ_SECONDS`, one session over every file, from the database the last run kept (#3808), its verdict HypoFuzz's own record of the failures (#3806); never the gate |
 | fast-check (the repository's, not the belt's) | TypeScript property testing (#1549): every tracked `*.prop.test.{ts,tsx,mts,cts}` under the repository's own vitest, fixed seed in the gate (`test:typescript-properties`), random seed and 10,000 runs in the deep tests (`audit:typescript-properties`), no per-test time limit in either (#2144), each property's seed and run count proven from what fast-check reports (#3057); `lint:typescript-properties` refuses an import outside a property file, a restated seed or run count, and a time a property sets itself; the belt pins neither tool |
-| proptest (the repository's, not the belt's) | Rust property testing (#1930): the repository's own `test` task draws from seed 1 in the gate (the belt's `[env]` sets `PROPTEST_RNG_SEED`), and from a fresh printed seed in the deep tests (`audit:rust-properties`); `lint:rust-properties` refuses a locked proptest below 1.7.0, which ignores the variable; the belt pins nothing |
+| proptest (the repository's, not the belt's) | Rust property testing (#1930): the repository's own `test` task and a pgrx extension's suite (`test:pgrx`) draw from seed 1 in the gate (the belt's `[env]` sets `PROPTEST_RNG_SEED`), and from one fresh printed seed in the deep tests (`audit:rust-properties`); `lint:rust-properties` refuses a locked proptest below 1.7.0, which ignores the variable; the belt pins nothing |
 | cargo-fuzz (`cargo:` backend, the belt's `fuzz` environment) | Fuzz targets: in the gate (`lint:fuzz-build`, stable, no sanitizer) a build proof, a committed corpus required per target, and that corpus replayed once with no mutation (#1889); bounded runs under AddressSanitizer on the cron (`audit:fuzz`, repo-declared nightly), starting from the corpus the gate holds; on Linux those runs link with `-z nostart-stop-gc`, because the link `--careful` makes can lose part of the fuzzer's coverage tables and libFuzzer then refuses to start (#3132), until cargo-fuzz carries the setting: rust-fuzz/cargo-fuzz issue 197 (that error) and issue 422 (`--careful` not working), both open; every fuzz build the belt starts, in the gate and on the cron, takes cargo's own release profile and never the repository's, because one that asks for link-time optimisation leaves the sanitized target unlinked (#3163); on macOS every one of them names each coverage hook to the linker (`-U`), because Apple's refuses a dependency's `cdylib` while the hooks it calls are undefined (#3353); built from source by the repository's own toolchain, a cost only a repository that includes `mise/include/fuzz.toml` pays (#3460) |
 | reuse (`pipx:` backend via aqua-backed uv, the belt's `pypi` environment) | REUSE-spec compliance in the gate (`lint:reuse`), pre-registration |
 | uv (`aqua:astral-sh/uv`) | The installer behind every `pipx:` belt tool; carries the org's release-age floor into Python |
@@ -5887,7 +5887,8 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
   (#1336), #1332's and #1549's split: a fixed seed in the gate, a
   drawn one on the scheduled run. The belt pins nothing: proptest is
   the repository's dependency, and its tests run in the repository's
-  own `test` task. Measured on edtf `2fc6191`, its three
+  own `test` task, or in a pgrx extension's suite (`test:pgrx`, #3958).
+  Measured on edtf `2fc6191`, its three
   `tests/props.rs` under cargo-llvm-cov: two runs as the gate ran them
   covered 2,192 and then 2,204 of 2,881 lines and reached different
   functions (43 and then 39 unreached); two runs with
@@ -5925,11 +5926,20 @@ one. *Reopen:* a repository vendoring Go modules or crates (#121).
     scratch `audit:rust-properties` printed two different seeds and
     drew different inputs; `ORG_PROPERTY_SEED=2` twice drew the same.
   - edtf's whole `test` command, built, at seed 1: 14 s on the Mac.
+  - A property inside a Postgres server (#3958), by pgrx 0.20.1's own
+    runner (`pgrx_tests::proptest::PgTestRunner`) in a scratch crate at
+    Postgres 18, failing on its first input: the backend read
+    `PROPTEST_RNG_SEED` from its environment, `audit:rust-properties`
+    at `ORG_PROPERTY_SEED=7` twice drew 12433080904462569883 first, at 8
+    1403964567936773958, and `mise run test:pgrx` with none drew at
+    seed 1. No regression line was written: the runner takes proptest's
+    default configuration, which names no source file.
   The belt's `[env]` sets `PROPTEST_RNG_SEED` from `ORG_PROPERTY_SEED`,
   `1` when unset (every gate run), and `PROPTEST_TIMEOUT=0`.
   `audit:rust-properties` draws 64 bits, prints the seed first and
-  runs `ORG_PROPERTY_SEED=<n> mise run test`; proptest's own line for a
-  failure is committed with its fix. The line is a seed, not the input,
+  runs `mise run test` and then `mise run test:pgrx` under it, both
+  whatever the first ended with; proptest's own line for a failure in
+  `test` is committed with its fix. The line is a seed, not the input,
   replayed while the test keeps its path and its strategy (#3646), so an
   input that has to keep holding is a test of its own. Refused in the
   issue: a naming rule and a gate leg of their own (they would leave the
