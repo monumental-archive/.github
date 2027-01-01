@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, ClassVar
 import pytest
 
 from belt import decoded, findings, launcher, pytest_run, session, shard, shard_times
+from belt.no_repository import NO_REPOSITORY
 from belt.testing import property_runner
 from belt.tree import ROOT
 from tests.support import sessions
@@ -223,6 +224,35 @@ def search(monkeypatch: pytest.MonkeyPatch, reading: Reading) -> Search:
 # What every search prints over one file, and one that found nothing.
 SEARCHED = f"{FUZZ_LABEL}: 9s over 1 file(s)\n"
 HELD = f"{SEARCHED}{FUZZ_LABEL}: ran its 9s, no failing input saved\n"
+
+
+@pytest.mark.parametrize("profile", ["gate", "audit", "fuzz"])
+def test_git_s_variables_name_no_repository_before_a_file_is_collected(
+    labelled: Callable[[str], None],
+    monkeypatch: pytest.MonkeyPatch,
+    alone: Alone,
+    profile: str,
+) -> None:
+    """Collection imports a file here; what runs one inherits them (#3943)."""
+    del alone
+    seen: list[dict[str, str]] = []
+
+    def collecting(_argv: list[str]) -> int:
+        seen.append({name: os.environ[name] for name in NO_REPOSITORY})
+        return 0
+
+    def searching(_label: str, _files: list[Path]) -> int:
+        return 0
+
+    monkeypatch.setattr(property_runner, "guided", searching)
+    monkeypatch.setenv("GIT_DIR", "/elsewhere")
+    labelled(profile)
+    status = property_runner.run(
+        profile, [Path("a/prop_x.py")], {}, pytest_main=collecting
+    )
+    assert status == 0
+    assert seen == [NO_REPOSITORY]
+    assert property_runner.environment().items() >= NO_REPOSITORY.items()
 
 
 # The runner over a stand-in pytest: collect, then run.

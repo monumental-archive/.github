@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from belt import pytest_env, pytest_run
+from belt.no_repository import NO_REPOSITORY
 from belt.tree import MISE
 from tests.support.measured import VENV, ExecdError, recorded
 
@@ -49,3 +50,4 @@ def test_pytest_run_becomes_pytest_with_the_belts_arguments_last(
     with pytest.raises(ExecdError) as became:
         pytest_run.main(given)
     assert became.value.argv == [VENV, "-m", "pytest", *given, *own()]
+    assert became.value.env == os.environ | NO_REPOSITORY

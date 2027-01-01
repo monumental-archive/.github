@@ -228,6 +228,8 @@ def audit(label: str, pins: list[tuple[str, str]]) -> int:
     if not defines_test_task(pins):
         return 1
     workflow_command.say(f"{label}: seed {seed} (reproduce: ORG_PROPERTY_SEED={seed})")
+    # The task asks git about the repository itself, and its `measured` gives
+    # the tests git's variables naming none (belt/no_repository.py, #3943).
     status = subprocess.run(
         ["mise", "run", "test"],
         env=os.environ | {"ORG_PROPERTY_SEED": str(seed)},

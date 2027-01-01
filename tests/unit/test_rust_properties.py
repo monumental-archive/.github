@@ -80,6 +80,7 @@ if [[ $* == "tasks ls --hidden --json" ]]; then
 fi
 echo "${ORG_PROPERTY_SEED-unset}" > "${out}/seed"
 echo "${PROPTEST_CASES-unset}" > "${out}/cases"
+echo "${GIT_DIR-unset} ${GIT_INDEX_FILE-unset}" > "${out}/git"
 exit "${STUB_EXIT:-0}"
 """
 
@@ -315,6 +316,13 @@ def test_an_unset_seed_is_drawn_printed_and_handed_on(tree: Planter) -> None:
     assert int(typed_std.group(found, 1) or "") < rp.SEED_BOUND
     assert got.calls == ["tasks ls --hidden --json", "run test"]
     assert got.cases == "unset"
+
+
+def test_the_test_task_is_given_none_of_git_s_variables(tree: Planter) -> None:
+    """It asks git about the repository; its `measured` sets them (#3943)."""
+    planted = tree(LOCKED)
+    assert planted.run("audit").returncode == 0
+    assert (planted.out / "git").read_text() == "unset unset\n"
 
 
 def test_the_seed_line_is_flushed_before_the_test_task_runs(

@@ -138,6 +138,7 @@ from belt import (
     shard_times,
     workflow_command,
 )
+from belt.no_repository import NO_REPOSITORY
 from belt.skipped import skipped
 from belt.tree import ROOT
 
@@ -484,6 +485,9 @@ def run(
     # each process a test or the search starts.
     sys.dont_write_bytecode = True
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
+    # Nor a repository in git's variables (#3943): a test's file is imported
+    # here to be collected, and run in the processes that inherit this.
+    os.environ.update(NO_REPOSITORY)
     collected = pytest_main([
         *arguments(profile, files, seed=None, report=None),
         "--collect-only",

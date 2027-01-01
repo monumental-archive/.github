@@ -139,6 +139,12 @@ WHAT gomu STARTED ENDS WITH IT (#3143): it leads a session of its own
 (belt/session.py), ended when it returns or when the leg is told to stop. A
 test program that left gomu's process group is ended there.
 
+GIT'S VARIABLES NAME NO REPOSITORY IN THE WEEKLY RUN ALONE (#3943).
+belt/no_repository.py's are what a test is given, and gomu gives its tests
+its own environment, in which it asks git itself for the lines of a change.
+So the gate's run is given neither: its tests are the ones the test leg runs
+under `belt measured` on the same commit.
+
 THE REAL TOOLCHAIN, NEVER A SHIM, and a gomu built with an older Go than it
 runs under is refused: belt/go_toolchain.py, shared with the coverage leg's
 gobco (#2332).
@@ -191,7 +197,7 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -210,6 +216,7 @@ from belt import (
 from belt.go_toolchain import GoRefusedError, Toolchain, run_tool
 from belt.mutation_diff import label
 from belt.mutation_tools import GOMU
+from belt.no_repository import NO_REPOSITORY
 from belt.session import TICK, started
 from belt.skipped import Skip, skipped
 from belt.typed_std import group, required
@@ -1261,8 +1268,9 @@ def mutate(named: tuple[int, int], *, gating: bool) -> int:
     base = since() if gating else None
     tools = toolchain()
     sampled = [] if gating else ["--verify", VERIFIED]
+    running = tools if gating else replace(tools, env=tools.env | NO_REPOSITORY)
     with written() as report:
-        said = gomu(tools, command(base, "--shard", f"{k}/{n}", *sampled))
+        said = gomu(running, command(base, "--shard", f"{k}/{n}", *sampled))
         results = left_by(report, said)
         if kept and report.is_file():
             Path(kept).mkdir(parents=True, exist_ok=True)

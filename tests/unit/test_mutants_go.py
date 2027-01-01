@@ -47,6 +47,7 @@ import pytest
 
 from belt import decoded, findings, go_toolchain, launcher, limits, mutants_go
 from belt.mutation_tools import GOMU
+from belt.no_repository import NO_REPOSITORY
 from belt.skipped import Skip
 from tests.support import sessions, standins, trees
 from tests.support import shared as support
@@ -203,6 +204,7 @@ GOMU_STUB = """#!/usr/bin/env bash
 printf 'gomu %s\\n' "$*" >> "${PLANT_LOG}"
 printf 'cwd %s\\n' "$(pwd -P)" >> "${PLANT_LOG}"
 printf 'sees %s\\n' "$(command -v go)" >> "${PLANT_LOG}"
+printf 'git %s\\n' "${GIT_DIR-unset} ${GIT_INDEX_FILE-unset}" >> "${PLANT_LOG}"
 [[ ! -f ${PLANT_SAID} ]] || cat "${PLANT_SAID}" >&2
 [[ ! -f ${PLANT_REPORT} ]] || cp "${PLANT_REPORT}" mutation-report.json
 mkdir -p .gomu
@@ -627,6 +629,8 @@ def test_the_weekly_run_is_one_gomu_at_the_module_root(planted: Planted) -> None
     assert planted.calls("cwd ") == [f"cwd {planted.root}"]
     go = f"{planted.goroot}/bin/go"
     assert planted.calls("sees ") == [f"sees {go}"]
+    # What gives its tests the variables that name no repository (#3943).
+    assert planted.calls("git ") == [f"git {' '.join(NO_REPOSITORY.values())}"]
     # The packages are asked of the same go, in the same place.
     assert planted.calls("go list") == [f"go list -f {mutants_go.LISTING} ./..."]
     assert planted.calls("list sees") == [f"list sees {go} from {planted.root}"]
@@ -1929,6 +1933,8 @@ def test_a_recorded_change_is_judged_by_its_lines(gated: Planted) -> None:
     got = gated.run_leg("gate")
     assert got.returncode == 1
     assert gated.calls("gomu ") == [CHANGED.format(gated.base, "--shard 1/1")]
+    # gomu asks git itself for those lines (#3943).
+    assert gated.calls("git ") == ["git unset unset"]
     assert gated.since(got) == "".join(
         f"{GATED}: {line}\n"
         for line in (
