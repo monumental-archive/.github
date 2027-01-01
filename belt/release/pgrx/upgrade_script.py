@@ -44,14 +44,15 @@ NAMED_KINDS = {
 # Always safe to re-apply.
 REPLAY = ("comment on", "grant", "revoke")
 
-# The PostgreSQL floor block (#1274) is packaging, not schema: the build
+# The floor block, which asks for a UTF-8 database (#3959) and the
+# build's PostgreSQL (#1274), is packaging, not schema: the build
 # prepends it to every script that installs or updates to a release,
 # AFTER `cargo pgrx package`, so a previous release's shipped schema
 # begins with it and no package build (this derivation's candidate
-# included) ever emits it. It is dropped from the previous schema
-# before the diff, and only as the one leading statement: the tag is
-# reserved, so anywhere else in either schema it is a refusal, never
-# something stripped or diffed.
+# included) ever emits it. It is dropped from the previous schema,
+# whatever that release's block asked, before the diff, and only as the
+# one leading statement: the tag is reserved, so anywhere else in either
+# schema it is a refusal, never something stripped or diffed.
 FLOOR_TAG = "pgrx_floor"
 FLOOR_BLOCK = re.compile(r"\ADO \$pgrx_floor\$\n.*?\n\$pgrx_floor\$;\n+", re.DOTALL)
 
