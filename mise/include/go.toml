@@ -14,10 +14,10 @@
 # biome, this tool cannot be proven in this repository: the canon
 # tracks no Go, so its rule set is exercised first in a consumer
 # (stele) — recorded in docs/tooling-verdicts.md. The org's enable
-# policy is `default: all` with per-rule written disables, carried in
-# scaffold/.golangci.yml; lint:go refuses a Go repo that lacks the
-# config, because golangci-lint's DEFAULT selection is five linters of
-# ~105 — the ruff-defaults trap in a new costume.
+# policy is `default: all` with per-rule written disables, in
+# mise/golangci-org.yml, which lint:go hands it for every module (#3864):
+# golangci-lint's DEFAULT selection is five linters of ~105 — the
+# ruff-defaults trap in a new costume.
 "aqua:golangci/golangci-lint" = "2.16.0"
 # Mutation testing for Go (#1356): `audit:mutants`' Go leg,
 # belt/mutants_go.py. Chosen over gremlins and go-mutesting on a

@@ -1,9 +1,10 @@
 """Table tests for `lint:go` and `fix:go`: belt/go_lint.py, in process (#2191).
 
 Each row plants a git tree and, on a PATH of its own, a `go` and a
-`golangci-lint` that log their directory, cache and arguments and exit
-as the row says; it stands in the tree and calls the command's `main`, ended as the
-launcher ends it.
+`golangci-lint`: the first gives the module path a go.mod states, and the
+second logs its directory, cache and arguments, keeps the config it was
+handed, and exits as the row says. It stands in the tree and calls the
+command's `main`, ended as the launcher ends it.
 Each branch's message is asserted whole, and each run's directory and
 cache read back from the log.
 """
@@ -14,7 +15,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import findings, go_lint, launcher, tracked
+from belt import (
+    decoded,
+    findings,
+    go_lint,
+    golangci_config,
+    launcher,
+    tracked,
+    workflow_yaml,
+)
 from tests.support import shared as support
 from tests.support import standins
 
@@ -27,24 +36,49 @@ RED = (
     "lint:go: {}: findings above — run fix:go for the fixable ones and the"
     " format; the rest by hand\n"
 )
-NO_CONFIG = (
-    "lint:go: Go is tracked but no .golangci.yml is — copy"
-    " scaffold/.golangci.yml (#392)\n"
-    "  without it golangci-lint runs its five default linters, not the"
-    " org's default: all\n"
-)
 NO_LINTER = "lint:go: golangci-lint missing from the belt\n"
 NO_GO = standins.refused("lint:go", "go")
-GO = "#!/bin/sh\n"
-# The planted golangci-lint: log where it ran, its cache and arguments,
-# then exit 3 in each module RED_IN names, paths from the tree's top.
+# The planted go: `go mod edit -json`, of a go.mod that is its one line.
+GO = """#!/bin/sh
+[ "$*" = "mod edit -json" ] || exit 99
+read -r _ module < go.mod
+printf '{"Module": {"Path": "%s"}}' "$module"
+"""
+# The planted golangci-lint: log where it ran, its cache and arguments, the
+# config last, and keep that config, a line with no end; then exit 3 in each
+# module RED_IN names, paths from the tree's top.
 LINTER = """#!/bin/sh
 here=$(pwd -P)
-printf '%s|%s|%s\\n' "$here" "$GOLANGCI_LINT_CACHE" "$*" >> "$LINT_LOG"
+for config; do :; done
+given="$*"
+printf '%s|%s|%s\\n' "$here" "$GOLANGCI_LINT_CACHE" "${given% "$config"}" >> "$LINT_LOG"
+read -r held < "$config"
+printf '%s\\n' "$held" >> "$LINT_LOG.configs"
 for red in ${RED_IN:-}; do
   [ "$here" != "$(cd "$TOP/$red" 2> /dev/null && pwd -P)" ] || exit 3
 done
 """
+BANNED = """\
+linters:
+  settings:
+    forbidigo:
+      forbid:
+        - pattern: ^gh\\.List$
+          msg: why
+"""
+JOINED = """\
+linters:
+  settings:
+    depguard:
+      rules:
+        jsonx:
+          files: [$all]
+          deny: [{pkg: encoding/json$, desc: x}]
+  exclusions:
+    rules:
+      - {path: internal/gh/, linters: [forbidigo]}
+"""
+HOLE = "<module-path>"
 
 
 class Tree:
@@ -58,12 +92,16 @@ class Tree:
         self.log = bin_dir / "log"
 
     def track(self, *names: str) -> None:
-        """Write each file empty and stage it."""
-        for name in names:
+        """Write a go.mod at each path, its module named for it, and stage it."""
+        self.write({name: f"module example.com/{name}\n" for name in names})
+
+    def write(self, files: dict[str, str]) -> None:
+        """Write each file's text and stage it."""
+        for name, text in files.items():
             path = self.dir / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("")
-        add = ["git", "add", "--", *names]
+            path.write_text(text)
+        add = ["git", "add", "--", *files]
         subprocess.run(add, cwd=self.dir, env=self.env, check=True)
 
     def runs(self) -> list[str]:
@@ -79,6 +117,19 @@ class Tree:
         text = self.log.read_text()
         return text.replace(top, ".").splitlines()
 
+    def configs(self) -> list[dict[str, object]]:
+        """Read the config each run was handed.
+
+        Returns:
+            The documents, in the order of the runs.
+
+        """
+        held = self.log.with_name("log.configs").read_bytes()
+        return [
+            decoded.as_object(decoded.load_json(line), "a config")
+            for line in decoded.lines(held)
+        ]
+
 
 @pytest.fixture
 def tree(
@@ -88,7 +139,7 @@ def tree(
     as_task: Callable[[str], None],
     store: standins.Store,
 ) -> Tree:
-    """Plant a repository with go, golangci-lint and a config, and stand in it.
+    """Plant a repository with go and golangci-lint, and stand in it.
 
     Returns:
         The tree; nothing is on its PATH but the row's tools.
@@ -100,7 +151,8 @@ def tree(
     bin_dir = base / "bin"
     bin_dir.mkdir()
     planted = Tree(root, bin_dir, env=env)
-    (bin_dir / "git").symlink_to(support.tool("git"))
+    for name in ("git", "yq"):
+        (bin_dir / name).symlink_to(support.tool(name))
     for name, value in planted.env.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("PATH", str(bin_dir))
@@ -111,7 +163,6 @@ def tree(
     subprocess.run(["git", "init", "-q"], cwd=root, env=planted.env, check=True)
     store.toolchain(bin_dir / "go", GO)
     store.plant(bin_dir / "golangci-lint", LINTER)
-    planted.track(".golangci.yml")
     return planted
 
 
@@ -144,9 +195,9 @@ def test_every_module_is_linted_in_its_directory(
     tree.track("go.mod", "tools/go.mod", "a/b/c/go.mod", "vendor/x/go.mod")
     assert judged(capfd) == (0, "lint:go: 3 module(s) linted and format-checked\n", "")
     assert tree.runs() == [
-        f"./a/b/c|{cache(tree)}|run",
-        f".|{cache(tree)}|run",
-        f"./tools|{cache(tree)}|run",
+        f"./a/b/c|{cache(tree)}|run --config",
+        f".|{cache(tree)}|run --config",
+        f"./tools|{cache(tree)}|run --config",
     ]
 
 
@@ -169,18 +220,117 @@ def test_a_red_root_module_is_named_as_the_top(
     assert judged(capfd) == (1, "", RED.format("."))
 
 
-def test_no_config_is_red_before_any_run(
+def linters(config: dict[str, object], *keys: str) -> object:
+    """Look a key of the config's `linters` up.
+
+    Returns:
+        What it holds there; None where it holds nothing.
+
+    """
+    found: object = config["linters"]
+    for key in keys:
+        found = decoded.as_object(found, key).get(key)
+    return found
+
+
+def test_a_module_with_no_file_is_linted_by_the_policy(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """Without .golangci.yml the linter runs five linters, so it never runs."""
-    subprocess.run(
-        ["git", "rm", "-q", "--cached", ".golangci.yml"],
-        cwd=tree.dir,
-        env=tree.env,
-        check=True,
+    """Its module path the one its own go.mod states, in all three places (#3864)."""
+    tree.track("go.mod", "tools/go.mod")
+    assert judged(capfd) == (0, "lint:go: 2 module(s) linted and format-checked\n", "")
+    policy = golangci_config.POLICY.read_text()
+    assert policy.count(f": {HOLE}\n") == 1
+    assert policy.count(f"- {HOLE}/*\n") == 1
+    assert policy.count(f"- prefix({HOLE})\n") == 1
+    assert tree.configs() == [
+        workflow_yaml.load_document(policy.replace(HOLE, module).encode())
+        | {"run": {"relative-path-mode": "gomod"}}
+        for module in ("example.com/go.mod", "example.com/tools/go.mod")
+    ]
+
+
+def test_a_pattern_of_its_own_turns_forbidigo_on_with_it(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """For the module that states one, and off for the one that does not."""
+    tree.track("a/go.mod", "b/go.mod")
+    tree.write({"a/.golangci.yml": BANNED})
+    status, _, err = judged(capfd)
+    assert (status, err) == (0, "")
+    on, off = tree.configs()
+    assert linters(on, "settings", "forbidigo") == {
+        "analyze-types": True,
+        "forbid": [{"pattern": r"^gh\.List$", "msg": "why"}],
+    }
+    assert linters(off, "settings", "forbidigo") is None
+    disabled = decoded.as_array(linters(off, "disable"), "disable")
+    assert disabled.count("forbidigo") == 1
+    assert linters(on, "disable") == [x for x in disabled if x != "forbidigo"]
+
+
+def test_a_rule_and_an_exclusion_of_its_own_are_joined_in(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Beside the policy's rules, and after its exclusions."""
+    tree.track("a/go.mod", "b/go.mod")
+    tree.write({"a/.golangci.yml": JOINED})
+    status, _, err = judged(capfd)
+    assert (status, err) == (0, "")
+    own, policy = tree.configs()
+    rules = ("settings", "depguard", "rules")
+    held = decoded.as_object(linters(policy, *rules), "rules")
+    assert list(held) == ["stdlib"]
+    assert linters(own, *rules) == held | {
+        "jsonx": {"files": ["$all"], "deny": [{"pkg": "encoding/json$", "desc": "x"}]}
+    }
+    excluded = decoded.as_array(linters(policy, "exclusions", "rules"), "rules")
+    assert [*excluded, {"path": "internal/gh/", "linters": ["forbidigo"]}] == linters(
+        own, "exclusions", "rules"
     )
-    tree.track("go.mod")
-    assert judged(capfd) == (1, "", NO_CONFIG)
+
+
+@pytest.mark.parametrize("argv", [[], ["--fix"]], ids=["lint", "fix"])
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        pytest.param(
+            "linters: {settings: {depguard: {rules: {stdlib: {deny: []}}}}}\n",
+            (
+                "linters.settings.depguard.rules.stdlib is the org's rule — give"
+                " this one another name\n"
+            ),
+            id="a rule under a policy name",
+        ),
+        pytest.param(
+            "linters: {exclusions: {rules: [{path: a, linters: [gosec]}]}}\n",
+            (
+                "linters.exclusions.rules[0] is to name forbidigo alone in its"
+                " `linters`: no other linter's finding is excluded by a module\n"
+            ),
+            id="an exclusion of another linter",
+        ),
+        pytest.param(
+            "linters: {disable: [gosec]}\n",
+            (
+                "linters.disable is the org's policy — a module's .golangci.yml holds"
+                f" its own bans\n  {golangci_config.REMEDY}\n"
+            ),
+            id="any other key",
+        ),
+    ],
+)
+def test_what_is_not_a_module_s_own_is_refused_and_no_linter_starts(
+    tree: Tree,
+    capfd: pytest.CaptureFixture[str],
+    text: str,
+    said: str,
+    argv: list[str],
+) -> None:
+    """By its name, on the file; nor does the module beside it run."""
+    tree.track("a/go.mod", "b/go.mod")
+    tree.write({"b/.golangci.yml": text})
+    assert judged(capfd, *argv) == (1, "", f"{TASK}: b/.golangci.yml: {said}")
     assert tree.runs() == []
 
 
@@ -194,44 +344,23 @@ def lacks() -> str:
     return f"  {support.lacks('go')}\n"
 
 
-def test_no_linter_is_red(tree: Tree, capfd: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("argv", [[], ["--fix"]], ids=["lint", "fix"])
+def test_no_linter_is_red(
+    tree: Tree, capfd: pytest.CaptureFixture[str], argv: list[str]
+) -> None:
     """The belt pins golangci-lint; its absence is said by name."""
     (tree.bin / "golangci-lint").unlink()
     tree.track("go.mod")
-    assert judged(capfd) == (1, "", NO_LINTER + lacks())
+    assert judged(capfd, *argv) == (1, "", NO_LINTER + lacks())
 
 
-def test_no_linter_and_no_config_are_both_said(
-    tree: Tree, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """Two missing inputs are each said, then red once, and nothing runs."""
+def test_the_missing_linter_and_every_refused_file_raise_together(tree: Tree) -> None:
+    """One refusal each, in that order, a file's several among them."""
     (tree.bin / "golangci-lint").unlink()
-    subprocess.run(
-        ["git", "rm", "-q", "--cached", ".golangci.yml"],
-        cwd=tree.dir,
-        env=tree.env,
-        check=True,
-    )
-    tree.track("go.mod")
-    assert judged(capfd) == (1, "", NO_LINTER + lacks() + NO_CONFIG)
-
-
-def test_the_missing_linter_and_config_raise_one_refusal_each(
-    tree: Tree, capfd: pytest.CaptureFixture[str]
-) -> None:
-    """A group of the two refusals, in that order, before any module runs."""
-    (tree.bin / "golangci-lint").unlink()
-    subprocess.run(
-        ["git", "rm", "-q", "--cached", ".golangci.yml"],
-        cwd=tree.dir,
-        env=tree.env,
-        check=True,
-    )
-    tree.track("go.mod")
+    tree.track("a/go.mod", "b/go.mod")
+    tree.write({"a/.golangci.yml": "run: 1\nissues: 1\n", "b/.golangci.yml": "[]\n"})
     with pytest.RaisesGroup(
-        findings.RefusedError,
-        findings.RefusedError,
-        match=r"^lint:go cannot run$",
+        *[findings.RefusedError] * 4, match=r"^golangci-lint cannot run$"
     ) as group:
         go_lint.main([])
     assert [
@@ -239,25 +368,22 @@ def test_the_missing_linter_and_config_raise_one_refusal_each(
         for each in group.value.exceptions
         if isinstance(each, findings.RefusedError)
     ] == [
-        (
-            "golangci-lint missing from the belt",
-            (support.lacks("go"),),
-            "",
-            1,
-        ),
-        (
+        ("golangci-lint missing from the belt", (support.lacks("go"),), "", 1),
+        *(
             (
-                "Go is tracked but no .golangci.yml is — copy"
-                " scaffold/.golangci.yml (#392)"
-            ),
-            (go_lint.DEFAULTS,),
-            "",
-            1,
+                (
+                    f"{key} is the org's policy — a module's .golangci.yml holds its"
+                    " own bans"
+                ),
+                (golangci_config.REMEDY,),
+                "a/.golangci.yml",
+                1,
+            )
+            for key in ("run", "issues")
         ),
+        ("the document is not an object", (), "b/.golangci.yml", 1),
     ]
-    assert len(group.value.exceptions) == 2
     assert tree.runs() == []
-    capfd.readouterr()
 
 
 @pytest.mark.parametrize(
@@ -296,10 +422,10 @@ def test_fix_fixes_then_formats_each_module(
     tree.track("a/go.mod", "b/go.mod")
     assert judged(capfd, "--fix") == (0, "", "")
     assert tree.runs() == [
-        f"./a|{cache(tree)}|run --fix --issues-exit-code 0",
-        f"./a|{cache(tree)}|fmt",
-        f"./b|{cache(tree)}|run --fix --issues-exit-code 0",
-        f"./b|{cache(tree)}|fmt",
+        f"./a|{cache(tree)}|run --fix --issues-exit-code 0 --config",
+        f"./a|{cache(tree)}|fmt --config",
+        f"./b|{cache(tree)}|run --fix --issues-exit-code 0 --config",
+        f"./b|{cache(tree)}|fmt --config",
     ]
 
 
@@ -337,7 +463,7 @@ def test_fix_stops_at_the_first_failure_with_its_status(
     tree.track("a/go.mod", "b/go.mod")
     monkeypatch.setenv("RED_IN", "a")
     assert judged(capfd, "--fix") == (3, "", "")
-    assert tree.runs() == [f"./a|{cache(tree)}|run --fix --issues-exit-code 0"]
+    assert tree.runs() == [f"./a|{cache(tree)}|run --fix --issues-exit-code 0 --config"]
 
 
 def test_a_git_that_cannot_name_its_dir_ends_the_run(

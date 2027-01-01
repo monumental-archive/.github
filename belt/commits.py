@@ -7,8 +7,8 @@ none).
 
 WHY COMPOSE AT ALL. mise/committed.toml is delivered, and `--config`
 REPLACES a repo-local committed.toml rather than merging with it
-(measured on 1.1.11). A repo's `allowed_scopes` is repo identity, the
-.golangci.yml module-path class, so it cannot ride in the delivered
+(measured on 1.1.11). A repo's `allowed_scopes` is repo identity, as a
+Go module's own bans are (#3864), so it cannot ride in the delivered
 file, and it cannot sit in a repo-local committed.toml either: a
 partial config there would silently become the WHOLE config for any
 bare `committed`. It is declared instead as ORG_COMMIT_SCOPES in the

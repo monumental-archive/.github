@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-#MISE mise_env="rust,python,sql,typescript,pypi"
+#MISE mise_env="rust,python,sql,typescript,pypi,go"
 # The rows start tools of these environments: cargo-machete and nextest,
-# ruff, sqlfluff, tsc, yamllint and reuse.
+# ruff, sqlfluff, tsc, yamllint, reuse and golangci-lint.
 set -euo pipefail
 python3 -I . measured pytest -n auto --maxprocesses 8 --durations=10 tests/unit tests/repo

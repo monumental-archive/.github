@@ -133,7 +133,7 @@ REPORT = """\
     a .tsx file needs (TS6142), and under verbatimModuleSyntax +
     erasableSyntaxOnly a .cts file can hold no module syntax at all (#868)
   not exercised: the Rust and Go legs — the belt pins no rust or go toolchain, so
-    deny.toml and .golangci.yml are assembled as files and their tasks skip clean
+    deny.toml is assembled as a file and their tasks skip clean
   not exercised: ci's test/build collection — the stub mise-tasks/test is a failing
     TODO test on purpose, so this runs the lint:* layer the same collection gathers
 """

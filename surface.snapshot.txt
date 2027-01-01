@@ -17,6 +17,7 @@ config deny-org.toml
 config deny-std-replacements.toml
 config findings.sh
 config gate-shards.toml
+config golangci-org.yml
 config lychee.toml
 config mypy.ini
 config pytest.toml
