@@ -1,13 +1,16 @@
 """Table tests for belt/tracked_copy.py, the scratch copy trivy and reuse scan.
 
-A row per branch, calling `copied` in this process on a tree it tracks:
-the copy holds exactly the tracked files, an untracked one left out and
-a tracked link kept a link (#86); a tracked file gone from the disk is
-rsync's own red, its status returned (rsync's 23, a partial transfer);
-no rsync is one line naming the task, and 127 (belt/tool_run.py `run`).
+Each row calls `copied` in this process on a tree it tracks. The copy
+holds exactly the tracked files, each as it is on disk with its mode, and
+no untracked one (#86); a PATH with git alone is enough to make it
+(#4007). A tracked link is kept a link, whatever it names, and a tracked
+file gone from the disk is refused by name.
 """
 
+import os
 from typing import TYPE_CHECKING
+
+import pytest
 
 from belt import launcher, tracked_copy
 from tests.support import shared as support
@@ -16,77 +19,87 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-    import pytest
 
-
-# rsync's status for a transfer that could not copy every file.
-PARTIAL = 23
-
-
-def listing(root: Path) -> list[str]:
-    """List every path under a tree, from its top.
+@pytest.fixture
+def tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Make the tree a row fills and tracks, and stand in it.
 
     Returns:
-        The paths, sorted.
+        The tree, empty.
 
     """
-    return sorted(str(p.relative_to(root)) for p in root.rglob("*"))
+    made = tmp_path / "tree"
+    made.mkdir()
+    monkeypatch.chdir(made)
+    return made
 
 
-def test_the_copy_holds_the_tracked_files_a_link_a_link(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, track: support.Track
-) -> None:
-    """Tracked files and the tracked link; the untracked file left out."""
-    tree, scratch = tmp_path / "tree", tmp_path / "scratch"
-    (tree / "sub").mkdir(parents=True)
-    scratch.mkdir()
-    (tree / "sub" / "a.txt").write_text("a\n")
-    (tree / "link.txt").symlink_to("sub/a.txt")
-    track(tree)
-    (tree / "untracked.txt").write_text("u\n")
-    monkeypatch.chdir(tree)
-    assert tracked_copy.copied(scratch) == 0
-    assert listing(scratch) == ["link.txt", "sub", "sub/a.txt"]
-    assert str((scratch / "link.txt").readlink()) == "sub/a.txt"
-    assert (scratch / "sub" / "a.txt").read_text() == "a\n"
+@pytest.fixture
+def scratch(tmp_path: Path) -> Path:
+    """Make the directory a row copies into.
+
+    Returns:
+        The directory, empty.
+
+    """
+    made = tmp_path / "scratch"
+    made.mkdir()
+    return made
 
 
-def test_a_tracked_file_gone_is_rsync_s_red(
+def test_git_alone_on_path_copies_the_tracked_files(
+    tree: Path,
+    scratch: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
     track: support.Track,
 ) -> None:
-    """The red is rsync's: its words name the file, its status is returned."""
-    tree, scratch = tmp_path / "tree", tmp_path / "scratch"
-    tree.mkdir()
-    scratch.mkdir()
-    (tree / "gone.txt").write_text("g\n")
+    """Each tracked file as it is on disk, mode and all; the untracked one left out."""
+    (tree / "sub" / "deep").mkdir(parents=True)
+    (tree / "sub" / "deep" / "a.txt").write_text("a\n")
+    (tree / "sub" / "deep" / "run").write_text("r\n")
+    (tree / "sub" / "deep" / "run").chmod(0o755)
     track(tree)
-    (tree / "gone.txt").unlink()
-    monkeypatch.chdir(tree)
-    assert tracked_copy.copied(scratch) == PARTIAL
-    assert "gone.txt" in capfd.readouterr().err
+    (tree / "untracked.txt").write_text("u\n")
+    (tree / "sub" / "deep" / "a.txt").write_text("edited\n")
+    monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
+    tracked_copy.copied(scratch)
+    files = [path for path in scratch.rglob("*") if path.is_file()]
+    assert {
+        str(path.relative_to(scratch)): (path.read_text(), os.access(path, os.X_OK))
+        for path in files
+    } == {"sub/deep/a.txt": ("edited\n", False), "sub/deep/run": ("r\n", True)}
 
 
-def test_no_rsync_is_one_line_and_127(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    "target", ["sub/a.txt", "sub", "gone"], ids=["file", "directory", "dangling"]
+)
+def test_a_tracked_link_is_copied_as_a_link(
+    target: str, tree: Path, scratch: Path, track: support.Track
+) -> None:
+    """The link itself, never what it names, which need not be there."""
+    (tree / "sub").mkdir()
+    (tree / "sub" / "a.txt").write_text("a\n")
+    (tree / "link").symlink_to(target)
+    track(tree)
+    tracked_copy.copied(scratch)
+    assert str((scratch / "link").readlink()) == target
+
+
+def test_a_tracked_file_gone_is_refused_by_name(
+    tree: Path,
+    scratch: Path,
     capfd: pytest.CaptureFixture[str],
     track: support.Track,
     as_task: Callable[[str], None],
 ) -> None:
-    """A machine with no rsync: the task's one line, 127, no traceback."""
-    tree, scratch = tmp_path / "tree", tmp_path / "scratch"
-    tree.mkdir()
-    scratch.mkdir()
-    (tree / "a.txt").write_text("a\n")
-    track(tree)
+    """One finding, the file its subject, and 1."""
     as_task("lint:trivy")
-    monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
-    monkeypatch.chdir(tree)
-    assert launcher.ended(lambda: tracked_copy.copied(scratch)) == 127
+    (tree / "gone.txt").write_text("g\n")
+    track(tree)
+    (tree / "gone.txt").unlink()
+    assert launcher.ended(lambda: tracked_copy.copied(scratch)) == 1
     assert capfd.readouterr() == (
         "",
-        "lint:trivy: rsync: No such file or directory\n",
+        "lint:trivy: gone.txt: could not be copied: No such file or directory\n",
     )

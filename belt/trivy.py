@@ -16,8 +16,9 @@ so the command never skips.
 Usage:
   belt trivy
 
-Exit trivy's own status, 1 for a finding; rsync's, if the copy fails;
-127 for no trivy, in one line (belt/tool_run.py `run`).
+Exit trivy's own status, 1 for a finding; 1 for a tracked file that
+cannot be copied, naming it; 127 for no trivy, in one line
+(belt/tool_run.py `run`).
 """
 
 import argparse
@@ -31,8 +32,7 @@ def main(argv: list[str]) -> int:
     """Scan a scratch copy of the tracked files.
 
     Returns:
-        trivy's status, or rsync's when the copy fails; argparse's 2 on
-        a usage error.
+        trivy's status; argparse's 2 on a usage error.
 
     """
     argparse.ArgumentParser(
@@ -43,9 +43,7 @@ def main(argv: list[str]) -> int:
         tempfile.TemporaryDirectory() as modules,
         tempfile.TemporaryDirectory() as scratch,
     ):
-        status = tracked_copy.copied(Path(scratch))
-        if status != 0:
-            return status
+        tracked_copy.copied(Path(scratch))
         return tool_run.run([
             "trivy",
             "fs",

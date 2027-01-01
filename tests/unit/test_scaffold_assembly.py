@@ -575,13 +575,10 @@ def test_an_inherited_git_variable_is_scrubbed(
 def test_a_file_that_cannot_be_read_is_red(
     canon: Canon, run: Callable[[], tuple[int, str, str]]
 ) -> None:
-    """A tracked file gone from disk: red, in rsync's words, mise never asked."""
+    """A tracked file gone from disk: red, naming it, mise never asked."""
     (canon.tree / "LICENSE").unlink()
-    status, out, err = run()
-    assert (status, out) == (1, "")
-    assert "LICENSE" in err
-    said = f"{TASK}: the canon's tracked files could not be copied"
-    assert err.splitlines()[-1] == said
+    said = f"{TASK}: LICENSE: could not be copied: No such file or directory\n"
+    assert run() == (1, "", said)
     assert canon.calls() == []
 
 

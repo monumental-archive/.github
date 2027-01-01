@@ -7,31 +7,41 @@ walk of the workspace reads the belt's own files as the repository's
 and lint:reuse hand their tool a scratch tree holding exactly the
 tracked files, copied here.
 
-rsync, not cpio: BSD cpio refuses to extract through tracked symlinks
-(the canon's self-* workflow links), GNU cpio does not; `rsync -l`
-recreates them identically on both. The list is git's, NUL-separated
-(belt/tracked.py), so no name is read twice.
+Each is copied as it stands on disk, an unstaged edit included, with its
+mode. A tracked link (the canon's self-* workflow links) is copied as a
+link, so one that names nothing is copied too. The list is git's
+(belt/tracked.py), and the copy is the standard library's: a clone needs
+mise and git, and no copying program of the machine's (#4007).
 """
 
-import os
+import shutil
 from typing import TYPE_CHECKING
 
-from belt import tool_run
+from belt import findings
 from belt.tracked import tracked
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 
-def copied(scratch: Path) -> int:
+def copied(scratch: Path) -> None:
     """Copy every tracked file into `scratch`, a link as a link.
 
-    Returns:
-        rsync's status, read as the shell reads it. No rsync is refused
-        (belt/tool_run.py `run`).
+    Raises:
+        findings.RefusedError: one cannot be copied, as where it is gone
+            from the working tree, naming it.
 
     """
-    listing = b"".join(os.fsencode(path) + b"\0" for path in tracked())
-    return tool_run.run(
-        ["rsync", "-a0", "--files-from=-", ".", str(scratch)], stdin=listing
-    )
+    for path in tracked():
+        target = scratch / path
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(
+                path,
+                target,
+                follow_symlinks=False,  # pragma: no mutate -- shutil reads it only for its truth, and None is false
+            )
+        except OSError as err:
+            raise findings.RefusedError(
+                f"could not be copied: {err.strerror}", subject=path
+            ) from err

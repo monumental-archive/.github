@@ -19,7 +19,9 @@ read it); and with the belt's real trivy, a tracked `.trivyignore`,
 `trivy.yaml` or `trivy-secret.yaml` that would drop the one finding is
 not read, a module in the home directory is not loaded, the checks are
 the binary's own, and no version check is made. The rows of the real
-trivy run under the belt's tools (`mise run test`, or `mise x --`).
+trivy run under the belt's tools (`mise run test`, or `mise x --`). A
+tracked file that cannot be copied is refused, naming it, trivy never
+started.
 """
 
 from pathlib import Path
@@ -27,7 +29,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import launcher, tool_run, tracked_copy, trivy
+from belt import launcher, tool_run, trivy
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -83,11 +85,7 @@ def test_an_untracked_dockerfile_is_not_scanned(
     seen = []
     given: list[Path] = []
 
-    copy = tool_run.run
-
-    def run(command: list[str], stdin: bytes | None = None) -> int:
-        if command[0] == "rsync":
-            return copy(command, stdin=stdin)
+    def run(command: list[str]) -> int:
         cache, modules, scratch = (Path(command[at]) for at in (-4, -2, -1))
         files = sorted(str(p.relative_to(scratch)) for p in scratch.rglob("*"))
         own = [*cache.iterdir(), *modules.iterdir()]
@@ -208,23 +206,26 @@ def test_the_scan_makes_no_version_check_and_sends_no_telemetry(
     assert "Version check and telemetry are disabled, skipping request" in err
 
 
-def test_a_failed_copy_is_the_command_s_status(
+def test_a_file_that_cannot_be_copied_is_refused_naming_it(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     track: support.Track,
     as_task: Callable[[str], None],
 ) -> None:
-    """The copy's own status, and trivy never started."""
+    """A tracked file gone from disk: the copy's one finding, trivy never started."""
     as_task("lint:trivy")
-    (tmp_path / "README.md").write_text("# x\n")
+    (tmp_path / "gone.txt").write_text("g\n")
     track(tmp_path)
-    monkeypatch.setattr(tracked_copy, "copied", lambda _scratch: 23)
+    (tmp_path / "gone.txt").unlink()
     monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
     monkeypatch.chdir(tmp_path)
     assert (launcher.ended(lambda: trivy.main([])), capfd.readouterr()) == (
-        23,
-        ("", ""),
+        1,
+        (
+            "",
+            "lint:trivy: gone.txt: could not be copied: No such file or directory\n",
+        ),
     )
 
 
