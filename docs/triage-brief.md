@@ -26,9 +26,10 @@ here would only be built a second time. What a triage session runs is
 what it needs to be sure of a point: a measurement, a probe (step 1),
 or the one check, test or linter the point turns on, each as small as
 the question it answers. Whether a session followed this brief
-is answered from the issues alone: the cause named, the design decided
-on a quoted line, the Done when runnable. That a design was not built,
-or not run through the gate, is never a failure to follow it.
+is answered from what it asks for: the read done, the noticed list
+given, the cause named, the design decided on a quoted line, the Done
+when runnable. That a design was not built, or not run through the
+gate, is never a failure to follow it.
 
 Read this brief in full before anything else: every section and every
 line, from the canon's main, on the day you are run. This is not
