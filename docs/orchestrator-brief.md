@@ -113,8 +113,8 @@ You stack and a lane builds: a base and a stack are never asked of a
 lane.
 
 - A lane's base is chosen when its pull request is ready. If what it
-  builds on has landed, it merges main in and opens on main, in no
-  stack; if that is still open, it opens on that branch.
+  builds on has landed, it takes the landing in (below) and opens on
+  main, in no stack; if that is still open, it opens on that branch.
 - Two pull requests are stacked for one of two reasons, and for no
   other: the upper one uses what the lower one adds, or the two
   conflict. Sharing a file is neither.
@@ -144,7 +144,8 @@ lane.
   with an armed layer (HTTP 422): disarm, stack, arm again.
 - A stack is one line. Of two lanes on one open branch, one is its
   layer and the other only names it as its base: GitHub moves that one
-  onto main when the branch lands, and its lane merges main in once.
+  onto main when the branch lands, and its lane takes the landing in
+  (below).
 - A pull request that neither uses another's work nor conflicts with
   it is never a layer above it: one red at the bottom holds every
   layer above it.
@@ -156,10 +157,18 @@ lane.
   merged into the bottom layer only, and each layer above merges the
   layer below it. Main is never merged into a layer above the bottom,
   because that layer's page then shows main's changes as its own.
-- When part of a stack lands, GitHub rebases the layers above onto main
-  and force-pushes their branches itself. A lane whose branch GitHub
-  rebased takes the rebased branch before it commits again, with nothing
-  of its own left unpushed.
+- When a layer lands, GitHub moves the base of the one above onto main
+  and leaves its branch as it is: GitHub rebases a stack only while its
+  history is one line, and a branch kept up to date by merging is not.
+  That branch still holds the landed layer's own commits, and main
+  holds them as one squash commit, so a plain merge of main conflicts
+  on every line the two layers both changed. The lane above takes the
+  landing in instead, by four merges in this order (the lane prompt
+  has the commands): the landed pull request's last head; main as it
+  was before the squash; the squash itself, keeping the branch's tree
+  (`git merge -s ours`); then main. The first two make the third
+  right: the branch then holds all that the squash holds. Each is a
+  merge commit like any other, and nothing is force-pushed (#4024).
 - Each layer is reviewed on its own diff, and from the bottom up: a
   layer is reviewed, and the stack armed as far as it, once the layer
   below is final. The layers above build meanwhile. A late push to a
@@ -247,9 +256,9 @@ it: do what its next message says, and wait for nobody else.
 
 Your issue is <owner/repo#n>. You build on: <main | the branch of
 lane k | the branch <name>>. Branch from it. When your pull request
-is ready: if that branch has landed, merge main in and open on main;
-if it is still open, open on it. The orchestrator sets bases and
-stacks. You never do.
+is ready: if that branch has landed, take the landing in (Commits,
+below) and open on main; if it is still open, open on it. The
+orchestrator sets bases and stacks. You never do.
 
 First, read CONTRIBUTING.md in full, the Code standard and the
 Testing standard, every line, before you read or edit any file the
@@ -310,10 +319,21 @@ build on, main or the branch of the lane below (a signed, signed-off
 merge commit with a conventional subject), never by a rebase or a
 force-push. Before every push of yours, fetch what you build on and
 merge it in if it has moved: nobody tells you each time it does. The
-orchestrator tells you once, when the layer below is final. If GitHub
-has rebased your branch, take the rebased branch first (`git fetch`,
-then `git reset --hard origin/<your branch>`, with nothing of yours
-left unpushed).
+orchestrator tells you once, when the layer below is final.
+
+When the pull request you build on lands, main holds it as one squash
+commit and your branch holds its own commits, so a plain merge of
+main conflicts. Take the landing in by four merges, in this order,
+each a merge commit as above. <n> is the landed pull request:
+  gh api repos/<owner>/<repo>/pulls/<n> -q '.head.sha, .merge_commit_sha'
+  git fetch origin main refs/pull/<n>/head
+  git merge <its head>
+  git merge <the squash>^
+  git merge -s ours <the squash>
+  git merge origin/main
+The third keeps your tree, which the first two have made hold all
+that the squash holds. A conflict in the second is a real one, with
+other work on main: resolve it as any merge.
 
 The pull request: its title and body are the squash commit. Title
 plus " (#N)" is at most 72 characters; every body line at most 72;
@@ -427,9 +447,10 @@ Ask the user nothing.
   squash commit is the owner's, so the pull request's body ends with
   his `Signed-off-by:` line: without it the merge queue refuses the
   squash, and the pull request's own run does not.
-- A branch is brought up to date by merging main in, never by a rebase
-  that needs a force-push. A force-push needs the owner's word in that
-  lane's session.
+- A branch is brought up to date by merging in what it builds on, main
+  or the layer below ("Stacks"), never by a rebase that needs a
+  force-push. A force-push needs the owner's word in that lane's
+  session.
 - The pull request's title and body are the squash commit, and
   `commits:check` holds them to the commit canon, as the lane prompt
   gives it; a fence is hard-wrapped as prose is.
@@ -719,7 +740,8 @@ Runtime failures, audit reds and discoveries.
 - Inside a batch a block is "do not merge before", never "do not start
   before" ("Blocks"). GitHub holds that order itself: a layer cannot
   land before the one below, and a pull request based on a branch moves
-  onto main when that branch lands, so no lane is messaged for a merge.
+  onto main when that branch lands. Its lane takes the landing in
+  ("Stacks"), unasked, so no lane is messaged for a merge.
 
 ## Proof economics
 
