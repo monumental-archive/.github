@@ -12,13 +12,13 @@
 # without reading its diff first.
 #
 # Same per-checkout cache as lint:go (#572) and same config (#3864),
-# handed to BOTH runs: a
-# fixer reading another checkout's analysis state would WRITE that
-# mistake into this one's source.
+# handed to BOTH runs: a fixer reading another checkout's analysis state
+# would WRITE that mistake into this one's source.
 #
 # A finding left does not end the run, a failure does (#2496): `run`
 # takes --issues-exit-code 0, so `fmt` still formats after a finding
 # no analyzer can fix, code that does not compile included, and only
-# a failure (a broken toolchain) ends the run with its status. What remains is lint:go's to report.
+# a failure (a broken toolchain) ends the run with its status. What
+# remains is lint:go's to report.
 set -euo pipefail
 python -I "${MISE_TASK_DIR:?}/../../.." go-lint --fix

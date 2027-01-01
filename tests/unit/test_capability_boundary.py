@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import capability_boundary, findings, launcher
+from tests.support.workflow_tree import WorkflowTree
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -50,59 +51,22 @@ def red(*files: str) -> list[str]:
     ]
 
 
-class Boundary:
-    """A tracked tree of workflows; the boundary's verdict on it."""
-
-    def __init__(self, tmp_path: Path, track: support.Track) -> None:
-        """Make an empty workflows directory."""
-        self.tree = tmp_path
-        self.track = track
-        (self.tree / ".github" / "workflows").mkdir(parents=True)
-
-    def plant(self, name: str, text: str | bytes) -> str:
-        """Write one workflow, untracked until `run`.
-
-        Returns:
-            Its path from the tree's top.
-
-        """
-        rel = f".github/workflows/{name}"
-        path = self.tree / rel
-        if isinstance(text, bytes):
-            path.write_bytes(text)
-        else:
-            path.write_text(text)
-        return rel
-
-    def run(self, capfd: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
-        """Track the tree, and run the command in it as the launcher ends it.
-
-        Returns:
-            The status, stdout and stderr.
-
-        """
-        self.track(self.tree)
-        status = launcher.ended(lambda: capability_boundary.main([]))
-        out, err = capfd.readouterr()
-        return status, out, err
-
-
 @pytest.fixture
 def boundary(
     tmp_path: Path,
     track: support.Track,
     as_task: Callable[[str], None],
     monkeypatch: pytest.MonkeyPatch,
-) -> Boundary:
+) -> WorkflowTree:
     """Give each row its own tree, stood in as the task.
 
     Returns:
-        The row's Boundary.
+        The row's WorkflowTree.
 
     """
     as_task(TASK)
     monkeypatch.chdir(tmp_path)
-    return Boundary(tmp_path, track)
+    return WorkflowTree(tmp_path, track, capability_boundary.main)
 
 
 @pytest.mark.parametrize(
@@ -131,7 +95,7 @@ def boundary(
     ],
 )
 def test_inside_the_boundary_is_ok(
-    text: str, boundary: Boundary, capfd: pytest.CaptureFixture[str]
+    text: str, boundary: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Not called, no grant, a grant in prose, a marked signer: ok."""
     boundary.plant("wf.yml", text)
@@ -139,7 +103,7 @@ def test_inside_the_boundary_is_ok(
 
 
 def test_breaches_are_red_and_named(
-    boundary: Boundary, capfd: pytest.CaptureFixture[str]
+    boundary: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """No marker, or a marker only in prose: red, every file named."""
     bare = boundary.plant("bare.yml", CALLED + GRANT + JOBS)
@@ -168,7 +132,7 @@ def test_breaches_are_red_and_named(
     ],
 )
 def test_text_no_parser_reads_is_refused_by_name(
-    text: str, said: str, boundary: Boundary, capfd: pytest.CaptureFixture[str]
+    text: str, said: str, boundary: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A workflow yq cannot parse is never judged: status 2, in yq's words."""
     rel = boundary.plant("broken.yml", text)
@@ -186,7 +150,7 @@ def test_text_no_parser_reads_is_refused_by_name(
     ],
 )
 def test_write_all_on_a_called_workflow_is_a_grant(
-    text: str, boundary: Boundary, capfd: pytest.CaptureFixture[str]
+    text: str, boundary: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """`write-all` grants `id-token: write` without the words (#3452)."""
     rel = boundary.plant("all.yml", text)
@@ -195,7 +159,7 @@ def test_write_all_on_a_called_workflow_is_a_grant(
 
 
 def test_an_id_token_at_the_workflow_s_level_is_a_breach_where_a_job_takes_it(
-    boundary: Boundary, capfd: pytest.CaptureFixture[str]
+    boundary: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """One job states its own grants, and the next holds the workflow's (#3516)."""
     rel = boundary.plant(
@@ -207,7 +171,7 @@ def test_an_id_token_at_the_workflow_s_level_is_a_breach_where_a_job_takes_it(
 
 
 def test_one_that_every_job_overrides_is_none(
-    boundary: Boundary, capfd: pytest.CaptureFixture[str]
+    boundary: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The workflow's level states the grant, and no job holds it (#3516)."""
     boundary.plant("unheld.yml", CALLED + GRANT + JOBS + "    permissions: {}\n")
@@ -215,7 +179,7 @@ def test_one_that_every_job_overrides_is_none(
 
 
 def test_a_job_whose_grants_no_level_states_is_refused_by_name(
-    boundary: Boundary, capfd: pytest.CaptureFixture[str]
+    boundary: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A called workflow that does not say what its job holds: status 2 (#3516)."""
     rel = boundary.plant("silent.yml", CALLED + JOBS)
@@ -227,7 +191,7 @@ def test_a_job_whose_grants_no_level_states_is_refused_by_name(
 
 
 def test_a_quoted_id_token_key_is_a_grant(
-    boundary: Boundary, capfd: pytest.CaptureFixture[str]
+    boundary: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A key is its text, quoted or not (#3452)."""
     rel = boundary.plant(
@@ -241,7 +205,7 @@ def test_a_quoted_id_token_key_is_a_grant(
     "on", ["on: workflow_call\n", "on: [push, workflow_call]\n"], ids=["name", "list"]
 )
 def test_every_form_of_on_calls_a_workflow(
-    on: str, boundary: Boundary, capfd: pytest.CaptureFixture[str]
+    on: str, boundary: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A workflow is called however its `on` names the event."""
     rel = boundary.plant("called.yml", on + GRANT + JOBS)
@@ -267,7 +231,7 @@ def test_every_form_of_on_calls_a_workflow(
     ],
 )
 def test_a_marker_that_does_not_open_its_line_marks_nothing(
-    text: str, boundary: Boundary, capfd: pytest.CaptureFixture[str]
+    text: str, boundary: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The marker is a line's first token (#676): a second hash, or YAML, is first."""
     rel = boundary.plant("near.yml", text)
@@ -277,7 +241,7 @@ def test_a_marker_that_does_not_open_its_line_marks_nothing(
 
 @pytest.mark.parametrize("ends", ["\r", "\x85", "\u2028", "\u2029"])
 def test_a_line_end_git_does_not_count_is_refused(
-    ends: str, boundary: Boundary, capfd: pytest.CaptureFixture[str]
+    ends: str, boundary: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """YAML reads the grant on a line of its own, and git in a comment (#3566)."""
     rel = boundary.plant(
@@ -289,7 +253,7 @@ def test_a_line_end_git_does_not_count_is_refused(
 
 
 def test_no_tracked_workflow_is_skipped_by_name(
-    boundary: Boundary, capfd: pytest.CaptureFixture[str]
+    boundary: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A workflow git does not track: the command says it skipped (#2706)."""
     boundary.track(boundary.tree)
@@ -302,7 +266,7 @@ def test_no_tracked_workflow_is_skipped_by_name(
 
 
 def test_only_the_tracked_workflows_are_judged(
-    boundary: Boundary, capfd: pytest.CaptureFixture[str]
+    boundary: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """An untracked breach beside a tracked one is not named (#2706)."""
     bad = boundary.plant("sign.yaml", CALLED + GRANT + JOBS)
@@ -314,7 +278,7 @@ def test_only_the_tracked_workflows_are_judged(
 
 
 def test_not_utf8_is_refused_by_name(
-    boundary: Boundary, capfd: pytest.CaptureFixture[str]
+    boundary: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A workflow that is not UTF-8 is a refusal naming it, status 2."""
     rel = boundary.plant("bad.yml", b"on: \xff\n")
@@ -335,7 +299,7 @@ def test_not_utf8_is_refused_by_name(
 
 
 def test_a_tracked_workflow_that_is_gone_is_refused_by_name(
-    boundary: Boundary, capfd: pytest.CaptureFixture[str]
+    boundary: WorkflowTree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Tracked, then removed from the tree: the read's own words, status 2."""
     rel = boundary.plant("gone.yml", CALLED)

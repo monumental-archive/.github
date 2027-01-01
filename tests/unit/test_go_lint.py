@@ -9,8 +9,6 @@ Each branch's message is asserted whole, and each run's directory and
 cache read back from the log.
 """
 
-import subprocess
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -26,9 +24,11 @@ from belt import (
 )
 from tests.support import shared as support
 from tests.support import standins
+from tests.support.go_tree import Tree
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
 
 TASK = "lint:go"
@@ -53,7 +53,7 @@ for config; do :; done
 given="$*"
 printf '%s|%s|%s\\n' "$here" "$GOLANGCI_LINT_CACHE" "${given% "$config"}" >> "$LINT_LOG"
 read -r held < "$config"
-printf '%s\\n' "$held" >> "$LINT_LOG.configs"
+printf '%s\\n' "$held" >> "$CONFIGS"
 for red in ${RED_IN:-}; do
   [ "$here" != "$(cd "$TOP/$red" 2> /dev/null && pwd -P)" ] || exit 3
 done
@@ -81,56 +81,6 @@ linters:
 HOLE = "<module-path>"
 
 
-class Tree:
-    """A planted repository with tools of the row's making."""
-
-    def __init__(self, root: Path, bin_dir: Path, *, env: support.Env) -> None:
-        """Hold the tree, its tool directory, and its environment."""
-        self.dir = root
-        self.bin = bin_dir
-        self.env = env(root.parent / "home")
-        self.log = bin_dir / "log"
-
-    def track(self, *names: str) -> None:
-        """Write a go.mod at each path, its module named for it, and stage it."""
-        self.write({name: f"module example.com/{name}\n" for name in names})
-
-    def write(self, files: dict[str, str]) -> None:
-        """Write each file's text and stage it."""
-        for name, text in files.items():
-            path = self.dir / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text)
-        add = ["git", "add", "--", *files]
-        subprocess.run(add, cwd=self.dir, env=self.env, check=True)
-
-    def runs(self) -> list[str]:
-        """Read the planted linter's log, the tree's top written as `.`.
-
-        Returns:
-            One `directory|cache|arguments` entry per run, in order.
-
-        """
-        if not self.log.exists():
-            return []
-        top = str(self.dir.resolve())
-        text = self.log.read_text()
-        return text.replace(top, ".").splitlines()
-
-    def configs(self) -> list[dict[str, object]]:
-        """Read the config each run was handed.
-
-        Returns:
-            The documents, in the order of the runs.
-
-        """
-        held = self.log.with_name("log.configs").read_bytes()
-        return [
-            decoded.as_object(decoded.load_json(line), "a config")
-            for line in decoded.lines(held)
-        ]
-
-
 @pytest.fixture
 def tree(
     tmp_path: Path,
@@ -145,24 +95,12 @@ def tree(
         The tree; nothing is on its PATH but the row's tools.
 
     """
-    base = Path(str(tmp_path)).resolve()
-    root = base / "repo"
-    root.mkdir()
-    bin_dir = base / "bin"
-    bin_dir.mkdir()
-    planted = Tree(root, bin_dir, env=env)
-    for name in ("git", "yq"):
-        (bin_dir / name).symlink_to(support.tool(name))
-    for name, value in planted.env.items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.setenv("PATH", str(bin_dir))
-    monkeypatch.setenv("TOP", str(root))
+    planted = Tree(tmp_path, env=env, monkeypatch=monkeypatch, real=["yq"])
     monkeypatch.setenv("LINT_LOG", str(planted.log))
-    monkeypatch.chdir(root)
+    monkeypatch.setenv("CONFIGS", str(planted.handed))
     as_task(TASK)
-    subprocess.run(["git", "init", "-q"], cwd=root, env=planted.env, check=True)
-    store.toolchain(bin_dir / "go", GO)
-    store.plant(bin_dir / "golangci-lint", LINTER)
+    store.toolchain(planted.bin / "go", GO)
+    store.plant(planted.bin / "golangci-lint", LINTER)
     return planted
 
 
@@ -237,7 +175,10 @@ def test_a_module_with_no_file_is_linted_by_the_policy(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """Its module path the one its own go.mod states, in all three places (#3864)."""
-    tree.track("go.mod", "tools/go.mod")
+    tree.write({
+        "go.mod": "module example.com/it\n",
+        "tools/go.mod": "module example.com/it/tools\n",
+    })
     assert judged(capfd) == (0, "lint:go: 2 module(s) linted and format-checked\n", "")
     policy = golangci_config.POLICY.read_text()
     assert policy.count(f": {HOLE}\n") == 1
@@ -246,7 +187,7 @@ def test_a_module_with_no_file_is_linted_by_the_policy(
     assert tree.configs() == [
         workflow_yaml.load_document(policy.replace(HOLE, module).encode())
         | {"run": {"relative-path-mode": "gomod"}}
-        for module in ("example.com/go.mod", "example.com/tools/go.mod")
+        for module in ("example.com/it", "example.com/it/tools")
     ]
 
 
