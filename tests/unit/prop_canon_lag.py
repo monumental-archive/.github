@@ -19,8 +19,6 @@ the ordinary suite (`mise run test`) never imports this file.
 import json
 import re
 import tempfile
-import time
-import types
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
@@ -29,7 +27,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import canon_lag, decoded
+from belt import canon_lag, clock, decoded
 from tests.support import answering, git_lists, prop_gh
 from tests.support.prop_json import JSON
 
@@ -241,14 +239,14 @@ def dated(date: object) -> bytes:
     return json.dumps({"commit": {"committer": {"date": date}}}).encode()
 
 
-def between(before: float, after: float, at: datetime) -> set[int | None]:
+def between(before: datetime, after: datetime, at: datetime) -> set[int | None]:
     """Give every age a commit can have, read between two times.
 
     Returns:
         The whole seconds, None for a time ahead of the clock.
 
     """
-    first, last = (int(now - at.timestamp()) for now in (before, after))
+    first, last = (int((now - at).total_seconds()) for now in (before, after))
     return {seconds if seconds >= 0 else None for seconds in range(first, last + 1)}
 
 
@@ -260,13 +258,16 @@ FAR = st.datetimes().map(lambda at: at.replace(microsecond=0, tzinfo=UTC))
 
 @given(NEAR | FAR, STATUS)
 def test_an_age_is_the_time_since_the_commit(at: datetime, status: int) -> None:
-    """Whole seconds; None ahead of the clock, or where the call failed."""
+    """Whole seconds; None ahead of the clock, or where the call failed.
+
+    The read is the subject, so the clock runs, and is read before and after.
+    """
     stamp = at.isoformat().replace("+00:00", "Z")
     answer = answering.Answer(status, dated(stamp))
-    before = time.time()
+    before = datetime.now(UTC)
     with answering.answering(lambda _: answer):
         seconds = canon_lag.age(CANON, "v1.0.0")
-    after = time.time()
+    after = datetime.now(UTC)
     assert seconds in ({None} if status else between(before, after, at))
 
 
@@ -290,10 +291,12 @@ def test_any_answer_is_an_age_or_a_refusal(answer: answering.Answer) -> None:
     assert seconds is None or (seconds >= 0 and answer.status == 0)
 
 
+# The moment the clock is stopped at: only an age from it is judged.
+NOW = datetime(2026, 12, 5, 12, tzinfo=UTC)
 # How a tag's commit answers: so many seconds ago, a failure, or no date.
 COMMITTED: st.SearchStrategy[int | str | None] = st.one_of(
     st.integers(-canon_lag.GRACE, 3 * canon_lag.GRACE),
-    st.sampled_from([canon_lag.GRACE, canon_lag.GRACE - 60, None, "never"]),
+    st.sampled_from([canon_lag.GRACE, canon_lag.GRACE - 1, None, "never"]),
 )
 
 
@@ -319,14 +322,11 @@ def test_a_stale_version_is_aged_by_its_successor(
             return answering.Answer(status=1)
         if isinstance(ago, str):
             return answering.Answer(out=dated(ago))
-        at = datetime.fromtimestamp(started - ago, UTC)
+        at = NOW - timedelta(seconds=ago)
         return answering.Answer(out=dated(at.strftime(canon_lag.STAMP)))
 
-    # The clock is stopped: a commit ahead of it stays ahead.
-    started = int(time.time())
-    clock = types.SimpleNamespace(time=lambda: float(started))
     with pytest.MonkeyPatch.context() as patched, answering.answering(answer):
-        patched.setattr(canon_lag, "time", clock)
+        patched.setattr(clock, "now", lambda: NOW)
         measured = canon_lag.measure(CANON, tags, asked)
     ages: list[int] = []
     unread: list[str] = []

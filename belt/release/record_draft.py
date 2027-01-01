@@ -57,11 +57,10 @@ Needs `gh` on PATH and a `GH_TOKEN` that may edit the release.
 from __future__ import annotations
 
 import argparse
-import datetime as dt
 import os
 from dataclasses import dataclass
 
-from belt import decoded, findings, inputs, workflow_command
+from belt import clock, decoded, findings, inputs, workflow_command
 from belt.release import forge
 
 # The marker every record opens with; audit:drafts reads it.
@@ -287,7 +286,7 @@ def record(draft: Draft) -> None:
             f"record-draft: {where} already carries a record, leaving it"
         )
         return
-    now = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now = clock.now().strftime("%Y-%m-%dT%H:%M:%SZ")
     notes = written(draft, public, partial, now) + body
     edit = forge.gh(
         "release",

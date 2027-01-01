@@ -20,14 +20,13 @@ from __future__ import annotations
 import base64
 import json
 import subprocess
-import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import canon_lag, findings, identity, launcher, org_pins, pinned
+from belt import canon_lag, clock, findings, identity, launcher, org_pins, pinned
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -43,6 +42,8 @@ TAGS = ["v1.0.0", "v1.1.0", "v1.2.0"]
 LATEST = TAGS[-1]
 HOUR = 3600
 DAY = 24 * HOUR
+# The moment the belt's clock is stopped at, and every commit is dated from.
+NOW = datetime(2026, 12, 5, 12, tzinfo=UTC)
 
 
 def references(version: str = LATEST) -> dict[str, str]:
@@ -75,14 +76,13 @@ def called(line: str) -> str:
 
 
 def stamp(seconds_ago: int) -> str:
-    """Date a commit as GitHub does, `seconds_ago` before now.
+    """Date a commit as GitHub does, `seconds_ago` before NOW.
 
     Returns:
         The ISO 8601 UTC date.
 
     """
-    when = datetime.fromtimestamp(time.time() - seconds_ago, UTC)
-    return when.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (NOW - timedelta(seconds=seconds_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def commit(date: str) -> str:
@@ -159,7 +159,7 @@ class Forge:
         return canon_lag.Done(0, b"")
 
     def dated(self, tag: str, seconds_ago: int) -> None:
-        """Commit `tag` `seconds_ago` before now."""
+        """Commit `tag` `seconds_ago` before NOW."""
         self.commits[tag] = commit(stamp(seconds_ago))
 
 
@@ -207,7 +207,7 @@ class Org:
 def forge(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: standins.Store
 ) -> Forge:
-    """Stand in for GitHub; the gh on PATH answers nothing.
+    """Stand in for GitHub and stop the clock at NOW; the gh on PATH answers nothing.
 
     Returns:
         The row's forge.
@@ -219,6 +219,7 @@ def forge(
     monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
     made = Forge()
     monkeypatch.setattr(canon_lag, "run", made)
+    monkeypatch.setattr(clock, "now", lambda: NOW)
     return made
 
 
@@ -692,7 +693,7 @@ def test_a_stale_reference_inside_the_grace_is_the_window(org: Org) -> None:
     """The clock starts at the earliest tag newer than the reference."""
     org.repo("alpha", references())
     org.repo("beta", references("v1.1.0"))
-    org.forge.dated(LATEST, 2 * HOUR + 60)
+    org.forge.dated(LATEST, 2 * HOUR)
     stale = " ".join(f"beta/{f}:v1.1.0" for f in references())
     window = (
         f"{TASK}: post-release window — canon at {LATEST}, 6 references across"
@@ -711,8 +712,8 @@ def test_the_window_names_the_oldest_age(org: Org) -> None:
     """Two stale versions: each timed by its own successor, the oldest said."""
     org.repo("alpha", references("v1.0.0"))
     org.repo("beta", references("v1.1.0"))
-    org.forge.dated("v1.1.0", 5 * HOUR + 60)
-    org.forge.dated(LATEST, HOUR + 60)
+    org.forge.dated("v1.1.0", 5 * HOUR)
+    org.forge.dated(LATEST, HOUR)
     status, out, _ = org.run()
     assert status == 0
     assert ", stale for 5h: alpha/" in out
@@ -721,12 +722,12 @@ def test_the_window_names_the_oldest_age(org: Org) -> None:
 @pytest.mark.parametrize(
     ("ago", "status"),
     [
-        pytest.param(DAY - 60, 0, id="a-minute-inside"),
-        pytest.param(DAY + 60, 1, id="a-minute-past"),
+        pytest.param(DAY - 1, 0, id="a-second-inside"),
+        pytest.param(DAY, 1, id="the-grace-itself"),
     ],
 )
 def test_the_grace_is_24_hours(ago: int, status: int, org: Org) -> None:
-    """Red only past the grace."""
+    """Red from the 24th hour's exact second."""
     org.repo("alpha", references("v1.1.0"))
     org.forge.dated(LATEST, ago)
     assert org.run()[0] == status

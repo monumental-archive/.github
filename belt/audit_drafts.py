@@ -61,7 +61,7 @@ import os
 import time
 from dataclasses import dataclass
 
-from belt import decoded, findings, identity, pinned, workflow_command
+from belt import clock, decoded, findings, identity, pinned, workflow_command
 from belt.release import forge
 from belt.release.record_draft import MARKER
 from belt.skipped import skipped
@@ -388,7 +388,7 @@ def main(argv: list[str]) -> int:
     probe_repo = os.environ.get("GITHUB_REPOSITORY")
     missing = pinned.missing("gh")
     if not missing and owner and probe_repo:
-        return walk(owner, probe_repo, dt.datetime.now(dt.UTC))
+        return walk(owner, probe_repo, clock.now())
     if not owner:
         missing.append(
             findings.RefusedError(

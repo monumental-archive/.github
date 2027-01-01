@@ -26,10 +26,11 @@ import json
 from pathlib import Path
 from typing import NamedTuple
 
+import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import citation, citation_check
+from belt import citation, citation_check, clock
 from tests.support import checkouts, prop_toml, trees
 from tests.support.citation import MINT, WORKFLOW
 from tests.support.ended import ended
@@ -40,6 +41,8 @@ TASK = "fix:citation"
 LINT = "lint:citation"
 # A date git takes for a commit.
 DATE = st.dates(dt.date(1971, 1, 1), dt.date(2099, 12, 31))
+# The moment the belt's clock is stopped at.
+NOW = st.datetimes(timezones=st.just(dt.UTC))
 # One line of text, as a field of either file holds: any character but the two
 # the belt reads as a line's end (.github#3566).
 LINE = st.text(
@@ -103,16 +106,6 @@ def noon(date: dt.date | None) -> int | None:
     return int(dt.datetime.combine(date, dt.time(12), dt.UTC).timestamp())
 
 
-def today() -> str:
-    """Date the day, in UTC.
-
-    Returns:
-        It, YYYY-MM-DD.
-
-    """
-    return dt.datetime.now(dt.UTC).date().isoformat()
-
-
 def reuse(supplier: str, url: str) -> str:
     """Write a REUSE.toml that states every fact.
 
@@ -127,13 +120,18 @@ def reuse(supplier: str, url: str) -> str:
     })
 
 
-@given(st.none() | DATE)
-def test_the_date_is_the_last_commits_or_todays(date: dt.date | None) -> None:
+@given(st.none() | DATE, NOW)
+def test_the_date_is_the_last_commits_or_todays(
+    date: dt.date | None, now: dt.datetime
+) -> None:
     """Today's, in UTC, where the branch has no commit."""
-    before = today()
-    with checkouts.standing({}, when=noon(date)):
+    with (
+        checkouts.standing({}, when=noon(date)),
+        pytest.MonkeyPatch.context() as patched,
+    ):
+        patched.setattr(clock, "now", lambda: now)
         found = citation.last_commit_date()
-    assert found in ({date.isoformat()} if date else {before, today()})
+    assert found == (date or now.date()).isoformat()
 
 
 @given(st.lists(WORD, min_size=1, max_size=4))
@@ -168,11 +166,14 @@ TREE = st.builds(
 )
 
 
-@given(TREE)
+@given(TREE, NOW)
 @example(
-    Drawn("A B", "", "o/", "x", Committed(title="a\x85b\u2028"), "tracked", date=None)
+    Drawn("A B", "", "o/", "x", Committed(title="a\x85b\u2028"), "tracked", date=None),
+    dt.datetime(2026, 1, 2, tzinfo=dt.UTC),
 )
-def test_the_render_states_both_files_and_stands(drawn: Drawn) -> None:
+def test_the_render_states_both_files_and_stands(
+    drawn: Drawn, now: dt.datetime
+) -> None:
     """Each field from the file that states it; a second run moves nothing."""
     repo, committed, how = drawn.repo, drawn.committed, drawn.how
     url = drawn.owner + repo
@@ -184,8 +185,11 @@ def test_the_render_states_both_files_and_stands(drawn: Drawn) -> None:
         files[CFF] = committed.text()
     beside = {CFF: committed.text()} if how == "untracked" else {}
     kept = committed if how == "tracked" else Committed()
-    before = today()
-    with checkouts.standing(files, untracked=beside, when=noon(drawn.date)) as root:
+    with (
+        checkouts.standing(files, untracked=beside, when=noon(drawn.date)) as root,
+        pytest.MonkeyPatch.context() as patched,
+    ):
+        patched.setattr(clock, "now", lambda: now)
         done = ended(TASK, lambda: citation.main([]))
         text = Path(CFF).read_text()
         trees.git(root, "add", CFF)
@@ -204,10 +208,8 @@ def test_the_render_states_both_files_and_stands(drawn: Drawn) -> None:
         "license: 0BSD",
         f"version: {kept.version or '0.0.0'}",
     ]
-    dates = {drawn.date.isoformat()} if drawn.date else {before, today()}
-    if kept.released:
-        dates = {kept.released}
-    assert citation.first(lines, "date-released: ") in dates
+    released = kept.released or (drawn.date or now.date()).isoformat()
+    assert citation.first(lines, "date-released: ") == released
     assert citation.read_citation(text).concept_doi == kept.concept
 
 

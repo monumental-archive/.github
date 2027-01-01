@@ -188,12 +188,12 @@ import platform
 import re
 import shutil
 import subprocess
-import time
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from belt import (
     cargo_workspace,
+    clock,
     decoded,
     findings,
     identity,
@@ -919,7 +919,7 @@ def includes() -> int:
     return 0
 
 
-def main(argv: list[str], now: float | None = None) -> int:
+def main(argv: list[str]) -> int:
     """Write a cache's names to GITHUB_OUTPUT.
 
     Returns:
@@ -956,9 +956,8 @@ def main(argv: list[str], now: float | None = None) -> int:
         config = config_digest(Path.cwd())
     except OSError as err:
         raise findings.RefusedError(str(err)) from err
-    clock = time.time() if now is None else now
     mise = reported()
-    facts = Facts(mise.version, plat, clock, config, mise.data)
+    facts = Facts(mise.version, plat, clock.now().timestamp(), config, mise.data)
     out = names(args.name, env, facts)
     workflow_command.assign(Path(inputs.required("GITHUB_OUTPUT")), out)
     workflow_command.say(
