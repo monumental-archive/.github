@@ -86,7 +86,7 @@ written for two moments: wiring a repository in, and a release going wrong.
    | `rust-binary` | `binary-targets`, `binary-smoke-test` | `rust`, `cargo-auditable` |
    | `go-binary` | `go-targets`, `go-smoke-test` | `go` |
    | `oci-image` | `dockerfile`, `context`, `smoke-test`, and `binary-crate` **or** `prepare` | `rust`, `cargo-auditable` when either is declared |
-   | `wasm-npm` | `crate-dir`, `npm-scope` | `rust`, `aqua:rustwasm/wasm-pack`, `node` |
+   | `wasm-npm` | `crate-dir`, `npm-scope` | `rust`, `aqua:rustwasm/wasm-pack`, `node`, `wasm-bindgen` (must equal the crate `Cargo.lock` holds), `binaryen` (its program is `wasm-opt`) |
    | `pgrx-extension` | `extension-crate-dir`, `pg-majors`, `extension-smoke-test` | `rust`, `cargo:cargo-pgrx` (must equal the pgrx crate dep, under that key), `cargo-auditable` |
    | `source-archive` | none — the artifact is the tagged tree itself | — |
 
@@ -100,6 +100,15 @@ written for two moments: wiring a repository in, and a release going wrong.
    refused together, and either way the compile runs in the caller's own
    mise-pinned toolchain — which is why the build inputs column is not
    empty for this class and once wrongly was (#775).
+
+   A `wasm-npm` repository pins every program its build starts, the two
+   wasm-pack starts itself among them (#3963): `wasm-bindgen`
+   (`github:wasm-bindgen/wasm-bindgen`) and `binaryen`
+   (`github:WebAssembly/binaryen`), which brings `wasm-opt`. It pins the
+   `wasm-bindgen` crate exactly in its manifest
+   (`wasm-bindgen = "=<version>"`), as a pgrx repository pins `pgrx`:
+   wasm-pack refuses a tool at another version than the crate's, and the
+   org's Renovate preset moves the two in one pull request.
 
    A `wasm-npm` crate holds a smoke file, `tests/smoke.mjs` under its
    `crate-dir`, or the class refuses it before the build (#3962). The
@@ -238,11 +247,11 @@ That is the whole wiring.
   `change-owners`-scoped token; revoke it after).
 
 - **npm**: packages are scoped `@monumental-archive/...` (`npm-scope`
-  input). First publish is manual: `wasm-pack build --release --scope
-  monumental-archive <crate>`, then `npm publish --access public` from
-  `pkg/`. Then package Settings: Trusted Publisher (org / repo /
-  `publish.yml` / `publish`, allow `npm publish`) and "Require 2FA and
-  disallow tokens".
+  input). First publish is manual: `wasm-pack build --release --mode
+  no-install --scope monumental-archive <crate>`, then `npm publish
+  --access public` from `pkg/`. Then package Settings: Trusted Publisher
+  (org / repo / `publish.yml` / `publish`, allow `npm publish`) and
+  "Require 2FA and disallow tokens".
 
 - **Zenodo**: `ZENODO_TOKEN` is an organisation secret readable by all
   organisation repositories — one production token (scopes
