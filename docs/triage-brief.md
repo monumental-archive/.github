@@ -222,11 +222,15 @@ issue's numbers may be stale.
   cargo, a registry), probe the tool: a few commands in a scratch
   directory. Quote the probe in the issue. A design built on what a tool
   is assumed not to do is not decided.
-- Probes that do not depend on each other are started together, as many
-  as the read needs, and the read goes on while they run: a probe waits
-  for another only where it needs that one's result. A tool's
-  documentation is read at the version the repository pins, before the
-  probe is written.
+- A probe is started the moment a question needs one, in the read or in
+  the discussion, without asking the owner and without being told to.
+  Probes that do not depend on each other are started together, as many
+  as the question needs: a probe waits for another only where it needs
+  that one's result. Nothing waits for a probe. The read goes on while
+  it runs, and so does the discussion: the next issue or group is
+  discussed, and the one the probe decides is settled when it comes
+  back. A tool's documentation is read at the version the repository
+  pins, before the probe is written.
 - A response a Decided build permits (the form a fix takes, an order of
   steps, "export it first") is decided from the read and the probes, and
   is not run through the repository's gate before the issue is sealed.
@@ -259,6 +263,10 @@ decided design in a few sentences, flagging only true value calls, in
 plain English. File a group only on the owner's explicit word ("file");
 a general go-ahead is not that word. Correcting a fact in an issue you
 already filed needs no word: fix it and say so.
+
+The discussion never stops for a probe. Where a point needs one, start
+it, say so in a line, and go on to the next issue or group; come back
+to the point when the probe has answered, and settle it then.
 
 - Before asking for the word on any group, give a numbered list of
   everything noticed during the read that is not already an issue in
