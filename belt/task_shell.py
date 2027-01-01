@@ -22,6 +22,14 @@ which mise merges into it (#3621). This is a guard: the shape is mise's.
 The value belongs on the command, `mise run belt -- measured env NAME=value
 <command>`.
 
+And no comment opens as a directive (#3969). mise takes a line for one by how
+it opens, whatever follows the word, so a comment that wraps in front of
+`MISE_TASK_DIR` has mise warn of an invalid usage spec whenever the task
+starts. This is a guard too: the shape is mise's, and where a comment wraps
+is nobody's decision. A directive is written with its word directly after the
+`#`, `#MISE <key>=<value>` or `#USAGE <declaration>`, which no comment's wrap
+makes: a comment is written with a space there.
+
 What a task runs is read from shfmt's parse (belt/shell_tree.py), so a file
 shfmt cannot parse is red in its words.
 
@@ -64,6 +72,14 @@ SHEBANG = "#!/usr/bin/env bash"
 # counted, so a leading one is not counted either; anywhere else it is
 # a line like any other.
 STRICT = "set -euo pipefail"
+# A line mise takes for a directive, by how it opens alone: the pattern of
+# `scan_usage_comments` in mise's src/task/usage_script.rs, at 2026.12.22.
+TAKEN = re.compile(r"^(?:#|//|::|--)\s*(?:(USAGE|MISE)|\[(USAGE|MISE)\])(.*)$")
+# How the canon writes the two kinds. What a declaration of a task's arguments
+# says is mise's to judge; a setting is a key and its value in TOML.
+DECLARATION = "#USAGE "
+WORD = "#MISE "
+KEYED = re.compile(WORD + r"""[\w"'][^=]*=""")
 # The commands that run the command given them: `mise run` behind one is run.
 RUNNERS = frozenset({"command", "env", "exec", "nohup"})
 # The marker that answers for an invocation, `capability-boundary:`-shaped:
@@ -370,6 +386,79 @@ def unopened(bodies: list[TaskBody]) -> list[str]:
     ]
 
 
+def is_toml(text: str) -> bool:
+    """Say whether a text is a TOML document.
+
+    Returns:
+        True when it decodes.
+
+    """
+    try:
+        decoded.load_toml(text.encode())
+    except decoded.UndecodableError:
+        return False
+    return True
+
+
+def directive(lines: list[str]) -> int | None:
+    """Count the lines of the directive the first line opens.
+
+    A declaration stands on one. A setting's value may stand on several, each
+    opening with the word, as mise reads an array.
+
+    Returns:
+        How many; None where the line opens none the canon writes, or no
+        line completes its value.
+
+    """
+    if lines[0].startswith(DECLARATION):
+        return 1
+    if not KEYED.match(lines[0]):
+        return None
+    said = itertools.takewhile(lambda line: line.startswith(WORD), lines)
+    texts = itertools.accumulate(
+        (line.removeprefix(WORD) for line in said), "{}\n{}".format
+    )
+    return next((n for n, text in enumerate(texts, 1) if is_toml(text)), None)
+
+
+def misread(source: str) -> list[int]:
+    """Find the lines mise takes for a directive that are not written as one.
+
+    Returns:
+        The number of each, from 1.
+
+    """
+    lines = decoded.lines(source)
+    found: list[int] = []
+    at = 0
+    while at < len(lines):
+        held = directive(lines[at:])
+        if held is None and TAKEN.match(lines[at]):
+            found.append(at + 1)
+        at += held or 1
+    return found
+
+
+def undirected(sources: dict[Path, str]) -> list[str]:
+    """Name every line of a task file that mise takes for a directive (#3969).
+
+    `sources` is each file's text.
+
+    Returns:
+        One finding per line, however many tasks run the file.
+
+    """
+    return [
+        f"{file}:{line}: mise reads this line as a directive, by how it opens, and"
+        " warns where it is none. Wrap the comment so that no line opens with that"
+        f" word; a directive is written `{WORD}<key>=<value>` or"
+        f" `{DECLARATION}<declaration>`"
+        for file, source in sources.items()
+        for line in misread(source)
+    ]
+
+
 def oversized(bodies: list[TaskBody]) -> list[str]:
     """Name every task body over the ceiling.
 
@@ -391,17 +480,29 @@ def task_ceiling(files: list[str]) -> int:
 
     Red on a config that cannot be decoded, each on its own file (#2500),
     or whose includes cannot, shell in a `run`, a `file` that names nothing,
-    a task file shfmt cannot parse (#3621), one that opens any other way than
-    the one (#3114), a task that executes `mise run`
-    unanswered (#764), a variable a task sets and loses at its `mise run`
-    (#3609), and a body over the ceiling.
+    a task file whose header does not read or that shfmt cannot parse
+    (#3621), one that opens any other way than the one (#3114), a task that
+    executes `mise run` unanswered (#764), a variable a task sets and loses
+    at its `mise run` (#3609), a comment mise reads as a directive (#3969),
+    and a body over the ceiling.
+
+    Such a comment can be what stops its file's header from being read, so the
+    files of the task directories are searched for one whatever was refused.
 
     Returns:
         The process exit status.
 
     """
-    tasks, refused = mise_config.task_files(files)
+    try:
+        tasks, refused = mise_config.task_files(files)
+    except decoded.UndecodableError as err:
+        tasks, refused = [], [err]
     bodies, shaped = task_bodies(tasks)
+    sources = {body.file: body.source for body in bodies} | {
+        Path(f): decoded.text_file(Path(f))
+        for f in files
+        if not f.endswith(".toml") and mise_config.task_name(f)
+    }
     unread = {refusal.subject for refusal in refused}
     env, unincluded = variables([
         f for f in files if f.endswith(".toml") and f not in unread
@@ -413,6 +514,7 @@ def task_ceiling(files: list[str]) -> int:
         *unopened(bodies),
         *nested(scripts),
         *lost(scripts, env),
+        *undirected(sources),
         *oversized(bodies),
     ]
     for refusal in refusals:
@@ -424,8 +526,9 @@ def task_ceiling(files: list[str]) -> int:
         findings.finding(
             "",
             f"{count} finding(s) — task shell lives in a file that opens strict"
-            f" and holds at most {CEILING} lines, and no task runs `mise run`"
-            " unanswered or sets a variable it loses there",
+            f" and holds at most {CEILING} lines, no task runs `mise run`"
+            " unanswered or sets a variable it loses there, and no comment opens"
+            " as a directive",
         )
         return 1
     workflow_command.say(f"task-shell: every task body fits {CEILING} lines")
