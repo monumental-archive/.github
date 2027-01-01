@@ -40,8 +40,9 @@ from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
-from belt import decoded, findings, tree
+from belt import findings, tree
 from tests.support import shared as support
+from tests.support.findings_adapter import records
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -150,19 +151,6 @@ def writer(
     monkeypatch.setattr(findings, "_drawn", drawn)
     bashes = {"belt bash": support.tool("bash"), "/bin/bash": str(SYSTEM_BASH)}
     return Writer(request.param, bashes.get(request.param), drawn)
-
-
-def records(file: Path) -> list[dict[str, object]]:
-    """Read back every record in a file.
-
-    Returns:
-        The records, in order.
-
-    """
-    return [
-        decoded.as_object(decoded.load_json(line), "a record")
-        for line in file.read_bytes().splitlines()
-    ]
 
 
 @pytest.fixture
@@ -501,9 +489,7 @@ def test_a_lone_surrogate_is_recorded_as_printed(
     monkeypatch.setenv("ORG_FINDINGS", str(file))
     findings.finding(os.fsdecode(b"bad\xffname"), "x\ud800y")
     out, err = capfd.readouterr()
-    lines = file.read_bytes().splitlines()
-    assert len(lines) == 1
-    got = decoded.as_object(decoded.load_json(lines[0]), "a record")
+    (got,) = records(file)
     assert got["message"] == "x\\ud800y"
     assert got["subject"] == "bad\\udcffname"
     assert (out, err) == ("", "t: bad\\udcffname: x\\ud800y\n")
