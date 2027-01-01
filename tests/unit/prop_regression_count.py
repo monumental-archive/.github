@@ -44,7 +44,6 @@ from belt import regression_count as rc
 from belt import tracked
 from tests.support import histories
 from tests.support.ended import ended
-from tests.support.workflow_command import printed
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -644,4 +643,4 @@ def test_the_command_reports_the_window(
         return
     assert (said.status, said.err) == (0, "")
     report, page = asked.reports(shas)
-    assert (said.out, written) == (printed(report), page)
+    assert (said.out, written) == (report, page)

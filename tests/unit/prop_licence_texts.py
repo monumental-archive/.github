@@ -214,7 +214,7 @@ def test_any_reuse_toml_is_read_or_refused(content: bytes) -> None:
         assert did == (0, "lint:licence: ok\n", "")
     else:
         assert (did.status, did.out) == (1, "")
-        lines = did.err.splitlines()
-        assert all(line.startswith("lint:licence: REUSE.toml") for line in lines)
+        _, *found = did.err.split("lint:licence: ")
+        assert all(finding.startswith("REUSE.toml") for finding in found)
     if licence_texts.PLACEHOLDER.encode() in content:
         assert "placeholder" in did.err

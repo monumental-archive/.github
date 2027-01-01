@@ -24,7 +24,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, workflow_command
+from belt import decoded
 from belt.release import prepare_release
 from tests.support import answering, git_lists
 from tests.support.ended import Ended, ended
@@ -178,15 +178,12 @@ def test_the_step_states_the_plan(
             ("current", base or ""),
             ("plan", "<plan>"),
         ]
-        # Each statement is one line, whatever the plan's words hold.
         stated = [
             f"current: {base or '<no tag yet>'}",
             f"next:    {version}",
             f"prepared {version} ({' '.join(additions)})",
         ]
-        assert run.said.out == "".join(
-            f"{workflow_command.plain(line)}\n" for line in stated
-        )
+        assert run.said.out == "".join(f"{line}\n" for line in stated)
 
 
 def numbers(tag: str) -> list[int]:

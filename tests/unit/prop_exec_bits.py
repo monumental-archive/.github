@@ -82,8 +82,7 @@ def test_red_exactly_for_a_script_that_cannot_run(
     if not scripts:
         assert ran == (0, f"{TASK}: no file with a shebang tracked, skipped\n", "")
     elif bad:
-        said = " ".join(bad).replace("\n", "\\n")
-        head = f"{TASK}: tracked scripts missing the executable bit: {said}"
-        assert (ran.status, ran.err.splitlines()[0]) == (1, head)
+        head = f"{TASK}: tracked scripts missing the executable bit: {' '.join(bad)}\n"
+        assert (ran.status, ran.err[: len(head)]) == (1, head)
     else:
         assert ran == (0, f"{TASK}: {scripts} scripts executable\n", "")

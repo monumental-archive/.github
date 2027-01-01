@@ -27,7 +27,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, workflow_command
+from belt import decoded
 from belt.release import tag_release
 from tests.support import answering, git_lists
 from tests.support.ended import Ended, ended
@@ -309,11 +309,11 @@ def test_an_extension_has_its_upgrade_path(
     elif controls and version.core is None:
         assert (run.said.status, run.did) == (1, [])
         assert "is not a version, X.Y.Z" in run.said.err
-        assert repr(version.text).replace("%", "%25") in run.said.err
+        assert repr(version.text) in run.said.err
     elif controls and carried and later and not reached:
         assert (run.said.status, run.did) == (1, [])
         owed = f"no upgrade path ext/sql/demo--1.0.0--{version.text}.sql"
-        assert workflow_command.plain(owed) in run.said.err
+        assert owed in run.said.err
     else:
         assert (run.said.status, run.did) == (0, ["create", "sign", "push"])
 

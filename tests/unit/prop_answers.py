@@ -80,6 +80,7 @@ def test_a_request_is_built_or_its_header_named(
 
 @given(URL | st.text(max_size=12))
 @example("https://[")
+@example("http")
 def test_only_an_http_url_is_built(url: str) -> None:
     """Any other text is the one refusal, naming it."""
     built = outcome(lambda: answers.request(url))

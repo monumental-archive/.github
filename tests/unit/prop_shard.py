@@ -14,8 +14,6 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import contextlib
-import io
 import json
 import re
 import tempfile
@@ -27,6 +25,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import decoded, findings, shard
+from tests.support.ended import captured
 from tests.support.outcome import outcome
 from tests.support.prop_json import JSON
 
@@ -82,7 +81,6 @@ def test_every_shards_own_reports_are_whole(
     units: list[str], n: int, times: dict[str, float] | None
 ) -> None:
     """Each shard deals and reports for itself; `hold` reads them whole."""
-    out = io.StringIO()
     with tempfile.TemporaryDirectory() as scratch, pytest.MonkeyPatch.context() as env:
         reports = Path(scratch, "reports")
         kept = Path(scratch, "times.json")
@@ -95,10 +93,9 @@ def test_every_shards_own_reports_are_whole(
         for k in range(1, n + 1):
             env.setenv(shard.VARIABLE, f"{k}/{n}")
             shard.report("pytest", "tests", units, shard.dealt(units, k, n))
-        with contextlib.redirect_stdout(out):
-            shard.hold(reports, {"test:a": n})
+        said = captured(lambda: shard.hold(reports, {"test:a": n}))
     sharded = "test:a" if n > 1 else "none sharded"
-    assert out.getvalue().endswith(f"is its whole population: {sharded}\n")
+    assert said.out.endswith(f"is its whole population: {sharded}\n")
 
 
 TASKS = st.sampled_from(["a", "b"])
@@ -216,8 +213,7 @@ def test_a_report_is_judged_or_refused(document: object) -> None:
     with tempfile.TemporaryDirectory() as scratch:
         Path(scratch, f"x{shard.RAN}").write_text(json.dumps(document))
         try:
-            with contextlib.redirect_stdout(io.StringIO()):
-                shard.hold(Path(scratch), {"a": 1})
+            captured(lambda: shard.hold(Path(scratch), {"a": 1}))
         except decoded.UndecodableError:
             assert not good
         except ExceptionGroup as group:

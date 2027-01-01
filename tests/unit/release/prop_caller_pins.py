@@ -34,7 +34,6 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded
 from belt.release import caller_pins
 from tests.support import prop_toml, trees
 from tests.support.ended import ended
@@ -193,9 +192,9 @@ def test_answers_or_refuses(
         assert not err
     else:
         assert (status, found) == (1, [])
-        assert err
-        for line in decoded.lines(err):
-            assert line.startswith("::error::"), line
+        # Every finding is an annotation, whatever lines its words hold.
+        named = err.count("caller-pins: ")
+        assert named == err.count("::error::caller-pins: ") > 0, err
 
 
 # Where a pin is, under which key, and at which version: "" is none.
@@ -322,11 +321,11 @@ def test_an_install_takes_each_tool_from_the_file_that_pins_it(
         for line in refusals(name, at, needed=name in needed)
     ] or [line for name, at in chosen.items() if plain for line in unplain(name, at)]
     if wrong:
-        said = decoded.lines(err)
-        assert (status, found, len(said)) == (1, [], len(wrong))
-        for line, part in zip(said, wrong, strict=True):
-            assert line.startswith("::error::")
-            assert part in line
+        before, *said = err.split("::error::")
+        assert (status, found, before) == (1, [], "")
+        assert len(said) == len(wrong)
+        for finding, part in zip(said, wrong, strict=True):
+            assert part in finding
         return
     pins = [f"{form.format(name)}@{at}" for name, (_, form, at) in chosen.items()]
     named = sorted({environment for environment, _, _ in chosen.values()} - {""})

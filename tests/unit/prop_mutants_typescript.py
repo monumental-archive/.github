@@ -26,7 +26,6 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import contextlib
-import io
 import itertools
 import json
 import os
@@ -55,11 +54,11 @@ from belt.stryker_discover import Discovered, Listing, Mutant, Selection
 from tests.support import prop_stryker as stryker
 from tests.support import trees
 from tests.support.answering import Answer, Call, answering
+from tests.support.ended import captured
 from tests.support.outcome import outcome, words
 from tests.support.prop_damaged import broken
 from tests.support.prop_json import JSON
 from tests.support.prop_session import PLAYED, Played, playing
-from tests.support.workflow_command import printed
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping
@@ -375,16 +374,18 @@ def failing(why: Exception | None) -> None:
         raise why
 
 
-@given(VALUE.filter(lambda text: not set(text) & set("%\r\n")), FAILED)
+@given(VALUE, FAILED)
 def test_a_reading_that_fails_is_said_and_its_group_closed(
     heading: str, failed: Exception | None
 ) -> None:
     """Under its heading; nothing it cannot read ends the step."""
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out), mt.reading(heading):
-        failing(failed)
+
+    def read() -> None:
+        with mt.reading(heading):
+            failing(failed)
+
     said = "" if failed is None else f"not read: {failed}\n"
-    assert out.getvalue() == f"::group::{heading}\n{said}::endgroup::\n"
+    assert captured(read).out == f"::group::{heading}\n{said}::endgroup::\n"
 
 
 @given(st.none() | st.tuples(st.integers(0, 3), st.integers(0, 3)))
@@ -431,11 +432,9 @@ def test_a_run_is_copied_whole_however_it_is_written(
     run: Played, selecting: list[str]
 ) -> None:
     """Every line once, a progress line with the disk; the last ones kept."""
-    out = io.StringIO()
     with pytest.MonkeyPatch.context() as patched, playing(run) as commands:
         patched.setattr(mt, "disk_free", lambda: "disk free: 1 MiB")
-        with contextlib.redirect_stdout(out):
-            status, tail, capped = mt.stryker("it.json", selecting)
+        ran = captured(lambda: mt.stryker("it.json", selecting))
     lines = b"".join(run.writes).split(b"\n")
     said = [
         f"{line}, disk free: 1 MiB" if line.startswith(mt.PROGRESS) else line
@@ -443,8 +442,8 @@ def test_a_run_is_copied_whole_however_it_is_written(
     ]
     # What follows the last line's end is a line only where it holds anything.
     said = said if lines[-1] else said[:-1]
-    assert out.getvalue() == printed("".join(f"{line}\n" for line in said))
-    assert (status, tail, capped) == (run.status, said[-mt.TAIL :], run.ended)
+    assert ran.out == "".join(f"{line}\n" for line in said)
+    assert ran.returned == (run.status, said[-mt.TAIL :], run.ended)
     ((_, asked, config, *rest),) = commands
     assert (asked, config, rest[1 : 1 + len(selecting)]) == (
         "run",
@@ -716,9 +715,8 @@ def test_the_count_is_written_and_a_stale_comment_red_after_it(
     output: str | None,
 ) -> None:
     """Where no mutant is, what the cap left out is named here."""
-    out = io.StringIO()
     skip = Skip("nothing adopted") if skips else None
-    with folder() as patched, contextlib.redirect_stdout(out):
+    with folder() as patched:
         if output is not None:
             patched.setenv("GITHUB_OUTPUT", output)
         patched.setattr(mt, "ready", lambda: skip)
@@ -727,9 +725,9 @@ def test_the_count_is_written_and_a_stale_comment_red_after_it(
         found = mt.Listed(touched, {}, left, {}, listing)
         patched.setattr(mt, "listed", lambda _base: found)
         patched.setattr(mt, "stale", lambda _touched: mt.refusals(stale))
-        refused = words(mt.count_mutants)
+        counted = captured(lambda: words(mt.count_mutants))
         wrote = Path("out").read_text() if Path("out").exists() else ""
-    said = out.getvalue()
+    refused, said, _ = counted
     if skips:
         assert (refused, wrote) == ([], "")
         assert "nothing adopted, skipped" in said
@@ -763,14 +761,14 @@ def test_a_run_is_of_its_shard_and_its_use(
     """One that is no shard is refused, and a gate's with nowhere to keep it."""
     ran: list[tuple[object, ...]] = []
     skip = Skip("nothing adopted") if skips else None
-    with folder() as patched, contextlib.redirect_stdout(io.StringIO()):
+    with folder() as patched:
         for name, value in {mt.SHARD: named, mt.SUMMARY: kept}.items():
             if value is not None:
                 patched.setenv(name, value)
         patched.setattr(mt, "ready", lambda: skip)
         patched.setattr(mt, "weekly", lambda *shard: ran.append(("weekly", *shard)))
         patched.setattr(mt, "gate", lambda *shard: ran.append(("gate", *shard)))
-        refused = words(lambda: mt.run(gating=gating))
+        refused = captured(lambda: words(lambda: mt.run(gating=gating))).returned
         counts = [path.read_text() for path in Path().rglob("typescript.tsv")]
     text = (named or "").strip()
     shard = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", text or "1/1", re.ASCII)
@@ -823,10 +821,7 @@ def test_the_command_runs_the_step_it_is_given(argv: list[str]) -> None:
             steps["verdict", "--", where] = ("judge_gate", where)
         case ["verdict", where] if where != "--all":
             steps["verdict", where] = ("judge_gate", where)
-    with (
-        pytest.MonkeyPatch.context() as patched,
-        contextlib.redirect_stderr(io.StringIO()),
-    ):
+    with pytest.MonkeyPatch.context() as patched:
         patched.setattr(mt, "run", lambda *, gating: noting("run", gating))
         patched.setattr(mt, "count_mutants", lambda: noting("count_mutants"))
         patched.setattr(mt, "disk", lambda: noting("disk"))
@@ -836,5 +831,5 @@ def test_the_command_runs_the_step_it_is_given(argv: list[str]) -> None:
             assert ran == [steps[tuple(argv)]]
         else:
             with pytest.raises(SystemExit) as ended:
-                mt.main(argv)
+                captured(lambda: mt.main(argv))
             assert (ended.value.code, ran) == (2, [])

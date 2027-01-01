@@ -64,7 +64,7 @@ def test_refused_exactly_where_no_smoke_file_is_tracked(
     else:
         assert (did.status, did.out) == (1, "")
         assert did.err.startswith(f"::error::wasm-smoke: {smoke}: not tracked: ")
-        assert did.err.count("\n") == 1
+        assert did.err.count("::error::") == 1
 
 
 # S: the three run in order, as far as the first that fails.

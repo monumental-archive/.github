@@ -325,12 +325,12 @@ PACKAGE_JSON: st.SearchStrategy[dict[str, object]] = st.fixed_dictionaries(
 @example('{"name": Infinity}')
 @example('{"repository": "\\n"}')
 def test_packs_or_refuses(package_json: str) -> None:
-    """Exit 0, or 1 with one error line; never a traceback."""
+    """Exit 0, or 1 with one error; never a traceback."""
     did = packed(package_json, FINE)
     if did.status != 0:
         assert did.status == 1
         assert did.said.startswith("::error::pack-wasm: "), did.said
-        assert did.said.count("\n") == 1, did.said
+        assert did.said.count("::error::") == 1, did.said
 
 
 # P: what ships is a tarball that holds every licence file, and that ran.

@@ -12,16 +12,13 @@ the first line only, a trailing comma dropped):
   such field, spaces removed — whatever known fields surround it; for
   the majors, a field that is not a number is refused by name the same
   way.
-- R: on any request text at all, `main` plans (exit 0, outputs on
-  stdout) or refuses (exit 1, one `::error::` line, nothing on stdout).
+- R: on any request text at all, `main` plans (exit 0, its step
+  outputs written) or refuses (exit 1, one `::error::` line, no output).
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import contextlib
-import io
-import sys
 import tempfile
 from pathlib import Path
 
@@ -29,24 +26,10 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, launcher
+from belt import decoded
 from belt.release import matrix, targets
-from belt.workflow_command import escape_data
+from tests.support.ended import Ended, ended
 from tests.support.workflow_command import runner_in
-
-
-def escaped(text: str) -> str:
-    """Write the caller's text as the writer prints it.
-
-    A character UTF-8 cannot carry becomes its backslash escape
-    (#1984), then the runner's escaping applies (#1660).
-
-    Returns:
-        The text as it appears in the `::error::` line.
-
-    """
-    return escape_data(text.encode(errors="backslashreplace").decode())
-
 
 CLASS = st.sampled_from(sorted(targets.TARGETS))
 MAJOR = st.integers(10, 99).map(str)
@@ -115,6 +98,22 @@ def expected(stdout: str) -> list[object]:
     )
 
 
+def planned(argv: list[str]) -> tuple[Ended, str]:
+    """End the command as a step of a job.
+
+    Returns:
+        How it ended, and the step outputs it wrote.
+
+    """
+    with (
+        pytest.MonkeyPatch.context() as patched,
+        tempfile.TemporaryDirectory() as files,
+    ):
+        runner = runner_in(Path(files), patched)
+        said = ended("matrix.py", lambda: matrix.main(argv))
+        return said, runner.outputs()
+
+
 # V: spaces, a tail and order move nothing but the order of legs.
 @given(CLASS, st.data())
 def test_targets(cls: str, data: st.DataObject) -> None:
@@ -123,42 +122,16 @@ def test_targets(cls: str, data: st.DataObject) -> None:
     fields = data.draw(st.permutations(runners)).copy()
     fields = fields[: data.draw(st.integers(1, len(fields)))]
     request = spaced(data, fields)
-    stderr = io.StringIO()
-    with (
-        pytest.MonkeyPatch.context() as patched,
-        tempfile.TemporaryDirectory() as files,
-        contextlib.redirect_stderr(stderr),
-    ):
-        runner = runner_in(Path(files), patched)
-        patched.setenv("MISE_TASK_NAME", "")
-        patched.setenv("ORG_FINDINGS", "")
-        patched.setattr(sys, "argv", ["matrix.py"])
-        code = launcher.ended(lambda: matrix.main(["targets", cls, "--", request]))
-        out = runner.outputs()
-    err = stderr.getvalue()
-    assert code == 0, err
+    said, out = planned(["targets", cls, "--", request])
+    assert said.status == 0, said
     assert expected(out) == fields
 
 
 @given(st.lists(MAJOR, min_size=1, max_size=5, unique=True), st.data())
 def test_majors(majors: list[str], data: st.DataObject) -> None:
     """Every requested major is a cell, in the order requested."""
-    stderr = io.StringIO()
-    with (
-        pytest.MonkeyPatch.context() as patched,
-        tempfile.TemporaryDirectory() as files,
-        contextlib.redirect_stderr(stderr),
-    ):
-        runner = runner_in(Path(files), patched)
-        patched.setenv("MISE_TASK_NAME", "")
-        patched.setenv("ORG_FINDINGS", "")
-        patched.setattr(sys, "argv", ["matrix.py"])
-        code = launcher.ended(
-            lambda: matrix.main(["pgrx-images", "--", spaced(data, majors)])
-        )
-        out = runner.outputs()
-    err = stderr.getvalue()
-    assert code == 0, err
+    said, out = planned(["pgrx-images", "--", spaced(data, majors)])
+    assert said.status == 0, said
     assert expected(out) == majors
 
 
@@ -174,23 +147,10 @@ def test_unknown_target(cls: str, stranger: str, data: st.DataObject | None) -> 
     before = data.draw(st.lists(st.sampled_from(known), max_size=2)) if data else []
     after = data.draw(st.lists(st.sampled_from(known), max_size=2)) if data else []
     request = ",".join([*before, stranger, *after])
-    stderr = io.StringIO()
-    with (
-        pytest.MonkeyPatch.context() as patched,
-        tempfile.TemporaryDirectory() as files,
-        contextlib.redirect_stderr(stderr),
-    ):
-        runner = runner_in(Path(files), patched)
-        patched.setenv("MISE_TASK_NAME", "")
-        patched.setenv("ORG_FINDINGS", "")
-        patched.setattr(sys, "argv", ["matrix.py"])
-        code = launcher.ended(lambda: matrix.main(["targets", cls, "--", request]))
-        out = runner.outputs()
-    err = stderr.getvalue()
-    assert (code, out, err) == (
-        1,
+    said, out = planned(["targets", cls, "--", request])
+    assert (said, out) == (
+        Ended(1, "", f"::error::matrix.py: unknown target {stranger}; {hint}\n"),
         "",
-        f"::error::matrix.py: unknown target {escaped(stranger)}; {hint}\n",
     )
 
 
@@ -199,23 +159,10 @@ def test_a_major_that_is_not_a_number(stranger: str, data: st.DataObject) -> Non
     """A field that is not ASCII digits is refused by name."""
     before = data.draw(st.lists(MAJOR, max_size=2, unique=True))
     request = ",".join([*before, stranger])
-    stderr = io.StringIO()
-    with (
-        pytest.MonkeyPatch.context() as patched,
-        tempfile.TemporaryDirectory() as files,
-        contextlib.redirect_stderr(stderr),
-    ):
-        runner = runner_in(Path(files), patched)
-        patched.setenv("MISE_TASK_NAME", "")
-        patched.setenv("ORG_FINDINGS", "")
-        patched.setattr(sys, "argv", ["matrix.py"])
-        code = launcher.ended(lambda: matrix.main(["pgrx-images", "--", request]))
-        out = runner.outputs()
-    err = stderr.getvalue()
-    assert (code, out, err) == (
-        1,
+    said, out = planned(["pgrx-images", "--", request])
+    assert (said, out) == (
+        Ended(1, "", f"::error::matrix.py: {stranger} is not a PG major\n"),
         "",
-        f"::error::matrix.py: {escaped(stranger)} is not a PG major\n",
     )
 
 
@@ -225,22 +172,10 @@ def test_plans_or_refuses(cls: str | None, request: str) -> None:
     """Exit 0 with outputs, or 1 with one error line and no output."""
     # The workflows pass the caller's text after `--`, so no request is an option.
     argv = ["targets", cls, "--", request] if cls else ["pgrx-images", "--", request]
-    stderr = io.StringIO()
-    with (
-        pytest.MonkeyPatch.context() as patched,
-        tempfile.TemporaryDirectory() as files,
-        contextlib.redirect_stderr(stderr),
-    ):
-        runner = runner_in(Path(files), patched)
-        patched.setenv("MISE_TASK_NAME", "")
-        patched.setenv("ORG_FINDINGS", "")
-        patched.setattr(sys, "argv", ["matrix.py"])
-        code = launcher.ended(lambda: matrix.main(argv))
-        out = runner.outputs()
-    err = stderr.getvalue()
-    if code == 0:
+    said, out = planned(argv)
+    if said.status == 0:
         assert out.startswith("matrix="), out
     else:
-        assert (code, out) == (1, "")
-        assert err.startswith("::error::matrix.py: "), err
-        assert err.count("\n") == 1, err
+        assert (said.status, said.out, out) == (1, "", "")
+        assert said.err.startswith("::error::matrix.py: "), said
+        assert said.err.count("::error::") == 1, said

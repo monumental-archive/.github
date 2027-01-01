@@ -7,14 +7,12 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import io
-from contextlib import redirect_stdout
-
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import findings, step_output, workflow_command
+from belt import findings, step_output
+from tests.support.ended import captured
 
 NAMES = ("facts", "epoch")
 # Lines that lean on the named ones: whole, cut short, and beside others.
@@ -42,13 +40,11 @@ def test_each_named_line_is_one_output(lines: list[str]) -> None:
         for name in NAMES
         if line.startswith(f"{name}=")
     ]
-    out = io.StringIO()
     if len(dict(taken)) != len(taken):
-        with redirect_stdout(out), pytest.raises(findings.RefusedError, match="twice"):
+        with pytest.raises(findings.RefusedError, match="twice"):
             step_output.named(text, NAMES)
         return
-    with redirect_stdout(out):
-        outputs = step_output.named(text, NAMES)
+    got = captured(lambda: step_output.named(text, NAMES))
     rest = [line for line in lines if not line.startswith(("facts=", "epoch="))]
-    assert out.getvalue() == "".join(f"{workflow_command.plain(x)}\n" for x in rest)
-    assert [*outputs.items()] == taken
+    assert got.out == "".join(f"{line}\n" for line in rest)
+    assert [*got.returned.items()] == taken

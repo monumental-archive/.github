@@ -29,8 +29,6 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
-import contextlib
-import io
 import json
 import re
 import tempfile
@@ -44,6 +42,7 @@ from hypothesis import strategies as st
 from belt import coverage_floor as cf
 from belt import decoded, findings, launcher, pgrx_postgres
 from tests.support.answering import Answer, answering
+from tests.support.ended import ended
 from tests.support.prop_json import JSON
 
 PERCENT = st.decimals(min_value=0, max_value=100, allow_nan=False, places=None)
@@ -145,21 +144,16 @@ def test_refuses_unchanged_or_rises(
         record, _ = cf.parse(before)
         if record is None:
             pytest.fail("a rendered file did not read back")
-        with (
-            contextlib.redirect_stdout(io.StringIO()),
-            contextlib.redirect_stderr(io.StringIO()),
-        ):
-            status = launcher.ended(
-                lambda: cf.derive(
-                    path, record, f"go {second}\nrust {other_second}\n", provenance
-                )
-            )
+        measured = f"go {second}\nrust {other_second}\n"
+        said = ended(
+            "coverage:derive", lambda: cf.derive(path, record, measured, provenance)
+        )
         after = path.read_text()
     falls = cf.quantise(second) < floor(first) or cf.quantise(other_second) < floor(
         other
     )
-    assert bool(status) == falls
-    if status:
+    assert bool(said.status) == falls
+    if said.status:
         assert after == before
     else:
         written, _ = cf.parse(after)

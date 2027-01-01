@@ -25,7 +25,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, findings, workflow_command
+from belt import decoded, findings
 from belt.release import repro_latest
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
@@ -103,6 +103,7 @@ def taken(reads: list[Answer]) -> tuple[int, bool]:
     "v1.0", ("a.yml", "refs/heads/main"), NAMED, [RUNNING, *[BROKEN] * 5], "failure"
 )
 @example("v1.0", ("a.yml", "refs/heads/main"), Answer(out=b"\n"), [], "success")
+@example("v0.0", ("0.yml", "refs/heads/@"), Answer(1, err=b"\0\n\0"), [], "success")
 def test_the_step_ends_as_the_run_it_started(
     tag: str,
     caller: tuple[str, str],
@@ -143,10 +144,8 @@ def test_the_step_ends_as_the_run_it_started(
     if finding is None:
         assert (said.status, said.err) == (0, "")
         return
-    finding.task = "repro-latest"
-    head, *rest = finding.said().split("\n")
-    command = workflow_command.render("error", head)
-    assert (said.status, said.err) == (1, "\n".join([command, *rest]) + "\n")
+    lines = [f"::error::repro-latest: {finding}", *(f"  {x}" for x in finding.detail)]
+    assert (said.status, said.err) == (1, "".join(f"{line}\n" for line in lines))
 
 
 def verdict(

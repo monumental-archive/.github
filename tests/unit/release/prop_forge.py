@@ -20,8 +20,6 @@ the ordinary suite (`mise run test`) never imports this file.
 
 from __future__ import annotations
 
-import contextlib
-import io
 import re
 from typing import TYPE_CHECKING
 
@@ -175,10 +173,7 @@ def test_the_planned_head(
     text = out.decode(errors="replace").rstrip("\n")
     read = status == 0 and re.fullmatch(r"[0-9a-f]{40}", text) is not None
     said: BaseException | str
-    with (
-        answering.answering(lambda _: answering.Answer(status, out)) as tools,
-        contextlib.redirect_stdout(io.StringIO()),
-    ):
+    with answering.answering(lambda _: answering.Answer(status, out)) as tools:
         try:
             said = forge.planned_head(repo, sha)
         except (forge.MovedError, forge.RefusedError) as ending:

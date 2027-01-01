@@ -33,7 +33,6 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import contextlib
-import io
 import json
 import os
 import re
@@ -59,7 +58,7 @@ from belt import mutants_rust as mr
 from belt.gate_surface import Crate, surface
 from tests.support import trees
 from tests.support.answering import Answer, Call, answering
-from tests.support.ended import ended
+from tests.support.ended import captured, ended
 from tests.support.prop_cargo_metadata import MAJOR, ROOT, WORKSPACES, Package
 from tests.support.prop_json import JSON
 
@@ -511,11 +510,7 @@ def test_each_crate_has_its_run_or_the_words_why_not(
     members: Members, postgres: Postgres
 ) -> None:
     """The plain ones in one, each extension in its own, at its one major."""
-    with (
-        pytest.MonkeyPatch.context() as patched,
-        contextlib.redirect_stdout(io.StringIO()),
-        contextlib.redirect_stderr(io.StringIO()),
-    ):
+    with pytest.MonkeyPatch.context() as patched:
         for name in list(os.environ):
             patched.delenv(name)
         postgres.stand_in(patched)
@@ -523,7 +518,7 @@ def test_each_crate_has_its_run_or_the_words_why_not(
             with pytest.raises(findings.RefusedError, match="no crate in the work"):
                 list(mr.targets(document(members)))
             return
-        runs = list(mr.targets(document(members)))
+        runs = captured(lambda: list(mr.targets(document(members)))).returned
     assert runs == planned(members, postgres)
 
 
@@ -980,8 +975,58 @@ def held_to(
     assert all(map(str.startswith, verdict.records, idle, strict=True))
 
 
+# A crate and its one mutant, which no test kills: its name holds a mark the
+# runner reads as a command.
+CRATE = Member(
+    Package(
+        name="b",
+        version="0.0.0",
+        member=True,
+        directory="b-0.0.0",
+        rust_version=None,
+        publish=None,
+        features=(),
+        default=None,
+        pgrx=False,
+        harness=False,
+        license=None,
+        license_file=None,
+        targets=(),
+    ),
+    doc_tests=False,
+)
+MARKED = World(
+    members=(CRATE,),
+    mutants=[
+        Mutant(
+            crate="b",
+            name="b/src/lib.rs:1:1: ##[ in check",
+            line=1,
+            excluded=False,
+            recorded=False,
+            touched=True,
+            tests="missed",
+            doc_tests="caught",
+            built=True,
+            ran=None,
+        )
+    ],
+    files={"b/src/lib.rs": "code\n"},
+    stale=[],
+    named=(1, 1),
+    gating=False,
+    in_place=False,
+    leaves=0,
+    fails=frozenset({0}),
+    unchecked=False,
+    unmeasured=False,
+    counts=COUNTED,
+)
+
+
 # Every way a mutant is judged, in one run or in several.
 @given(WORLD, POSTGRES)
+@example(MARKED, Postgres(provisions=True, default=None, pinned=frozenset()))
 def test_every_mutant_is_counted_where_its_tests_put_it(
     world: World, postgres: Postgres
 ) -> None:
@@ -991,11 +1036,7 @@ def test_every_mutant_is_counted_where_its_tests_put_it(
     environment = {mr.SHARD: f"{k}/{n}", "MUTANTS_SUMMARY_DIR": "deep/summary"}
     if world.in_place:
         environment["CI"] = "true"
-    with (
-        contextlib.redirect_stdout(io.StringIO()),
-        contextlib.redirect_stderr(io.StringIO()),
-        standing(world, postgres, environment),
-    ):
+    with standing(world, postgres, environment):
         records = mr.read_records()
         verdict = mr.mutate_all(world.named, records, gating=world.gating)
     with standing(world, postgres, environment) as root:

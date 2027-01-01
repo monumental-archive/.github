@@ -7,12 +7,11 @@ under any mix of the names the writer decides by (`ORG_FINDINGS`,
 `MISE_TASK_NAME`, `RUNNER_TEMP`, `GITHUB_JOB`) and any place of the
 running script:
 
-- R: `finding()` returns, prints the head line and each detail line as
-  the runner cannot take for a command, but for the one annotation asked
-  for, and the file `docs/findings.md` names for that job gains exactly
-  one line that reads back as `_text` of what was given; where it names
-  none, no file is written; where the file cannot be written, one more
-  line says so.
+- R: `finding()` returns, prints the head line, as an annotation where one
+  is asked for, and each detail line, and the file `docs/findings.md` names
+  for that job gains exactly one line that reads back as `_text` of what was
+  given; where it names none, no file is written; where the file cannot be
+  written, one more line says so.
 - V: `leg` is what a label adds after its task's name and a colon, and
   nothing for any other label.
 
@@ -23,12 +22,10 @@ the ordinary suite (`mise run test`) never imports this file.
 """
 
 import dataclasses
-import io
 import os
 import re
 import sys
 import tempfile
-from contextlib import redirect_stderr
 from pathlib import Path
 
 import pytest
@@ -36,6 +33,7 @@ from hypothesis import assume, example, given
 from hypothesis import strategies as st
 
 from belt import decoded, findings
+from tests.support.ended import captured
 
 # Any text, and often one that holds what the runner or the writer reads.
 TEXT = st.lists(
@@ -68,30 +66,6 @@ def printed(s: str) -> str:
 
     """
     return s.encode(errors="backslashreplace").decode()
-
-
-def logged(line: str) -> str:
-    """Model one plain log line, apart from the writer's `_plain`.
-
-    Returns:
-        The line, with nothing in it the runner reads as a command or as
-        a line's end.
-
-    """
-    line = line.translate({ord("\r"): "\\r", ord("\n"): "\\n"})
-    line = re.sub(r"##(?=\[)", r"##\\", line)
-    return re.sub(r"^(\s*)(?=::)", r"\1\\", line)
-
-
-def annotation(line: str) -> str:
-    """Model an error annotation, as the runner unescapes one.
-
-    Returns:
-        The command, one line.
-
-    """
-    escapes = {"%": "%25", "\r": "%0D", "\n": "%0A"}
-    return f"::error::{re.sub(r'[%\r\n]', lambda found: escapes[found[0]], line)}"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -170,11 +144,9 @@ def test_a_finding_is_printed_and_recorded_where_the_job_says(
     world: World, subject: str, message: str, detail: list[str]
 ) -> None:
     """The lines the log shows, and one record, or none, in the one file."""
-    said = io.StringIO()
     with (
         tempfile.TemporaryDirectory() as made,
         pytest.MonkeyPatch.context() as patched,
-        redirect_stderr(said),
     ):
         scratch = Path(made)
         (scratch / "blocked").touch()
@@ -185,19 +157,22 @@ def test_a_finding_is_printed_and_recorded_where_the_job_says(
         patched.setattr(sys, "argv", [str(scratch / world.script)])
         # A new process has drawn no file yet.
         patched.setattr(findings, "_drawn", [])
-        findings.finding(subject, message, detail, annotate=world.annotate)
+        said = captured(
+            lambda: findings.finding(subject, message, detail, annotate=world.annotate)
+        ).err
         written = {
             str(path.relative_to(scratch)): path.read_bytes()
             for path in scratch.rglob("*.jsonl")
         }
     task, where = world.writer(), world.file()
-    lines = said.getvalue().split("\n")[:-1]
     head = printed(f"{task}: {subject}: {message}" if subject else f"{task}: {message}")
-    assert lines[: 1 + len(detail)] == [
-        annotation(head) if world.annotate else logged(head),
-        *(logged(f"  {printed(line)}") for line in detail),
+    lines = [
+        f"::error::{head}" if world.annotate else head,
+        *(f"  {printed(line)}" for line in detail),
     ]
-    extra = lines[1 + len(detail) :]
+    finding = "".join(f"{line}\n" for line in lines)
+    assert said.startswith(finding)
+    extra = said.removeprefix(finding).splitlines()
     if where is None or where.startswith("blocked"):
         assert written == {}
         assert [f"{task}: the finding was not recorded in " in e for e in extra] == [
