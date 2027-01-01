@@ -294,7 +294,7 @@ def test_the_scaffold_s_stub_is_green(linted: Linted) -> None:
 
 
 @pytest.mark.parametrize("tracked", [True, False])
-def test_a_crate_cargo_hakari_generates_is_left_out_with_the_tool_s_config(
+def test_a_crate_cargo_hakari_generates_is_green_with_the_tool_s_config(
     linted: Linted, *, tracked: bool
 ) -> None:
     """It names a package twice; without the config it is any other crate."""
@@ -304,10 +304,77 @@ def test_a_crate_cargo_hakari_generates_is_left_out_with_the_tool_s_config(
     assert ("error[workspace-duplicate]: crate shared" in done.stderr) is not tracked
 
 
+def test_a_package_only_the_generated_crate_names_is_judged(linted: Linted) -> None:
+    """A stale entry, which `cargo hakari verify` passes, by its licence."""
+    files = hacked(vendored("shared", "1.0.0", ""))
+    stale = vendored("stale", "1.0.0", "")
+    package = stale["Cargo.lock"].rpartition("\n[[package]]\n")[2]
+    lock = files["Cargo.lock"].replace(
+        '\n[[package]]\nname = "workspace-hack"',
+        f'\n[[package]]\n{package}\n[[package]]\nname = "workspace-hack"',
+    )
+    shared = 'shared = { version = "1.0.0" }\n'
+    done = linted(
+        "",
+        files
+        | HAKARI
+        | {path: text for path, text in stale.items() if path.startswith("vendor/")}
+        | {
+            "Cargo.lock": f'{lock.removesuffix("]\n")} "stale",\n]\n',
+            "vendor/stale/Cargo.toml": stale["vendor/stale/Cargo.toml"].replace(
+                "MIT", "NCSA"
+            ),
+            "workspace-hack/Cargo.toml": GENERATED.replace(
+                shared, f'{shared}stale = {{ version = "1.0.0" }}\n', 1
+            ),
+        },
+    )
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "error[rejected]" in done.stderr
+    assert "vendor/stale/Cargo.toml" in done.stderr
+
+
+def test_a_package_two_members_write_by_version_is_red_beside_a_generated_crate(
+    linted: Linted,
+) -> None:
+    """The rule holds for the manifests a person writes, and counts those alone."""
+    files = hacked(vendored("shared", "1.0.0", ""))
+    lock = files["Cargo.lock"].replace(
+        '\n[[package]]\nname = "shared"',
+        '\n[[package]]\nname = "other"\nversion = "0.1.0"\n'
+        'dependencies = [\n "shared",\n]\n\n[[package]]\nname = "shared"',
+    )
+    done = linted(
+        "",
+        files
+        | HAKARI
+        | {
+            "Cargo.toml": files["Cargo.toml"].replace(
+                "[dev-dependencies]\n",
+                '[dev-dependencies]\nother = { path = "other" }\n',
+            ),
+            "Cargo.lock": lock.replace(
+                ' "shared",\n "workspace-hack",\n',
+                ' "other",\n "shared",\n "workspace-hack",\n',
+            ),
+            "other/Cargo.toml": (
+                '[package]\nname = "other"\nversion = "0.1.0"\nedition = "2024"\n'
+                'publish = false\n[dependencies]\nshared = "1.0.0"\n'
+            ),
+            "other/src/lib.rs": "",
+        },
+    )
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert (
+        "error[workspace-duplicate]: crate shared = 1.0.0 is used 2 times"
+        in done.stderr
+    )
+
+
 def test_a_registry_s_crate_of_the_generated_one_s_name_is_judged(
     linted: Linted,
 ) -> None:
-    """The member is left out by its id, which no other crate has."""
+    """By its licence: no call leaves it out for its name."""
     manifest = (
         '[package]\nname = "workspace-hack"\nversion = "1.0.0"\nedition = "2024"\n'
         'license = "NCSA"\n'

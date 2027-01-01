@@ -27,6 +27,12 @@ or a file pattern no crate has) is a warning of cargo-deny's, which
 exits 0 on it, and would let the crate through if one of that name came
 back. `-D warnings` covers the next kind cargo-deny adds too.
 
+A CRATE CARGO-HAKARI GENERATES IS JUDGED, BUT BY ONE RULE (#3949). Where
+a workspace tracks that tool's config, the check runs on the whole graph
+with the workspace-dependencies rule lifted, and a second call holds that
+rule alone, over the graph without the generated crate. belt/deny_config.py
+composes both. Both are run, past a red first one.
+
 ONE RUN PER WORKSPACE (#2009). A second lockfile met no policy while
 only the root was checked. Each root R from belt/rust_workspaces.py
 (#2004) is checked with the lists BESIDE ITS MANIFEST: they are sized to
@@ -128,7 +134,8 @@ def lint_root(manifest: str, built: list[str]) -> bool:
     """Check one workspace against the policy, over the targets `built`.
 
     A file beside it that is not lists alone is `deny_config.repository`'s
-    refusal.
+    refusal, and a config of cargo-hakari's that names no generated crate
+    `deny_config.workspace_rule`'s.
 
     Returns:
         True when the root is green; False when cargo or cargo-deny, whose
@@ -139,12 +146,17 @@ def lint_root(manifest: str, built: list[str]) -> bool:
 
     """
     document = deny_config.repository(manifest, built)
+    rule = deny_config.workspace_rule(manifest, built)
     lists = deny_config.beside(manifest, "deny.toml")
     if run(pinned.toolchain("cargo"), "fetch", "--locked", "--manifest-path", manifest):
         return False
     with tempfile.TemporaryDirectory() as scratch:
         config = deny_config.write(document, Path(scratch, lists))
-        if not checked(manifest, config, "bans", "licenses", "sources"):
+        green = checked(manifest, config, "bans", "licenses", "sources")
+        if rule is not None:
+            alone = deny_config.write(rule, Path(scratch, f"{deny_config.RULE}.toml"))
+            green = checked(manifest, alone, "bans") and green
+        if not green:
             return False
         stale = [
             spec

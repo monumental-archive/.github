@@ -8,9 +8,10 @@ The properties of `test_deny_config.py`'s fixed rows:
 - Refusal (R): a file with any other key is refused, each such key named
   once; any other bytes are answered with a config that holds the policy, or
   with refusals on the file.
-- The one crate left out (L), #3949: of any workspace, only a member whose
-  manifest holds cargo-hakari's section, by its id; any other name, and any
-  other bytes in the tool's config, are refused.
+- The one crate left out (L), #3949: of any workspace, the config of the
+  workspace-dependencies rule alone leaves out only a member whose manifest
+  holds cargo-hakari's section, by its id; any other name, and any other
+  bytes in the tool's config, are refused.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -168,7 +169,7 @@ def test_any_file_composes_or_is_refused(content: bytes) -> None:
 
 
 def left_out(config: bytes, workspace: Workspace, sections: dict[str, str]) -> object:
-    """Compose the config of a drawn workspace whose tool's config holds this.
+    """Compose the rule's config of a drawn workspace whose tool's holds this.
 
     `sections` is what each member's manifest holds, by the crate's name.
 
@@ -181,14 +182,14 @@ def left_out(config: bytes, workspace: Workspace, sections: dict[str, str]) -> o
         for crate in workspace.members
     }
     with tempfile.TemporaryDirectory() as scratch, pytest.MonkeyPatch.context() as at:
-        Path(scratch, "deny.toml").write_bytes(b"")
         Path(scratch, ".config").mkdir()
         Path(scratch, deny_config.HAKARI).write_bytes(config)
         at.chdir(scratch)
         at.setattr(tracked, "has", lambda _path: True)
         at.setattr(cargo_workspace, "workspace", lambda _where: workspace.document())
         at.setattr(decoded, "text_file", manifests.__getitem__)
-        document = deny_config.repository("Cargo.toml", BUILT)
+        document = deny_config.workspace_rule("Cargo.toml", BUILT)
+    assert document is not None
     return under(decoded.load_toml(document), "graph.exclude")
 
 

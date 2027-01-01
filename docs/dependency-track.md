@@ -41,22 +41,26 @@ else, each entry a table under a header of its own with its reason:
 `[[licenses.exceptions]]`. A workspace with nothing to list has an empty
 file, and any other key is refused by name before cargo-deny starts.
 `belt/deny_config.py` composes what cargo-deny reads, outside the tree:
-the repository's lists, then the policy, three lines of which it fills:
-the targets, an empty list of build scripts where the repository lists
-none, since cargo-deny lets every one run with no list, and the crate
-cargo-hakari generates, below. The lists are first, so a line cargo-deny
-names is that line of the repository's file.
+the repository's lists, then the policy, two lines of which it fills: the
+targets, and an empty list of build scripts where the repository lists
+none, since cargo-deny lets every one run with no list. The lists are
+first, so a line cargo-deny names is that line of the repository's file.
 
-**A crate cargo-hakari generates is left out of the graph, and no list
-names it (#3949).** The tool writes the crate's manifest, with a version
-and features of its own for each outside package the members use, and the
-policy asks a person to write each once, in the workspace's table. Where
-`.config/hakari.toml` is tracked beside a workspace's manifest, the belt
-leaves out the one crate its `hakari-package` names. That crate has to be
-a member of the workspace whose manifest holds the tool's section
-(`### BEGIN HAKARI SECTION`), or the config is refused by name. The
-packages it names are in the graph through the members that use them, and
-are judged there. It ends when a stable cargo has
+**A crate cargo-hakari generates is judged like any other, but for one
+rule, and no list names it (#3949).** The tool writes the crate's
+manifest, with a version and features of its own for each outside package
+the members use, and `[bans.workspace-dependencies]` asks a person to
+write each once, in the workspace's table. So where `.config/hakari.toml`
+is tracked beside a workspace's manifest, `lint:deny` makes two calls. The
+first judges bans, licences and sources over the whole graph, with that
+table's `duplicates` at `"allow"`: a package only the generated manifest
+names, a stale entry or a line written by hand, is judged by its licence,
+its source, its build script and its versions. The second holds that table
+alone, as the policy has it, over the graph without the generated crate.
+The audits take the whole graph. The crate is the one the config's
+`hakari-package` names, and it has to be a member of the workspace whose
+manifest holds the tool's section (`### BEGIN HAKARI SECTION`), or the
+config is refused by name. It ends when a stable cargo has
 `resolver.feature-unification = "workspace"` (rust-lang/cargo#14774): the
 repositories then drop the tool, and the canon this rule.
 

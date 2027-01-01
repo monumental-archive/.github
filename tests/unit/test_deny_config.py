@@ -147,6 +147,7 @@ def refusals(manifest: str) -> list[findings.RefusedError]:
     found: list[findings.RefusedError] = []
     try:
         deny_config.repository(manifest, LINUX)
+        deny_config.workspace_rule(manifest, LINUX)
     except* findings.RefusedError as group:
         found = list(launcher.leaves(group))
     assert found
@@ -186,18 +187,35 @@ def test_an_empty_file_is_the_policy_with_no_build_script_allowed(
 
 
 @pytest.mark.parametrize("under", ["", "a/b/"])
-def test_the_crate_the_tool_generates_is_left_out_by_its_id(
+def test_a_workspace_with_a_generated_crate_has_two_configs(
     hakari: Callable[[bytes, str], dict[str, str]], under: str
 ) -> None:
-    """The one crate, and no other key of the policy changes."""
+    """The policy with one line lifted, and the rule without the crate."""
     ids = hakari(b'hakari-package = "hack"\nresolver = "3"\n', under)
     whole = decoded.load_toml(deny_config.repository(f"{under}Cargo.toml", LINUX))
     policy = filled(scripts=False)
-    graph = decoded.as_object(policy["graph"], "graph")
-    assert whole == policy | {"graph": graph | {"exclude": [ids["hack"]]}}
+    graph, bans = (decoded.as_object(policy[key], key) for key in ("graph", "bans"))
+    rule = {
+        "duplicates": "deny",
+        "include-path-dependencies": True,
+        "unused": "deny",
+    }
+    assert bans["workspace-dependencies"] == rule
+    lifted = {"workspace-dependencies": rule | {"duplicates": "allow"}}
+    assert whole == policy | {"bans": bans | lifted}
+    alone = deny_config.workspace_rule(f"{under}Cargo.toml", LINUX)
+    assert alone is not None
+    assert decoded.load_toml(alone) == {
+        "graph": graph | {"exclude": [ids["hack"]]},
+        "bans": {
+            "multiple-versions": "allow",
+            "wildcards": "allow",
+            "workspace-dependencies": rule,
+        },
+    }
 
 
-def test_a_workspace_that_does_not_track_the_tool_s_config_leaves_out_nothing(
+def test_a_workspace_that_does_not_track_the_tool_s_config_has_the_policy(
     plant: Callable[[dict[str, bytes]], None], tmp_path: Path
 ) -> None:
     """Not for an untracked one, nor for the one of the tree above."""
@@ -206,7 +224,7 @@ def test_a_workspace_that_does_not_track_the_tool_s_config_leaves_out_nothing(
     (tmp_path / "a" / ".config" / "hakari.toml").write_text('hakari-package = "hack"\n')
     whole = decoded.load_toml(deny_config.repository("a/Cargo.toml", LINUX))
     assert whole == filled(scripts=False)
-    assert "exclude" not in decoded.as_object(whole["graph"], "graph")
+    assert deny_config.workspace_rule("a/Cargo.toml", LINUX) is None
 
 
 @pytest.mark.parametrize(
@@ -237,10 +255,10 @@ def test_a_tool_s_config_that_names_no_generated_crate_is_refused_on_it(
 
 
 @pytest.mark.parametrize(
-    "line", [deny_config.TARGETS, deny_config.SCRIPTS, deny_config.EXCLUDE]
+    "line", [deny_config.TARGETS, deny_config.SCRIPTS, deny_config.DUPLICATES]
 )
 def test_the_policy_holds_each_line_to_fill_once(line: str) -> None:
-    """Whole, so that nothing is left of it when it is filled."""
+    """Whole, so that what is written for it is all there is."""
     assert deny_config.POLICY.read_text().splitlines(keepends=True).count(line) == 1
 
 
