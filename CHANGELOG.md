@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [10.0.0](https://github.com/monumental-archive/.github/compare/v9.0.3...v10.0.0) - 2027-01-01
+
+### Breaking
+
+- **gate:** `test-platform.yml` asks for `actions: write` beside `contents: read`. ci.yml calls it and grants it, and a gate stub already grants ci.yml the same, so no repository changes anything. ([#3956](https://github.com/monumental-archive/.github/pull/3956))
+- `surface.snapshot.txt`: 1 of the 410 lines v9.0.3 recorded are changed or gone
+
+### Added
+
+- `lint:deny` passes in a workspace that has cargo-hakari's config, `.config/hakari.toml`. The crate the tool generates may name a package with a version of its own. Every package it names is still judged by licence, source, build script and version. ([#3950](https://github.com/monumental-archive/.github/pull/3950))
+- **gate:** in a gate whose test leg runs on several platforms, coverage is measured on Linux x64 alone, and the other platforms run the suite plain. Before, each platform measured and the reports were merged. A line only another platform builds no longer counts in the figure. ([#3955](https://github.com/monumental-archive/.github/pull/3955))
+- **gate:** a push to the default branch deletes a cache entry in the step after the one that saves its replacement, and no longer at the end of the run, so a repository near GitHub's 10 GB limit keeps the entries its pull requests restore. ([#3956](https://github.com/monumental-archive/.github/pull/3956))
+
 ## [9.0.3](https://github.com/monumental-archive/.github/compare/v9.0.2...v9.0.3) - 2027-01-01
 
 ### Dependencies
