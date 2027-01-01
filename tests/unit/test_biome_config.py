@@ -28,6 +28,7 @@ from belt import (
     biome_domains,
     decoded,
     findings,
+    gate_surface,
     launcher,
     tsconfig,
 )
@@ -1075,7 +1076,7 @@ def test_a_conforming_react_repository_generates(
         {"linter": {"domains": {"react": "all"}}},
         {"apps/web/package.json": {"dependencies": {"react": "19.2.8"}}},
     )
-    text = biome_config.compose(tree / "biome.json", manifests, {})
+    text = biome_config.compose(tree / "biome.json", manifests, {}, set())
     assert "react" in capfd.readouterr().out
     generated = decoded.load_json(text.encode())
     written = table(generated, "linter", "domains")
@@ -1086,7 +1087,7 @@ def test_a_conforming_react_repository_generates(
 def test_a_repository_with_no_declaration_and_no_framework_generates() -> None:
     """The canon itself must keep working with no biome.json at all."""
     tree, manifests = declared(None, {})
-    text = biome_config.compose(tree / "biome.json", manifests, {})
+    text = biome_config.compose(tree / "biome.json", manifests, {}, set())
     written = table(decoded.load_json(text.encode()), "linter", "domains")
     assert written["react"] == "none"
 
@@ -1154,9 +1155,19 @@ def includes(entries: list[dict[str, object]]) -> list[object]:
     return [decoded.as_object(e, "an entry")["includes"] for e in entries]
 
 
+def overrides(projects: Mapping[str, object]) -> list[dict[str, object]]:
+    """Write the override of a tree of these projects and no smoke file.
+
+    Returns:
+        The entries.
+
+    """
+    return biome_config.node_overrides(biome_config.node_files(projects, ()).files)
+
+
 def test_only_the_node_project_gets_an_override() -> None:
     """apps/a declares node, apps/b does not: one entry, for apps/a's file."""
-    entries = biome_config.node_overrides({
+    entries = overrides({
         "apps/a/tsconfig.json": resolved(["node"], "./src/a.ts"),
         "apps/b/tsconfig.json": resolved(["vite/client", "geojson"], "./src/b.ts"),
     })
@@ -1168,13 +1179,13 @@ def test_a_root_node_project_covers_only_the_files_it_lists() -> None:
     root = {
         "tsconfig.json": resolved(["node"], "./vitest.config.ts", "./eslint.config.mjs")
     }
-    entries = biome_config.node_overrides(root)
+    entries = overrides(root)
     assert includes(entries) == [["eslint.config.mjs", "vitest.config.ts"]]
 
 
 def test_a_file_a_browser_project_also_lists_keeps_the_rule() -> None:
     """Off only where every project listing a file is Node."""
-    entries = biome_config.node_overrides({
+    entries = overrides({
         "tsconfig.json": resolved(["node"], "./vite.config.ts", "./web/src/x.ts"),
         "web/tsconfig.json": resolved(["vite/client"], "./src/x.ts"),
     })
@@ -1183,7 +1194,7 @@ def test_a_file_a_browser_project_also_lists_keeps_the_rule() -> None:
 
 def test_a_file_outside_its_tsconfigs_directory_is_named_from_the_root() -> None:
     """`../shared/x.ts` under apps/a is apps/shared/x.ts."""
-    entries = biome_config.node_overrides({
+    entries = overrides({
         "apps/a/tsconfig.json": resolved(["node"], "../shared/x.ts"),
     })
     assert includes(entries) == [["apps/shared/x.ts"]]
@@ -1191,7 +1202,7 @@ def test_a_file_outside_its_tsconfigs_directory_is_named_from_the_root() -> None
 
 def test_a_path_with_glob_characters_is_escaped() -> None:
     """Each of a glob's characters is written with a backslash before it."""
-    entries = biome_config.node_overrides({
+    entries = overrides({
         "app/tsconfig.json": resolved(
             ["node"], "./[id]/page.ts", "./a{b}.ts", "./q*?.ts", "./!n.ts", "./s\\t.ts"
         ),
@@ -1209,14 +1220,13 @@ def test_a_path_with_glob_characters_is_escaped() -> None:
 
 def test_node_projects_with_no_files_write_no_entry() -> None:
     """No `files`, or an empty one, names nothing: no entry is written."""
-    entries = biome_config.node_overrides({
+    entries = overrides({
         "a/tsconfig.json": {"compilerOptions": {"types": ["node"]}},
         "b/tsconfig.json": {"compilerOptions": {"types": ["node"]}, "files": []},
     })
     assert entries == []
-    assert biome_config.node_files({
-        "a/tsconfig.json": resolved(["node"]),
-    }) == biome_config.NodeFiles(files=[], projects=1)
+    found = biome_config.node_files({"a/tsconfig.json": resolved(["node"])}, ())
+    assert found == biome_config.NodeFiles(files=[], projects=1)
 
 
 @pytest.mark.parametrize("files", ["./a.ts", [1], ["./a.ts", None], {"a": "b"}])
@@ -1227,34 +1237,40 @@ def test_a_files_value_that_is_not_strings_is_refused(
     """The tsconfig is named, whichever project the shape is in."""
     document = {"compilerOptions": {"types": types}, "files": files}
     with pytest.raises(decoded.UndecodableError) as raised:
-        biome_config.node_files({"apps/a/tsconfig.json": document})
+        biome_config.node_files({"apps/a/tsconfig.json": document}, ())
     expected = "apps/a/tsconfig.json files is not a list of strings"
     assert str(raised.value) == expected
 
 
 def test_the_projects_are_counted_beside_the_files() -> None:
     """Every Node project counts, even one whose file a browser one lists."""
-    found = biome_config.node_files({
-        "tsconfig.json": resolved(["node"], "./a.ts"),
-        "b/tsconfig.json": resolved(["node"], "./x.ts"),
-        "c/tsconfig.json": resolved([], "../b/x.ts"),
-    })
+    found = biome_config.node_files(
+        {
+            "tsconfig.json": resolved(["node"], "./a.ts"),
+            "b/tsconfig.json": resolved(["node"], "./x.ts"),
+            "c/tsconfig.json": resolved([], "../b/x.ts"),
+        },
+        (),
+    )
     assert found == biome_config.NodeFiles(files=["a.ts"], projects=2)
 
 
 def test_every_browser_project_keeps_the_rule_on_its_files() -> None:
     """A browser project's file keeps the rule, whichever comes after it."""
-    found = biome_config.node_files({
-        "a/tsconfig.json": resolved([], "./x.ts"),
-        "tsconfig.json": resolved(["node"], "./a/x.ts"),
-        "b/tsconfig.json": resolved([], "./y.ts"),
-    })
+    found = biome_config.node_files(
+        {
+            "a/tsconfig.json": resolved([], "./x.ts"),
+            "tsconfig.json": resolved(["node"], "./a/x.ts"),
+            "b/tsconfig.json": resolved([], "./y.ts"),
+        },
+        (),
+    )
     assert found == biome_config.NodeFiles(files=[], projects=1)
 
 
 def test_no_tsconfig_yields_no_override() -> None:
     """A repository with no TypeScript project keeps the rule everywhere."""
-    assert biome_config.node_overrides({}) == []
+    assert overrides({}) == []
 
 
 def test_a_document_with_no_types_yields_no_override() -> None:
@@ -1262,7 +1278,7 @@ def test_a_document_with_no_types_yields_no_override() -> None:
     documents: tuple[object, ...] = ({"compilerOptions": {"strict": True}}, {})
     for document in documents:
         project = {"apps/a/tsconfig.json": document}
-        entries = biome_config.node_overrides(project)
+        entries = overrides(project)
         assert entries == []
 
 
@@ -1271,7 +1287,7 @@ def test_a_types_entry_that_only_resembles_node_is_not_node() -> None:
     shapes: tuple[object, ...] = (["node-fetch"], ["nodes"], [], "node")
     for types in shapes:
         project = {"a/tsconfig.json": resolved(types)}
-        entries = biome_config.node_overrides(project)
+        entries = overrides(project)
         assert entries == []
 
 
@@ -1283,7 +1299,7 @@ def test_a_resolved_document_that_is_not_an_object_is_refused(
 ) -> None:
     """A shape the belt does not read is named, never read as "not Node"."""
     with pytest.raises(decoded.UndecodableError) as raised:
-        biome_config.node_overrides({"apps/a/tsconfig.json": document})
+        overrides({"apps/a/tsconfig.json": document})
     assert str(raised.value).startswith(said), raised.value
 
 
@@ -1297,7 +1313,7 @@ def test_the_entries_follow_the_org_overrides_in_the_generated_config(
         set(),
         domains,
         nursery,
-        {"apps/a/tsconfig.json": resolved(["node"], "./a.ts")},
+        ["apps/a/a.ts"],
     )
     overrides = decoded.as_array(config["overrides"], "overrides")
     delivered = decoded.as_array(org["overrides"], "overrides")
@@ -1315,7 +1331,7 @@ def test_the_rule_stays_on_at_the_top_level(
         set(),
         domains,
         nursery,
-        {"tsconfig.json": resolved(["node"], "./a.ts")},
+        ["a.ts"],
     )
     top = table(config, "linter", "rules")
     assert top["preset"] == "all"
@@ -1336,7 +1352,7 @@ def test_a_repository_stating_the_rule_is_still_refused() -> None:
         with pytest.raises(
             findings.RefusedError, match="says more than a repository may say"
         ) as refused:
-            biome_config.compose(tree / "biome.json", [], shown)
+            biome_config.compose(tree / "biome.json", [], shown, set())
         assert refused.value.status == 1
 
 
@@ -1372,7 +1388,7 @@ def test_the_node_project_is_clean_and_the_other_is_a_finding(
         monkeypatch.chdir(tree)
         generated = tree / "biome-org.generated.json"
         generated.write_text(biome_config.text())
-        said = "noNodejsModules off for 2 file(s) in 2 Node project(s)"
+        said = "noNodejsModules off for 2 file(s), from 2 Node project(s) and 0 smoke"
         assert said in capfd.readouterr().out
         report = tree / "report.json"
         subprocess.run(
@@ -1471,7 +1487,7 @@ def test_no_node_project_asks_for_no_file_list(
     assert listed == []
     out, err = capfd.readouterr()
     assert err == ""
-    assert "off for 0 file(s) in 0 Node project(s)" in out
+    assert "off for 0 file(s), from 0 Node project(s) and 0 smoke file(s)" in out
 
 
 def test_a_file_two_kinds_of_project_list_keeps_the_rule(
@@ -1492,6 +1508,108 @@ def test_a_file_two_kinds_of_project_list_keeps_the_rule(
     config = decoded.load_json(text.encode())
     overrides = decoded.as_array(table(config)["overrides"], "overrides")
     assert overrides[-1] == {"includes": ["vite.config.ts"], "linter": NODE_OFF}
+
+
+# The smoke file a wasm-npm release starts with node (#3976).
+SMOKE = "crates/wasm/tests/smoke.mjs"
+WASM = {"classes": "rust-crate,wasm-npm", "crate-dir": "crates/wasm"}
+
+
+def publish_stub(calls: Sequence[Mapping[str, str]]) -> str:
+    """Render a publish stub of one job for each map of inputs.
+
+    Returns:
+        The workflow's text; YAML reads JSON.
+
+    """
+    uses = "monumental-archive/.github/.github/workflows/publish.yml@0"
+    jobs = {f"job-{at}": {"uses": uses, "with": c} for at, c in enumerate(calls)}
+    return json.dumps({"on": "push", "jobs": jobs})
+
+
+def node_entries() -> list[object]:
+    """Compose the tree's config and read what follows the org's overrides.
+
+    Returns:
+        The entries the generator appended.
+
+    """
+    config = table(decoded.load_json(biome_config.text().encode()))
+    delivered = decoded.as_array(org_config()["overrides"], "overrides")
+    return decoded.as_array(config["overrides"], "overrides")[len(delivered) :]
+
+
+@pytest.mark.parametrize(
+    ("calls", "smokes", "named"),
+    [
+        pytest.param([WASM], [SMOKE], [SMOKE], id="a wasm-npm job's crate"),
+        pytest.param(
+            [{"classes": "wasm-npm"}],
+            ["tests/smoke.mjs"],
+            ["tests/smoke.mjs"],
+            id="the root's crate, which crate-dir defaults to",
+        ),
+        pytest.param(
+            [WASM, {**WASM, "crate-dir": "crates/[b]/"}],
+            [SMOKE, "crates/[b]/tests/smoke.mjs"],
+            ["crates/\\[b\\]/tests/smoke.mjs", SMOKE],
+            id="each job's crate, its path literal",
+        ),
+    ],
+)
+def test_a_smoke_file_is_a_node_file(
+    calls: list[dict[str, str]],
+    smokes: list[str],
+    named: list[str],
+    planted: Callable[[dict[str, str]], None],
+    capfd: pytest.CaptureFixture[str],
+) -> None:
+    """The release starts it with node, so one override names it."""
+    planted({
+        gate_surface.STUB: publish_stub(calls),
+        **dict.fromkeys(smokes, NODE_IMPORT),
+    })
+    assert node_entries() == [{"includes": named, "linter": NODE_OFF}]
+    said = f"from 0 Node project(s) and {len(named)} smoke file(s)\n"
+    assert capfd.readouterr().out.endswith(said)
+
+
+@pytest.mark.parametrize(
+    ("call", "beside"),
+    [
+        pytest.param(WASM, "crates/wasm/tests/other.mjs", id="it is not tracked"),
+        pytest.param({**WASM, "classes": "rust-crate"}, SMOKE, id="no wasm-npm job"),
+        pytest.param({**WASM, "crate-dir": ""}, "tests/smoke.mjs", id="no directory"),
+    ],
+)
+def test_a_file_no_release_starts_keeps_the_rule(
+    call: dict[str, str], beside: str, planted: Callable[[dict[str, str]], None]
+) -> None:
+    """No entry is written."""
+    planted({gate_surface.STUB: publish_stub([call]), beside: NODE_IMPORT})
+    assert node_entries() == []
+
+
+def test_a_smoke_file_with_no_publish_stub_keeps_the_rule(
+    planted: Callable[[dict[str, str]], None],
+) -> None:
+    """Nothing is published, so nothing starts it."""
+    planted({SMOKE: NODE_IMPORT})
+    assert node_entries() == []
+
+
+def test_a_smoke_file_a_browser_project_lists_keeps_the_rule(
+    planted: Callable[[dict[str, str]], None], listed: list[str]
+) -> None:
+    """The project is asked for its files though none is Node (#3976)."""
+    browser = {"compilerOptions": {"types": [], "allowJs": True}, "include": ["tests"]}
+    planted({
+        gate_surface.STUB: publish_stub([WASM]),
+        SMOKE: NODE_IMPORT,
+        "crates/wasm/tsconfig.json": json.dumps(browser),
+    })
+    assert node_entries() == []
+    assert listed == ["crates/wasm/tsconfig.json"]
 
 
 def test_a_project_with_no_source_beside_a_node_one_is_refused(
@@ -1643,7 +1761,7 @@ def test_an_enforced_rule_the_table_does_not_map_stays_on(
 
 def test_a_node_project_after_another_still_gets_its_override() -> None:
     """apps/a is not Node and comes first; apps/b's file is still named."""
-    entries = biome_config.node_overrides({
+    entries = overrides({
         "apps/a/tsconfig.json": resolved([], "./a.ts"),
         "apps/b/tsconfig.json": resolved(["node"], "./b.ts"),
     })
@@ -1653,9 +1771,7 @@ def test_a_node_project_after_another_still_gets_its_override() -> None:
 def test_an_org_config_with_no_linter_or_overrides_generates() -> None:
     """Absent sections are empty: the domains and the Node entry are written."""
     domains = biome_config.Domains(identity={"vue": ["vue"]}, org=["project"])
-    config, silenced = biome_config.generate(
-        {}, set(), domains, {}, {"tsconfig.json": resolved(["node"], "./a.ts")}
-    )
+    config, silenced = biome_config.generate({}, set(), domains, {}, ["a.ts"])
     assert config == {
         "linter": {"domains": {"vue": "none", "project": "all"}},
         "overrides": [{"includes": ["a.ts"], "linter": NODE_OFF}],
@@ -1673,7 +1789,7 @@ def test_org_overrides_that_are_not_a_list_are_refused_by_name(
             set(),
             domains,
             {},
-            {"tsconfig.json": resolved(["node"], "./a.ts")},
+            ["a.ts"],
         )
     assert str(raised.value) == "overrides is not a list"
 
@@ -1692,7 +1808,7 @@ def refusal(
     """
 
     def command() -> None:
-        biome_config.compose(declared, list(manifests), shown)
+        biome_config.compose(declared, list(manifests), shown, set())
 
     status = launcher.ended(command)
     out, err = capfd.readouterr()
@@ -1770,7 +1886,7 @@ def test_the_config_is_composed_indented_and_the_claims_listed(
     body = {"linter": {"domains": {"vue": "all", "react": "all"}}}
     declared = tmp_path / "biome.json"
     declared.write_text(declaration(body))
-    text = biome_config.compose(declared, [], {})
+    text = biome_config.compose(declared, [], {}, set())
     out, err = capfd.readouterr()
     assert err == ""
     assert "domains claimed: react, vue;" in out
@@ -1781,17 +1897,18 @@ def test_the_config_is_composed_indented_and_the_claims_listed(
 def test_the_closing_line_counts_node_files_and_projects(
     tmp_path: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    """The files only Node projects list, and how many projects are Node."""
+    """The Node files, then how many projects and smoke files name them."""
     shown = {
         "tsconfig.json": json.dumps(resolved(["node"], "./a.ts", "./b.ts")).encode(),
         "web/tsconfig.json": json.dumps(resolved([], "./x.ts")).encode(),
     }
-    biome_config.compose(tmp_path / "biome.json", [], shown)
+    biome_config.compose(tmp_path / "biome.json", [], shown, {"js/smoke.mjs"})
     out, err = capfd.readouterr()
     assert err == ""
     assert out == (
         "biome-config: domains claimed: none; 178 nursery"
-        " rule(s) off; noNodejsModules off for 2 file(s) in 1 Node project(s)\n"
+        " rule(s) off; noNodejsModules off for 3 file(s), from 1 Node project(s)"
+        " and 1 smoke file(s)\n"
     )
 
 
@@ -1800,6 +1917,6 @@ def test_the_summary_is_flushed_as_it_is_printed(
 ) -> None:
     """The one line a generation prints is out before the task goes on."""
     out = flushed()
-    biome_config.compose(tmp_path / "biome.json", [], {})
+    biome_config.compose(tmp_path / "biome.json", [], {}, set())
     assert out.at[-1] == out.getvalue()
     assert out.getvalue().startswith("biome-config: domains claimed: none;")
