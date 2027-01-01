@@ -97,19 +97,17 @@ def test_a_file_that_cannot_be_copied_is_refused_naming_it(
     capfd: pytest.CaptureFixture[str],
     track: support.Track,
 ) -> None:
-    """A tracked file gone from disk: the copy's one finding, reuse never started."""
+    """A directory in a tracked file's place: one finding, reuse never started."""
     monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
     (tmp_path / "REUSE.toml").write_text(COVERED)
-    (tmp_path / "gone.txt").write_text("g\n")
+    (tmp_path / "held").write_text("a file\n")
     track(tmp_path)
-    (tmp_path / "gone.txt").unlink()
+    (tmp_path / "held").unlink()
+    (tmp_path / "held").mkdir()
     monkeypatch.chdir(tmp_path)
     assert (launcher.ended(lambda: reuse_lint.main([])), capfd.readouterr()) == (
         1,
-        (
-            "",
-            "lint:reuse: gone.txt: could not be copied: No such file or directory\n",
-        ),
+        ("", "lint:reuse: held: could not be copied: Is a directory\n"),
     )
 
 

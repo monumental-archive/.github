@@ -10,7 +10,7 @@ deadlocked its own fixer against its own checker while every canon
 gate stayed green.
 
   a tree that tracks no scaffold/ is not the canon, and is skipped;
-  every tracked file under scaffold/ is a stub at the path it takes in
+  every tracked file on disk under scaffold/ is a stub at the path it takes in
   a new repository, a trailing `.stub` stripped (#2189), unless
   DECLINED names it or it is a master fix:canon-files renders; a stub
   added to scaffold/ is assembled with no table to edit. BY_HAND are such
@@ -201,10 +201,18 @@ GIT = {
 def take(source: str, dest: Path) -> None:
     """Copy a tracked file of the canon, its mode kept, to `dest`.
 
-    `served` has read every one before.
+    Raises:
+        findings.RefusedError: it cannot be copied, as where it is gone from
+            disk, which `served` leaves out, naming it.
+
     """
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy(source, dest)
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(source, dest)
+    except OSError as err:
+        raise findings.RefusedError(
+            f"could not be copied: {err.strerror}", subject=source
+        ) from err
 
 
 def probe(tree: Path) -> None:
@@ -325,8 +333,8 @@ def served(canon: Path) -> str:
     """Commit the tracked files of the tree this stands in, at `canon`.
 
     A file git would ignore is one a repository may track, so none is left
-    out. A file that cannot be copied is `tracked_copy.copied`'s refusal, and
-    a git that fails is `git`'s.
+    out but one gone from disk. A file that cannot be copied is
+    `tracked_copy.copied`'s refusal, and a git that fails is `git`'s.
 
     Returns:
         The commit.
@@ -566,7 +574,7 @@ def main(argv: list[str]) -> int:
         prog="belt scaffold-assembly",
         description="A repository built from scaffold/ survives the org's own gate",
     ).parse_args(argv)
-    stubs = tracked.tracked(SCAFFOLD)
+    stubs = tracked.files(SCAFFOLD)
     if not stubs:
         return skipped("no tracked scaffold/, not the canon")
     with tempfile.TemporaryDirectory() as scratch:

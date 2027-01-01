@@ -572,12 +572,39 @@ def test_an_inherited_git_variable_is_scrubbed(
     assert not list((git_dir / "refs/heads").iterdir())
 
 
-def test_a_file_that_cannot_be_read_is_red(
+def test_a_stub_gone_from_disk_is_not_assembled(
     canon: Canon, run: Callable[[], tuple[int, str, str]]
 ) -> None:
-    """A tracked file gone from disk: red, naming it, mise never asked."""
-    (canon.tree / "LICENSE").unlink()
-    said = f"{TASK}: LICENSE: could not be copied: No such file or directory\n"
+    """A deletion not yet committed is an edit: the rest is assembled (#4011)."""
+    (canon.tree / "scaffold/mise-tasks/test").unlink()
+    status, out, err = run()
+    assert (status, err) == (0, "")
+    assert out.splitlines()[0] == ASSEMBLED.replace("7 stub(s)", "6 stub(s)")
+    assert "mise-tasks/test" not in canon.git("ls-files").splitlines()
+    assert "scaffold/mise-tasks/test" not in (
+        canon.git("ls-files", tree="belt").splitlines()
+    )
+
+
+@pytest.mark.parametrize("name", ["LICENSE", "mise.lock", "workflow-templates/ci.yml"])
+def test_a_file_the_assembly_needs_gone_from_disk_is_red(
+    name: str, canon: Canon, run: Callable[[], tuple[int, str, str]]
+) -> None:
+    """A file it takes by name: red, naming it, mise never asked."""
+    (canon.tree / name).unlink()
+    said = f"{TASK}: {name}: could not be copied: No such file or directory\n"
+    assert run() == (1, "", said)
+    assert canon.calls() == []
+
+
+def test_a_tracked_file_that_cannot_be_copied_is_red(
+    canon: Canon, run: Callable[[], tuple[int, str, str]]
+) -> None:
+    """A directory in the place of one it only serves: red, mise never asked."""
+    declined = canon.tree / "scaffold/CITATION.cff"
+    declined.unlink()
+    declined.mkdir()
+    said = f"{TASK}: scaffold/CITATION.cff: could not be copied: Is a directory\n"
     assert run() == (1, "", said)
     assert canon.calls() == []
 

@@ -28,7 +28,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from belt import decoded, findings, fuzz_search_go, launcher
+from belt import decoded, findings, fuzz_search_go, launcher, tracked_copy
 from tests.support import trees
 from tests.support.answering import Answer, Call, answering
 from tests.support.planted import held, plant
@@ -245,11 +245,13 @@ def test_a_copy_is_the_tracked_files_as_they_stand(
             dest.write_bytes(blocked)
         if blocked and standing:
             with pytest.raises(findings.RefusedError) as refused:
-                fuzz_search_go.copied(dest)
+                tracked_copy.copied(dest)
             first = min(standing, key=str.encode)
-            assert str(refused.value) == f"could not copy {first} to search it"
+            reason = "Not a directory" if "/" in first else "File exists"
+            assert refused.value.subject == first
+            assert str(refused.value) == f"could not be copied: {reason}"
             return
-        fuzz_search_go.copied(dest)
+        tracked_copy.copied(dest)
         copies = [path for path in dest.rglob("*") if path.is_symlink()]
         there = {str(path.relative_to(dest)): str(path.readlink()) for path in copies}
         for path in copies:

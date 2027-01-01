@@ -1368,8 +1368,8 @@ def test_a_file_that_cannot_be_copied_is_named(search_case: SearchCase) -> None:
     result = search_case.run_task("audit:go-fuzz")
     assert result.returncode == 1, result.stdout
     assert result.stderr == (
-        "audit:go-fuzz: could not copy held to search it\n"
-        "audit:go-fuzz: could not copy held to search it\n"
+        "audit:go-fuzz: held: could not be copied: Is a directory\n"
+        "audit:go-fuzz: held: could not be copied: Is a directory\n"
         "audit:go-fuzz: failing target(s):"
         " example.com/x/internal/policy.FuzzLoad(copy)"
         " example.com/x/internal/policy.FuzzOther(copy)\n"

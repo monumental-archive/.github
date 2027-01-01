@@ -16,8 +16,8 @@ so the command never skips.
 Usage:
   belt trivy
 
-Exit trivy's own status, 1 for a finding; 1 for a tracked file that
-cannot be copied, naming it; 127 for no trivy, in one line
+Exit trivy's own status, 1 for a finding; 1 for a tracked file on
+disk that cannot be copied, naming it; 127 for no trivy, in one line
 (belt/tool_run.py `run`).
 """
 
