@@ -8,6 +8,7 @@ generated repository declarations, manifests and nursery tables:
   exactly when it claims identity domains at "all" and says nothing
   else, in any key order. A name is refused by what the table says of it:
   an org row's as the org's, one in no row as unknown (.github#3850).
+  A value is quoted as JSON writes it (.github#3872).
 - Invariance (V): a domain is reported missing exactly when it is not
   claimed and one of its trigger packages is declared, in whichever
   manifest and section.
@@ -93,10 +94,11 @@ def test_admissible_has_no_problem(document: dict[str, object]) -> None:
 def test_an_identity_domain_is_refused_for_its_value_alone(
     document: dict[str, object], domain: str, value: object
 ) -> None:
-    """At "all" there is nothing to say; at anything else, one line."""
+    """At "all" there is nothing to say; at anything else, its JSON in one line."""
     table(document, "linter", "domains")[domain] = value
+    written = json.dumps(value, ensure_ascii=False)
     said = (
-        f'"{domain}": "{value}" — the only value a repository may write is '
+        f'"{domain}": {written} — the only value a repository may write is '
         '"all"; the belt writes every "none"'
     )
     problems = bc.declaration(document, DOMAINS)[1]
