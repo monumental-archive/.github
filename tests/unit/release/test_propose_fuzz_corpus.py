@@ -19,6 +19,7 @@ Each row asserts the message, not just the exit status.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 from typing import TYPE_CHECKING
@@ -386,7 +387,7 @@ def test_a_target_that_did_not_report_keeps_every_old_file(forge: Forge) -> None
     assert forge.held() == {f"{SEEDS}/a": text, f"{SEEDS}/crash-b": b"boom"}
     assert forge.out == (
         "fuzz-internal-policy-load did not report:"
-        " what was proposed for it is carried\n"
+        " what was proposed for FuzzLoad is carried\n"
         "2 corpus file(s) to propose, every one at a corpus path\n"
     )
     assert forge.words.read_text() == (
@@ -395,6 +396,50 @@ def test_a_target_that_did_not_report_keeps_every_old_file(forge: Forge) -> None
         " what was proposed for it is carried as it was\n\n"
         f"{CLOSING}"
     )
+
+
+# One target on two platforms, as belt/audit_legs.py plans it (#3910).
+BOTH = ("fuzz-parse-marker (linux-x64)", "fuzz-parse-marker (linux-arm64)")
+TWO_LEGS = json.dumps([
+    {"kind": "rust", "target": "parse_marker", "leg": leg} for leg in BOTH
+])
+
+
+@pytest.mark.parametrize("silent", [BOTH[:1], BOTH[1:], BOTH])
+def test_a_target_with_a_silent_leg_keeps_every_old_file(
+    forge: Forge, silent: tuple[str, ...]
+) -> None:
+    """Whichever leg it is: an input may reach new code on that platform alone."""
+    (forge.summaries / "fuzz-parse-marker.md").unlink()
+    forge.env["FUZZ_TARGETS"] = TWO_LEGS
+    reported = [leg for leg in BOTH if leg not in silent]
+    for leg in reported:
+        forge.reports(leg, SUMMARY)
+    forge.branch("fuzz-corpus", BRANCH_HEAD, {f"{CORPUS}/a": b"one"})
+    forge.plant(f"{CORPUS}/new", "raise")
+    assert forge.planned() == "writes=true\n"
+    assert forge.held() == {f"{CORPUS}/a": b"one", f"{CORPUS}/new": b"raise"}
+    said = ", ".join(silent)
+    assert forge.out.startswith(
+        f"{said} did not report: what was proposed for parse_marker is carried\n"
+    )
+    assert (
+        f"- `parse_marker` ({said}): did not report on this run;"
+        in forge.words.read_text()
+    )
+
+
+def test_a_target_whose_every_leg_reported_was_judged_again(forge: Forge) -> None:
+    """What neither staged is gone, and no leg is said to be silent."""
+    (forge.summaries / "fuzz-parse-marker.md").unlink()
+    forge.env["FUZZ_TARGETS"] = TWO_LEGS
+    for leg in BOTH:
+        forge.reports(leg, SUMMARY)
+    forge.branch("fuzz-corpus", BRANCH_HEAD, {f"{CORPUS}/a": b"one"})
+    forge.plant(f"{CORPUS}/new", "raise")
+    assert forge.planned() == "writes=true\n"
+    assert forge.held() == {f"{CORPUS}/new": b"raise"}
+    assert "did not report" not in forge.words.read_text()
 
 
 def test_the_proposals_title_passes_a_list_of_own_parts(

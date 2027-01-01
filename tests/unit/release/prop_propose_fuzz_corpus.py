@@ -11,7 +11,7 @@ become files on the runner and entries of a commit:
   other path is said, never raised.
 - Conservation (P): every file of an old proposal is carried with its own
   blob id, or dropped, or its target's to have judged again, and one of
-  them alone.
+  them alone; and only a target whose every leg reported has (#3910).
 - Round trip (T): `corpora` gives each target of a matrix by a directory
   whose files are at a corpus path, and `read_summaries` each file's text
   by its leg, in name order.
@@ -87,25 +87,44 @@ def test_an_accepted_path_stays_inside_a_corpus_directory(path: str) -> None:
     assert parent == "fuzz/corpus" or f"/{parent}".endswith("/testdata/fuzz")
 
 
-@given(OLD, st.sets(DIRECTORIES), st.sets(DIRECTORIES))
+# The legs that search each directory's target, one a platform, and whether
+# each reported; a directory not named is no target's.
+LEGS: st.SearchStrategy[dict[str, list[bool]]] = st.dictionaries(
+    DIRECTORIES, st.lists(st.booleans(), min_size=1, max_size=3)
+)
+
+
+@given(OLD, LEGS)
 def test_every_old_file_has_one_end(
-    old: dict[str, str], tracked: set[str], reported: set[str]
+    old: dict[str, str], tracked: dict[str, list[bool]]
 ) -> None:
     """Carried whole, dropped by name, or left to the search that judged it."""
-    targets = {d: propose_fuzz_corpus.Target(d, f"fuzz-{d}") for d in tracked}
-    legs = {f"fuzz-{directory}" for directory in reported}
+    targets = {
+        directory: propose_fuzz_corpus.Target(
+            directory, tuple(f"fuzz-{directory} ({at})" for at in range(len(said)))
+        )
+        for directory, said in tracked.items()
+    }
+    legs = {
+        f"fuzz-{directory} ({at})"
+        for directory, said in tracked.items()
+        for at, is_heard in enumerate(said)
+        if is_heard
+    }
+    reported = {directory for directory, said in tracked.items() if all(said)}
     ends = propose_fuzz_corpus.ends(old, targets, legs)
     judged = {
         path
         for path in old
-        if path[0] in tracked & reported
-        and not path[2:].startswith(fuzz_search.CRASHES)
+        if path[0] in reported and not path[2:].startswith(fuzz_search.CRASHES)
     }
     assert sorted([*ends.carried, *ends.dropped, *judged]) == sorted(old)
     assert ends.carried.items() <= old.items()
     assert {path[0] for path in ends.dropped}.isdisjoint(tracked)
-    assert {target.name for target in ends.silent} == {
-        path[0] for path in old if path[0] in tracked - reported
+    assert {target.name: {*target.legs} for target in ends.silent} == {
+        path[0]: {*targets[path[0]].legs} - legs
+        for path in old
+        if path[0] in tracked.keys() - reported
     }
 
 
@@ -203,11 +222,10 @@ def is_utf8(text: bytes) -> bool:
 def test_each_target_is_given_by_the_directory_its_corpus_is_in(
     matrix: list[dict[str, str]],
 ) -> None:
-    """Every directory is a target's, and a file in it is at a corpus path."""
+    """With every leg it has, and a file in the directory is at a corpus path."""
     found = propose_fuzz_corpus.corpora(json.dumps(matrix))
-    assert {(target.name, target.leg) for target in found.values()} <= {
-        (entry["target"], entry["leg"]) for entry in matrix
-    }
+    legs = [(target.name, leg) for target in found.values() for leg in target.legs]
+    assert sorted(legs) == sorted((entry["target"], entry["leg"]) for entry in matrix)
     assert {target.name for target in found.values()} == {
         entry["target"] for entry in matrix
     }
