@@ -61,9 +61,10 @@ listing of its tests, is run with belt/no_repository.py's `GIT_DIR` and
 `GIT_INDEX_FILE`, over any it inherited, so a test's git call that hands
 them on ends there and reaches no repository.
 
-With no `.coverage-floor` at the repository root, or outside a run that
-has a measurement directory (belt/coverage_run.py: one for every task of
-one `mise run`), it execs the command and measures nothing. The floor
+With no `.coverage-floor` at the repository root, on a gate row of any
+platform but Linux x64 (belt/coverage_run.py's `measures`, #3952), or
+outside a run that has a measurement directory (the same module's: one for
+every task of one `mise run`), it execs the command and measures nothing. The floor
 file's EXISTENCE is the switch, whatever it holds: coverage:adopt
 measures a tree adopting for the first time by creating it empty before
 the suite runs. It is asked first, so a repository with none is never
@@ -71,7 +72,7 @@ asked which run it is in. Git names the root, and a git that cannot ends
 the command as git's one finding, status 1 (#3063): a floor nobody could
 look for is never read as no floor.
 
-With both, it first EXTENDS the environment the command really has,
+Where it measures, it first EXTENDS the environment the command really has,
 merging and never replacing (#1667 item 2), because a variable the
 command's task set is the repository's:
 
@@ -523,7 +524,7 @@ def measure(command: list[str], env: dict[str, str], run: Path, root: str) -> li
 
 
 def measuring(env: dict[str, str]) -> tuple[Path, str] | None:
-    """Ready the run's directory, where the run and the floor say to measure.
+    """Ready the run's directory, where floor, platform and run say to measure.
 
     The first call in a run clears what earlier runs left: the sweep
     and why it is needed are coverage_run.py's.
@@ -534,6 +535,8 @@ def measuring(env: dict[str, str]) -> tuple[Path, str] | None:
 
     """
     if not Path(root := toplevel(), ".coverage-floor").is_file():
+        return None
+    if not coverage_run.measures(env):
         return None
     named = coverage_run.directory(env)
     if named is None:

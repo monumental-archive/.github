@@ -1,11 +1,10 @@
 """The one generator of lcov tracefiles the property files draw from (#3662).
 
 `TRACEFILES` draws a report as its writers write one, with what it says
-beside its text. A writer names a file once, in either platform's
-spelling, repeats a line or a branch, adds a checksum, and puts records
-between them that no reader here takes: a test's name and functions. A
-count is one whose sums a float holds exactly, as the belt's reader takes
-them.
+beside its text. A writer names a file once, repeats a line or a branch,
+adds a checksum, and puts records between them that no reader here takes:
+a test's name and functions. A count is one whose sums a float holds
+exactly, as the belt's reader takes them.
 
 `JUNK` draws a line that opens as a record and holds any text a file can: a
 lone surrogate alone is left out, which UTF-8 cannot carry.
@@ -26,8 +25,8 @@ from hypothesis import strategies as st
 from belt import decoded
 
 COUNT = st.one_of(st.just(0), st.integers(0, 3), st.integers(0, 2**40))
-# A path from the workspace's root, as each platform writes one.
-SOURCE = st.sampled_from(["a.ts", "src/a.ts", "src\\a.ts", "src/b:c.rs", "é/x.rs"])
+# A path from the workspace's root.
+SOURCE = st.sampled_from(["a.ts", "src/a.ts", "src/b:c.rs", "é/x.rs"])
 LINES = st.lists(st.tuples(st.integers(1, 30), COUNT), max_size=6)
 BRANCHES = st.lists(
     st.tuples(
@@ -91,10 +90,10 @@ def tracefile(draw: st.DrawFn) -> Tracefile:
     text: list[str] = []
     lines: dict[str, dict[int, int]] = {}
     branches: dict[str, dict[tuple[int, str, str], int]] = {}
-    for source in draw(st.lists(SOURCE, max_size=4, unique_by=named)):
+    for source in draw(st.lists(SOURCE, max_size=4, unique=True)):
         mine: dict[int, int] = {}
         taken: dict[tuple[int, str, str], int] = {}
-        lines[named(source)], branches[named(source)] = mine, taken
+        lines[source], branches[source] = mine, taken
         text += [draw(OUTSIDE), f"SF:{source}", draw(PASSED_OVER)]
         for line, count in draw(LINES):
             mine[line] = mine.get(line, 0) + count
@@ -109,16 +108,6 @@ def tracefile(draw: st.DrawFn) -> Tracefile:
             "end_of_record",
         ]
     return Tracefile("".join(f"{line}\n" for line in text), lines, branches)
-
-
-def named(source: str) -> str:
-    """Name a file as every platform's report means it.
-
-    Returns:
-        Its path with `/`.
-
-    """
-    return source.replace("\\", "/")
 
 
 TRACEFILES = tracefile()

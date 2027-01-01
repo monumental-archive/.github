@@ -73,6 +73,21 @@ def test_a_nested_mise_measures_into_the_first_ones_run(
     assert Path(named).parent == Path(tempfile.gettempdir())
 
 
+@pytest.mark.parametrize(
+    ("env", "measures"),
+    [
+        ({}, True),
+        ({"ORG_GATE_PLATFORM": "linux-x64"}, True),
+        ({"ORG_GATE_PLATFORM": "linux-arm64"}, False),
+        ({"ORG_GATE_PLATFORM": "windows-x64"}, False),
+    ],
+    ids=["no platform", "linux-x64", "linux-arm64", "windows-x64"],
+)
+def test_one_platform_measures(env: dict[str, str], *, measures: bool) -> None:
+    """Linux x64's rows, and a run no gate row names a platform for (#3952)."""
+    assert coverage_run.measures(env) is measures
+
+
 @pytest.fixture
 def listing(
     tmp_path: Path, store: standins.Store, monkeypatch: pytest.MonkeyPatch

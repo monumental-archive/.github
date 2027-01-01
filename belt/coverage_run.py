@@ -12,6 +12,12 @@ so the inner one would name a directory of its own. ORG_COVERAGE_RUN
 stands where it is set: by the gate's jobs, which keep the directory
 (#2049), and by `measured`, for every child of the command it runs.
 
+`measures(env)` (#3952): whether this platform's run is the one measured.
+The gate names each row's platform in ORG_GATE_PLATFORM. The platforms of
+a test leg run the same tests on the same source, so MEASURED's rows alone
+measure, and every other platform's run the suite plain. A run that names
+none, a clone's or a job's with no platform to name, measures where it is.
+
 `sweep(run)` (#1667): the runs that left a directory behind.
 
 Nothing in mise runs "finally": a red `test` ends the run before
@@ -51,12 +57,13 @@ own.
 
 `--remap-path-prefix`, in `show_env()` and in `report()` (#3372): the build
 records each source file by its path from the workspace root, the same
-in every checkout, so the rows of two platforms name one file one way
-and coverage_merge.py adds them. The report must carry the switch too:
-asked for without it, a remapped build's report counts the test files,
-and with it, a plain build's is empty, each with status 0 (probed with
-cargo-llvm-cov 0.9.4). So the switch is spelled here alone, and every
-`report` command starts from `report()`.
+in every checkout, so every row names one file one way, coverage_merge.py
+adds them, and coverage_measure.py leaves a crate out by its directory.
+The report must carry the switch too: asked for without it, a remapped
+build's report counts the test files, and with it, a plain build's is
+empty, each with status 0 (probed with cargo-llvm-cov 0.9.4). So the
+switch is spelled here alone, and every `report` command starts from
+`report()`.
 
 A directory of its own, never the plain build's: the instrumentation
 rides RUSTC_WRAPPER, which cargo's fingerprint does not see, so in a
@@ -115,6 +122,10 @@ PROCESS = re.compile(r"\s*([0-9]+)\s+([0-9]+)\s*(.*)")
 # What names the directory to a command's children, and in the gate.
 VARIABLE = "ORG_COVERAGE_RUN"
 REMEDY = (f"name the run's directory in {VARIABLE}, or install ps",)
+# What names a gate row's platform, and the one whose rows measure: every
+# repository's test leg has it (#3952).
+PLATFORM = "ORG_GATE_PLATFORM"
+MEASURED = "linux-x64"
 
 
 def outermost_mise() -> int | None:
@@ -168,6 +179,16 @@ def directory(env: Mapping[str, str]) -> str | None:
         return named
     run = outermost_mise()
     return None if run is None else str(Path(tempfile.gettempdir(), f"{PREFIX}{run}"))
+
+
+def measures(env: Mapping[str, str]) -> bool:
+    """Say whether a run on this platform is measured (#3952).
+
+    Returns:
+        False on a platform the gate names that is not MEASURED.
+
+    """
+    return env.get(PLATFORM, MEASURED) == MEASURED
 
 
 def sweep(run: str) -> None:

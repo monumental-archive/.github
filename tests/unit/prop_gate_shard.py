@@ -828,14 +828,19 @@ VARIABLE = st.sampled_from(["", "=", "\0", "a"])
     | JSON
     | st.just(b"mise\xff"),
     export=st.integers(0, 2),
+    platform=st.sampled_from(["linux-x64", "linux-x64", "windows-x64"]),
 )
 @example(
-    held={"Cargo.toml", ".coverage-floor", "run"}, status=0, document=GIVEN, export=2
+    held={"Cargo.toml", ".coverage-floor", "run"},
+    status=0,
+    document=GIVEN,
+    export=2,
+    platform="linux-x64",
 )
 def test_a_measured_rust_row_exports_in_the_rust_environment(
-    *, held: set[str], status: int, document: object, export: int
+    *, held: set[str], status: int, document: object, export: int, platform: str
 ) -> None:
-    """Where there is a crate, a floor and a run to keep it in; else nothing."""
+    """On Linux x64, with a crate, a floor and a run to keep it in; else nothing."""
     seen: list[tuple[list[str], str | None, str | None]] = []
 
     def measured(argv: list[str]) -> int:
@@ -849,13 +854,16 @@ def test_a_measured_rust_row_exports_in_the_rust_environment(
         return Answer(status, said or json.dumps(document).encode())
 
     files = dict.fromkeys(held - {"run"}, "")
-    env = {"ORG_COVERAGE_RUN": "run" if "run" in held else ""}
+    env = {
+        "ORG_COVERAGE_RUN": "run" if "run" in held else "",
+        "ORG_GATE_PLATFORM": platform,
+    }
     with standing({}, files, answers, **env), pytest.MonkeyPatch.context() as patched:
         patched.delenv("MARK", raising=False)
         patched.setattr(coverage_measure, "main", measured)
         got = outcome(lambda: gate_shard.rust_export("test:a"))
         assert "MARK" not in os.environ
-    if len(held) < 3:
+    if len(held) < 3 or platform != "linux-x64":
         assert (got, seen) == (0, [])
     elif status:
         assert (got, seen) == (status, [])

@@ -671,13 +671,12 @@ def rust_run(label: str, run: Path | None) -> RustRun:
 def rust_export(label: str, run: Path | None) -> None:
     """Render this row's own report into the run directory it keeps (#2160).
 
-    A SPLIT TEST LEG measures Rust on every row that ran nextest, and a
-    row's profiles need that row's own instrumented binaries to be read.
-    So each such row renders its own report into its run directory
-    (`rust-lcov.info`; a row that ran no nextest, a doc-test row say,
-    writes none and says so), and the coverage job's merge
-    (coverage_merge.py) adds the rows' reports into one, which the rust
-    leg then reads.
+    A SPLIT TEST LEG measures Rust on every row of Linux x64 that ran nextest
+    (#3952), and a row's profiles need that row's own instrumented binaries to
+    be read. So each such row renders its own report into its run directory
+    (`rust-lcov.info`; a row that ran no nextest, a doc-test row say, writes
+    none and says so), and the coverage job's merge (coverage_merge.py) adds the
+    rows' reports into one, which the rust leg then reads.
 
     """
     rust = rust_run(label, run)
