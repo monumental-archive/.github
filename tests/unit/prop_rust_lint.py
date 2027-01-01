@@ -269,7 +269,7 @@ def member(
 KINDS = (member("a"), member("a-fuzz", harness=True), member("ext", "pg17", "pg18"))
 EACH = prop_cargo_metadata.Workspace(KINDS, {each.id: () for each in KINDS}, ())
 BOTH = ["clippy-x", "rustfmt-x"]
-# What a pass says: nothing, a feature no crate has, a name no toolchain holds.
+# What a pass says: nothing, or a name no toolchain holds.
 UNKNOWN = "error[E0602]: unknown lint: `x`\n --> src/lib.rs:1:1\n\n"
 COMPONENTS = st.sampled_from([
     ["clippy-x", "rustfmt-x"],
