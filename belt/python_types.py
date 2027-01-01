@@ -218,7 +218,8 @@ def main(argv: list[str]) -> int:
     """Type-check every tracked Python file on its own interpreter.
 
     Returns:
-        0 when every run is clean; 1 when any check is red.
+        0 when every run is clean; 1 when any check is red. A mypy that
+        could not judge is `check`'s refusal, with mypy's own status.
 
     """
     parser = argparse.ArgumentParser(

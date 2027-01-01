@@ -15,8 +15,8 @@ alone, `schema.snapshot.sql`, so nothing here starts the repository's cargo;
 not words is refused before sqlfluff runs.
 
 No SQL tracked is a skip; only snapshots tracked is a skip that says so.
-`lint` reds with a finding for sqlfluff's 1, violations, and with
-sqlfluff's own status where it could not judge (#3999), and otherwise
+`lint` reds with a finding, status 1, for sqlfluff's 1, violations, and
+with sqlfluff's own status where it could not judge (#3999), and otherwise
 counts what it linted; `fix` runs sqlfluff's non-interactive fixer on the
 fixer contract (#2496): sqlfluff's 1, violations left once the fixable
 ones are written, is 0, because what remains is lint:sql's to report; any
@@ -163,8 +163,9 @@ def sqlfluff(mode: str, files: list[str], left: int, config: Path) -> int:
 def main(argv: list[str]) -> int:
     """Run sqlfluff over the tracked SQL the belt does not own.
 
-    A lint finding or no sqlfluff is `sqlfluff`'s refusal, and a
-    keyword-named column that is not a word `keyword_columns`'.
+    A lint finding, a sqlfluff that could not judge (its own status) or no
+    sqlfluff is `sqlfluff`'s refusal, and a keyword-named column that is not
+    a word `keyword_columns`'.
 
     Returns:
         0 on a skip or a pass, `fix`'s status from `sqlfluff`;
