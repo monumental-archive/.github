@@ -1555,6 +1555,6 @@ def test_a_git_call_given_its_own_environment_works() -> None:
 @pytest.mark.usefixtures("row")
 def test_a_read_that_inherits_is_refused(clone: Path) -> None:
     """The directory it names is a repository, and git does not ask it."""
-    done = ended(["git", "-C", str(clone), "ls-files"])
+    done = ended(["git", "-C", str(clone), "ls-files", "--stage"])
     assert (done.returncode, done.stdout) == (GIT_REFUSES, "")
     assert GIT_DIR in done.stderr
