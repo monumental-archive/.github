@@ -54,7 +54,7 @@ def entry(package: str, installed: Path) -> str:
 
     """
     done = subprocess.run(
-        [pinned.toolchain("node"), "--input-type=module", "--eval", ENTRY, package],
+        [pinned.toolchain("node"), "--eval", ENTRY, package],
         cwd=installed,
         stdout=subprocess.PIPE,
         check=True,
