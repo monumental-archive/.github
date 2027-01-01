@@ -19,12 +19,13 @@ rebuilt as sealed specs, except a brief the owner asks for (see Briefs).
 No code, no comments and no action until the full read is done and it
 has been discussed with the owner.
 
-A triage session builds nothing. It does not write the fix, and it runs
-no gate, test suite or linter over a design to prove it: a lane builds
-the design, and that lane's pull request is what the gate judges. A
-design built and tested here would only be built a second time. What a
-triage session runs is a measurement or a probe (step 1), each as small
-as the one question it answers. Whether a session followed this brief
+A triage session builds nothing. It does not write the fix, and it never
+runs the whole gate over a design: a lane builds the design, and that
+lane's pull request is what the gate judges. A design built and tested
+here would only be built a second time. What a triage session runs is
+what it needs to be sure of a point: a measurement, a probe (step 1),
+or the one check, test or linter the point turns on, each as small as
+the question it answers. Whether a session followed this brief
 is answered from the issues alone: the cause named, the design decided
 on a quoted line, the Done when runnable. That a design was not built,
 or not run through the gate, is never a failure to follow it.
@@ -232,10 +233,11 @@ issue's numbers may be stale.
   back. A tool's documentation is read at the version the repository
   pins, before the probe is written.
 - A response a Decided build permits (the form a fix takes, an order of
-  steps, "export it first") is decided from the read and the probes, and
-  is not run through the repository's gate before the issue is sealed.
-  One that a check refuses when the lane builds it is a fork, which the
-  lane sends back (step 5).
+  steps, "export it first") is decided from the read and the probes.
+  Where one check is in doubt, run that check; the repository's whole
+  gate is never run before the issue is sealed. A response that a check
+  refuses when the lane builds it is a fork, which the lane sends back
+  (step 5).
 - When the same failure has already needed one fix, the next step is not
   a second fix. Stop, name the cause, and decide whether the approach
   can work at all. A third patch to one mechanism is never a decided
