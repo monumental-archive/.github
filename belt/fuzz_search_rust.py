@@ -13,7 +13,8 @@ and one run gets all of it; less than one is refused, since libFuzzer reads
 search, as repo-deep-tests.yml's matrix runs it, one runner per target.
 Unset, every target is searched, as a local run does; a name the search
 cannot find is red, naming it. A failing target is named and the run
-goes on to the next, so one crash never hides another's finds. Each
+goes on to the next, so one crash never hides another's finds. An input
+that takes INPUT_SECONDS or longer is kept as a crash is (#3909). Each
 crash staged is a finding of its own, naming its input and quoting what
 the log says crashed (#2120); the closing finding names only the
 targets that failed with no crash staged, of which nothing is kept
@@ -57,6 +58,13 @@ from belt.skipped import skipped
 TASK = "audit:fuzz"
 CRASH = re.compile(r"(crash|timeout|oom)-")
 LACKING = "no 'panicked at' or 'ERROR: ' line"
+
+# The seconds at which one input is a finding, one figure for every
+# repository (#3909): ten times the slowest sound input, rounded up. Of the
+# 2,523 tracked inputs of the org's fuzz targets, each run three times by
+# this build on both Linux architectures, that one took 859 ms.
+INPUT_SECONDS = 9
+INPUT_LIMIT = f"-timeout={INPUT_SECONDS}"
 
 # --careful rebuilds std, and in that link an ELF linker's collection of
 # unreferenced __start_/__stop_ sections can drop part of libFuzzer's
@@ -193,7 +201,7 @@ def targets() -> list[str]:
 SANITIZED = ("-s", "address", "--careful")
 
 
-def cargo_fuzz(target: str, first: Path, second: Path, flag: str) -> list[str]:
+def cargo_fuzz(target: str, first: Path, second: Path, *flags: str) -> list[str]:
     """Spell a sanitized `cargo fuzz run` over two corpus directories.
 
     Returns:
@@ -201,7 +209,7 @@ def cargo_fuzz(target: str, first: Path, second: Path, flag: str) -> list[str]:
 
     """
     run = [pinned.toolchain("cargo"), "fuzz", "run", *SANITIZED, target]
-    return [*run, str(first), str(second), "--", flag]
+    return [*run, str(first), str(second), "--", *flags]
 
 
 def environment(toolchain: str) -> dict[str, str]:
@@ -307,7 +315,9 @@ class Search:
         # finds/ first: libFuzzer writes what it finds into the first
         # directory. Each line is stamped with its second, for the summary.
         status = fuzz_search.teed(
-            cargo_fuzz(target, finds, base, f"-max_total_time={self.secs}"),
+            cargo_fuzz(
+                target, finds, base, f"-max_total_time={self.secs}", INPUT_LIMIT
+            ),
             log,
             env=self.env,
             stamped=True,
@@ -325,6 +335,8 @@ class Search:
         """Stage every crash libFuzzer wrote this run, each a finding (#2120).
 
         So the gate's replay is red on the pull request until it is fixed.
+        An input past INPUT_SECONDS is one of them, and the gate times no
+        input: what is red on it is the next search of a corpus that holds it.
 
         Returns:
             How many were staged.
@@ -347,9 +359,9 @@ class Search:
                 fuzz_search.failure_lines_rust(log),
                 LACKING,
                 path,
-                f"{target} crashed; its input is staged at {path} for"
+                f"{target} failed; its input is staged at {path} for"
                 " repo-deep-tests.yml to propose; replay it with:"
-                f" cargo fuzz run {target} {artifacts}/{name}",
+                f" cargo fuzz run {target} {artifacts}/{name} -- {INPUT_LIMIT}",
             )
         self.crashed |= staged > 0
         return staged

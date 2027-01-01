@@ -300,7 +300,7 @@ class Run:
             if searched.seed is not None
         }
 
-    def fuzz(self, target: str, first: Path, second: Path, flag: str) -> Answer:
+    def fuzz(self, target: str, first: Path, second: Path, flags: list[str]) -> Answer:
         """Search, or merge, as libFuzzer does: into the first directory.
 
         Returns:
@@ -308,12 +308,12 @@ class Run:
 
         """
         searched = self.targets[target]
-        if flag == "-merge=1":
+        if flags == ["-merge=1"]:
             corpus = held(second)
             new = {name: x for name, x in corpus.items() if name not in held(first)}
             plant(first, new)
             return Answer(searched.merging)
-        assert flag == "-max_total_time=8"
+        assert flags == ["-max_total_time=8", "-timeout=9"]
         plant(first, {name: content(x) for name, x in searched.finds.items()})
         plant(Path("fuzz/artifacts", target), dict.fromkeys(searched.wrote, b"boom"))
         return Answer(searched.searching, log(searched.said))
@@ -364,8 +364,8 @@ class Run:
             case ["coverage", *_, target, corpus]:
                 self.replayed[target] = Path(corpus)
                 return Answer(self.targets[target].replaying)
-            case ["run", *_, target, first, second, "--", flag]:
-                return self.fuzz(target, Path(first), Path(second), flag)
+            case ["run", "-s", _, _, target, first, second, "--", *flags]:
+                return self.fuzz(target, Path(first), Path(second), flags)
             case _:
                 return None
 
@@ -401,7 +401,7 @@ def told(name: str, searched: Searched, printed: tuple[str, str]) -> None:
     """Hold what a run printed of one target: its crashes and its summary."""
     out, err = printed
     crashes = [f"fuzz/corpus/{name}/{n}" for n in searched.crashes()]
-    assert all(f"audit:fuzz: {path}: {name} crashed;" in err for path in crashes)
+    assert all(f"audit:fuzz: {path}: {name} failed;" in err for path in crashes)
     summary = f"- `{name}` (fuzz-{name.replace('_', '-')}): corpus "
     lines = [line for line in out.split("\n") if line.startswith(summary)]
     kept_ = f"{len(searched.kept())} input(s) kept, {len(crashes)} crash(es); "
