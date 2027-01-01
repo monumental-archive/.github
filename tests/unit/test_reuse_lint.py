@@ -4,11 +4,11 @@ reuse walks the directory it is given, so the command hands it a
 scratch copy of the tracked files (belt/tracked_copy.py). A row per
 branch, calling the command's `main` in this process as the launcher
 ends it: no tracked REUSE.toml, or one only on disk, is the task's
-skip with reuse never started; a failed copy is its status, reuse never
-started; a tree that
-does not track the file that pins reuse is refused, naming it; the belt's
-real reuse is red on a tracked file with no licence and green once
-REUSE.toml covers it, an untracked file beside it never read.
+skip with reuse never started; a tracked file that cannot be copied is
+refused, naming it, reuse never started; a tree that does not track the
+file that pins reuse is refused, naming it; the belt's real reuse is red
+on a tracked file with no licence and green once REUSE.toml covers it, an
+untracked file beside it never read.
 
 The rows that run reuse use the belt's, so this file runs under the
 belt's tools (`mise run test`, or `mise x --`).
@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import launcher, reuse_lint, tracked_copy
+from belt import launcher, reuse_lint
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -91,17 +91,26 @@ def test_no_reuse_toml_tracked_is_the_task_s_skip(
     )
 
 
-def test_a_failed_copy_is_the_command_s_status(
+def test_a_file_that_cannot_be_copied_is_refused_naming_it(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capfd: pytest.CaptureFixture[str],
     track: support.Track,
 ) -> None:
-    """The copy's own status, and reuse never started."""
-    monkeypatch.setattr(tracked_copy, "copied", lambda _scratch: 23)
+    """A tracked file gone from disk: the copy's one finding, reuse never started."""
     monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
-    status = linted(tmp_path, {"REUSE.toml": COVERED}, monkeypatch, track)
-    assert (status, capfd.readouterr()) == (23, ("", ""))
+    (tmp_path / "REUSE.toml").write_text(COVERED)
+    (tmp_path / "gone.txt").write_text("g\n")
+    track(tmp_path)
+    (tmp_path / "gone.txt").unlink()
+    monkeypatch.chdir(tmp_path)
+    assert (launcher.ended(lambda: reuse_lint.main([])), capfd.readouterr()) == (
+        1,
+        (
+            "",
+            "lint:reuse: gone.txt: could not be copied: No such file or directory\n",
+        ),
+    )
 
 
 def test_a_tree_without_the_pypi_file_is_refused_naming_it(
@@ -111,7 +120,6 @@ def test_a_tree_without_the_pypi_file_is_refused_naming_it(
     track: support.Track,
 ) -> None:
     """Whatever PATH holds, and reuse never started (#3589)."""
-    monkeypatch.setattr(tracked_copy, "copied", lambda _scratch: 0)
     monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
     files = {"REUSE.toml": COVERED}
     status = linted(tmp_path, files, monkeypatch, track)

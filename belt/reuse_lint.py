@@ -9,8 +9,8 @@ Usage:
   belt reuse-lint
 
 Exit 0 on a skip; otherwise reuse's own status, its report its own
-words; rsync's, if the copy fails; 1 with no reuse of the belt's
-(belt/pinned.py).
+words; 1 for a tracked file that cannot be copied, naming it, and with no
+reuse of the belt's (belt/pinned.py).
 """
 
 import argparse
@@ -26,8 +26,7 @@ def main(argv: list[str]) -> int:
     """Lint a scratch copy of the tracked files against the REUSE spec.
 
     Returns:
-        0 on a skip, else reuse's status, or rsync's when the copy
-        fails; argparse's 2 on a usage error.
+        0 on a skip, else reuse's status; argparse's 2 on a usage error.
 
     """
     argparse.ArgumentParser(
@@ -36,7 +35,5 @@ def main(argv: list[str]) -> int:
     if not has("REUSE.toml"):
         return skipped("no tracked REUSE.toml")
     with tempfile.TemporaryDirectory() as scratch:
-        status = tracked_copy.copied(Path(scratch))
-        if status != 0:
-            return status
+        tracked_copy.copied(Path(scratch))
         return tool_run.run([pinned.tool("reuse", "pypi"), "--root", scratch, "lint"])

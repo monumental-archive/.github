@@ -390,7 +390,7 @@ JUDGED = {
     ),
 }
 # What the tasks below start beside git and the tools mise installs.
-STARTED = ("bash", "mise", "rsync")
+STARTED = ("bash", "mise")
 
 
 @pytest.fixture

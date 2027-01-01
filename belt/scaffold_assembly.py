@@ -54,7 +54,7 @@ Usage:
 Run from the canon's top (the task's `dir`): it reads the tracked files
 there. Exit 0 on an all-green run or a skip, 1 on a finding, 2 on a usage
 error.
-Stdlib only, and git, mise and rsync on PATH.
+Stdlib only, and git and mise on PATH.
 """
 
 from __future__ import annotations
@@ -325,18 +325,15 @@ def served(canon: Path) -> str:
     """Commit the tracked files of the tree this stands in, at `canon`.
 
     A file git would ignore is one a repository may track, so none is left
-    out.
+    out. A file that cannot be copied is `tracked_copy.copied`'s refusal, and
+    a git that fails is `git`'s.
 
     Returns:
         The commit.
 
-    Raises:
-        findings.RefusedError: a file was not copied, or git refused.
-
     """
     canon.mkdir()
-    if tracked_copy.copied(canon):
-        raise findings.RefusedError("the canon's tracked files could not be copied")
+    tracked_copy.copied(canon)
     git(canon, "init", "-q")
     git(canon, "add", "-A", "-f")
     git(canon, "commit", "-m", COMMIT)

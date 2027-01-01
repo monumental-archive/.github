@@ -385,7 +385,7 @@ def test_no_cached_lint_opens_a_file_it_does_not_declare(
     tree = tmp_path / "canon"
     tree.mkdir()
     monkeypatch.chdir(repo_support.CANON)
-    assert tracked_copy.copied(tree) == 0
+    tracked_copy.copied(tree)
     template = tree / PLATFORM
     traced = template.read_text().replace("sandbox = true", "audit = true")
     unlisted = re.sub(r"(?ms)^allow_read = \[$.*?^\]$", "", traced)
