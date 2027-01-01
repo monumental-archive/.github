@@ -1719,8 +1719,8 @@ correctness-by-patching; this is the same knowledge by design):
 ### wasm-npm and the second provenance
 
 The wasm package is built by **wasm-pack** and packed once — `npm pack` in
-the build job produces the tarball that is hashed, signed, verified and
-then published as those exact bytes, with no re-pack to drift. wasm-pack
+the build job produces the tarball that is run, hashed, signed, verified
+and then published as those exact bytes, with no re-pack to drift. wasm-pack
 and node/npm are **caller build inputs**, pinned in the releasing repo's
 own mise config exactly like its rust toolchain — not belt tools, because
 the belt is the universal layer and this class is not universal. The jobs
@@ -1746,6 +1746,21 @@ wasm-pack's `pkg/` with them, for the crate and the
 `files` names, and wasm-pack names neither, so the step adds both. It then
 reads the tarball, since that is what ships: a licence file the tarball
 lacks refuses the release, by its path.
+
+**The package is run before it is signed** (#3962). What a JavaScript
+caller imports is wasm-bindgen's output, the exported names and the glue,
+which the crate's Rust tests never load. So the crate holds a smoke file,
+`tests/smoke.mjs` under `crate-dir`. It takes the package's entry as its
+one argument, an absolute path, imports it, and exits non-zero on the
+first thing wrong. The file is the repository's own, and has two callers:
+the repository's gate runs it against the package it builds from source,
+and the release against the bytes that will publish. The pack step
+installs the tarball in an empty directory, with no registry and no
+lifecycle script, and runs the file with the pinned node. A non-zero exit
+ends the job before the subjects are written, so nothing is signed or
+published. A crate that does not track the file is refused by its path
+before the build. The repro leg does neither: it proves bytes, and the
+first build has proved what they do.
 
 First publish of a new package is manual, then trusted publishing is
 configured against `publish.yml` and the `publish` environment and token

@@ -1,10 +1,11 @@
 ---
-# Artifact class: wasm-npm. Two jobs, split on the only line that matters —
-# whether the job runs caller-supplied code (docs/release.md).
+# Artifact class: wasm-npm. One job, on one side of the only line that
+# matters — whether a job runs caller-supplied code (docs/release.md).
 #
-#   build   runs cargo and wasm-pack, so it runs caller code (build.rs,
-#           proc macros, tests). It gets `contents: read` and nothing else,
-#           and it is the job that hashes the exact tarball bytes.
+#   build   runs cargo, wasm-pack and the crate's smoke file, so it runs
+#           caller code (build.rs, proc macros, tests). It gets
+#           `contents: read` and nothing else, and it is the job that
+#           hashes the exact tarball bytes.
 #   The registry publish lives in publish-wasm-npm.yml (#118): the
 #   repro gate sits between build and upload, so the irreversible step
 #   cannot share a workflow with the build it gates.
@@ -15,10 +16,18 @@
 # assert their presence and fail with the remedy rather than installing
 # anything unpinned.
 #
-# No npm install on this path, by rule (#117): install-time lifecycle
-# scripts are npm's worst network-and-code-execution vector, and this
-# class never runs one — wasm-pack builds from cargo, pack/publish take
-# the tarball as-is. Any future step that must install node dependencies
+# The package is run before it ships (#3962): the crate holds
+# tests/smoke.mjs, which takes the package's entry as its one argument and
+# ends non-zero on the first thing wrong. A crate without it is refused
+# before the build, and after the pack it runs against the tarball npm
+# installed. A non-zero exit ends the job with no subjects written.
+#
+# No npm install of a dependency on this path, by rule (#117):
+# install-time lifecycle scripts are npm's worst
+# network-and-code-execution vector, and this class never runs one —
+# wasm-pack builds from cargo, pack/publish take the tarball as-is, and
+# the smoke installs that tarball alone, with --offline and
+# --ignore-scripts. Any future step that must install node dependencies
 # on an attested path runs `npm ci --ignore-scripts` or does not land.
 #
 # npm mints its own provenance and publish attestations under trusted
@@ -56,7 +65,7 @@ name: build-wasm-npm
         description: >
           Rebuild leg of the repro gate (#118): build and hash the same
           bytes, upload NO release-* artifact (the gate needs only the
-          subjects), skip the smoke tests (the gate proves bytes; the
+          subjects), skip the smoke file (the gate proves bytes; the
           first build already proved behaviour), and publish nothing.
           Intermediate artifacts carry a repro- prefix so the two builds
           of one run cannot collide or cross-contaminate a glob.
@@ -124,6 +133,14 @@ jobs:
         id: canon
         uses: $/.github/actions/canon
 
+      - name: Refuse a crate with no smoke file
+        # Before anything is installed or built (#3962). Not on the repro
+        # leg, which runs no smoke file. belt/release/wasm_smoke.py.
+        if: ${{ !inputs.repro }}
+        env:
+          CANON_PATH: ${{ steps.canon.outputs.path }}
+          UNTRUSTED_CRATE_DIR: ${{ inputs.crate-dir }}
+        run: python -I "${CANON_PATH:?}" wasm-smoke
       - name: Read the caller's pinned build inputs
         # The caller's config decides the versions; the canon decides
         # which tools (#1333). One reader, belt/release/caller_pins.py.
@@ -197,19 +214,22 @@ jobs:
             scope_flag=(--scope "${UNTRUSTED_SCOPE}")
           fi
           wasm-pack build --release "${scope_flag[@]}" "${UNTRUSTED_CRATE_DIR}"
-      - name: Pack and hash the exact bytes that will publish
+      - name: Pack, smoke and hash the exact bytes that will publish
         # npm pack here, npm publish <tarball> there: the bytes that are
         # hashed, signed and verified are the bytes that ship. The
         # repository and the version are refused before packing (npm
         # provenance E422, found by the v0.14.1 run). The licence texts
         # of what is compiled in are filled in first, and a tarball that
-        # lacks one is refused (#3450).
+        # lacks one is refused (#3450). The crate's smoke file then runs
+        # on the package installed from the tarball, before the hash is
+        # written, and not on the repro leg (#3962).
         # belt/release/pack_wasm.py, which says why.
         id: pack
         env:
           CANON_PATH: ${{ steps.canon.outputs.path }}
           UNTRUSTED_VERSION: ${{ inputs.version }}
           UNTRUSTED_CRATE_DIR: ${{ inputs.crate-dir }}
+          REPRO: ${{ inputs.repro }}
         run: python -I "${CANON_PATH:?}" pack-wasm
       - name: Emit the inventory plan (which package this artifact ships)
         # The artifact-to-package mapping exists with certainty exactly

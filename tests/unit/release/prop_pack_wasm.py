@@ -4,7 +4,8 @@ The properties of `test_pack_wasm.py`'s fixed rows (#1556), over
 generated callers, repository fields and package.json documents, and over
 what npm packs and ends with and how many crates cargo names. `npm` is
 answered in process (tests/support/answering.py), and cargo's account is
-given; `notices.fill` lays the licence files drawn.
+given; `notices.fill` lays the licence files drawn, and the smoke ends as
+drawn.
 
 - V: the repository check accepts exactly the URL forms npm provenance
   matches against the caller — `https://github.com/<caller>`, with or
@@ -15,8 +16,9 @@ given; `notices.fill` lays the licence files drawn.
   (exit 0, or 1 with one `::error::` line); it never dies with anything
   else.
 - P: the step's outputs name a tarball exactly when cargo named one crate,
-  npm ended well and packed every licence file the package holds; each
-  other case is said, and no output is written.
+  npm ended well and packed every licence file the package holds, and the
+  smoke file ended well on it or the leg is the rebuild's, which runs
+  none; each other case is said, and no output is written.
 
 Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
@@ -25,6 +27,7 @@ the ordinary suite (`mise run test`) never imports this file.
 import hashlib
 import io
 import json
+import subprocess
 import tarfile
 import tempfile
 from pathlib import Path
@@ -35,7 +38,7 @@ from hypothesis import example, given
 from hypothesis import strategies as st
 
 from belt import cargo_workspace, decoded, findings
-from belt.release import notices
+from belt.release import notices, wasm_smoke
 from belt.release import pack_wasm as pack
 from tests.support.answering import Answer, Call, answering
 from tests.support.ended import ended
@@ -161,6 +164,13 @@ class Npm(NamedTuple):
     writes: str
 
 
+class Smoke(NamedTuple):
+    """How the crate's smoke file ends, and whether the leg is the rebuild's."""
+
+    status: int
+    repro: bool
+
+
 class Packed(NamedTuple):
     """What the step did: its end, its output, and the step's outputs."""
 
@@ -178,6 +188,10 @@ LICENCES = (
 )
 TARBALL = "pkg-1.2.3.tgz"
 FINE = Npm(0, set(), "whole")
+PASSES = Smoke(0, repro=False)
+SMOKE = st.builds(
+    Smoke, status=st.sampled_from([0, 0, 0]) | st.integers(1, 255), repro=st.booleans()
+)
 NPM = st.builds(
     Npm,
     status=st.sampled_from([0, 0, 0, 0]) | st.integers(1, 255),
@@ -213,7 +227,12 @@ def tarball(pkg: Path, npm: Npm, licences: list[str]) -> bytes:
 
 
 def packed(
-    package_json: str, npm: Npm, *, crates: int = 1, licences: Sequence[str] = LICENCES
+    package_json: str,
+    npm: Npm,
+    smoke: Smoke = PASSES,
+    *,
+    crates: int = 1,
+    licences: Sequence[str] = LICENCES,
 ) -> Packed:
     """Run the step on a package.json, npm and cargo answering so.
 
@@ -257,6 +276,14 @@ def packed(
             for name in licences:
                 notices.write(b"a text\n", stage / name)
 
+        def smoked(file: Path, _package: str, crate_dir: str) -> None:
+            assert (file, crate_dir) == (Path("dist", TARBALL), "crate")
+            assert not smoke.repro
+            if smoke.status:
+                raise subprocess.CalledProcessError(smoke.status, ["node"])
+
+        patched.setenv("REPRO", "true" if smoke.repro else "false")
+        patched.setattr(wasm_smoke, "run", smoked)
         patched.setenv("UNTRUSTED_CRATE_DIR", "crate")
         patched.setenv("UNTRUSTED_VERSION", VERSION)
         patched.setenv("GITHUB_REPOSITORY", "o/r")
@@ -306,20 +333,24 @@ def test_packs_or_refuses(package_json: str) -> None:
         assert did.said.count("\n") == 1, did.said
 
 
-# P: what ships is a tarball that holds every licence file of the package.
+# P: what ships is a tarball that holds every licence file, and that ran.
 @given(
     NPM,
+    SMOKE,
     st.sampled_from([1, 1, 1, 0, 2]),
     st.lists(st.sampled_from(LICENCES), unique=True),
 )
-@example(Npm(0, {LICENCES[1]}, "whole"), 1, [*LICENCES])
-def test_a_tarball_ships_exactly_with_every_licence_file(
-    npm: Npm, crates: int, licences: list[str]
+@example(Npm(0, {LICENCES[1]}, "whole"), PASSES, 1, [*LICENCES])
+@example(FINE, Smoke(1, repro=False), 1, [*LICENCES])
+@example(FINE, Smoke(1, repro=True), 1, [*LICENCES])
+def test_a_tarball_ships_exactly_when_it_is_whole_and_ran(
+    npm: Npm, smoke: Smoke, crates: int, licences: list[str]
 ) -> None:
     """The outputs are its digest; or the first thing wrong is said, and none is."""
     did = packed(
         dumped({**placed("https://github.com/o/r", "string"), "files": ["a.wasm"]}),
         npm,
+        smoke,
         crates=crates,
         licences=licences,
     )
@@ -340,6 +371,8 @@ def test_a_tarball_ships_exactly_with_every_licence_file(
     elif lacking:
         head = f"{refused}{TARBALL} lacks licence files of the package:\n"
         want = 1, head + "".join(f"  {name}\n" for name in lacking)
+    elif smoke.status and not smoke.repro:
+        want = smoke.status, ""
     else:
         line = f"{hashlib.sha256(did.tarball).hexdigest()}  {TARBALL}"
         want = 0, f"{line}\n"
