@@ -1400,15 +1400,13 @@ options:
   -h, --help  show this help message and exit
 """,
     "regression-count": """\
-usage: belt regression-count [-h] [--repo REPO] [--rev REV] [--since SINCE]
-                             [--until UNTIL] [--recent RECENT]
-                             [--summary SUMMARY]
+usage: belt regression-count [-h] [--rev REV] [--since SINCE] [--until UNTIL]
+                             [--recent RECENT] [--summary SUMMARY]
 
 Sort a repository's `fix` commits by whether a test came with them.
 
 options:
   -h, --help         show this help message and exit
-  --repo REPO
   --rev REV          the branch tip to walk
   --since SINCE      window start, any git date
   --until UNTIL      window end, any git date

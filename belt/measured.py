@@ -147,6 +147,7 @@ from belt import (
     inputs,
     once,
     pinned,
+    pnpm_lock,
     pytest_run,
     shard,
     shard_runner,
@@ -243,7 +244,10 @@ class RustRefusedError(findings.RefusedError):
 
 
 def toplevel() -> str:
-    """Ask git for the repository's root.
+    """Ask git for the repository's root, which the run may stand below.
+
+    A file at the root is asked about by its path from the working
+    directory, never with the root as another tree's (belt/tracked.py).
 
     Returns:
         The root.
@@ -478,7 +482,9 @@ def measure_typescript(
         findings.RefusedError: refused by name.
 
     """
-    provider = coverage_js_runner.provider(Path(root))
+    provider = coverage_js_runner.provider(
+        os.path.relpath(Path(root, pnpm_lock.LOCKFILE))
+    )
     if provider not in JS_MEASURED:
         return command
     vitest = run_of("vitest", command)
@@ -515,7 +521,7 @@ def measure(command: list[str], env: dict[str, str], run: Path, root: str) -> li
 
     """
     command = measure_python(command, run, root)
-    if tracked.has("go.mod", root=Path(root)):
+    if tracked.has(os.path.relpath(Path(root, "go.mod"))):
         measure_go(command, env, run)
     # plpgsql: one directory per run, one report in it per database the
     # suite tears down (#2163); a value already set is kept. The
@@ -605,7 +611,7 @@ def prepared(
     archive = env.get(shard.ARCHIVE)
     named = shard.given() if archive else shard.read()
     into = measuring(env)
-    if into is not None and tracked.has("Cargo.toml", root=Path(into[1])):
+    if into is not None and tracked.has(os.path.relpath(Path(into[1], "Cargo.toml"))):
         measure_rust(command, env, into[0])
     reader = None
     if named is not None:

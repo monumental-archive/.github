@@ -576,8 +576,8 @@ def leg_shares(
     return shares, red
 
 
-def unlocked(platforms: list[str], root: Path) -> list[str]:
-    """Name each platform one of the tree's locks does not cover (#2932).
+def unlocked(platforms: list[str], configs: list[str]) -> list[str]:
+    """Name each platform a lock of the tree's `configs` does not cover (#2932).
 
     Returns:
         One line per such platform and lock, with the tools it lacks there.
@@ -586,13 +586,13 @@ def unlocked(platforms: list[str], root: Path) -> list[str]:
     if not platforms:
         return []
     red: list[str] = []
-    for config in mise_config.tree_configs(root):
-        lock = root / mise_config.lock_of(config)
+    for config in configs:
+        lock = Path(mise_config.lock_of(config))
         # An environment that pins nothing has no lock, and
         # lint:toolbelt-lock refuses any other that has none.
         if config != mise_config.ROOT_CONFIG and not lock.is_file():
             continue
-        held = lock_platforms.installed(root / config, lock)
+        held = lock_platforms.installed(Path(config), lock)
         missing = lock_platforms.lacking(*held, platforms)
         red += [
             f"{gate_table.FILE}: platforms: {name}: {lock.name} has no entry there for"
@@ -603,9 +603,7 @@ def unlocked(platforms: list[str], root: Path) -> list[str]:
     return red
 
 
-def plan(
-    costs: Costs, text: str, files: list[str], root: Path
-) -> list[dict[str, object]]:
+def plan(costs: Costs, text: str, files: list[str]) -> list[dict[str, object]]:
     """Lay out the gate's matrix: one row per runner, on the variable's text.
 
     Each platform's first row of a leg is marked `first`: `run` has it hold
@@ -620,10 +618,10 @@ def plan(
             file is gate_table.read_platforms' refusal, and its variable read_counts'.
 
     """
-    named_platforms = gate_table.read_platforms(files, root, costs.images)
+    named_platforms = gate_table.read_platforms(files, Path(), costs.images)
     counts = read_counts(text, costs.ceiling)
-    tasks = mise_config.task_table(files, root)
-    red = unlocked(named_platforms, root)
+    tasks = mise_config.task_table(files, Path())
+    red = unlocked(named_platforms, mise_config.tree_configs())
     home = costs.platforms[0]
     platforms = named_platforms or costs.platforms
     shares: dict[str, list[tuple[str, int]]] = {}
@@ -632,7 +630,7 @@ def plan(
         shares[leg], defects = leg_shares(leg, named, tasks, len(runs_on))
         red += defects
     crate = not isinstance(rust_lint.manifests(), Skip)
-    packed = mise_config.platform_build_tasks(files, root)
+    packed = mise_config.platform_build_tasks(files, Path())
     if crate:
         packed |= {task for task, of in shares["test"] if of > 1}
     others = [platform for platform in platforms if platform != home]
@@ -1220,7 +1218,7 @@ def language_outputs(leg: str, text: str) -> dict[str, str]:
     for name, n in counts.items():
         said |= {f"{name}-shards": f"{shard.numbers(n)}", f"{name}-of": f"{n}"}
     if leg == "mutants":
-        said["test-slot"] = test_slot(plan(load(), text, tracked(), Path()))
+        said["test-slot"] = test_slot(plan(load(), text, tracked()))
     return said
 
 
@@ -1280,7 +1278,7 @@ def matrix_outputs(text: str) -> dict[str, str]:
         `test-split`, whether the test leg is; and `test-slot`.
 
     """
-    rows = plan(load(), text, tracked(), Path())
+    rows = plan(load(), text, tracked())
     split = {
         str(r["leg"])
         for r in rows

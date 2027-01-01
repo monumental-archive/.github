@@ -368,6 +368,7 @@ def became(tree: Tree, root: Path, command: list[str]) -> Became | str:
         pytest.MonkeyPatch.context() as patched,
         answering(lambda call: tree.answer(call, root), **env) as tools,
     ):
+        patched.chdir(root)
         patched.setattr(os, "execvpe", recorded)
         patched.setattr(measured, "follow_go", followed.append)
         patched.setattr(shard_runner, "share", lambda *_: SHARED)

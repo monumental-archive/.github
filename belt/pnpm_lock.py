@@ -5,10 +5,11 @@ runs is what its root `pnpm-lock.yaml` pins. This module alone names
 that file and knows how it spells an entry; a caller says which package
 it looks for.
 
-- `read(root=None)`: the root lockfile's text, or None where git does
-  not track one: an untracked lockfile is not the repository's. `root`
-  is taken as `tracked.has` takes it. A tracked lockfile that does not
-  read or decode is refused, the lockfile the finding's subject.
+- `read(path=LOCKFILE)`: the root lockfile's text, or None where git does
+  not track one: an untracked lockfile is not the repository's. `path`
+  is where it is from the working directory, which a caller below the
+  top names. A tracked lockfile that does not read or decode is refused,
+  the lockfile the finding's subject.
 - `ENTRY`: the pattern of one package's entry, its `{name}` the
   caller's pattern for the package's name.
 
@@ -28,7 +29,7 @@ LOCKFILE = "pnpm-lock.yaml"
 ENTRY = r"(?m)^  '?{name}@\d"
 
 
-def read(root: Path | None = None) -> str | None:
+def read(path: str = LOCKFILE) -> str | None:
     """Read the root lockfile, where git tracks one.
 
     Returns:
@@ -39,9 +40,9 @@ def read(root: Path | None = None) -> str | None:
             the lockfile.
 
     """
-    if not tracked.has(LOCKFILE, root):
+    if not tracked.has(path):
         return None
     try:
-        return decoded.text_file(Path(root or "", LOCKFILE))
+        return decoded.text_file(Path(path))
     except decoded.UndecodableError as err:
         raise findings.RefusedError(str(err), subject=LOCKFILE) from err

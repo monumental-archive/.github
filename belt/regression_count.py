@@ -262,7 +262,7 @@ def is_pin_only(patch: str) -> bool:
     return bool(removed) and sorted(removed) == sorted(added)
 
 
-def empty_tree(repo: pathlib.Path) -> str:
+def empty_tree() -> str:
     """Name the empty tree, the base a root commit is diffed against.
 
     Returns:
@@ -270,11 +270,11 @@ def empty_tree(repo: pathlib.Path) -> str:
 
     """
     command = ["hash-object", "-t", "tree", os.devnull]
-    named = tracked.answer("name the empty tree", command, repo)
+    named = tracked.answer("name the empty tree", command)
     return decoded.load_text(named).strip()
 
 
-def changes(repo: pathlib.Path, base: str, sha: str) -> list[Change]:
+def changes(base: str, sha: str) -> list[Change]:
     """List every path `sha` changed against `base`.
 
     Returns:
@@ -282,11 +282,11 @@ def changes(repo: pathlib.Path, base: str, sha: str) -> list[Change]:
 
     """
     command = ["diff-tree", "-r", "-z", "--name-status", base, sha]
-    fields = tracked.split(tracked.answer(f"list what {sha} changed", command, repo))
+    fields = tracked.split(tracked.answer(f"list what {sha} changed", command))
     return [Change(fields[i][0], fields[i + 1]) for i in range(0, len(fields) - 1, 2)]
 
 
-def patch_of(repo: pathlib.Path, base: str, sha: str, path: str) -> str:
+def patch_of(base: str, sha: str, path: str) -> str:
     """Diff one path between `base` and `sha`.
 
     Returns:
@@ -295,7 +295,7 @@ def patch_of(repo: pathlib.Path, base: str, sha: str, path: str) -> str:
 
     """
     command = ["diff-tree", "-p", base, sha, f":(literal){path}"]
-    patch = tracked.answer(f"diff {path} in {sha}", command, repo)
+    patch = tracked.answer(f"diff {path} in {sha}", command)
     return patch.decode(errors="surrogateescape")
 
 
@@ -309,9 +309,7 @@ def named(paths: Iterable[str]) -> str:
     return os.fsencode(", ".join(paths)).decode(errors="backslashreplace")
 
 
-def judge_paths(
-    repo: pathlib.Path, base: str, sha: str, changed: Sequence[Change]
-) -> tuple[str, str]:
+def judge_paths(base: str, sha: str, changed: Sequence[Change]) -> tuple[str, str]:
     """Classify a commit with no test path by what else it changed.
 
     Returns:
@@ -328,7 +326,7 @@ def judge_paths(
         if not is_code(change.path):
             unknown.append(change.path)
             continue
-        patch = patch_of(repo, base, sha, change.path)
+        patch = patch_of(base, sha, change.path)
         if change.path.endswith(".rs") and any(
             RUST_TEST_ATTRS.match(line) for line in patch.split("\n")
         ):
@@ -342,9 +340,7 @@ def judge_paths(
     return NOT_CODE, "docs, lockfiles, data or pins only"
 
 
-def classify(
-    repo: pathlib.Path, sha: str, base: str, scope: str | None
-) -> tuple[str, str]:
+def classify(sha: str, base: str, scope: str | None) -> tuple[str, str]:
     """Classify one fix-typed commit by its scope and its diff.
 
     Returns:
@@ -355,17 +351,17 @@ def classify(
     # A dependency or pin update typed so that it ships is not a bug fix.
     if scope in commit_scopes.CANON:
         return NOT_CODE, f"Renovate scope fix({scope})"
-    changed = changes(repo, base, sha)
+    changed = changes(base, sha)
     if not changed:
         return UNCLASSIFIABLE, "empty diff"
     tests = [c.path for c in changed if c.status != "D" and is_test_path(c.path)]
     if tests:
         return TEST_ADDED, named(tests)
-    return judge_paths(repo, base, sha, changed)
+    return judge_paths(base, sha, changed)
 
 
 def fix_commits(
-    repo: pathlib.Path, rev: str, since: str | None, until: str | None
+    rev: str, since: str | None, until: str | None
 ) -> Iterator[tuple[str, str, str, str, str | None]]:
     """Walk the window for fix-typed commits, newest first.
 
@@ -373,27 +369,24 @@ def fix_commits(
         (sha, first parent or the empty tree, date, subject, scope).
 
     """
-    if rev == "HEAD" and tracked.unborn(repo):
+    if rev == "HEAD" and tracked.unborn():
         return  # a branch with no commits yet has no fixes to count
     command = ["log", "-z", "--format=%H%x1f%P%x1f%cs%x1f%s"]
     if since:
         command.append(f"--since={since}")
     if until:
         command.append(f"--until={until}")
-    log = tracked.answer(
-        f"walk {rev!r}", [*command, "--end-of-options", rev, "--"], repo
-    )
+    log = tracked.answer(f"walk {rev!r}", [*command, "--end-of-options", rev, "--"])
     records = log.decode(errors="backslashreplace").split("\0")
     for sha, parents, date, subject in (r.split("\x1f", 3) for r in records if r):
         match = FIX_SUBJECT.match(subject)
         if match is None:
             continue
-        base = parents.split(" ")[0] or empty_tree(repo)
+        base = parents.split(" ")[0] or empty_tree()
         yield sha, base, date, subject, typed_std.group(match, "scope")
 
 
 def measure(
-    repo: pathlib.Path,
     rev: str = "HEAD",
     since: str | None = None,
     until: str | None = None,
@@ -405,8 +398,8 @@ def measure(
 
     """
     return [
-        Commit(sha, date, subject, *classify(repo, sha, base, scope))
-        for sha, base, date, subject, scope in fix_commits(repo, rev, since, until)
+        Commit(sha, date, subject, *classify(sha, base, scope))
+        for sha, base, date, subject, scope in fix_commits(rev, since, until)
     ]
 
 
@@ -480,7 +473,6 @@ def summary_report(
 class Args(argparse.Namespace):
     """The command line, each option typed as parsed."""
 
-    repo: pathlib.Path
     rev: str
     since: str | None
     until: str | None
@@ -501,11 +493,6 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="belt regression-count", description=__doc__.splitlines()[0]
     )
-    parser.add_argument(
-        "--repo",
-        type=pathlib.Path,  # pragma: no mutate -- git is handed str(repo), the same text from a Path as from the string argparse would leave
-        default=pathlib.Path(),
-    )
     parser.add_argument("--rev", default="HEAD", help="the branch tip to walk")
     parser.add_argument("--since", help="window start, any git date")
     parser.add_argument("--until", help="window end, any git date")
@@ -521,19 +508,15 @@ def main(argv: list[str]) -> int:
         namespace=Args(),  # pragma: no mutate -- argparse sets the attributes on any namespace; Args only types them
     )
     question = ["rev-parse", "--is-shallow-repository"]
-    shallow = tracked.answer("say whether the clone is shallow", question, args.repo)
+    shallow = tracked.answer("say whether the clone is shallow", question)
     if shallow.strip() == b"true":
         raise findings.RefusedError(
             "the clone is shallow, so the window is cut"
             " short and the ratio would be a guess; fetch full history"
         )
     window = f"since {args.since}" if args.since else "all history"
-    commits = measure(args.repo, args.rev, args.since, args.until)
-    recent = (
-        measure(args.repo, args.rev, args.recent, args.until)
-        if args.recent
-        else commits
-    )
+    commits = measure(args.rev, args.since, args.until)
+    recent = measure(args.rev, args.recent, args.until) if args.recent else commits
     workflow_command.say_lines(text_report(commits, window))
     if args.summary:
         recent_window = f"since {args.recent}" if args.recent else window

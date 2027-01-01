@@ -1003,8 +1003,7 @@ def test_no_two_rows_of_a_run_save_a_tool_cache_under_one_key(
     rows = gate_shard.plan(
         gate_shard.load(),
         'lint = 3\n[test]\n"test:a" = 2\n',
-        tracked.tracked(root=tmp_path),
-        tmp_path,
+        tracked.tracked(),
     )
     by_job = {
         job: [(row["slot"], row["platform"]) for row in rows if row["job"] == job]
@@ -2904,8 +2903,7 @@ def test_every_platform_has_a_row_that_saves_the_copy(
     rows = gate_shard.plan(
         gate_shard.load(),
         "[test]\ntest = 2\n",
-        tracked.tracked(root=tmp_path),
-        tmp_path,
+        tracked.tracked(),
     )
     saving = {row["platform"] for row in rows if row["job"] == "legs" and row["first"]}
     assert saving == set(platforms)
