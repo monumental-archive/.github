@@ -6,7 +6,7 @@ dependencies = [
   "pytest==9.2.0",
   "pytest-xdist==3.9.0",
   "coverage==7.18.0",
-  "hypothesis[fuzz]==6.178.0",
+  "hypothesis[fuzz]==6.179.0",
   "mutmut @ git+https://github.com/boxed/mutmut@d535cc4d67a76167cca44eaa279534dc50283ce0",
 ]
 
