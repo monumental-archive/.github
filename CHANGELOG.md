@@ -6,6 +6,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [11.0.0](https://github.com/monumental-archive/.github/compare/v10.0.0...v11.0.0) - 2027-01-01
+
+### Breaking
+
+- **pgrx:** a pgrx extension built from this release on does not install or update in a database whose encoding is not UTF8. Move the data to a UTF8 database first. ([#3966](https://github.com/monumental-archive/.github/pull/3966))
+- **release:** a `wasm-npm` release is refused before the build where the crate directory tracks no `tests/smoke.mjs`. Add the file: it takes the path of the package's entry as its one argument, imports it, and exits non-zero on the first thing wrong. ([#3967](https://github.com/monumental-archive/.github/pull/3967))
+
+### Added
+
+- **audit:** `audit:rust-properties` also runs a pgrx extension's suite, `test:pgrx`, at the seed it draws, after the repository's `test`. Before, a property inside the extension was drawn at the gate's seed alone. Each red task is named with the line that reproduces it. ([#3968](https://github.com/monumental-archive/.github/pull/3968))
+- **pgrx:** a pgrx extension's install and update scripts refuse a database whose encoding is not UTF8. Before, `CREATE EXTENSION` succeeded in a LATIN1 or SQL_ASCII database, and the first query over text that is not ASCII failed. Now `CREATE EXTENSION` itself fails, and its error names the extension, its version and the encoding it found. ([#3966](https://github.com/monumental-archive/.github/pull/3966))
+- **release:** a `wasm-npm` release installs the tarball it packed and runs the crate's `tests/smoke.mjs` on the package's entry. A package the file fails on is not signed or published. ([#3967](https://github.com/monumental-archive/.github/pull/3967))
+
+### Documentation
+
+- keep the build and the gate out of a triage session (#3960) ([#3961](https://github.com/monumental-archive/.github/pull/3961))
+
+### Dependencies
+
+- update hypothesis to ==6.179.0 ([#3964](https://github.com/monumental-archive/.github/pull/3964))
+- update monumental-archive/signer to 3793f91 ([#3972](https://github.com/monumental-archive/.github/pull/3972))
+
 ## [10.0.0](https://github.com/monumental-archive/.github/compare/v9.0.3...v10.0.0) - 2027-01-01
 
 ### Breaking
