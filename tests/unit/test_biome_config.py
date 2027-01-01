@@ -225,6 +225,23 @@ def test_a_repository_may_not_lower_a_domain_it_claims(
     )
 
 
+@pytest.mark.parametrize(
+    "written", ["true", "null", '"True"', '["all"]', "1", '"tous activés"']
+)
+def test_a_refused_value_is_quoted_as_the_file_holds_it(
+    written: str, domains: biome_config.Domains
+) -> None:
+    """The refusal's words are found by a search of the file (#3872)."""
+    claim = f'"react": {written}'
+    document = decoded.load_json(f'{{"linter": {{"domains": {{{claim}}}}}}}'.encode())
+    assert check(document, domains, admissible=False) == [
+        (
+            f'{claim} — the only value a repository may write is "all"; '
+            'the belt writes every "none"'
+        )
+    ]
+
+
 def test_org_domains_may_not_be_named_at_all(domains: biome_config.Domains) -> None:
     """Each org row of the delivered table is refused as the org's (#3850)."""
     claims = dict.fromkeys(domains.org, "all")

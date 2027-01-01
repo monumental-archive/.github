@@ -95,10 +95,12 @@ group's first `##[endgroup]` (the command and its environment) to the
 next `##[group]Run `, a `Post job cleanup.` line or the end of the log.
 An `##[error]` line is kept without its marker; the runner's own
 `Process completed with exit code <n>.` is dropped. The entry names the
-step. Output over 200 lines or 12,000 characters shows its end, whole
-lines, under a line counting the earlier lines not shown. A log with no
-`##[error]` line, or none after a `##[group]Run ` line, shows its last
-60 lines, at most 4,000 characters. Each line drops its timestamp and
+step. Output over 200 lines or 12,000 characters shows its end, the last
+whole lines within both, under a line counting the lines not shown whole.
+A log with no `##[error]` line, or none after a `##[group]Run ` line,
+shows its last whole lines within 60 lines and 4,000 characters. Where
+the last line alone is over the characters, either shows that line's
+end, as many characters as it may. Each line drops its timestamp and
 its colour codes, and a byte that is not UTF-8 is its escape, `\xff`; a
 NUL is U+FFFD in every field handed to gh. The log is the job-log
 endpoint's own answer, read over HTTPS with GH_TOKEN and its redirect
@@ -162,7 +164,7 @@ import subprocess
 import textwrap
 from collections import Counter
 from dataclasses import dataclass
-from itertools import groupby
+from itertools import accumulate, groupby
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -555,19 +557,32 @@ def cleaned(line: str) -> str:
     return COLOUR.sub("", TIMESTAMP.sub("", line))
 
 
-def last_lines(lines: list[str]) -> Excerpt:
-    """Keep a log's last lines, when it marks no failing step.
+def end_within(lines: list[str], most: int, size: int) -> tuple[int, str]:
+    """Cut lines to the last whole ones within a count and a size.
 
     Returns:
-        The last TAIL_LINES lines, at most TAIL_CHARS characters, whole
-        lines kept.
+        How many lines are not shown whole, and the text: at most `most`
+        lines and `size` characters, the break between two lines counted
+        once; the last line's end where that line alone is past `size`.
 
     """
-    text = "\n".join(lines[-TAIL_LINES:])
-    if len(text) > TAIL_CHARS:
-        text = text[-TAIL_CHARS:]
-        # find answers -1 with no line break: the whole text is kept.
-        text = text[text.find("\n") + 1 :]
+    last = lines[-most:]
+    # Each line is counted with a break, and so is the size: the last has none.
+    sizes = accumulate(len(line) + 1 for line in reversed(last))
+    whole = sum(grown <= size + 1 for grown in sizes)
+    hidden = len(lines) - whole
+    # Where no line fits whole, the end of them all is the last one's end.
+    return hidden, "\n".join(lines[hidden:] or last)[-size:]
+
+
+def last_lines(lines: list[str]) -> Excerpt:
+    """Keep a log's end, when it marks no failing step.
+
+    Returns:
+        Its end within TAIL_LINES lines and TAIL_CHARS characters.
+
+    """
+    _, text = end_within(lines, TAIL_LINES, TAIL_CHARS)
     return Excerpt(text)
 
 
@@ -587,23 +602,12 @@ def ending(lines: list[str]) -> str:
 
     Returns:
         Every line when within STEP_LINES lines and STEP_CHARS
-        characters; else the last whole lines within both, under a line
-        saying how many earlier lines are not shown.
+        characters; else its end within both, under a line saying how
+        many lines are not shown whole.
 
     """
-    kept: list[str] = []
-    size = 0
-    for line in reversed(lines):
-        grown = size + len(line) + (1 if kept else 0)
-        if len(kept) >= STEP_LINES or grown > STEP_CHARS:
-            break
-        kept.append(line)
-        size = grown
-    kept.reverse()
-    hidden = len(lines) - len(kept)
-    if not hidden:
-        return "\n".join(kept)
-    return "\n".join([f"({hidden} earlier lines not shown)", *kept])
+    hidden, text = end_within(lines, STEP_LINES, STEP_CHARS)
+    return f"({hidden} earlier lines not shown)\n{text}" if hidden else text
 
 
 def tail(log: str) -> Excerpt:

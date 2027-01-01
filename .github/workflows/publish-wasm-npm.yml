@@ -59,8 +59,8 @@ jobs:
       # The list is the whole install: no `mise run` installs the rest
       # (task auto-install is on by default; #1412).
       MISE_TASK_RUN_AUTO_INSTALL: "false"
-      # No belt: a build-class job needs exactly the caller's pinned build
-      # inputs (rust, wasm-pack, node), never the org's linters — see the
+      # No belt: this job needs exactly the caller's pinned node, whose npm
+      # uploads the tarball, never the org's linters — see the
       # matching note in build-rust-binary.yml.
     steps:
       - name: Check out caller repository
