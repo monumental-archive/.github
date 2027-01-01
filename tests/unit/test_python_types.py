@@ -361,6 +361,19 @@ def test_a_mypy_that_did_not_judge_is_refused_by_its_status(typed: Typed) -> Non
     assert [asked[4] for asked in typed.asked()] == ["python3"]
 
 
+def test_a_mypy_a_signal_ends_is_refused_as_the_shell_counts_it(
+    typed: Typed, store: standins.Store
+) -> None:
+    """SIGTERM is 143, 128 and its number, never -15."""
+    ended = MYPY.replace('exit "${STUB_STATUS:-0}"', "kill -TERM $$")
+    store.plant(typed.bin_dir / "mypy", ended)
+    assert typed(CLEAN) == Run(
+        143,
+        "",
+        f"{TASK}: mypy exited 143: it could not judge every file, and says why above\n",
+    )
+
+
 def test_mypy_s_errors_are_printed_with_its_output(typed: Typed) -> None:
     """What mypy writes on stderr is in the output, where the findings point."""
     done = typed(CLEAN, STUB_OUT=ERROR, STUB_ERR="mypy: stopped", STUB_STATUS="1")
