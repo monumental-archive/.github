@@ -223,11 +223,6 @@ the default, and its block. A batch has six lanes at most.
   it by the session id the note gives. A turn GitHub began (Auto-fix)
   sends no note: read the lane's session when its pull request shows
   a push you did not ask for.
-- A cloud lane does not hold its machine for a long run. Where its
-  issue's Done when names a post-merge run that is a search or a
-  mutation run (the deep tests, the mutation workflow), you dispatch
-  it after the merge and quote it on the issue. Any other post-merge
-  run is the lane's, as for a lane on this machine.
 - No agents: no background agent and no subagent fan-out, by you or by a
   lane.
 - One lane per session, one issue per lane, one pull request per issue.
@@ -359,8 +354,9 @@ body. A defect outside your files, or one whose fix changes
 behaviour in a way your issue does not decide, is reported and never
 fixed here, however small.
 
-After the merge: if the Done when names a post-merge run in this
-repository, run it right after the merge and quote it on the issue.
+After the merge: if the issue names a run in this repository that
+has to be dispatched, dispatch it, and you are done. Do not wait for
+it or quote it: a red run is a new issue.
 ```
 
 A cloud lane's prompt ends with this text as well, the blank filled
@@ -404,11 +400,6 @@ Reporting: you cannot message the orchestrator. Your report, a fork,
 a blocker or a new defect is the last message of your turn, in your
 own session, and you end the turn there: the orchestrator reads it.
 Ask the user nothing.
-
-After the merge: a post-merge run that is a search or a mutation run
-(the deep tests, the mutation workflow) is the orchestrator's, which
-dispatches it and quotes it: this machine does not wait hours for a
-run. Any other you dispatch, wait for and quote on the issue.
 ```
 
 - A pull request from a lane whose report does not say it has read
@@ -418,9 +409,10 @@ run. Any other you dispatch, wait for and quote on the issue.
 - A worker's report is a report, not proof: read the diff before
   recording anything as done.
 - Hold an issue's close for a post-merge run only where the run itself
-  is the deliverable, not a check on the change. Otherwise the pull
-  request carries `Closes #N`, and a red in that run is a new issue,
-  never a reopen.
+  is the deliverable, not a check on the change: you read that run and
+  close the issue on it, and no lane waits for it. Otherwise the pull
+  request carries `Closes #N`, nobody waits for the run, and a red in
+  it is a new issue, never a reopen.
 
 ## Commits, branches and pull requests
 
@@ -657,13 +649,13 @@ Runtime failures, audit reds and discoveries.
 - Review the title and body as the commit they become, and every
   commit's signature and sign-off (verified on GitHub, sign-off equal to
   author), before you arm.
-- An issue's Done when is met by its pull request's own CI, plus any
-  post-merge run in this repository the issue names, which the lane runs
-  and quotes on the issue right after merge. A bullet that waits on a
-  release, a tag, a bump, a lab run or another repository is not a
-  proof: where it would be a log read, the mechanism should assert it
-  instead, and a diff that leaves it as a read goes back to the lane.
-  There is no proof ledger.
+- An issue's Done when is met by its pull request's own CI, and by a
+  post-merge run in this repository only where that run is the
+  deliverable, which you read. A bullet that waits on a release, a
+  tag, a bump, a lab run or another repository is not a proof: where
+  it would be a log read, the mechanism should assert it instead, and
+  a diff that leaves it as a read goes back to the lane. There is no
+  proof ledger.
 - Read the diff for additions too: a new pin, gate task, tree-wide rule
   or exception that the issue's "What this adds" line does not name is a
   fork, routed as forks are, before you arm.
@@ -705,9 +697,9 @@ Runtime failures, audit reds and discoveries.
 ## Sequence
 
 - Proof routes, in the issue: its own CI and tests; a post-merge run in
-  this repository, by the lane; a change to a consumer's own file is
-  that repository's own pull request, proven by its CI. No lab release
-  is a step or a gate.
+  this repository, read by you, where the run is the deliverable; a
+  change to a consumer's own file is that repository's own pull
+  request, proven by its CI. No lab release is a step or a gate.
 - Renovate moves every repository's canon pin once a tag exists. A canon
   release that changes a consumer's own file reds that bump: the lane
   makes the hand-made bump (pin and file change, one commit).

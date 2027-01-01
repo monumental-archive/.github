@@ -396,11 +396,13 @@ each with the reason recorded.
   case. A release, a tag, a Renovate bump, a lab run or another
   repository's run is never a Done-when bullet: each later runs the
   assertion for free, and a red one is a new issue.
-- A proof in this repository that exists only after merge (a push-only
+- A run in this repository that exists only after merge (a push-only
   job, a dispatched audit, a scheduled workflow run by dispatch, an
-  audit going green after an owner step) is a Done-when bullet: the lane
-  runs it right after merge, quotes it on the issue, and the issue
-  closes then.
+  audit going green after an owner step) is a Done-when bullet only
+  where the run itself is the deliverable: the orchestrator reads it,
+  and the issue closes then. Any other is named in Decided build as
+  the run the lane dispatches after merge. Nobody waits for it, the
+  issue closes on the merge, and a red one is a new issue.
 - Every proof line is runnable when it is written: it names the command
   or the run that produces it. A proof that waits on a figure nobody
   prints, or a mechanism nobody has adopted, is not proof; it is missing
@@ -409,11 +411,11 @@ each with the reason recorded.
   the fix and passes after, named here", or names the file the logic
   lives in when no test can reach it.
 - Proof route, named per issue: its own CI and tests (the default); a
-  post-merge run in this repository, by the lane (above); a change to a
-  consumer's own file is that repository's own pull request, proven by
-  its CI. A lab release is never a step or a gate: cut one only when the
-  change is specific to a class the canon does not ship, as an exercise,
-  not a proof.
+  post-merge run in this repository, where the run is the deliverable
+  (above); a change to a consumer's own file is that repository's own
+  pull request, proven by its CI. A lab release is never a step or a
+  gate: cut one only when the change is specific to a class the canon
+  does not ship, as an exercise, not a proof.
 - Owner steps (release merges, settings writes, web forms) are listed
   apart from the session's work, each with its exact command or click,
   so a cold session does not stall on a refusal.
