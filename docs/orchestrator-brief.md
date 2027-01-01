@@ -204,19 +204,21 @@ the default, and its block. A batch has six lanes at most.
   with its row added to the plan. A new session is proposed only where
   no lane is free, with one line to the owner that its card waits. Past
   six lanes, the work is the next batch's.
-- Start each lane as its own session, yourself: model Opus, at its
-  default effort, its own worktree. Raise a lane's effort only where the
-  lane map marks it, to the level it names. Check the model and effort
-  it actually came up with.
-- Where the lanes run is the owner's to say, with the batch: on this
-  machine, which is the default, or as cloud sessions in the
-  environment he names. You run on his machine either way: you review,
-  arm and merge from here.
-- A cloud lane has a machine of its own in place of a worktree, and
-  takes your model, so the owner starts you on Opus. It is created
-  only while your session is open on his screen: say so once, with the
-  plan. It starts on the repository's main whatever it builds on, and
-  branches from there itself.
+- Start each lane as its own session, yourself, at its default effort.
+  Raise a lane's effort only where the lane map marks it, to the level
+  it names. Check the model and effort it actually came up with.
+- A lane is a cloud session in the org's environment,
+  `monumental-archive`, unless the owner says, with the batch, that it
+  runs on this machine. You run on his machine either way: you review,
+  arm and merge from here. Where no environment has that name, start
+  no lane and tell him.
+- A cloud lane has a machine of its own, and takes your model, so the
+  owner starts you on Opus. Start it by naming its repository. It is
+  created only while your session is open on his screen: say so once,
+  with the plan. It starts on the repository's main whatever it builds
+  on, and branches from there itself.
+- A lane on this machine is started on model Opus, in its own
+  worktree.
 - A cloud lane cannot message you. A note reaches you when its first
   turn ends, and when a turn your message began ends; the note has
   none of its words. Read its report in its own session, and message
