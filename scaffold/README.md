@@ -125,7 +125,9 @@ it and never will; see the entry below.
   service: the belt reads `compilerOptions.types` from each tracked
   `tsconfig.json`, and a project whose types hold `node` has the rule
   off for the files it lists (#2116, #2490). Declare Node's types in
-  the tsconfig and write nothing here.
+  the tsconfig and write nothing here. The smoke file of a `wasm-npm`
+  crate needs no tsconfig: the belt reads from the publish stub that a
+  release starts it with node (#3976).
 
 - `.github/canon.toml` — the repository's values, above
 
@@ -382,7 +384,8 @@ inside an `h2` as that version's section, so an invented heading naming
 one refuses the release — #742, and `lint:release-stub` requires the
 file wherever `release.yml` exists), `CITATION.cff` where citable —
 rendered by `fix:citation` from `REUSE.toml`, and required by
-`lint:citation` wherever the stub passes `mint-doi: true` (#316) —
+`lint:citation` where the stub passes `mint-doi: true` (#316) and
+refused by it everywhere else (#3886) —
 `REUSE.toml` + `README-badges.md` for the badge surface.
 
 `SECURITY-INSIGHTS.yml` is the master of every repository's security

@@ -1,7 +1,9 @@
 """Table tests for CITATION.cff's render and reader, belt/citation.py (#316, #2191).
 
 Each row plants a repository, stands in it, calls the command's `main`
-in this process and asserts its status and every line it prints. Each
+in this process and asserts its status and every line it prints. A
+repository whose release mints no DOI is skipped (#3886), and every other
+row's has a workflow that mints one. Each
 absent field says which, never a mute exit 1 (#911); the licence is
 the one the badge shield states (#1589); the human and stamped fields
 of a committed CITATION.cff are kept, and the canon's own stamped file
@@ -19,10 +21,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import citation, decoded, tracked
+from belt import citation, decoded, findings, tracked
 from tests.support import shared as support
 from tests.support.answering import Answer, answering
-from tests.support.citation import DATE, Repo, run
+from tests.support.citation import DATE, MINT, PUBLISHING, WORKFLOW, Repo, run
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -92,14 +94,26 @@ def rendered(**fields: str) -> list[str]:
 
 
 @pytest.fixture
-def repo(tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch) -> Repo:
-    """Give each row its own repository.
+def bare(tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch) -> Repo:
+    """Give the row its own repository, with no file.
 
     Returns:
         The row's Repo.
 
     """
     return Repo(tmp_path, env, monkeypatch)
+
+
+@pytest.fixture
+def repo(bare: Repo) -> Repo:
+    """Give the row its own repository, whose release mints a DOI.
+
+    Returns:
+        The row's Repo, its workflow tracked and not committed.
+
+    """
+    bare.plant({WORKFLOW: MINT}, commit=False)
+    return bare
 
 
 def refused(capfd: pytest.CaptureFixture[str], repo: Repo, *want: str) -> None:
@@ -118,7 +132,73 @@ def ok_line(licence: str = "0BSD", person: str = "A Maintainer") -> list[str]:
     return [f"{TASK}: rendered CITATION.cff (licence {licence}, author {person})"]
 
 
-# No source: a named skip.
+# Nothing mints a DOI: a citation does not belong (#3886).
+SKIPPED = [f"{TASK}: no mint-doi request, skipped"]
+
+
+@pytest.mark.parametrize(
+    "workflow",
+    [
+        pytest.param({}, id="no workflow"),
+        pytest.param({WORKFLOW: PUBLISHING}, id="a release with no DOI"),
+        pytest.param(
+            {WORKFLOW: MINT.replace("true", "false")}, id="a DOI refused by name"
+        ),
+    ],
+)
+def test_a_tree_that_mints_nothing_gets_no_citation(
+    workflow: dict[str, str], capfd: pytest.CaptureFixture[str], bare: Repo
+) -> None:
+    """Every source there and no DOI to cite: nothing written (fails before)."""
+    bare.plant({"REUSE.toml": SOURCES} | workflow)
+    assert run(capfd) == (0, SKIPPED, [])
+    assert not (bare.root / "CITATION.cff").exists()
+
+
+def test_a_tracked_citation_is_no_reason_to_write_one(
+    capfd: pytest.CaptureFixture[str], bare: Repo
+) -> None:
+    """A citation nothing mints for is lint:citation's to report: left alone."""
+    bare.plant({"REUSE.toml": SOURCES, "CITATION.cff": "title: Mine\n"})
+    assert run(capfd) == (0, SKIPPED, [])
+    assert bare.cff() == ["title: Mine"]
+
+
+def test_an_untracked_workflow_mints_nothing(
+    capfd: pytest.CaptureFixture[str], bare: Repo
+) -> None:
+    """A minting workflow git does not track is not the tree's (#2013)."""
+    bare.plant({"REUSE.toml": SOURCES, WORKFLOW: MINT})
+    bare.git("rm", "-q", "--cached", "--", WORKFLOW)
+    assert run(capfd) == (0, SKIPPED, [])
+
+
+def test_each_minting_workflow_is_named_in_order(bare: Repo) -> None:
+    """Each tracked workflow that mints, and no other."""
+    workflows = ".github/workflows"
+    bare.plant({
+        f"{workflows}/c.yaml": MINT,
+        f"{workflows}/b.yml": PUBLISHING,
+        f"{workflows}/a.yml": MINT,
+    })
+    assert citation.minting() == [f"{workflows}/a.yml", f"{workflows}/c.yaml"]
+
+
+def test_a_workflow_that_does_not_read_is_a_refusal(bare: Repo) -> None:
+    """The loader's words, the workflow its subject, status 2, no skip."""
+    bare.plant({"REUSE.toml": SOURCES, WORKFLOW: MINT})
+    (bare.root / WORKFLOW).write_bytes(b"\xff")
+    with pytest.raises(findings.RefusedError) as refused:
+        citation.main([])
+    assert (refused.value.subject, str(refused.value), refused.value.status) == (
+        WORKFLOW,
+        "not UTF-8: byte 0 cannot be decoded",
+        2,
+    )
+    assert not (bare.root / "CITATION.cff").exists()
+
+
+# No source: said, and nothing written.
 def test_no_reuse_is_skipped(capfd: pytest.CaptureFixture[str], repo: Repo) -> None:
     """Nothing to derive from: said, exit 0, nothing written."""
     assert run(capfd) == (0, [f"{TASK}: no REUSE.toml, nothing to derive from"], [])

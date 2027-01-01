@@ -50,8 +50,9 @@ written for two moments: wiring a repository in, and a release going wrong.
    `canon`, the scopes the canon writes, itself, so a list need not name
    them. If the repository is citable (its release stub passes
    `mint-doi: true`), render `CITATION.cff` with `mise run fix:citation`
-   — derived from `REUSE.toml`, enforced by `lint:citation`, never
-   hand-filled (#316). Copy `CHANGELOG.md` to the root too: the release
+   once that stub is tracked — derived from `REUSE.toml`, enforced by
+   `lint:citation`, never hand-filled (#316), and refused in a repository
+   that mints none (#3886). Copy `CHANGELOG.md` to the root too: the release
    path derives its notes into a root changelog and refuses when there
    is none, on `main`, after the merge (#742). Take the stub
    **verbatim** rather than writing a preamble — the deriver reads a
@@ -86,7 +87,7 @@ written for two moments: wiring a repository in, and a release going wrong.
    | `rust-binary` | `binary-targets`, `binary-smoke-test` | `rust`, `cargo-auditable` |
    | `go-binary` | `go-targets`, `go-smoke-test` | `go` |
    | `oci-image` | `dockerfile`, `context`, `smoke-test`, and `binary-crate` **or** `prepare` | `rust`, `cargo-auditable` when either is declared |
-   | `wasm-npm` | `crate-dir`, `npm-scope` | `rust`, `aqua:rustwasm/wasm-pack`, `node` |
+   | `wasm-npm` | `crate-dir`, `npm-scope` | `rust`, `aqua:rustwasm/wasm-pack`, `node`, `wasm-bindgen` (must equal the crate `Cargo.lock` holds), `binaryen` (its program is `wasm-opt`) |
    | `pgrx-extension` | `extension-crate-dir`, `pg-majors`, `extension-smoke-test` | `rust`, `cargo:cargo-pgrx` (must equal the pgrx crate dep, under that key), `cargo-auditable` |
    | `source-archive` | none — the artifact is the tagged tree itself | — |
 
@@ -100,6 +101,15 @@ written for two moments: wiring a repository in, and a release going wrong.
    refused together, and either way the compile runs in the caller's own
    mise-pinned toolchain — which is why the build inputs column is not
    empty for this class and once wrongly was (#775).
+
+   A `wasm-npm` repository pins every program its build starts, the two
+   wasm-pack starts itself among them (#3963): `wasm-bindgen`
+   (`github:wasm-bindgen/wasm-bindgen`) and `binaryen`
+   (`github:WebAssembly/binaryen`), which brings `wasm-opt`. It pins the
+   `wasm-bindgen` crate exactly in its manifest
+   (`wasm-bindgen = "=<version>"`), as a pgrx repository pins `pgrx`:
+   wasm-pack refuses a tool at another version than the crate's, and the
+   org's Renovate preset moves the two in one pull request.
 
    A `wasm-npm` crate holds a smoke file, `tests/smoke.mjs` under its
    `crate-dir`, or the class refuses it before the build (#3962). The
@@ -238,18 +248,21 @@ That is the whole wiring.
   `change-owners`-scoped token; revoke it after).
 
 - **npm**: packages are scoped `@monumental-archive/...` (`npm-scope`
-  input). First publish is manual: `wasm-pack build --release --scope
-  monumental-archive <crate>`, then `npm publish --access public` from
-  `pkg/`. Then package Settings: Trusted Publisher (org / repo /
-  `publish.yml` / `publish`, allow `npm publish`) and "Require 2FA and
-  disallow tokens".
+  input). First publish is manual: `wasm-pack build --release --mode
+  no-install --scope monumental-archive <crate>`, then `npm publish
+  --access public` from `pkg/`. Then package Settings: Trusted Publisher
+  (org / repo / `publish.yml` / `publish`, allow `npm publish`) and
+  "Require 2FA and disallow tokens".
 
 - **Zenodo**: `ZENODO_TOKEN` is an organisation secret readable by all
   organisation repositories — one production token (scopes
   `deposit:write` and `deposit:actions`), never per-repo tokens and no
   per-repo grant step. State `mint-doi = true`
-  in `canon.toml`'s `publish.yml` table, and render `CITATION.cff` first
-  (`fix:citation` — the record's licence and creators come from it).
+  in `canon.toml`'s `publish.yml` table, `git add` the `publish.yml` that
+  `mise run fix:canon-files` writes, and render `CITATION.cff` in the
+  same change (`mise run fix:citation`, which writes one only where a
+  tracked workflow mints — the record's licence and creators come from
+  it).
   The pipeline mints the DOI **after** the release publishes — never
   the flip-switch webhook integration (no token auth). There is no
   sandbox lever (#316): every mint is a real, permanent record, the

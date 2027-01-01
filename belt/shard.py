@@ -45,9 +45,11 @@ runner deals its own population through `dealt`, which refuses an empty
 one: a listing that names no unit is not a suite with nothing in it
 (#3074). The TypeScript property runner alone deals no units: each of
 its shards runs every file at a share of the runs (#3057).
-ORG_SHARD_TIMES names the file the default branch's last push kept,
-`{task: {unit: seconds}}` (`times`); every row of a run reads the same
-file, so every shard computes the same deal.
+ORG_SHARD_TIMES names the file of the times the default branch's last
+push kept, `{task: {unit: seconds}}` (`times`). The gate's plan job takes
+them once and keeps them as the run's own artifact, which every row reads,
+so every shard computes the same deal whatever another run saves or
+deletes meanwhile (#3970).
 
 THE UNION IS THE POPULATION. `hold(directory, counts)`, which `belt
 gate-shard union` calls for each platform, reads every report the rows
@@ -226,7 +228,7 @@ def times(task: str) -> dict[str, float]:
 
     Returns:
         Each unit's seconds; none where the variable is unset or empty,
-        or names no file: the default branch has kept none yet.
+        or names no file: the gate's plan found none to hand its rows.
 
     """
     where = os.environ.get(TIMES)

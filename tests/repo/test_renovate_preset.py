@@ -70,6 +70,10 @@ ICU = "unicode-org/icu"
 # it compares, whatever crates.io carries (#1867).
 PGRX = "https://github.com/pgcentralfoundation/pgrx"
 
+# What Renovate reports for the crate, and what it makes of the tool's
+# `github:wasm-bindgen/wasm-bindgen` pin (#3963).
+WASM_BINDGEN = "https://github.com/wasm-bindgen/wasm-bindgen"
+
 POSTGRES_FIVE = """\
 [tools]
 rust = ["1.95.0", "1.94.1"]
@@ -260,8 +264,8 @@ def test_postgres_major_disabled(name: str) -> None:
     assert len(off) == 1
 
 
-def pgrx_groups(rules: list[object]) -> list[str]:
-    """Collect the groupName of every rule keyed on pgrx's source.
+def source_groups(rules: list[object], source: str) -> list[str]:
+    """Collect the groupName of every rule keyed on one source repository.
 
     Returns:
         One entry per matching rule, in preset order.
@@ -274,37 +278,43 @@ def pgrx_groups(rules: list[object]) -> list[str]:
     for raw in rules:
         r = decoded.as_object(raw, "packageRules[]")
         urls = decoded.as_array(r.get("matchSourceUrls", []), "matchSourceUrls")
-        if PGRX in urls:
+        if source in urls:
             groups.append(decoded.as_str(r.get("groupName", ""), "groupName"))
     if not groups:
-        raise AssertionError(f"default.json: no packageRule matches the source {PGRX}")
+        raise AssertionError(
+            f"default.json: no packageRule matches the source {source}"
+        )
     return groups
 
 
-# pgrx's packages release together, so they move as one set (#1867).
-def test_pgrx_grouped_by_source() -> None:
-    """Exactly one rule matches pgrx's source, and it groups as pgrx."""
+# A crate and the tool held to its version move as one set: pgrx's (#1867)
+# and wasm-bindgen's (#3963).
+SOURCES = pytest.mark.parametrize(
+    ("source", "group"), [(PGRX, "pgrx"), (WASM_BINDGEN, "wasm-bindgen")]
+)
+
+
+@SOURCES
+def test_grouped_by_source(source: str, group: str) -> None:
+    """Exactly one rule matches the source, and it groups under its name."""
     raw = decoded.as_array(preset()["packageRules"], "packageRules")
-    assert pgrx_groups(raw) == ["pgrx"]
+    assert source_groups(raw, source) == [group]
 
 
-def test_pgrx_rule_removed_is_refused() -> None:
+@SOURCES
+def test_source_rule_removed_is_refused(source: str, group: str) -> None:
     """Planted: the preset without the rule reds, by name."""
     raw = decoded.as_array(preset()["packageRules"], "packageRules")
     kept = [
         r
         for r in raw
-        if PGRX
-        not in decoded.as_array(
-            decoded.as_object(r, "packageRules[]").get("matchSourceUrls", []),
-            "matchSourceUrls",
-        )
+        if decoded.as_object(r, "packageRules[]").get("groupName") != group
     ]
     assert len(kept) == len(raw) - 1
     with pytest.raises(
-        AssertionError, match=r"no packageRule matches the source .*/pgrx$"
+        AssertionError, match=rf"no packageRule matches the source {source}$"
     ):
-        pgrx_groups(kept)
+        source_groups(kept, source)
 
 
 # The settings every repository takes, and the environment it includes.
