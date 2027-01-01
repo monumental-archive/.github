@@ -51,16 +51,26 @@ member's `rust-version` is EXACTLY the higher of:
   request against that file. Ubuntu's LTS ships below what the org's
   dependencies already need, and its versioned `rustc-1.xx` packages make
   "the Ubuntu rustc" ambiguous.
-- THE HIGHEST `rust-version` DECLARED by a non-member package the member
-  reaches through NORMAL AND BUILD edges of the locked graph — cargo's own
-  `resolve`, with the gate's features (CLIPPY_FEATURES) so an optional
-  dependency the gate compiles is reached and one it never enables is not.
-  Dev edges are not followed, as the compile below follows none: a consumer
-  never builds a crate's test harness. Edges are followed by package id,
-  so a renamed dependency counts as the package it is, and on every
-  target, because a platform-conditional dependency is still part of the
-  promise to the users of that platform. A member reached through another
-  member contributes that member's dependencies, never its own number.
+- THE HIGHEST `rust-version` DECLARED by a non-member package a build of
+  the member compiles, itself or its build scripts: what `cargo tree`
+  lists for it over NORMAL AND BUILD edges, with the features the
+  compile below gives it: the gate's (CLIPPY_FEATURES), or a pgrx
+  extension's own major. Dev edges are not asked for, as the compile below
+  follows none: a consumer never builds a crate's test harness. Every
+  target is, because a platform-conditional dependency is still part of
+  the promise to the users of that platform. The tree names a renamed
+  dependency as the package it is, and lists a member reached through
+  another beside that member's dependencies: those count, and the
+  member's own number never does.
+
+THE TREE SAYS WHAT IS BUILT, AND NOT THE LOCKED GRAPH (#4000). The graph
+`cargo metadata` prints, its `resolve`, is the one cargo locks: unified
+across the workspace, and holding an optional dependency that is off
+where a feature that is on names it weakly (`dep?/feature`). Which crates
+a build compiles cargo decides after that, and only `cargo tree` prints
+it. A walk of the locked graph reached five crates no build of
+release-lab's `lab-cli` compiles, and took its number from one of them.
+What each package declares is still `cargo metadata`'s to say.
 
 Exactly, not at most or at least: an inequality is a number someone still
 picks, and picking is how the numbers above happened. A crate's own code
@@ -110,7 +120,14 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from belt import findings, gate_surface, rust_api, rust_task, typed_std
+from belt import (
+    cargo_workspace,
+    findings,
+    gate_surface,
+    rust_api,
+    rust_task,
+    typed_std,
+)
 from belt.decoded import (
     UndecodableError,
     as_array,
@@ -122,7 +139,8 @@ from belt.decoded import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping, Sequence
+    from collections import Counter
+    from collections.abc import Callable, Collection, Mapping, Sequence
     from pathlib import Path
 
     from belt.gate_surface import Crate
@@ -136,12 +154,6 @@ FLOOR_KEY = "debian_stable_rustc"
 DEBIAN_RUSTC = re.compile(
     r"(?:[0-9]+:)?([0-9]{1,9})\.([0-9]{1,9})\.[0-9]+(?:[+~-][^\s]*)?"
 )
-
-# The kinds cargo metadata gives a dependency edge. `null` is a normal
-# dependency; a kind outside these is one cargo grew, and following or
-# dropping it unseen would change every derived number silently.
-FOLLOWED_KINDS = (None, "build")
-KNOWN_KINDS = (None, "build", "dev")
 
 # A `rust-version` is a bare partial version — major.minor or
 # major.minor.patch — and cargo rejects anything else in the manifest. A
@@ -158,7 +170,7 @@ class Package:
     version: str
     # The declared minimum, "" where the package declares none.
     rust_version: str
-    # Cargo's package id, the key of its resolve graph.
+    # Cargo's package id, by which it names the workspace's members.
     id: str
     # Whether a registry may take it: cargo's `publish` key.
     publishes: bool
@@ -210,8 +222,11 @@ class Toolchain:
 class Inputs:
     """What one workspace's plan is made from."""
 
-    # cargo's account of the whole locked graph, decoded.
+    # cargo's account of every package the lock holds, decoded.
     metadata: dict[str, object]
+    # What cargo builds for one member, named by its spec, over normal and
+    # build edges: `cargo_workspace.tree`'s listing.
+    tree: Callable[[str], Counter[tuple[str, str]]]
     # `mise ls rust --json`, the bytes mise printed.
     listing: bytes
     # The canon's mise/rust-floor.toml.
@@ -373,111 +388,27 @@ def read_floor(table: dict[str, object]) -> Floor:
     return Floor((int(match.group(1)), int(match.group(2)), 0), debian)
 
 
-def followed(dep: dict[str, object], where: str) -> bool:
-    """Say whether one resolve edge is part of the promise.
+def derive(outside: Sequence[Package], floor: Floor) -> Derived:
+    """Derive one member's rust-version from the floor and what it is built with.
+
+    `outside` holds the non-member packages a build of it compiles: a
+    member reached through another lends it no number.
 
     Returns:
-        True when any of its kinds is normal or build, on any target.
+        The higher of the floor and the highest rust-version one of the
+        packages declares; the floor where they tie, since it holds the
+        number regardless.
 
     Raises:
-        UndecodableError: the edge carries no kinds, or one cargo did not
-            have when this was written.
-
-    """
-    listed = as_array(dep.get("dep_kinds"), f"{where}.dep_kinds")
-    if not listed:
-        raise UndecodableError(f"{where}.dep_kinds is empty")
-    kinds = [
-        as_object(raw, f"{where}.dep_kinds[{index}]").get("kind")
-        for index, raw in enumerate(listed)
-    ]
-    for index, kind in enumerate(kinds):
-        if kind not in KNOWN_KINDS:
-            raise UndecodableError(
-                f"{where}.dep_kinds[{index}].kind {kind!r} is not one this reads"
-            )
-    return any(kind in FOLLOWED_KINDS for kind in kinds)
-
-
-def graph(metadata: object) -> tuple[dict[str, Package], dict[str, list[str]]]:
-    """Read every package and the normal and build edges between them.
-
-    Returns:
-        Each package by id, and each package id mapped to the ids its
-        normal and build dependencies resolve to.
-
-    Raises:
-        UndecodableError: the document is not that shape, naming where —
-            including a document with no resolve graph, which is what
-            `cargo metadata --no-deps` gives.
-
-    """
-    doc = as_object(metadata, "cargo metadata")
-    packages = {pkg.id: pkg for pkg in packages_of(doc)}
-    resolve = doc.get("resolve")
-    if resolve is None:
-        raise UndecodableError(
-            "no resolve graph: the dependencies were not read (--no-deps?)"
-        )
-    edges: dict[str, list[str]] = {}
-    nodes = as_array(as_object(resolve, "resolve").get("nodes"), "resolve.nodes")
-    for index, raw in enumerate(nodes):
-        where = f"resolve.nodes[{index}]"
-        node = as_object(raw, where)
-        out = edges.setdefault(as_str(node.get("id"), f"{where}.id"), [])
-        for at, dep_raw in enumerate(as_array(node.get("deps"), f"{where}.deps")):
-            dep = as_object(dep_raw, f"{where}.deps[{at}]")
-            if followed(dep, f"{where}.deps[{at}]"):
-                out.append(as_str(dep.get("pkg"), f"{where}.deps[{at}].pkg"))
-    return packages, edges
-
-
-def reached(start: str, edges: dict[str, list[str]]) -> set[str]:
-    """Walk the normal and build edges out of one package.
-
-    Returns:
-        Every package id reachable from start, start itself excluded.
-
-    """
-    seen: set[str] = set()
-    todo = [start]
-    while todo:
-        for dep in edges.get(todo.pop(), []):
-            if dep not in seen and dep != start:
-                seen.add(dep)
-                todo.append(dep)
-    return seen
-
-
-def derive(
-    start: str,
-    packages: dict[str, Package],
-    edges: dict[str, list[str]],
-    floor: Floor,
-) -> Derived:
-    """Derive one member's rust-version from the floor and its graph.
-
-    `packages` holds the non-member packages only: a member reached
-    through another contributes its dependencies, never its own number.
-
-    Returns:
-        The higher of the floor and the highest rust-version a non-member
-        package reached through normal and build edges declares; the
-        floor where they tie, since it holds the number regardless.
-
-    Raises:
-        UndecodableError: a reached package declares a rust-version that
-            is not a bare version, which cargo would not have accepted.
+        UndecodableError: a package declares a rust-version that is not a
+            bare version, which cargo would not have accepted.
 
     """
     best: Package | None = None
     best_version = floor.version
-    # Walked in name order so that, of two dependencies declaring the same
+    # Read in name order so that, of two dependencies declaring the same
     # highest number, the one named is the same on every run.
-    for pkg in sorted(
-        (packages[dep] for dep in reached(start, edges) if dep in packages),
-        key=Package.order,
-    ):
+    for pkg in sorted(outside, key=Package.order):
         if not pkg.rust_version:
             continue
         version = parse_version(pkg.rust_version)
@@ -502,7 +433,7 @@ def derive(
 
 
 def derivations(
-    metadata: object,
+    inputs: Inputs,
     workspace: list[Package],
     floor: Floor,
 ) -> list[str]:
@@ -516,13 +447,13 @@ def derivations(
         One line per publishing member whose rust-version differs from
         the one the rule derives, or that declares none, naming the
         derived number and why; and one per member that declares a
-        rust-version and does not publish. An UndecodableError from the
-        graph or a reached declaration passes through.
+        rust-version and does not publish. An UndecodableError from a
+        package or its declaration passes through, and so does cargo's
+        refusal to say what it builds.
 
     """
-    packages, edges = graph(metadata)
+    packages = packages_of(inputs.metadata)
     ours = {pkg.id for pkg in workspace}
-    outside = {i: p for i, p in packages.items() if i not in ours}
     found: list[str] = []
     for pkg in workspace:
         if not pkg.publishes:
@@ -532,7 +463,8 @@ def derivations(
                     "not publish: it promises a minimum to nobody; remove the line",
                 )
             continue
-        want = derive(pkg.id, outside, edges, floor)
+        built = cargo_workspace.built(packages, inputs.tree(pkg.spec))
+        want = derive([dep for dep in built if dep.id not in ours], floor)
         if parse_version(pkg.rust_version) != want.version:
             said = (
                 f"declares rust-version {pkg.rust_version}"
@@ -700,15 +632,8 @@ def read_inputs(inputs: Inputs) -> tuple[list[Package], list[Toolchain]]:
         raise findings.RefusedError(str(bad), subject="`mise ls rust`") from bad
 
 
-def rule(
-    metadata: object,
-    workspace: list[Package],
-    floor_file: Path,
-    root: str,
-) -> None:
+def rule(inputs: Inputs, workspace: list[Package]) -> None:
     """Hold every workspace member to what the rule has it declare.
-
-    `root` is the workspace's manifest, the finding's subject (#2011).
 
     Raises:
         findings.RefusedError: a publishing member declares no number or
@@ -717,18 +642,18 @@ def rule(
 
     """
     try:
-        floor = read_floor(toml_file(floor_file))
+        floor = read_floor(toml_file(inputs.floor))
     except UndecodableError as bad:
-        raise findings.RefusedError(str(bad), subject=str(floor_file)) from bad
+        raise findings.RefusedError(str(bad), subject=str(inputs.floor)) from bad
     try:
-        found = derivations(metadata, workspace, floor)
+        found = derivations(inputs, workspace, floor)
     except UndecodableError as bad:
         raise findings.RefusedError(str(bad), subject="cargo metadata") from bad
     if found:
         raise findings.RefusedError(
             "a minimum is undeclared or differs from the one the rule derives",
             [*found, *rule_remedy()],
-            subject=root,
+            subject=inputs.root,
         )
 
 
@@ -755,7 +680,7 @@ def checks(inputs: Inputs, extensions: Sequence[tuple[Crate, int]]) -> Plan:
             unreadable,
             subject=inputs.root,
         )
-    rule(inputs.metadata, workspace, inputs.floor, inputs.root)
+    rule(inputs, workspace)
     majors = {crate.spec: major for crate, major in extensions}
     harnesses = {
         crate.spec for crate in gate_surface.surface(inputs.metadata) if crate.harness

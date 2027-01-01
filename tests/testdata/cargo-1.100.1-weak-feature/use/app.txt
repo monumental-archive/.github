@@ -1,0 +1,3 @@
+app v0.1.0 (/scratch/app)
+dep v0.1.0 (/scratch/dep)
+other v0.1.0 (/scratch/other)

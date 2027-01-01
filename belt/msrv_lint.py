@@ -35,7 +35,6 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from belt import (
     cargo_workspace,
-    decoded,
     findings,
     gate_surface,
     msrv_plan,
@@ -50,6 +49,7 @@ from belt.skipped import skipped
 from belt.tree import MISE
 
 if TYPE_CHECKING:
+    from collections import Counter
     from collections.abc import Mapping, Sequence
 
 TASK = "lint:msrv"
@@ -60,15 +60,31 @@ def say(line: str) -> None:
     workflow_command.say(f"{TASK}: {line}")
 
 
+def built_with(major: int | None) -> list[str]:
+    """Take the feature words one member is compiled with, and derived by.
+
+    A crate with feature flags of its own gets them INSTEAD of the
+    gate's, never as well: they contradict each other. `major` is the
+    Postgres a pgrx extension is built at, None for every other crate.
+    What is promised is what is compiled, so `cargo tree` and `cargo
+    check` are both asked with these (#4000).
+
+    Returns:
+        The words.
+
+    """
+    if major is None:
+        return features()
+    return ["--no-default-features", "--features", f"pg{major}"]
+
+
 def check(each: msrv_plan.Check, root: str, prepared: Mapping[str, str]) -> int:
     """Compile one group at the toolchain it names, at its pgrx major.
 
-    A crate with feature flags of its own gets them INSTEAD of the
-    gate's, never as well: they contradict each other. A pgrx group is
-    `--no-default-features --features pgNN` at its one major, compiled
-    in a subshell holding that major's ICU headers and Postgres (#1774,
-    #1940); the rest compile with the gate's own features, a cargo-fuzz
-    harness with `--cfg fuzzing` too, as cargo-fuzz builds it (#2093). A
+    The features are `built_with`'s. A pgrx group is compiled in a
+    subshell holding its one major's ICU headers and Postgres (#1774,
+    #1940), and a cargo-fuzz harness with `--cfg fuzzing` too, as
+    cargo-fuzz builds it (#2093). A
     red compile is at the DERIVED number, which the plan has already
     held each promise to, so msrv_plan.py says what that means (#1850)
     and the remedy never reads as "raise the promise"; the status stays
@@ -78,11 +94,6 @@ def check(each: msrv_plan.Check, root: str, prepared: Mapping[str, str]) -> int:
         cargo's status.
 
     """
-    if each.major is None:
-        own, major = features(), None
-    else:
-        own = ["--no-default-features", "--features", f"pg{each.major}"]
-        major = str(each.major)
     say(f"compiling at {each.toolchain}: {' '.join(each.specs)}")
     argv = [
         pinned.toolchain("cargo"),
@@ -90,11 +101,11 @@ def check(each: msrv_plan.Check, root: str, prepared: Mapping[str, str]) -> int:
         "--locked",
         "--manifest-path",
         root,
-        *own,
+        *built_with(each.major),
         *(flag for spec in each.specs for flag in ("-p", spec)),
     ]
     status = rust_task.at_major(
-        major,
+        None if each.major is None else str(each.major),
         argv,
         {
             **prepared,
@@ -111,11 +122,15 @@ def planned(root: str, listing: bytes) -> tuple[msrv_plan.Plan, list[int]]:
     """Read one workspace and plan its checks.
 
     `cargo fetch --locked` first, the lint:rust precedent, so nothing
-    after it downloads. The whole locked graph, not --no-deps:
+    after it downloads. Every package the lock holds, not --no-deps:
     msrv_plan.py derives each promise from what the dependencies declare
-    (#1850), resolved with the gate's features, so an optional
-    dependency the gate compiles is read and one it never enables is
-    not. `listing` is `mise ls rust --json`, read once for every root.
+    (#1850). Which of them a member is built with is `cargo tree`'s
+    answer, asked for each member that publishes, with the features it
+    is compiled with and for every target (#4000). The packages are read
+    with every feature on, whatever those are, so that none a tree lists
+    is missing from them: with a feature off, `cargo metadata` leaves out
+    what it alone needs (cargo 1.100.1). `listing` is `mise ls rust
+    --json`, read once for every root.
 
     Returns:
         The plan, and the majors its extensions are built at.
@@ -131,35 +146,27 @@ def planned(root: str, listing: bytes) -> tuple[msrv_plan.Plan, list[int]]:
         raise findings.RefusedError(
             f"{pinned.spelled(fetch)} exited {status}", status=status
         )
-    graph = [
-        pinned.toolchain("cargo"),
-        "metadata",
+    document = cargo_workspace.metadata([
         "--format-version",
         "1",
         "--locked",
         *at,
-        *features(),
-    ]
-    status, metadata = output(graph)
-    if status != 0:
-        raise findings.RefusedError(
-            f"{pinned.spelled(graph)} exited {status}", status=status
-        )
-    try:
-        document = decoded.load_json(metadata)
-    except decoded.UndecodableError as bad:
-        raise findings.RefusedError(
-            "cargo metadata did not give JSON", [str(bad)]
-        ) from bad
-    if not decoded.is_object(document):
-        raise findings.RefusedError(cargo_workspace.NOT_AN_OBJECT)
+        "--all-features",
+    ])
     # belt/pgrx_env.py says, once, which major each extension is built at:
     # its highest, the same major lint:pg-clippy and fix:rust build it
     # at (#813, #1795). A pgrx crate cannot be compiled with
     # --all-features, so its own major rides the plan rather than this
     # task guessing.
     pairs, majors = rust_task.pgrx_pairs(gate_surface.surface(document))
-    inputs = msrv_plan.Inputs(document, listing, MISE / "rust-floor.toml", root)
+    built_at = {crate.spec: major for crate, major in pairs}
+
+    def tree(spec: str) -> Counter[tuple[str, str]]:
+        asked = [*at, *built_with(built_at.get(spec))]
+        return cargo_workspace.tree([spec], "normal,build", "all", asked)
+
+    floor = MISE / "rust-floor.toml"
+    inputs = msrv_plan.Inputs(document, tree, listing, floor, root)
     return msrv_plan.checks(inputs, pairs), majors
 
 

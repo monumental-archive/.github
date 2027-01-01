@@ -6,8 +6,9 @@ process, standing in a planted git tree of two workspaces: the root `Cargo.toml`
 a cargo-fuzz crate was before #2930. `cargo`, `rustup` and `mise` are stubs on PATH:
 cargo answers `locate-project` with the manifest it was given, and
 `metadata` with the planted document for the `--manifest-path` it was
-given, and logs every call; mise lists one pinned rust, 1.85.0. The
-belt is the real one, and so are belt.rust_workspaces, belt.msrv_lint
+given, and `tree` with the crate it was asked for, and logs every call;
+mise lists one pinned rust, 1.85.0. The belt is the real one, and so are
+belt.rust_workspaces, belt.msrv_lint
 and belt.msrv_plan; gate_surface.py's `surface` stands in by
 monkeypatch and answers no extension. The floor is the canon's own
 mise/rust-floor.toml, 1.85.
@@ -51,6 +52,12 @@ printf '%s\n' "${line}" >> "${PLANT_LOG}"
 case $1 in
   locate-project) echo "$(pwd -P)/${where}" ;;
   metadata) cat "${PLANT_DIR}/${where//\//_}.json" ;;
+  tree)
+    spec="$*"
+    spec=${spec##* -p }
+    spec=${spec%% *}
+    echo "${spec/@/ v}"
+    ;;
   check) [[ ${where} != "${PLANT_REFUSE:-}" ]] || exit 101 ;;
 esac
 exit 0
@@ -90,11 +97,9 @@ def document(name: str, promise: str | None) -> str:
         "version": "0.1.0",
         "rust_version": promise,
     }
-    node: dict[str, object] = {"id": package["id"], "deps": []}
     doc: dict[str, object] = {
         "workspace_members": [package["id"]],
         "packages": [package],
-        "resolve": {"nodes": [node]},
     }
     return json.dumps(doc)
 

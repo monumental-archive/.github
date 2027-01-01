@@ -1,0 +1,3 @@
+both v0.1.0 (/scratch/both)
+devonly v4.0.0 (/scratch/devonly)
+heavy v1.0.0 (/scratch/heavy)

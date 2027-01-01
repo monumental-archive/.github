@@ -14,8 +14,9 @@ finding it carries.
 
 `PLANT_FAIL` names the one step that fails: `cargo-<subcommand>`,
 `mise-<what>`, `plan`, `pgrx-postgres` or `prepare`; `PLANT_GRAPH` is
-what cargo's graph read prints in place of its planted object, and
+what `cargo metadata` prints in place of its planted object, and
 `PLANT_PINS` what `mise ls` prints in place of an empty list.
+`PLANT_REFUSED` is the one member `cargo tree` ends 101 for, its line printed.
 
 GIT ENVIRONMENT IS SCRUBBED (#857), the belt's idiom.
 """
@@ -74,6 +75,11 @@ printf '%s\n' "${line}" >> "${PLANT_LOG}"
 [[ ${PLANT_FAIL:-} != "cargo-$1" ]] || exit 101
 planted='{"planted": true}'
 [[ $1 != metadata ]] || printf '%s\n' "${PLANT_GRAPH:-${planted}}"
+spec="$*"
+spec=${spec##* -p }
+spec=${spec%% *}
+[[ $1 != tree ]] || printf '%s\n' "${spec/@/ v}"
+[[ $1 != tree || ${spec} != "${PLANT_REFUSED:-}" ]] || exit 101
 exit 0
 """
 MISE_STUB = (
@@ -344,15 +350,13 @@ def test_one_group_compiles_at_its_toolchain_and_is_counted(
 def test_the_gates_features_are_clippy_features(
     planted: Planted, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """CLIPPY_FEATURES reaches every step that reads it."""
+    """CLIPPY_FEATURES reaches the compile, and not the read of the packages."""
     planted.env |= {"CLIPPY_FEATURES": "--features a"}
     planted.enter(monkeypatch)
     status = launcher.ended(lambda: msrv_lint.main([]))
     assert status == 0
     logged = planted.logged()
-    assert (
-        f"cargo metadata --format-version 1 --locked {ROOT} --features a" == logged[2]
-    )
+    assert logged[2] == METADATA
     check = f"cargo check --locked {ROOT} --features a -p plain@0.1.0 -p other@0.1.0"
     assert f"{check} {{1.85.0}}" == logged[5]
 
@@ -713,9 +717,9 @@ class Harness(Planted):
         ])
 
     def compiles(
-        self, monkeypatch: pytest.MonkeyPatch, **members: object
+        self, monkeypatch: pytest.MonkeyPatch, **members: dict[str, object]
     ) -> tuple[int, list[str]]:
-        """Run the task over members, each named with its `[package.metadata]`.
+        """Run the task over members, each named with what its package adds.
 
         Returns:
             Its status, and the log's `cargo check` lines past the flags
@@ -723,23 +727,36 @@ class Harness(Planted):
 
         """
         packages = [
-            crate(name, self.toolchain, metadata=table)
-            for name, table in members.items()
+            crate(name, self.toolchain, **more) for name, more in members.items()
         ]
         self.env["PLANT_GRAPH"] = json.dumps({
             "workspace_root": "/ws",
             "workspace_members": [package["id"] for package in packages],
             "packages": packages,
-            "resolve": {"nodes": [{"id": p["id"], "deps": []} for p in packages]},
         })
         self.enter(monkeypatch)
         monkeypatch.setattr(gate_surface, "surface", SURFACE)
         monkeypatch.setattr(msrv_plan, "checks", CHECKS)
         status = launcher.ended(lambda: msrv_lint.main([]))
-        head = f"cargo check --locked {ROOT} --all-features "
-        checks = [line for line in self.logged() if line.startswith("cargo check")]
-        assert all(line.startswith(head) for line in checks), checks
-        return status, [line.removeprefix(head) for line in checks]
+        head = f"cargo check --locked {ROOT} "
+        return status, [
+            line.removeprefix(head) for line in self.logged() if line.startswith(head)
+        ]
+
+    def trees(self) -> list[str]:
+        """Read what `cargo tree` was asked.
+
+        Returns:
+            Each call past the words every one has, in order.
+
+        """
+        head = (
+            "cargo tree --locked -e normal,build --target all --prefix none"
+            " --format {p} -p "
+        )
+        asked = [line for line in self.logged() if line.startswith("cargo tree")]
+        assert all(line.startswith(head) for line in asked), asked
+        return [line.removeprefix(head) for line in asked]
 
 
 @pytest.fixture
@@ -753,19 +770,24 @@ def harness(tmp_path: Path, env: support.Env, store: standins.Store) -> Harness:
     return Harness(tmp_path, env=env, store=store)
 
 
-MARKER = {"cargo-fuzz": True}
+# What a package adds: cargo-fuzz's marker, or what makes it an extension.
+MARKER: dict[str, object] = {"metadata": {"cargo-fuzz": True}}
+PGRX: dict[str, object] = {
+    "dependencies": [{"name": "pgrx"}],
+    "features": {"pg16": [], "pg17": []},
+}
 
 
 def test_a_marked_member_is_compiled_with_cfg_fuzzing(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The harness's compile has the cfg; the other members' has no RUSTFLAGS."""
-    status, compiles = harness.compiles(monkeypatch, a=None, parse=MARKER, b=None)
+    status, compiles = harness.compiles(monkeypatch, a={}, parse=MARKER, b={})
     assert status == 0
     at = f"{{{harness.toolchain}}}"
     assert compiles == [
-        f"-p a@0.1.0 -p b@0.1.0 {at}",
-        f"-p parse@0.1.0 {at} (--cfg fuzzing)",
+        f"--all-features -p a@0.1.0 -p b@0.1.0 {at}",
+        f"--all-features -p parse@0.1.0 {at} (--cfg fuzzing)",
     ]
     assert "RUSTFLAGS" not in os.environ
 
@@ -775,9 +797,59 @@ def test_a_workspace_with_no_marked_member_compiles_once(
     harness: Harness, monkeypatch: pytest.MonkeyPatch, last: str
 ) -> None:
     """No marker, or no fuzz crate at all: one compile, without the cfg."""
-    status, compiles = harness.compiles(monkeypatch, a=None, **{last: None})
+    status, compiles = harness.compiles(monkeypatch, a={}, **{last: {}})
     assert status == 0
-    assert compiles == [f"-p a@0.1.0 -p {last}@0.1.0 {{{harness.toolchain}}}"]
+    want = f"--all-features -p a@0.1.0 -p {last}@0.1.0 {{{harness.toolchain}}}"
+    assert compiles == [want]
+
+
+@pytest.mark.parametrize("features", ["--all-features", "--features x,y"])
+def test_cargo_is_asked_what_each_member_is_built_with(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, features: str
+) -> None:
+    """One `cargo tree` a member, with the features it is compiled with.
+
+    Those are CLIPPY_FEATURES, `--all-features` where it is unset, and a
+    pgrx extension's are its highest major's alone. The packages are read
+    with every feature on, whatever each member is asked with.
+    """
+    if features != "--all-features":
+        harness.env["CLIPPY_FEATURES"] = features
+    status, compiles = harness.compiles(monkeypatch, a={}, ext=PGRX, b={})
+    assert status == 0
+    pg = "--no-default-features --features pg17"
+    at = f"{{{harness.toolchain}}}"
+    assert compiles == [
+        f"{features} -p a@0.1.0 -p b@0.1.0 {at}",
+        f"{pg} -p ext@0.1.0 [-Iicu-pg17-sdk] {at}",
+    ]
+    assert harness.logged()[:3] == [PINS, FETCH, METADATA]
+    assert harness.trees() == [
+        f"a@0.1.0 {ROOT} {features}",
+        f"ext@0.1.0 {ROOT} {pg}",
+        f"b@0.1.0 {ROOT} {features}",
+    ]
+
+
+def test_a_tree_that_fails_for_one_member_refuses_the_workspace(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Cargo's status, and no number from the listing it printed in part.
+
+    What cargo does for a member that lacks a feature CLIPPY_FEATURES
+    names (101, cargo 1.100.1).
+    """
+    harness.env |= {"CLIPPY_FEATURES": "--features x", "PLANT_REFUSED": "b@0.1.0"}
+    status, compiles = harness.compiles(monkeypatch, a={}, b={}, c={})
+    assert (status, compiles) == (support.CARGO_FAILED, NONE)
+    assert capfd.readouterr() == (
+        "",
+        (
+            f"{TASK}: cargo tree --locked -e normal,build --target all --prefix none"
+            f" --format {{p}} -p b@0.1.0 {ROOT} --features x exited 101\n"
+        ),
+    )
+    assert [line.split()[0] for line in harness.trees()] == ["a@0.1.0", "b@0.1.0"]
 
 
 def test_a_marked_member_keeps_the_rustflags_it_had(
@@ -785,12 +857,12 @@ def test_a_marked_member_keeps_the_rustflags_it_had(
 ) -> None:
     """RUSTFLAGS=-Dwarnings set: the harness's has the cfg appended."""
     harness.env["RUSTFLAGS"] = "-Dwarnings"
-    status, compiles = harness.compiles(monkeypatch, a=None, parse=MARKER)
+    status, compiles = harness.compiles(monkeypatch, a={}, parse=MARKER)
     assert status == 0
     at = f"{{{harness.toolchain}}}"
     assert compiles == [
-        f"-p a@0.1.0 {at} (-Dwarnings)",
-        f"-p parse@0.1.0 {at} (-Dwarnings --cfg fuzzing)",
+        f"--all-features -p a@0.1.0 {at} (-Dwarnings)",
+        f"--all-features -p parse@0.1.0 {at} (-Dwarnings --cfg fuzzing)",
     ]
 
 

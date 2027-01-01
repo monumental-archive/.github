@@ -143,10 +143,35 @@ class Tree:
         if call.argv[1] == "fetch":
             return Answer(root.fetch)
         if call.argv[1] == "metadata":
-            assert call.argv[-len(self.features) :] == self.features
+            assert call.argv[-1] == "--all-features"
             document = json.dumps(root.workspace.document()).encode()
             return root.account or Answer(out=document)
+        if call.argv[1] == "tree":
+            return Answer(out=self.built(call, root).encode())
         return self.compile(call, root)
+
+    def flags(self, major: int | None) -> list[str]:
+        """Name the features a crate built at a major is compiled with.
+
+        Returns:
+            Its major's alone, or the gate's where it has none.
+
+        """
+        if major is None:
+            return self.features
+        return ["--no-default-features", "--features", f"pg{major}"]
+
+    def built(self, call: Call, root: Root) -> str:
+        """Write what `cargo tree` prints for the member it is asked for.
+
+        Returns:
+            The text.
+
+        """
+        (member,) = [p for p in root.workspace.members if p.spec == call.after("-p")]
+        flags = self.flags(member.majors[-1] if member.majors else None)
+        assert call.argv[-len(flags) :] == flags
+        return root.workspace.tree([member], "normal,build", "all")
 
     def compile(self, call: Call, root: Root) -> Answer:
         """Compile the group cargo is asked for, one the plan has left.
@@ -156,12 +181,9 @@ class Tree:
 
         """
         check, red = root.left.pop(0)
-        flags = self.features
-        if check.major is not None:
-            flags = ["--no-default-features", "--features", f"pg{check.major}"]
         named = [word for spec in check.specs for word in ("-p", spec)]
         asked = ["cargo", "check", "--locked", *call.argv[3:5]]
-        assert call.argv == [*asked, *flags, *named]
+        assert call.argv == [*asked, *self.flags(check.major), *named]
         assert call.env["RUSTUP_TOOLCHAIN"] == check.toolchain
         assert ("RUSTFLAGS" in call.env) is check.harness
         assert call.env.get("MAJOR") == (check.major and str(check.major))
@@ -178,7 +200,11 @@ class Tree:
 
         """
         assert inputs.listing == b"[]"
-        plan = self.roots[inputs.root].plan
+        root = self.roots[inputs.root]
+        for member in root.workspace.members:
+            built = root.workspace.built([member], "normal,build", "all")
+            assert inputs.tree(member.spec).total() == len(built)
+        plan = root.plan
         if plan is None:
             raise findings.RefusedError("no plan", subject=inputs.root)
         return msrv_plan.Plan(tuple(check for check, _ in plan))

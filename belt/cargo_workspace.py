@@ -12,7 +12,8 @@ Its own module, not belt/rust_task.py's: rust_task imports
 belt/pgrx_env.py, which reads the workspace too.
 
 `metadata` is the read under it, for a caller with a question of its
-own: belt/release/notices_rust.py asks for every crate a target needs.
+own: belt/release/notices_rust.py asks for every crate a target needs,
+and belt/msrv_lint.py for every crate the lock holds.
 
 WHICH CRATES ARE BUILT is `tree`'s answer, and `built` takes them out of
 `metadata`'s packages (#3974). The graph `cargo metadata` prints under
@@ -21,8 +22,7 @@ off where a feature that is on names it weakly (`dep?/feature`), and cargo
 decides which crates it builds afterwards. `cargo tree` prints that
 decision and `cargo metadata` does not (cargo 1.97.1 and 1.100.1).
 
-Two reads ask a different question on purpose and are not this one:
-belt/msrv_lint.py's (the dependency graph, no `--no-deps`) and
+One read asks a different question on purpose and is not this one:
 belt/fuzz_corpus.py's (whether the lockfile is fresh).
 
 Imported, never run; stdlib only.

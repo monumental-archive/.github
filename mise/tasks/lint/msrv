@@ -54,8 +54,10 @@
 # crate's rust-version is EXACTLY the higher of the floor — the
 # major.minor of Debian stable's rustc, tracked in mise/rust-floor.toml
 # and bumped by Renovate's deb datasource — and the highest rust-version
-# a non-member package its normal and build dependencies reach declares.
-# Exactly, because an inequality is a number somebody still picks; a
+# a non-member package it is built with declares: what `cargo tree`
+# lists for it over normal and build dependencies, never what the locked
+# graph holds and no build of it compiles (#4000). Exactly, because an
+# inequality is a number somebody still picks; a
 # crate's own code never raises it. msrv_plan.py reds a declared number
 # that differs, naming the one it should be and why, before anything
 # compiles; the pin check then holds the MSRV toolchain to it unchanged.
