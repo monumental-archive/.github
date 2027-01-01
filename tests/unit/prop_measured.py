@@ -41,6 +41,7 @@ from belt import (
     tracked,
 )
 from belt.cargo_env import INCREMENTAL, NO_DEBUG
+from belt.no_repository import NO_REPOSITORY
 from belt.tree import ROOT
 from tests.support import git_lists
 from tests.support import shared as support
@@ -467,7 +468,7 @@ def held_environment(
     got: dict[str, str], env: dict[str, str], leg: set[str], run: Path
 ) -> None:
     """Hold what a command runs under: what was set, and each leg's own."""
-    assert got.items() >= (NO_DEBUG | INCREMENTAL).items()
+    assert got.items() >= (NO_DEBUG | INCREMENTAL | NO_REPOSITORY).items()
     merged = {"GOFLAGS", "GOCOVERDIR", "RUSTC_WRAPPER", "ORG_PLPGSQL_COVERAGE"}
     for name in env.keys() - merged - {coverage_run.VARIABLE}:
         assert got[name] == env[name]

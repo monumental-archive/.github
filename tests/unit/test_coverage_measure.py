@@ -31,6 +31,7 @@ from belt import (
     pytest_env,
     tracked,
 )
+from belt.no_repository import NO_REPOSITORY
 from tests.support import shared as support
 from tests.support import standins
 from tests.support.processes import dead_pid
@@ -1285,7 +1286,8 @@ def branches_row(row: Row, report: str) -> Path:
     """Plant the nightly, an extension, and a cargo printing `report`.
 
     Returns:
-        Cargo's log: its argv, toolchain and target directory.
+        Cargo's log: its argv, toolchain, target directory and git's
+        variables.
 
     """
     row.tracks("Cargo.toml")
@@ -1302,6 +1304,7 @@ def branches_row(row: Row, report: str) -> Path:
     row.stub(
         "cargo",
         'printf "%s\\n" "$*" "$RUSTUP_TOOLCHAIN" "$CARGO_TARGET_DIR"'
+        ' "$GIT_DIR" "$GIT_INDEX_FILE"'
         ' > "${STUB_LOG}"\n'
         'echo "${STUB_REPORT}"\n',
     )
@@ -1330,6 +1333,7 @@ def test_the_nightly_measures_branches_into_its_own_target(row: Row) -> None:
     assert log.read_text() == (
         "llvm-cov --workspace --locked --exclude ext --branch --json"
         f" --summary-only\n{NIGHTLY}\n/w/t/llvm-cov-target-{digest}\n"
+        f"{NO_REPOSITORY['GIT_DIR']}\n{NO_REPOSITORY['GIT_INDEX_FILE']}\n"
     )
 
 

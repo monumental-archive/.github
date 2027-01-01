@@ -112,12 +112,11 @@ def test_tracked_lists_the_working_directory_by_pathspec(
     """No root: the working directory's tree; a pathspec narrows it.
 
     The call inherits the environment, so it gets the fixture's: the
-    suite runs under belt/git_decoy.py (#1463), which sets GIT_DIR
-    and GIT_INDEX_FILE at an empty decoy repository, and an
-    inheriting call would list the decoy's index. Production carries
-    those two only in a git hook (pre-commit runs lint:typos,
-    pre-push runs ci), where they name the repository the task runs
-    in, so the list is that repository's own.
+    suite runs with GIT_DIR and GIT_INDEX_FILE naming no repository
+    (belt/no_repository.py, #3943), and an inheriting call would be
+    refused. Production carries those two only in a git hook
+    (pre-commit runs lint:typos, pre-push runs ci), where they name the
+    repository the task runs in, so the list is that repository's own.
     """
     # Built before the old environment is cleared: it reads from it.
     planted = env(names.parent / "home")

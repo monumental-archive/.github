@@ -47,6 +47,7 @@ from belt import (
     pgrx_env,
     pgrx_test,
 )
+from belt.no_repository import NO_REPOSITORY
 from belt.pgrx_postgres import PACKAGE
 from tests.support import shared as support
 from tests.support import standins
@@ -652,6 +653,19 @@ def test_a_rustc_that_cannot_be_started_names_why(
     assert done.returncode == 1
     assert done.stderr == f"{LABEL}: [Errno 2] No such file or directory: '{rustc}'\n"
     assert suites(done.log) == []
+
+
+@pytest.mark.parametrize("floor", [False, True], ids=["plain", "measured"])
+def test_the_suite_is_given_git_s_variables_naming_no_repository(
+    planted: Planted, *, floor: bool
+) -> None:
+    """Measured or not (#3943)."""
+    if floor:
+        planted.floor()
+    done = planted.run_pgrx(PLANT_LH="17")
+    assert done.returncode == 0, done.stderr
+    given = Path(f"{planted.log}.git").read_text().splitlines()
+    assert given == [*NO_REPOSITORY.values()]
 
 
 def test_the_task_starts_one_cell_per_pinned_postgres(planted: Planted) -> None:

@@ -41,6 +41,7 @@ from belt import (
     pytest_run,
     session,
 )
+from belt.no_repository import NO_REPOSITORY
 from belt.python_source import Comment
 from belt.skipped import Skip
 from tests.support import trees
@@ -387,7 +388,7 @@ def test_the_callers_pytest_words_come_first_or_are_refused(given_: str | None) 
                 mutants_python.environment()
             return
         got = mutants_python.environment()
-        others = {**os.environ}
+        others = os.environ | NO_REPOSITORY
     assert shlex.split(got.pop("PYTEST_ADDOPTS")) == [
         *words,
         "-c",

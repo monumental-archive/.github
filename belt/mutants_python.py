@@ -214,6 +214,7 @@ from belt import (
     workflow_command,
 )
 from belt.mutation_diff import label
+from belt.no_repository import NO_REPOSITORY
 from belt.skipped import Skip, skipped
 
 if TYPE_CHECKING:
@@ -456,6 +457,10 @@ def summary(where: str, row: str) -> None:
 def environment() -> dict[str, str]:
     """Put every pytest run mutmut makes under the belt's configuration.
 
+    And under git's variables naming no repository (#3943). mutmut's own
+    question to git, which files changed since its last whole run, then has
+    no answer, and it compares the hashes it kept.
+
     Returns:
         The environment mutmut is started in.
 
@@ -471,7 +476,7 @@ def environment() -> dict[str, str]:
             f"PYTEST_ADDOPTS does not parse: {bad}", subject=LANGUAGE
         ) from bad
     added = shlex.join([*given, "-c", str(pytest_run.CONFIG)])
-    return os.environ | {"PYTEST_ADDOPTS": added}
+    return os.environ | NO_REPOSITORY | {"PYTEST_ADDOPTS": added}
 
 
 def mutmut(venv: str, *words: str) -> list[str]:

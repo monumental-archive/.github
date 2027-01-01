@@ -35,6 +35,7 @@ from belt import (
     workflow_command,
 )
 from belt.cargo_env import INCREMENTAL, NO_DEBUG
+from belt.no_repository import GIT_DIR, NO_REPOSITORY
 from belt.tree import MISE, ROOT
 from tests.support import shared as support
 from tests.support import standins
@@ -95,7 +96,7 @@ def test_no_floor_adds_no_measurement(
     monkeypatch.setenv("PYTHONPATH", "src")
     seen = reached(["true", "x"])
     assert (seen.path, seen.argv) == ("true", ["true", "x"])
-    assert seen.env == os.environ | NO_DEBUG | INCREMENTAL
+    assert seen.env == os.environ | NO_DEBUG | INCREMENTAL | NO_REPOSITORY
     assert not row.run_dir.exists()
 
 
@@ -192,7 +193,7 @@ def test_no_run_directory_adds_no_measurement(row: Measured) -> None:
     row.monkeypatch.setattr(coverage_run, "outermost_mise", support.answers_none)
     row.plant()
     seen = reached(["true"])
-    assert seen.env == os.environ | NO_DEBUG | INCREMENTAL
+    assert seen.env == os.environ | NO_DEBUG | INCREMENTAL | NO_REPOSITORY
 
 
 def test_outside_a_repository_nothing_runs(
@@ -313,7 +314,7 @@ def test_a_shard_hands_the_runner_its_share(row: Measured) -> None:
     assert shares == [(["vitest", "run"], 2, 3)]
     assert seen.argv == ["vitest", "run", "--shard=2/3"]
     assert seen.env.pop("ORG_SHARD_SHARE") == "share.json"
-    assert seen.env == os.environ | NO_DEBUG | INCREMENTAL
+    assert seen.env == os.environ | NO_DEBUG | INCREMENTAL | NO_REPOSITORY
 
 
 @pytest.mark.parametrize("floor", [False, True], ids=["unmeasured", "measured"])
@@ -1055,7 +1056,7 @@ def test_a_run_its_shards_wait_for_is_built_and_packed_as_it_is_measured(
     assert seen.env["LLVM_PROFILE_FILE"].startswith(f"{rust.target}/")
     # Built as the gate builds any other: no debugging information, and
     # incrementally.
-    assert seen.env.items() >= (NO_DEBUG | INCREMENTAL).items()
+    assert seen.env.items() >= (NO_DEBUG | INCREMENTAL | NO_REPOSITORY).items()
 
 
 def test_a_command_with_no_build_to_pack_is_refused(
@@ -1085,7 +1086,7 @@ def test_a_sharded_run_with_no_floor_is_listed_in_the_callers_environment(
     assert rust.calls() == [
         "nextest list --workspace --message-format json | CARGO_TARGET_DIR="
     ]
-    assert seen.env == os.environ | NO_DEBUG | INCREMENTAL
+    assert seen.env == os.environ | NO_DEBUG | INCREMENTAL | NO_REPOSITORY
 
 
 def test_pytests_measurement_still_follows_its_shard(row: Measured) -> None:
@@ -1104,7 +1105,9 @@ def test_pytests_measurement_still_follows_its_shard(row: Measured) -> None:
 
     row.monkeypatch.setattr(shard_runner, "share", share)
     seen = reached(["pytest", "tests"])
-    assert asked == [(["pytest", "tests"], os.environ | NO_DEBUG | INCREMENTAL)]
+    assert asked == [
+        (["pytest", "tests"], os.environ | NO_DEBUG | INCREMENTAL | NO_REPOSITORY)
+    ]
     assert seen.argv == rewritten(row.run_dir, "tests/test_b.py")
 
 
@@ -1477,3 +1480,81 @@ def test_the_vitest_tree_is_read_from_the_root(
     monkeypatch.chdir(vitest_tree.tree / "pkg")
     assert "--coverage.enabled=true" in reached(VITEST_RUN).argv
     assert Path.cwd() == vitest_tree.tree / "pkg"
+
+
+# What a test that hands git on whatever it was given does, in a directory
+# of its own.
+STAGES = """\
+import pathlib, subprocess, sys, tempfile
+with tempfile.TemporaryDirectory() as made:
+    pathlib.Path(made, "leak.txt").write_text("x")
+    sys.exit(subprocess.run(["git", "-C", made, "add", "."]).returncode)
+"""
+# The same, its git given an environment without git's variables.
+STAGES_ITS_OWN = """\
+import os, pathlib, subprocess, sys, tempfile
+env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_INDEX_FILE")}
+with tempfile.TemporaryDirectory() as made:
+    pathlib.Path(made, "own.txt").write_text("x")
+    for words in (["init", "-q"], ["add", "."], ["ls-files"]):
+        subprocess.run(["git", "-C", made, *words], env=env, check=True)
+"""
+
+
+@pytest.fixture
+def clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Stand in for the clone a hook runs in, git's variables naming it.
+
+    Returns:
+        The clone, one file staged.
+
+    """
+    root = tmp_path / "clone"
+    root.mkdir()
+    (root / "kept.txt").write_text("x")
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "add", "."], cwd=root, check=True)
+    monkeypatch.chdir(root)
+    monkeypatch.setenv("GIT_DIR", str(root / ".git"))
+    monkeypatch.setenv("GIT_INDEX_FILE", str(root / ".git" / "index"))
+    return root
+
+
+def ended(argv: list[str]) -> subprocess.CompletedProcess[str]:
+    """Run what `measured` would become, in the environment it is given.
+
+    Returns:
+        How it ended.
+
+    """
+    seen = reached(argv)
+    return subprocess.run(seen.argv, env=seen.env, capture_output=True, text=True)
+
+
+GIT_REFUSES = 128
+
+
+@pytest.mark.usefixtures("row")
+def test_a_git_call_that_inherits_reaches_no_repository(clone: Path) -> None:
+    """It ends where it is made, git naming the path, the clone untouched (#3943)."""
+    index = clone / ".git" / "index"
+    before = index.read_bytes()
+    done = ended([sys.executable, "-c", STAGES])
+    assert done.returncode == GIT_REFUSES, done.stderr
+    assert GIT_DIR in done.stderr
+    assert index.read_bytes() == before
+
+
+@pytest.mark.usefixtures("row", "clone")
+def test_a_git_call_given_its_own_environment_works() -> None:
+    """It stages in the repository of the directory it names."""
+    done = ended([sys.executable, "-c", STAGES_ITS_OWN])
+    assert (done.returncode, done.stdout) == (0, "own.txt\n"), done.stderr
+
+
+@pytest.mark.usefixtures("row")
+def test_a_read_that_inherits_is_refused(clone: Path) -> None:
+    """The directory it names is a repository, and git does not ask it."""
+    done = ended(["git", "-C", str(clone), "ls-files"])
+    assert (done.returncode, done.stdout) == (GIT_REFUSES, "")
+    assert GIT_DIR in done.stderr

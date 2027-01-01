@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Protocol
 import pytest
 
 from belt import findings, launcher, pytest_env, python_properties
+from belt.no_repository import NO_REPOSITORY
 from belt.skipped import Skip
 from belt.tree import ROOT
 from tests.support import shared as support
@@ -68,6 +69,7 @@ def test_a_property_file_is_named_prop_py(path: str, *, held: bool) -> None:
 VENV_STUB = """\
 #!/bin/sh
 printf '%s\\n' "$@" > "$STUB_LOG"
+printf '%s\\n' "$GIT_DIR" "$GIT_INDEX_FILE" > "$STUB_LOG.git"
 exit "$STUB_STATUS"
 """
 LEAK_REMEDY = (
@@ -206,6 +208,16 @@ def test_the_runner_starts_on_the_environment_with_every_property_file(
         "prop_a.py",
     ]
     assert os.environ["MISE_TASK_NAME"] == GATE
+
+
+@pytest.mark.parametrize("profile", ["gate", "audit", "fuzz"])
+def test_the_runner_is_given_git_s_variables_naming_no_repository(
+    profile: str, front: FrontCall, tmp_path: Path
+) -> None:
+    """Every process it runs a property in inherits them (#3943)."""
+    assert front(profile, {"prop_a.py": HOLDS}).status == 0
+    given = (tmp_path / "started.log.git").read_text().splitlines()
+    assert given == [*NO_REPOSITORY.values()]
 
 
 @pytest.mark.parametrize("status", [1, 2])

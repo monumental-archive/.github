@@ -30,6 +30,7 @@ through and no finding of the belt's. The search catches both and goes
 on to its next target (belt/fuzz_search.py `select`).
 """
 
+import os
 import re
 import shutil
 import subprocess
@@ -50,6 +51,7 @@ from belt import (
     typed_std,
     workflow_command,
 )
+from belt.no_repository import NO_REPOSITORY
 
 # `go tool cover -func`'s closing line: `total:  (statements)  <pct>%`,
 # the percent as Go prints it, to one decimal.
@@ -330,6 +332,7 @@ def go(leg: str, module: str, package: str, name: str, log: Path) -> str:
                 f"./{rel}",
             ],
             cwd=module,
+            env=os.environ | NO_REPOSITORY,
         )
         if not replayed:
             raise findings.RefusedError(

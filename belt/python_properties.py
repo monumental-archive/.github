@@ -24,7 +24,8 @@ belt/testing/property_runner.py, imports pytest and Hypothesis, which
 this interpreter does not have: it is started on the environment's,
 with the files, and its status is this command's. The search by
 coverage (#3671) is the runner's too. ORG_SHARD=k/n reaches it in the
-environment (#1631, #2160).
+environment (#1631, #2160), beside git's variables naming no repository
+(belt/no_repository.py, #3943).
 
     belt python-properties gate|audit|fuzz
 
@@ -38,6 +39,7 @@ import subprocess
 from pathlib import PurePosixPath
 
 from belt import findings, hypothesis_imports, pytest_env, selections, tracked
+from belt.no_repository import NO_REPOSITORY
 from belt.skipped import Skip, skipped
 from belt.tree import ROOT
 
@@ -139,4 +141,4 @@ def main(argv: list[str]) -> int:
             )
     venv = pytest_env.python()
     runner = [venv, "-I", str(ROOT), RUNNER, args.profile, *files]
-    return subprocess.run(runner).returncode
+    return subprocess.run(runner, env=os.environ | NO_REPOSITORY).returncode

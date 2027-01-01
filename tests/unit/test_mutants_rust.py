@@ -45,6 +45,7 @@ import pytest
 from belt import decoded, findings, launcher, pgrx_env, pinned, session
 from belt import mutants_rust as helper
 from belt.mutation_tools import CARGO_MUTANTS
+from belt.no_repository import NO_REPOSITORY
 from belt.skipped import Skip
 from belt.tree import ROOT
 from tests.support import sessions, standins, trees
@@ -152,6 +153,7 @@ case "$*" in
   "nextest run "*)
     echo "${CARGO_TARGET_DIR}" >> "${PLANT_BUILT}"
     echo "nextest ${debug}" >> "${PLANT_DEBUG}"
+    printf '%s\\n' "${GIT_DIR:-}" "${GIT_INDEX_FILE:-}" > "${PLANT_BUILT}.git"
     echo "${persistence}" > "${PLANT_PERSISTENCE}"
     [[ -z ${PLANT_UNMEASURED:-} ]] || exit 0
     : > "${LLVM_PROFILE_FILE}"
@@ -1951,6 +1953,8 @@ def test_both_runs_keep_no_failing_case_and_the_measurement_is_the_callers(
     assert f"{LABEL}: survived: {SURVIVOR}" in ran.stdout.splitlines()
     assert planted.files["building"].read_text().splitlines() == [BUILDING, BUILDING]
     assert planted.files["persistence"].read_text() == "0\n"
+    given = Path(f"{planted.files['built']}.git").read_text().splitlines()
+    assert given == [*NO_REPOSITORY.values()]
 
 
 def test_the_measurement_builds_no_debug_information(planted: Planted) -> None:
@@ -2828,6 +2832,7 @@ def test_the_build_is_handed_what_the_leg_hands_cargo_mutants(
         flags = command[command.index("--no-run") + 1 :]
         assert run[-len(flags) :] == flags
         assert env == given
+        assert env.items() >= NO_REPOSITORY.items()
     assert [env for _, env in made[:2]] == [made[2][1]] * 2
 
 

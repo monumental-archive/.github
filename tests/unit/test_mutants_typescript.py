@@ -56,6 +56,7 @@ from belt import (
     stryker_discover,
 )
 from belt.mutants_typescript import CAPPED, Outcome
+from belt.no_repository import NO_REPOSITORY
 from belt.skipped import Skip
 from belt.stryker_discover import Mutant
 from tests.support import sessions, standins
@@ -2199,7 +2200,8 @@ def test_stryker_leads_a_session_under_nodes_own_ceiling(
         planted_state.monkeypatch.setenv("NODE_OPTIONS", given)
     done, _ = planted_state.run_leg()
     assert done.returncode == 0, done.stderr
-    assert asked == [(os.environ | {"NODE_OPTIONS": want}, planted_state.tree)]
+    environ = os.environ | NO_REPOSITORY | {"NODE_OPTIONS": want}
+    assert asked == [(environ, planted_state.tree)]
     (cap,) = planted_state.caps.asked
     assert cap is not None
     assert cap.data == 4 << 30

@@ -82,6 +82,7 @@ from belt import (
     workflow_command,
 )
 from belt.cargo_env import INCREMENTAL, NO_DEBUG
+from belt.no_repository import NO_REPOSITORY
 from belt.rust_task import PIN, has, installed_components, register
 from belt.skipped import skipped
 
@@ -645,7 +646,8 @@ def provisioned(job: Owed, env: Mapping[str, str]) -> dict[str, str]:
 
     Returns:
         The environment every run starts from: the caller's, with the
-        SDK correction and no debugging information (#3399).
+        SDK correction, no debugging information (#3399) and git's
+        variables naming no repository (#3943).
 
     Raises:
         findings.RefusedError: the fetch, the check or a pin refused; its status.
@@ -667,7 +669,7 @@ def provisioned(job: Owed, env: Mapping[str, str]) -> dict[str, str]:
             f"the majors {listed(job.majors)} could not be readied (above)",
             status=status,
         )
-    return {**env, **prepared, **NO_DEBUG, **INCREMENTAL}
+    return {**env, **prepared, **NO_DEBUG, **INCREMENTAL, **NO_REPOSITORY}
 
 
 def said(runs: list[Run]) -> None:

@@ -98,8 +98,8 @@ def info(
 def clean_env(*, env: support.Env) -> dict[str, str]:
     """Strip every inherited `GIT_*` from the environment.
 
-    The suite runs under a decoy GIT_DIR (#1463); a scratch repository
-    here must be the one git answers for, never the decoy.
+    The suite runs with a GIT_DIR that names no repository (#3943); a
+    scratch repository here must be the one git answers for.
 
     Returns:
         os.environ less its GIT_* variables, with no user or system

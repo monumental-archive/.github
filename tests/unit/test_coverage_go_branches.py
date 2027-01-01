@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Protocol, TypedDict, Unpack
 import pytest
 
 from belt import coverage_go_branches, launcher
+from belt.no_repository import NO_REPOSITORY
 from belt.skipped import Skip
 from tests.support import shared as support
 from tests.support import standins
@@ -119,6 +120,14 @@ def run(
         return measure(store, tmp_path, monkeypatch, capfd, as_task, **plant)
 
     return ran
+
+
+def test_a_suite_is_given_git_s_variables_naming_no_repository(run: Run) -> None:
+    """Under gobco, as anywhere (#3943)."""
+    done = run()
+    assert done["status"] == 0, done["err"]
+    given = (done["tmp"] / "gobco.log.git").read_text().splitlines()
+    assert given == [*NO_REPOSITORY.values()]
 
 
 def test_below_the_floor_is_red_by_name(run: Run) -> None:

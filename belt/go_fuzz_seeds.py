@@ -23,10 +23,12 @@ Exit 0 green or skipped, 1 with a finding.
 """
 
 import argparse
+import os
 import subprocess
 import sys
 
 from belt import decoded, findings, go_modules, pinned, workflow_command
+from belt.no_repository import NO_REPOSITORY
 from belt.skipped import Skip, skipped
 
 NAME = "lint:go-fuzz-seeds"
@@ -64,9 +66,11 @@ def module(directory: str) -> int:
             the targets, or a seed corpus fails.
 
     """
+    env = os.environ | NO_REPOSITORY
     done = subprocess.run(
         [pinned.toolchain("go"), "test", "-list", TARGETS, "./..."],
         cwd=directory,
+        env=env,
         stdout=subprocess.PIPE,
     )
     if done.returncode != 0:
@@ -86,7 +90,7 @@ def module(directory: str) -> int:
             f"{count} target(s) listed in {directory} but no package line owns them"
         )
     run = [pinned.toolchain("go"), "test", "-race", "-run", TARGETS, *packages]
-    if subprocess.run(run, cwd=directory).returncode != 0:
+    if subprocess.run(run, cwd=directory, env=env).returncode != 0:
         raise findings.RefusedError(
             f"a seed corpus failed in {directory} — packages run: {' '.join(packages)}"
         )

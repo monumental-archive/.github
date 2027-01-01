@@ -118,6 +118,7 @@ from belt import (
     workflow_command,
 )
 from belt.cargo_env import NO_DEBUG
+from belt.no_repository import NO_REPOSITORY
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Mapping, Sequence
@@ -826,7 +827,7 @@ def rust_branches_leg() -> list[str]:
             "--json",
             "--summary-only",
         ],
-        nightly | {"CARGO_TARGET_DIR": target} | NO_DEBUG,
+        nightly | {"CARGO_TARGET_DIR": target} | NO_DEBUG | NO_REPOSITORY,
     )
     branches = at(
         report_document(report, "the Rust report"), "data", 0, "totals", "branches"

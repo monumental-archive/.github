@@ -31,6 +31,7 @@ import pytest
 
 from belt import decoded, findings, launcher, shard, typed_std
 from belt import typescript_properties as tp
+from belt.no_repository import NO_REPOSITORY
 from belt.skipped import Skip
 from tests.support import shared as support
 from tests.support import standins
@@ -109,6 +110,7 @@ if [[ $1 == list ]]; then
 fi
 printf '%s\\n' "$@" > "${out}/argv"
 echo "${ORG_PROPERTY_SEED} ${ORG_PROPERTY_RUNS}" > "${out}/env"
+printf '%s\\n' "${GIT_DIR:-}" "${GIT_INDEX_FILE:-}" > "${out}/git"
 config=""
 files=()
 while (($#)); do
@@ -587,6 +589,16 @@ def test_two_runs_hand_the_runner_the_same_seed(leg: Leg) -> None:
         leg(GATE, GATE_FILES),
     )
     assert (first.seed, first.handed()[5:]) == (second.seed, second.handed()[5:])
+
+
+@pytest.mark.parametrize("profile", [GATE, AUDIT])
+def test_vitest_is_given_git_s_variables_naming_no_repository(
+    profile: str, leg: Leg, tmp_path: Path
+) -> None:
+    """The run of the properties, in the gate and in the deep tests (#3943)."""
+    assert leg(profile, {"pnpm-lock.yaml": LOCK_BOTH, "a.prop.test.ts": PROPERTY}).argv
+    given = (tmp_path / "run0" / "out" / "git").read_text().splitlines()
+    assert given == [*NO_REPOSITORY.values()]
 
 
 def test_the_gate_ignores_a_given_seed(leg: Leg) -> None:

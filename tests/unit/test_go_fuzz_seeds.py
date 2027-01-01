@@ -32,6 +32,7 @@ import pytest
 
 from belt import decoded, findings, launcher
 from belt import go_fuzz_seeds as command
+from belt.no_repository import NO_REPOSITORY
 from tests.support import shared as support
 from tests.support import standins
 from tests.support.answering import Answer, answering
@@ -59,6 +60,7 @@ TOOLS = ("cat", "git")
 # package when one is planted, as `go test` does. Anything else is red.
 GO_STUB = """#!{bash}
 printf '%s|%s\\n' "${PWD}" "$*" >> "${PLANT_LOG}"
+printf '%s\\n' "${GIT_DIR:-}" "${GIT_INDEX_FILE:-}" >> "${PLANT_LOG}.git"
 case "$1 ${2:-}" in
   "test -list")
     cat .listing
@@ -226,6 +228,17 @@ def test_runs_only_the_packages_that_declare_a_target(
     assert out.endswith(
         "lint:go-fuzz-seeds: 2 target(s) built, seed corpora clean\n"
     ), out
+
+
+def test_go_is_given_git_s_variables_naming_no_repository(
+    go_fuzz_seeds: GoFuzzSeeds,
+) -> None:
+    """The listing runs the test programs as the replay does (#3943)."""
+    go_fuzz_seeds.module(".", FIVE)
+    code, _, err, calls = go_fuzz_seeds.run_lint()
+    assert code == 0, err
+    given = go_fuzz_seeds.log.with_name("calls.log.git").read_text().splitlines()
+    assert given == [*NO_REPOSITORY.values()] * len(calls)
 
 
 def test_each_module_runs_its_own_packages_in_its_own_directory(

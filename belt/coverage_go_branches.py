@@ -43,6 +43,7 @@ from belt import (
     workflow_command,
 )
 from belt.go_toolchain import run_tool
+from belt.no_repository import NO_REPOSITORY
 from belt.skipped import Skip, skipped
 
 if TYPE_CHECKING:
@@ -137,7 +138,7 @@ def measure() -> str:
     covered = total = 0
     for directory in decoded.lines(listed.stdout):
         where = directory.removeprefix(here)
-        done = run_tool([gobco], env, Path(directory))
+        done = run_tool([gobco], env | NO_REPOSITORY, Path(directory))
         workflow_command.say_lines(done.stdout, stream=sys.stderr)
         if done.returncode:
             raise findings.RefusedError(

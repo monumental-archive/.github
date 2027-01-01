@@ -67,6 +67,7 @@ GOBCO = """\
 #!/usr/bin/env bash
 pkg=${PWD##*/}
 echo "${pkg} [$*] go=$(command -v go)" >> "${STUB_LOG}"
+printf '%s\\n' "${GIT_DIR:-}" "${GIT_INDEX_FILE:-}" > "${STUB_LOG}.git"
 for entry in ${STUB_COUNTS}; do
   if [[ ${entry%%=*} == "${pkg}" ]]; then
     count=${entry#*=}

@@ -56,6 +56,11 @@ command, measured or not, is run with belt/cargo_env.py's settings, so
 whatever cargo it starts builds with them, its doc tests included. A
 command that starts no cargo reads nothing of them.
 
+NO REPOSITORY IN GIT'S VARIABLES, EVER (#3943): every command, and every
+listing of its tests, is run with belt/no_repository.py's `GIT_DIR` and
+`GIT_INDEX_FILE`, over any it inherited, so a test's git call that hands
+them on ends there and reaches no repository.
+
 With no `.coverage-floor` at the repository root, or outside a run that
 has a measurement directory (belt/coverage_run.py: one for every task of
 one `mise run`), it execs the command and measures nothing. The floor
@@ -145,6 +150,7 @@ from belt import (
     tracked,
 )
 from belt.cargo_env import INCREMENTAL, NO_DEBUG
+from belt.no_repository import NO_REPOSITORY
 from belt.tree import ROOT
 
 if TYPE_CHECKING:
@@ -646,7 +652,7 @@ def main(argv: list[str]) -> NoReturn:
     if not command:
         parser.error("no command")
     command = alone(command)
-    env = os.environ | NO_DEBUG | INCREMENTAL
+    env = os.environ | NO_DEBUG | INCREMENTAL | NO_REPOSITORY
     command, times = prepared(command, env)
     command = pinned.resolved(command)
     if times is not None:
