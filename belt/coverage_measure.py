@@ -598,14 +598,17 @@ def go_leg(leg: Leg) -> list[str]:
         # No `test` task: nothing says what the repository's suite is, so
         # the leg measures `go test ./...` itself, and says so.
         say(f"{leg.label}: go: no test task: measuring `go test ./...`")
-        to_stderr([
-            go,
-            "test",
-            "./...",
-            "-coverpkg=./...",
-            f"-coverprofile={profile}",
-            "-covermode=atomic",
-        ])
+        to_stderr(
+            [
+                go,
+                "test",
+                "./...",
+                "-coverpkg=./...",
+                f"-coverprofile={profile}",
+                "-covermode=atomic",
+            ],
+            os.environ | NO_REPOSITORY,
+        )
     totals = [
         words[COVER_TOTAL].removesuffix("%")
         for words in (
