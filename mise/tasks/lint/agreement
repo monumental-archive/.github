@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Every author of a pull request has accepted the repository's contributor agreement, where it names one"
+#MISE dir="{{cwd}}"
+#
+# The sign-off (lint:dco) is the one footing a repository takes
+# contributions on, unless `agreement` in its .github/canon.toml names a
+# contributor agreement's file (#3906). Then each author has a row in
+# CLA-SIGNERS.md, added by their own commit. belt/agreement.py has the
+# rule. It reads commits, so it is not cached.
+set -euo pipefail
+python -I "${MISE_TASK_DIR:?}/../../.." agreement

@@ -228,6 +228,45 @@ As above, with a `[workflows."continuous.yml"]` table in
 environment.
 That is the whole wiring.
 
+### Taking contributions under an agreement
+
+The sign-off alone is the default, and a repository on it does nothing
+here. One that also needs a contributor agreement (#3906) takes it up in
+one pull request, all of it the holder's own commits, the holder being
+whom the agreement is made with:
+
+1. Write the agreement as `CLA.md` at the root. Its text is the
+   repository's, read by a lawyer before anyone relies on it.
+
+2. Name it in `.github/canon.toml`, above the tables:
+   `agreement = "CLA.md"`.
+
+3. Write `CLA-SIGNERS.md`, its table opened by the holder's row, whose
+   name alone ends in a space and `(holder)`. The hash is the agreement's
+   own, as `openssl dgst -sha256 -r CLA.md` prints it:
+
+   ```markdown
+   # Who has accepted the contributor agreement
+
+   | Name | Email | Date | SHA-256 of the agreement |
+   |---|---|---|---|
+   | Ada Lovelace (holder) | <ada@example.org> | 2027-01-31 | `<hash>` |
+   ```
+
+   Keep the table last in the file, so that a contributor's row can be
+   added at its end.
+
+From then on `lint:agreement` holds every pull request's authors to the
+record. Contributors add their own rows, by the two commands in
+`CONTRIBUTING.md`, "Contributor agreement". On the merge queue's run, on a
+push and in a clone it holds the record's form alone, because a squash's
+author is whoever opened the pull request.
+
+To change the agreement, the holder changes `CLA.md` and adds a row of
+their own for the new text, or replaces the hash and the date in their
+first, in one pull request with no one else's commits. Everyone else is
+asked again at their next one.
+
 ### Registries, first time only
 
 - **crates.io**: first publish of each crate is manual

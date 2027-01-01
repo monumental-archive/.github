@@ -10,7 +10,7 @@ delivered ones, read through the package.
   is the master's, and a second rendering changes nothing. A renovate.json
   that extends the canon's preset is kept whole (#3884), and one of any
   other shape is refused by its name.
-- T: a values file's branch and inputs read back from it, and from the
+- T: a values file's branch, agreement and inputs read back from it, and from the
   workflow written from them, whose canon pins are the tree's.
 - R: a values file of any other shape is refused by its name.
 - V: after `fix` the tree is held, and `lint` names each file changed since
@@ -31,6 +31,7 @@ the ordinary suite (`mise run test`) never imports this file.
 import functools
 import json
 import re
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -66,6 +67,7 @@ LAST = st.sampled_from(["\n", ""])
 SECTION = "## Code standard"
 HEADING = st.sampled_from(["# Top", "## Next", "## Code standards"])
 BRANCH = st.from_regex(r"(main|trunk|release/[a-z]{1,4}[.-][0-9])", fullmatch=True)
+NAMED = st.sampled_from(["CLA.md", "docs/CLA.md"])
 PIN = st.from_regex(r"[0-9a-f]{40} # v[0-9]\.[0-9]\.[0-9]", fullmatch=True)
 # An input's value; the last two are what a master has a hole for.
 INPUT = (
@@ -288,7 +290,7 @@ def test_a_workflow_holds_its_tables_inputs_and_the_trees_pin(
     name = data.draw(st.sampled_from(sorted(takes())))
     inputs = data.draw(st.composite(draw_inputs)(name))
     master = canon_files.masters()[name]
-    values = canon_files.Values(branch, {name: inputs})
+    values = canon_files.Values(branch, None, {name: inputs})
     text = canon_files.stub(name, master, values, CANON, pinned)
     document = workflow_yaml.load_document(text.encode())
     want = workflow_yaml.load_document(
@@ -346,6 +348,8 @@ def draw_values(draw: st.DrawFn) -> dict[str, object]:
         )
         tables: object = {name: draw_table(draw, name) for name in names}
         document["workflows"] = tables if draw(st.integers(0, 9)) else draw(VALUE)
+    if draw(st.booleans()):
+        document["agreement"] = draw(NAMED | NAMED | NAMED | VALUE)
     if not draw(st.integers(0, 9)):
         document["branch"] = "main"
     return document
@@ -355,14 +359,18 @@ def holds(document: dict[str, object]) -> bool:
     """Say whether a values file's table is one the canon writes from.
 
     Returns:
-        True when it holds its two keys and no other, and each table is a
-        workflow's with a master, holding the inputs that workflow takes.
+        True when it holds its two keys, an agreement's path or none, and no
+        other, and each table is a workflow's with a master, holding the inputs
+        that workflow takes.
 
     """
     tables = document.get("workflows")
+    agreement = document.get("agreement", "")
     return (
-        document.keys() == {"default-branch", "workflows"}
+        document.keys() - {"agreement"} == {"default-branch", "workflows"}
         and isinstance(document["default-branch"], str)
+        and isinstance(agreement, str)
+        and "\0" not in agreement
         and decoded.is_object(tables)
         and all(
             name in takes()
@@ -387,7 +395,7 @@ def holds(document: dict[str, object]) -> bool:
 def test_a_values_file_is_read_or_refused(
     document: dict[str, object], state: str
 ) -> None:
-    """Its branch and tables as written, or a refusal naming it."""
+    """Its branch, agreement and tables as written, or a refusal naming it."""
     text = "x = \n" if state == "not TOML" else prop_toml.written(document)
     files = {canon_files.VALUES: text}
     held = {} if state == "untracked" else {**files}
@@ -399,6 +407,10 @@ def test_a_values_file_is_read_or_refused(
             read = canon_files.values()
             assert read.branch == document["default-branch"]
             assert read.workflows == document["workflows"]
+            named = document.get("agreement")
+            assert read.agreement == (
+                Path(str(named)) if "agreement" in document else None
+            )
             return
         with pytest.raises(findings.RefusedError) as refused:
             canon_files.values()

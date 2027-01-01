@@ -7,6 +7,14 @@
 # beside them; an empty table passes none. The tables below are those
 # every repository has. A public one adds scorecard.yml and
 # dependency-review.yml; docs/runbook.md there names the rest.
+#
+# A repository that takes contributions under a contributor agreement, and
+# not on the sign-off alone, names the agreement's file, above the tables:
+#
+#     agreement = "CLA.md"
+#
+# Then CLA-SIGNERS.md records who accepted it, and lint:agreement holds
+# every pull request's authors to it.
 default-branch = "main"
 
 [workflows."ci.yml"]

@@ -91,7 +91,8 @@ repository's own gate plumbing (`gate.yml`, `self-release.yml`,
 **A file a repository takes from the canon is generated, never copied
 and edited (#3344).** `mise run fix` writes it (`fix:canon-files`) from
 the canon's master and the repository's own values, which are one
-tracked file, `.github/canon.toml`: the default branch's name, and a
+tracked file, `.github/canon.toml`: the default branch's name, the file
+of its contributor agreement where it has one (`agreement`, #3906), and a
 table for each workflow the repository runs, named for its master in
 `workflow-templates/` and holding the `with:` inputs it passes, with the
 repository's comments on them. The canon pin stays where Renovate moves
