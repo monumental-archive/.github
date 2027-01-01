@@ -46,15 +46,11 @@ def main(argv: list[str]) -> int:
         return skipped(files.why)
     command = [*arbitre.COMMAND, "--no-online"]
     status = tool_run.over(command, files, arbitre.environment())
-    if status == arbitre.REPORTED:
+    if refusal := tool_run.unjudged("arbitre", status, arbitre.REPORTED):
+        raise refusal
+    if status:
         raise findings.RefusedError(
             "arbitre findings above — fix:actions writes the fixes it has, the"
             " rest by hand"
-        )
-    if status:
-        raise findings.RefusedError(
-            f"arbitre exited {status}: it could not judge every file, and says why"
-            " above",
-            status=status,
         )
     return 0

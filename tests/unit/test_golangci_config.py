@@ -164,6 +164,16 @@ def test_only_a_tracked_file_beside_the_go_mod_is_the_module_s(
     assert golangci_config.module("a") == golangci_config.module("b")
 
 
+@pytest.mark.usefixtures("tree")
+def test_how_a_run_behaves_is_stated_whole() -> None:
+    """A path is the module's, and no run waits for another (#3995)."""
+    composed = decoded.as_object(decoded.load_json(golangci_config.module(".")), "it")
+    assert composed["run"] == {
+        "relative-path-mode": "gomod",
+        "allow-parallel-runners": True,
+    }
+
+
 def test_a_path_is_filled_as_text_and_never_as_yaml() -> None:
     """A go.mod can quote its module's path, and hold what ends a string."""
     path = 'a": #\\b'
