@@ -62,6 +62,7 @@ from belt.no_repository import NO_REPOSITORY
 from tests.support import shared as support
 from tests.support import standins
 from tests.support.answering import Answer, Call, answering
+from tests.support.findings_adapter import records
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -621,21 +622,6 @@ class SearchCase:
         path = self.tmp / f"{tool}.log"
         return path.read_text().splitlines() if path.exists() else []
 
-    def recorded(self) -> list[dict[str, object]]:
-        """Read the findings the run recorded, in order.
-
-        Returns:
-            Each record; none when nothing was recorded.
-
-        """
-        path = self.tmp / "findings.jsonl"
-        if not path.exists():
-            return []
-        return [
-            decoded.as_object(decoded.load_json(line), "a finding")
-            for line in path.read_bytes().splitlines()
-        ]
-
     def crashes(self, task: str) -> list[dict[str, object]]:
         """Run `task`, recording its findings, and keep its crash findings.
 
@@ -643,9 +629,10 @@ class SearchCase:
             The findings whose subject is a staged crash- path.
 
         """
-        self.env["ORG_FINDINGS"] = str(self.tmp / "findings.jsonl")
+        file = self.tmp / "findings.jsonl"
+        self.env["ORG_FINDINGS"] = str(file)
         self.result = self.run_task(task)
-        return [r for r in self.recorded() if "/crash-" in subject(r)]
+        return [r for r in records(file) if "/crash-" in subject(r)]
 
     def measured(
         self, task: str, run: Callable[[Path], str | None]
@@ -1409,7 +1396,7 @@ def test_a_relative_path_is_read_from_the_repository(search_case: SearchCase) ->
     crash = f"{SEEDS}/crash-feedface"
     assert search_case.staged() == [crash]
     assert "- `FuzzLoad` in" in (search_case.tmp / "summary.md").read_text()
-    assert [subject(r) for r in search_case.recorded()] == [crash]
+    assert [subject(r) for r in records(search_case.tmp / "findings.jsonl")] == [crash]
 
 
 def test_a_failing_input_is_staged_renamed_crash(search_case: SearchCase) -> None:
