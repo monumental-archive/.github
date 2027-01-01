@@ -287,13 +287,18 @@ def clean() -> dict[str, str]:
         This process's environment, every GIT_* of its own out and
         the scratch tree's GIT in, and nothing that holds a mise to the
         gate's config (#3550): the scratch tree is a repository in a clone.
+        Nor any GITHUB_* of the run this is in, which is another repository's:
+        a task that read its event would judge the scratch tree as that pull
+        request (#3906).
         Nor the environments this task's header names, which mise hands on
         in MISE_ENV: there, each task has its own alone (#3753).
 
     """
     own = own_config.own(os.environ)
     kept = {
-        k: v for k, v in own.items() if k != "MISE_ENV" and not k.startswith("GIT_")
+        k: v
+        for k, v in own.items()
+        if k != "MISE_ENV" and not k.startswith(("GIT_", "GITHUB_"))
     }
     return kept | GIT
 

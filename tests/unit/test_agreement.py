@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from belt import agreement, launcher
+from belt import agreement, launcher, tracked
 from tests.support import histories
 
 if TYPE_CHECKING:
@@ -594,9 +594,16 @@ def test_a_second_holder_is_red(repo: Repo) -> None:
     unheld(repo, record(row(ADA, name="Ada (holder)")))
 
 
+def test_a_record_out_of_form_is_judged_no_further(repo: Repo) -> None:
+    """Its rows say nothing yet of who accepted: the line alone is named."""
+    repo.pull({}, (ADA, tree(record("| Ada |\n"))))
+    said = "line 6 is not a row of four whole fields: | Ada |"
+    assert repo.judged() == (1, "", f"{TASK}: {RECORD}: {said}\n{WHOLE}")
+
+
 def unheld(repo: Repo, signers: str) -> None:
-    """Assert that a record is red for its holder alone."""
-    repo.squash(tree(signers), "push")
+    """Assert that a record is red for its holder alone, its author unjudged."""
+    repo.pull({}, (BOB, tree(signers)))
     said = "its first row, and no other, is the holder's"
     how = "  end the holder's name in ` (holder)`\n"
     assert repo.judged() == (1, "", f"{TASK}: {RECORD}: {said}\n{how}")
@@ -618,6 +625,40 @@ def test_a_file_that_is_not_there_is_red(gone: str, said: str, repo: Repo) -> No
     del files[gone]
     repo.squash(files, "push")
     assert repo.judged() == (1, "", f"{TASK}: {said}\n{BEHIND}")
+
+
+def test_an_agreement_is_read_by_any_name(repo: Repo) -> None:
+    """One that starts with a dash is no option of git's, and a tab ends no name."""
+    files = {
+        VALUES: KEYED.replace("CLA.md", "-r\\tCLA.md"),
+        "-r\tCLA.md": TEXT,
+        RECORD: record(),
+    }
+    repo.squash(files, "push")
+    assert repo.judged() == (0, f"{TASK}: 1 row(s) of {RECORD} are whole\n", "")
+
+
+@pytest.mark.usefixtures("repo")
+def test_a_commit_git_does_not_hold_is_named() -> None:
+    """Never read as one that lacks the file."""
+    absent = "f" * 40
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=rf"^git could not find CLA\.md at {absent} \(exit 128\): fatal: ",
+    ):
+        agreement.held(absent, "CLA.md")
+
+
+def test_a_file_git_cannot_read_is_named(repo: Repo) -> None:
+    """The commit lists it, and its content is gone from the repository."""
+    repo.squash(tree(record()), "push")
+    blob = repo.history.git("rev-parse", "HEAD:CLA.md").decode().strip()
+    (repo.history.store / "objects" / blob[:2] / blob[2:]).unlink()
+    with pytest.raises(
+        tracked.GitUnanswerableError,
+        match=r"^git could not read CLA\.md at HEAD \(exit 128\): fatal: ",
+    ):
+        agreement.held("HEAD", "CLA.md")
 
 
 def test_a_directory_is_no_agreement(repo: Repo) -> None:

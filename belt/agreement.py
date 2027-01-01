@@ -131,7 +131,9 @@ def entries(record: bytes | None) -> list[tuple[int, str]]:
         Each line of its table but the heading and the rule, and its number.
 
     """
-    numbered = enumerate(decoded.lines(os.fsdecode(record or b"")), 1)
+    if record is None:
+        return []
+    numbered = enumerate(decoded.lines(os.fsdecode(record)), 1)
     return [(at, line) for at, line in numbered if line.startswith("|")][HEADING:]
 
 
@@ -231,16 +233,18 @@ def formed(record: bytes) -> bool:
             f"line {at} is not a row of four whole fields: {line}",
             [wanted("email", "SHA-256 of the agreement")],
         )
+    if broken:
+        return False
     signers = rows(record)
     holders = [row for row in signers if row.holder]
-    first = bool(holders) and holders == signers[:1]
-    if not broken and not first:
-        findings.finding(
-            RECORD,
-            "its first row, and no other, is the holder's",
-            ["end the holder's name in ` (holder)`"],
-        )
-    return first and not broken
+    if holders and holders == signers[:1]:
+        return True
+    findings.finding(
+        RECORD,
+        "its first row, and no other, is the holder's",
+        ["end the holder's name in ` (holder)`"],
+    )
+    return False
 
 
 def wanted(email: str, digest: str) -> str:
@@ -259,19 +263,18 @@ def unaccepted(
     """Write a finding for each author with no row for the agreement as it is."""
     for email, shas in authors.items():
         accepted = {row.digest for row in signers if row.email == email}
-        if digest in accepted:
-            continue
-        who = f"{email}, the author of {' '.join(shas)}"
-        findings.finding(
-            RECORD,
-            f"the row of {who}, accepts another text of {path}"
-            if accepted
-            else f"has no row for {who}",
-            [
-                "its author adds it, in a commit of their own (git commit -s):",
-                wanted(email, digest),
-            ],
-        )
+        if digest not in accepted:
+            who = f"{email}, the author of {' '.join(shas)}"
+            findings.finding(
+                RECORD,
+                f"the row of {who}, accepts another text of {path}"
+                if accepted
+                else f"has no row for {who}",
+                [
+                    "its author adds it, in a commit of their own (git commit -s):",
+                    wanted(email, digest),
+                ],
+            )
 
 
 def added_for_others(commits: list[dco.Commit]) -> None:

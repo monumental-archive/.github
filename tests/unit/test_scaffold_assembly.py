@@ -536,6 +536,14 @@ def test_the_inner_mise_is_given_no_environment_of_the_tasks(
     assert "MISE_ENV" not in scaffold_assembly.clean()
 
 
+def test_the_inner_mise_is_told_of_no_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The run is another repository's: a clone has none of its variables (#3906)."""
+    for name in ("GITHUB_EVENT_NAME", "GITHUB_EVENT_PATH", "GITHUB_REPOSITORY"):
+        monkeypatch.setenv(name, "the outer run's")
+    env = scaffold_assembly.clean()
+    assert [name for name in env if name.startswith("GITHUB_")] == []
+
+
 def test_an_inherited_git_variable_is_scrubbed(
     canon: Canon,
     run: Callable[[], tuple[int, str, str]],
