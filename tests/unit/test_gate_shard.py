@@ -24,6 +24,7 @@ import pytest
 
 from belt import (
     coverage_measure,
+    coverage_run,
     decoded,
     findings,
     gate_shard,
@@ -3018,6 +3019,22 @@ def test_a_measured_rust_row_exports_its_profiles(
     assert seen == [(["test:ts", "rust-export"], str(gate.bin / "run"), "set in rust")]
     assert "PLANT_MISE_ENV" not in os.environ
     assert "MISE_ENV" not in os.environ
+
+
+def test_another_platforms_row_keeps_no_report(
+    gate: Gate, track: support.Track, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Coverage is Linux x64's: the row says so, and asks mise nothing (#3952)."""
+    seen = plant_export(gate, track)
+    gate.monkeypatch.setenv(coverage_run.PLATFORM, "windows-x64")
+    capfd.readouterr()
+    assert gate_shard.main(["run", "test", "test:ts", "1", "1", "false"]) == 0
+    assert gate.calls() == ["1/1|run test:ts"]
+    assert seen == []
+    assert capfd.readouterr().out.endswith(
+        "gate_shard: test:ts: windows-x64 measured nothing, no report to keep:"
+        " coverage is linux-x64's\n"
+    )
 
 
 def test_side_by_side_runs_that_pass_export_after(

@@ -151,8 +151,10 @@ what the compiler builds, and runs on each platform the repository names
 (#3361): in a tree that tracks a crate the lint leg has one row more for
 each platform but the canon's own, whose `ci:lint` runs clippy already,
 and that row runs `lint-platform:rust` (CLIPPY). A
-test leg on two platforms is a split leg, so its floor is judged once,
-over what every platform measured. A row on a platform other than the
+test leg on two platforms is a split leg, so its floor is judged once, by
+the coverage job, over what the rows of Linux x64 measured: each row is
+told its platform, and every other platform's runs the suite plain
+(belt/coverage_run.py's `measures`, #3952). A row on a platform other than the
 canon's own says so in its label. Each platform's rows report under a
 directory of its own name, and `union` holds each platform's shards to
 the population that platform reported.
@@ -1111,6 +1113,8 @@ def rust_export(task: str) -> int:
     renders them here (`belt coverage-measure <task> rust-export`) into
     the run directory ORG_COVERAGE_RUN names, where it is set and
     the tree tracks a crate and has a floor; elsewhere it does nothing.
+    A row of a platform that is not measured has no profile to render, and
+    says so (#3952).
     The row runs in no environment of the tree's, so the measurement is
     called in this process under the one mise gives a task that names `rust`
     (`mise env --json`: the tools on PATH), put back after it. The name stays
@@ -1128,6 +1132,12 @@ def rust_export(task: str) -> int:
         or not has("Cargo.toml")
         or not Path(".coverage-floor").is_file()
     ):
+        return 0
+    if not coverage_run.measures(os.environ):
+        workflow_command.say(
+            f"gate_shard: {task}: {os.environ[coverage_run.PLATFORM]} measured"
+            f" nothing, no report to keep: coverage is {coverage_run.MEASURED}'s"
+        )
         return 0
     rust = {"MISE_ENV": "rust"}
     done = subprocess.run(

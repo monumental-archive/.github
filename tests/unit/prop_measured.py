@@ -268,6 +268,7 @@ TREES = st.builds(
             "GOFLAGS": st.sampled_from(["-mod=mod", "-mod=mod", "-cover"]),
             "GOCOVERDIR": st.sampled_from(["", "", "/elsewhere"]),
             "RUSTC_WRAPPER": st.sampled_from(["", "", "sccache"]),
+            coverage_run.PLATFORM: st.sampled_from(["linux-x64", "windows-x64"]),
         },
     ),
     st.sampled_from([False, False, True]),
@@ -296,6 +297,17 @@ class Became:
 SHARED = shard_runner.Handed(["runner", "share"], {"SHARE": "1"}, Path("/times"))
 
 
+def measures_in(tree: Tree, env: dict[str, str]) -> bool:
+    """Say whether a run in the tree is measured.
+
+    Returns:
+        True with a floor and a run, and on no platform but Linux x64.
+
+    """
+    platform = env.get(coverage_run.PLATFORM, "linux-x64")
+    return tree.floor and bool(env.get("ORG_COVERAGE_RUN")) and platform == "linux-x64"
+
+
 def refusals(tree: Tree, name: str, env: dict[str, str]) -> list[str]:
     """Name why a command is refused here, `env` its environment.
 
@@ -305,13 +317,12 @@ def refusals(tree: Tree, name: str, env: dict[str, str]) -> list[str]:
     """
     named = env.get(shard.VARIABLE, "")
     sharded = named == "1/2"
-    measures_here = tree.floor and bool(env.get("ORG_COVERAGE_RUN"))
     out: list[str] = []
     if named == "2/1":
         out.append("ORG_SHARD='2/1' is not a shard")
     if not sharded and env.get(shard.ARCHIVE) and name != "nextest":
         out.append("is no `cargo nextest run`")
-    if not measures_here:
+    if not measures_in(tree, env):
         return out
     if "Cargo.toml" in tree.tracked and name == "nextest" and env.get("RUSTC_WRAPPER"):
         out.append("the environment's RUSTC_WRAPPER is set")
@@ -383,7 +394,7 @@ def legs_of(tree: Tree, name: str, env: dict[str, str]) -> set[str]:
         The names.
 
     """
-    if not (tree.floor and env.get("ORG_COVERAGE_RUN")):
+    if not measures_in(tree, env):
         return set()
     holds = {
         "run": True,
@@ -408,11 +419,13 @@ WHOLE = Tree(
     again=False,
 )
 WRAPPED = replace(WHOLE, env=WHOLE.env | {"RUSTC_WRAPPER": "sccache"})
+ELSEWHERE = replace(WHOLE, env=WHOLE.env | {coverage_run.PLATFORM: "windows-x64"})
 
 
 @given(TREES, BEHIND, st.sampled_from([*COMMANDS]))
 @example(WHOLE, [], "nextest")
 @example(WRAPPED, [], "nextest")
+@example(ELSEWHERE, [], "nextest")
 @example(WHOLE, [], "vitest")
 @example(replace(WHOLE, again=True), [], "vitest")
 @example(replace(WHOLE, env=WHOLE.env | {"MISE_TASK_NAME": ""}), [], "vitest")
@@ -420,7 +433,7 @@ WRAPPED = replace(WHOLE, env=WHOLE.env | {"RUSTC_WRAPPER": "sccache"})
 def test_a_command_is_measured_refused_or_left_as_it_is(
     tree: Tree, behind: list[str], name: str
 ) -> None:
-    """By the runner it starts, the floor, the run and what is already set."""
+    """By the runner it starts, the floor, the platform, the run and what is set."""
     # No command line at all is the parser's to refuse, below.
     assume(behind or name != "nothing")
     with tempfile.TemporaryDirectory() as scratch:

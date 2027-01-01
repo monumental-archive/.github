@@ -296,9 +296,10 @@ jobs:
   # ORG_SHARD=k/n, which the belt's adapters hand to the task's runner.
   # A leg of one row runs `ci:<leg>` as a laptop does. A Rust test task on
   # several shards has its rows in test-platform.yml, called below (#3384).
-  # Split test rows keep their coverage data and every shard its report of
-  # what it ran; the `coverage` job below judges the floor once, over all of
-  # it, and holds the shards' union to each task's whole population.
+  # Split test rows on Linux x64 keep their coverage data (#3952), and every
+  # shard its report of what it ran; the `coverage` job below judges the
+  # floor once, over all of that data, and holds the shards' union to each
+  # task's whole population.
   #
   # THE TEST LEG'S PLATFORMS ARE THE REPOSITORY'S (#2932): `platforms` in
   # its shards.toml, else the canon's default in mise/gate-shards.toml.
@@ -797,8 +798,10 @@ jobs:
           # (#1628). The step below keeps this directory.
           ORG_COVERAGE_REPORTS: ${{ runner.temp }}/coverage-reports
           # Where the suite measures (belt/coverage_run.py): one directory
-          # for the row, which a split test row keeps (#2049).
+          # for the row, which a split test row keeps (#2049). Only the
+          # rows of Linux x64 measure, so each row says its platform (#3952).
           ORG_COVERAGE_RUN: ${{ runner.temp }}/coverage-run
+          ORG_GATE_PLATFORM: ${{ matrix.platform }}
           # Where each shard writes what it ran (#2160, belt/shard.py),
           # and each unit's time beside it (#2664): under its
           # platform's name, since two platforms run the same shards (#2932).
@@ -884,7 +887,8 @@ jobs:
       # so the coverage job merges every match flat and the row's
       # directory comes from the artifact, the same for one row or
       # many; belt/coverage_merge.py reads one directory per row. A row
-      # that measured nothing stages nothing and uploads none.
+      # that measured nothing, as one of any platform but Linux x64 does
+      # (#3952), stages nothing and uploads none.
       - name: Stage this test row's coverage data under its artifact's name
         if: ${{ matrix.leg == 'test' && matrix.task != 'ci:test' }}
         env:
@@ -1266,15 +1270,15 @@ jobs:
 
   # THE FLOOR OVER EVERY TEST ROW, AND EVERY SHARD'S UNION (#2049,
   # #2160). A split test leg measures each task and each shard on its own
-  # runner, and no row can judge a floor that belongs to the whole
-  # suite, so each keeps its run directory and this job gathers them
-  # into one (belt/coverage_merge.py) and runs coverage:check over it,
-  # its depends skipped: the rows ran `test`. It writes the reports and
-  # figures the test leg writes when it is one runner. And every shard's
-  # report of what it ran is held here to its task's whole population,
-  # each item exactly once (belt/shard.py). Skipped where no leg is
-  # split; the floor step skipped where the test leg is one runner,
-  # which judges its own floor.
+  # runner, those of Linux x64 alone (#3952), and no row can judge a floor
+  # that belongs to the whole suite, so each keeps its run directory and
+  # this job gathers them into one (belt/coverage_merge.py) and runs
+  # coverage:check over it, its depends skipped: the rows ran `test`. It
+  # writes the reports and figures the test leg writes when it is one
+  # runner. And every shard's report of what it ran is held here to its
+  # task's whole population, each item exactly once (belt/shard.py).
+  # Skipped where no leg is split; the floor step skipped where the test
+  # leg is one runner, which judges its own floor.
   coverage:
     name: gate (coverage)
     needs:

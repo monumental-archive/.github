@@ -173,9 +173,11 @@ jobs:
           # As in the `gate` job: test:pgrx holds the plan's majors.
           ORG_PGRX_FANNED: ${{ inputs.majors }}
           ORG_SHARD_ARCHIVE: ${{ runner.temp }}/test-build.tar.zst
-          # Where the run it packs for measures (belt/coverage_run.py). A
-          # build writes no figure there, and no artifact keeps it.
+          # Where the run it packs for measures, and the platform that says
+          # whether it does (belt/coverage_run.py, #3952). A build writes no
+          # figure there, and no artifact keeps it.
           ORG_COVERAGE_RUN: ${{ runner.temp }}/coverage-run
+          ORG_GATE_PLATFORM: ${{ inputs.platform }}
         run: mise run belt -- gate-shard run test "${TASK}" 1 1 "${FIRST}"
 
       # An entry holds what a compiler built and no download (#3460), so a
@@ -321,9 +323,11 @@ jobs:
           SHARD: ${{ matrix.shard }}
           OF: ${{ matrix.of }}
           ORG_SHARD_ARCHIVE: ${{ runner.temp }}/test-build.tar.zst
-          # As in the `gate` job: this row's measurement, kept below; what
-          # it ran, under its platform's name; and the times it deals by.
+          # As in the `gate` job: this row's measurement, kept below, and
+          # the platform that says whether it has one; what it ran, under
+          # its platform's name; and the times it deals by.
           ORG_COVERAGE_RUN: ${{ runner.temp }}/coverage-run
+          ORG_GATE_PLATFORM: ${{ inputs.platform }}
           ORG_SHARD_REPORTS: ${{ runner.temp }}/shard-reports/${{ inputs.platform }}
           ORG_SHARD_TIMES: ${{ runner.temp }}/shard-times.json
         run: mise run belt -- gate-shard run test "${TASK}" "${SHARD}" "${OF}" false

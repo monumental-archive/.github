@@ -3,7 +3,8 @@ r"""Gather every gate row's measurement into one run directory (#2160).
     belt coverage-merge <rows-dir> <run-dir>
 
 A split test leg measures each task, and each shard of a task, on a
-runner of its own: every row keeps its run directory (`measured` wrote
+runner of its own, all of one platform (coverage_run.py's `measures`,
+#3952): every such row keeps its run directory (`measured` wrote
 into it, ORG_COVERAGE_RUN) as an artifact that holds it as
 `coverage-run-<index>/`, and the gate's coverage job merges every one
 flat into <rows-dir>, so each row is a directory of its own there for
@@ -30,11 +31,10 @@ the whole suite:
                 profiles need its own binaries), merged the same way into
                 `rust-lcov.info`, which the rust leg reads in place of a
                 report of profiles. Each report names a file by its path
-                from the workspace root, the same on every platform
-                (coverage_run.py's switch, #3372): a checkout's own path
-                differs by platform, and would make one file several.
-                So would Windows' `\` in that path, which is read as `/`
-                (#3303).
+                from the workspace root (coverage_run.py's switch,
+                #3372), the same whatever directory a row's checkout is
+                in. A `\` in that path, as Windows writes it, is read as
+                `/` (#3303).
     plpgsql     every row's reports, side by side in one
                 `plpgsql-coverage/` directory, one file per test
                 database (#2163's shape, whose `totals` merges them):

@@ -196,6 +196,56 @@ def test_no_run_directory_adds_no_measurement(row: Measured) -> None:
     assert seen.env == os.environ | NO_DEBUG | INCREMENTAL | NO_REPOSITORY
 
 
+# One platform of a leg measures (#3952).
+OTHER_PLATFORMS = ("linux-arm64", "macos-arm64", "windows-x64")
+
+
+@pytest.mark.parametrize("platform", OTHER_PLATFORMS)
+@pytest.mark.parametrize(
+    "argv",
+    [["cargo", "nextest", "run"], ["go", "test", "./..."], ["vitest", "run"]],
+    ids=["nextest", "go test", "vitest"],
+)
+def test_another_platforms_row_runs_the_command_as_it_is_given(
+    row: Measured, platform: str, argv: list[str]
+) -> None:
+    """A floor and a run, and not Linux x64: no measurement, no run directory."""
+    row.plant(GO_TREE | {"Cargo.toml": "[workspace]\n", "pnpm-lock.yaml": LOCK})
+    row.in_run()
+    row.monkeypatch.setenv(coverage_run.PLATFORM, platform)
+    seen = reached(argv)
+    assert pinned.spelled(seen.argv) == " ".join(argv)
+    assert seen.env == os.environ | NO_DEBUG | INCREMENTAL | NO_REPOSITORY
+    assert not row.run_dir.exists()
+
+
+def test_another_platforms_pytest_run_is_not_under_coverage(row: Measured) -> None:
+    """It runs on the belt's environment, as with no floor."""
+    row.plant()
+    row.in_run()
+    row.venv()
+    row.monkeypatch.setenv(coverage_run.PLATFORM, "windows-x64")
+    seen = reached(["pytest", "tests"])
+    assert seen.argv == [VENV, "-m", "pytest", "tests", *belt_arguments()]
+    assert not row.run_dir.exists()
+
+
+@pytest.mark.parametrize("platform", ["linux-x64", None], ids=["linux-x64", "none"])
+def test_linux_x64_and_a_run_with_no_platform_measure(
+    row: Measured, platform: str | None
+) -> None:
+    """The measured platform's row, and a clone's run, which names none."""
+    row.plant(GO_TREE)
+    row.in_run()
+    row.monkeypatch.delenv(coverage_run.PLATFORM, raising=False)
+    if platform is not None:
+        row.monkeypatch.setenv(coverage_run.PLATFORM, platform)
+    seen = reached(["go", "test", "./..."])
+    assert measured.GO_COVER in seen.env["GOFLAGS"]
+    assert seen.env["GOCOVERDIR"] == str(row.run_dir / "go")
+    assert row.run_dir.is_dir()
+
+
 def test_outside_a_repository_nothing_runs(
     row: Measured, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -1057,6 +1107,20 @@ def test_a_run_its_shards_wait_for_is_built_and_packed_as_it_is_measured(
     # Built as the gate builds any other: no debugging information, and
     # incrementally.
     assert seen.env.items() >= (NO_DEBUG | INCREMENTAL | NO_REPOSITORY).items()
+
+
+def test_another_platforms_build_is_packed_plain(
+    rust: Rust, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its shards measure nothing, so the build they run is not instrumented."""
+    monkeypatch.setenv(shard.ARCHIVE, "/kept/build.tar.zst")
+    monkeypatch.setenv(coverage_run.PLATFORM, "windows-x64")
+    seen = rust.call(NEXTEST)
+    assert pinned.spelled(seen.argv) == (
+        "cargo nextest archive --workspace --archive-file /kept/build.tar.zst"
+    )
+    assert seen.env == os.environ | NO_DEBUG | INCREMENTAL | NO_REPOSITORY
+    assert rust.calls() == []
 
 
 def test_a_command_with_no_build_to_pack_is_refused(

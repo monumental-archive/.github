@@ -1,14 +1,14 @@
 """The gate's plan against the canon's own tree (#2160).
 
 The repository rows of tests/unit/test_gate_shard.py: ci.yml runs the
-plan, each plan's step is handed the caller's counts, the canon's `test`
-takes a count of its own, and Renovate's pattern reads every image out of
-the delivered table (#2940).
+plan, each plan's step is handed the caller's counts, each row's step its
+platform (#3952), the canon's `test` takes a count of its own, and
+Renovate's pattern reads every image out of the delivered table (#2940).
 """
 
 import pytest
 
-from belt import decoded, gate_shard, gate_table, workflow_yaml
+from belt import coverage_run, decoded, gate_shard, gate_table, workflow_yaml
 from belt.tracked import tracked
 from tests.repo import support as repo_support
 from tests.support.gate_shard import legs
@@ -70,6 +70,25 @@ def test_each_row_runs_on_its_image_and_reports_by_platform() -> None:
     reports = "${{ runner.temp }}/shard-reports"
     assert f"ORG_SHARD_REPORTS: {reports}/${{{{ matrix.platform }}}}\n" in gate
     assert f"          path: {reports}\n" in gate
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job", "platform"),
+    [
+        ("ci.yml", "gate", "matrix.platform"),
+        ("test-platform.yml", "build", "inputs.platform"),
+        ("test-platform.yml", "shards", "inputs.platform"),
+    ],
+)
+def test_each_row_is_told_its_platform(workflow: str, job: str, platform: str) -> None:
+    """A row that is not would measure, whatever it runs on (#3952)."""
+    jobs = workflow_yaml.jobs(workflow_yaml.document(WORKFLOWS / workflow))
+    [handed] = [
+        decoded.as_object(step["env"], "env")
+        for step in workflow_yaml.steps(jobs[job])
+        if " gate-shard run " in str(step.get("run"))
+    ]
+    assert handed[coverage_run.PLATFORM] == f"${{{{ {platform} }}}}"
 
 
 def test_every_rows_steps_run_in_one_shell() -> None:
