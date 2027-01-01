@@ -492,22 +492,23 @@
 # about the project, not the org (#2116). The repository already states
 # it in each `tsconfig.json`'s `compilerOptions.types`, so the task
 # resolves every tracked tsconfig — the list `lint:types` reads — with
-# `tsc --showConfig`, exactly as `lint:tsconfig-dials` does. Where one is
-# a Node project (resolved `types` holding `node`), or a smoke file is
-# tracked (below), tsc is asked for every project's own `files` (#3674), and the generator appends one
-# override switching the rule off for each file that only Node projects
-# list, each path written literally (#2490);
-# a file no project lists keeps it. The one file the canon itself starts
-# with node needs no tsconfig to say so (#3976): the smoke file of each
-# `wasm-npm` crate the publish stub names, `tests/smoke.mjs` under its
-# `crate-dir`, is in that override too, unless a project of another kind
-# lists it. Everywhere else the rule stays on: in a
-# browser project the compiler refuses `node:fs` (TS2591) only until a
-# dependency's own types pull Node in (vite's do), so biome's rule is
-# the only check there. A tsconfig tsc refuses ends the task by name:
-# belt/tsconfig.py does the resolving for this task, `fix:biome` and
-# `lint:tsconfig-dials` (#2133), and `belt biome` (belt/biome.py) runs
-# the generator and biome for the first two (#2191).
+# `tsc --showConfig`, exactly as `lint:tsconfig-dials` does. Where one
+# is a Node project (resolved `types` holding `node`), or a smoke file
+# is tracked (below), tsc is asked for every project's own `files`
+# (#3674), and the generator appends one override switching the rule off
+# for each file that only Node projects list, each path written
+# literally (#2490); a file no project lists keeps it. The one file the
+# canon itself starts with node needs no tsconfig to say so (#3976): the
+# smoke file of each `wasm-npm` crate the publish stub names,
+# `tests/smoke.mjs` under its `crate-dir`, is in that override too,
+# unless a project of another kind lists it. Everywhere else the rule
+# stays on: in a browser project the compiler refuses `node:fs` (TS2591)
+# only until a dependency's own types pull Node in (vite's do), so
+# biome's rule is the only check there. A tsconfig tsc refuses ends the
+# task by name: belt/tsconfig.py does the resolving for this task,
+# `fix:biome` and `lint:tsconfig-dials` (#2133), and `belt biome`
+# (belt/biome.py) runs the generator and biome for the first two
+# (#2191).
 # Measured on monumental-archive with its 46 per-file comments removed:
 # noNodejsModules 55 → 0, every diagnostic 583 → 528.
 #
