@@ -636,13 +636,18 @@ def plan(
     if crate:
         packed |= {task for task, of in shares["test"] if of > 1}
     others = [platform for platform in platforms if platform != home]
-    # Each leg on each of its platforms, and the tasks it is there. `ci:lint`
-    # runs clippy on `home`, so it has a row of its own on the others (#3361).
+    # Each leg on each of its platforms, and its rows there, the test leg's
+    # alone packed. `ci:lint` runs clippy on `home`, so it has a row of its own
+    # on the others (#3361).
     laid = [
-        ("lint", home, [("ci:lint", counts.lint or costs.lint_shards)]),
-        *(("lint", each, [(CLIPPY, 1)]) for each in others if crate),
-        *(("test", each, shares["test"]) for each in platforms),
-        ("properties", home, shares["properties"]),
+        (
+            "lint",
+            home,
+            leg_rows([("ci:lint", counts.lint or costs.lint_shards)], set()),
+        ),
+        *(("lint", each, leg_rows([(CLIPPY, 1)], set())) for each in others if crate),
+        *(("test", each, leg_rows(shares["test"], packed)) for each in platforms),
+        ("properties", home, leg_rows(shares["properties"], set())),
     ]
     rows: list[dict[str, object]] = [
         {
@@ -657,10 +662,8 @@ def plan(
             # The build a platform's packed rows share, by its artifact's name.
             "archive": "" if job == "legs" else f"test-build-{platform}",
         }
-        for leg, platform, share in laid
-        for at, (job, task, k, of) in enumerate(
-            leg_rows(share, packed if leg == "test" else set())
-        )
+        for leg, platform, listed in laid
+        for at, (job, task, k, of) in enumerate(listed)
     ]
     for row in rows:
         row["slot"] = slot(row)

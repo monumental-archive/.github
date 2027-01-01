@@ -508,6 +508,24 @@ def test_a_marked_task_that_is_the_whole_leg_is_ci_test(plan_state: Plan) -> Non
     assert [r["task"] for r in rows if r["leg"] == "test"] == ["ci:test"]
 
 
+def test_a_packed_test_task_is_not_packed_in_the_properties_leg(
+    plan_state: Plan,
+) -> None:
+    """A property task `test` depends on too, split in both legs (#4014)."""
+    name = "test:python-properties"
+    config = f'[tasks.test]\ndepends = ["{name}"]\n'
+    counts = f'[test]\n"{name}" = 2\n[properties]\n"{name}" = 2\n'
+    files = plan_state.plant(config, counts)
+    plan_state.hold({**CRATE, "tests/prop_codec.py": ""})
+    rows = [r for r in plan_state.plan(files) if r["task"] == name]
+    assert [(r["leg"], r["job"], r["slot"]) for r in rows] == [
+        ("test", "builds", "test-build"),
+        *[("test", "shards", "test-build")] * 2,
+        ("properties", "legs", f"properties-{name}-1"),
+        ("properties", "legs", f"properties-{name}-2"),
+    ]
+
+
 def test_an_unsplit_one_plans_none(plan_state: Plan) -> None:
     """Three tasks on one runner each, a properties count, a crate: no build row."""
     files = plan_state.plant(THREE, '[properties]\n"test:python-properties" = 2\n')
