@@ -3939,12 +3939,21 @@ identical that day: `cargo test`, and nextest plus the doctests, both
 gave 97.95% of lines, 98.60% of functions and 99.25% of regions. The
 nextest run alone is what is measured since #3145.
 
-A task split across runners is built once a platform (#3384). nextest
-packs a build (`cargo nextest archive`) and runs from one
-(`--archive-file`), so the plan gives the task a build row on each
-platform, and each shard runs the share the belt deals it from that build
-and compiles nothing. nextest unpacks into a temporary directory by
-default, and a test that starts its package's own program by
+A platform's tests are built once for every task split across runners
+(#3384), and for every task whose file carries `# gate: platform-build`
+(#4014). nextest packs a build (`cargo nextest archive`) and runs from one
+(`--archive-file`), so the plan gives each platform one build row, and each
+shard runs the share the belt deals it from that build and compiles nothing.
+nextest takes none of cargo's own options beside an archive, so the belt
+writes the ones the build was made with beside it, and every value set on the
+command (`measured env RUSTFLAGS=…`), and refuses a task whose command has
+others: such tasks choose their tests by `-E`. The values are compared whole,
+with no list of the names cargo reads, since a build script can read any.
+Probed, nextest
+0.9.154 on a workspace of two test binaries and a program one of them
+starts: with the target directory moved away, a run from the archive started
+that program and compiled nothing. nextest unpacks into a temporary directory
+by default, and a test that starts its package's own program by
 `env!("CARGO_BIN_EXE_<name>")` then finds none: that path is the one the
 build was made at. So the belt has it unpacked there (`--extract-to`),
 which nextest can do only for a target directory named `target`. The build

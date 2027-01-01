@@ -35,12 +35,15 @@ before this process becomes go: it copies go's output to this
 process's standard output byte for byte and times each package from
 go's own summary lines (`belt shard-times go`).
 
-A BUILD PACKED FOR ITS SHARDS (#3384): with ORG_SHARD_ARCHIVE naming a
-file and no shard named, a nextest run is not run: `cargo nextest archive`
-builds it, measured as the run would be, and packs it there. Any other
-command is refused, since the shards would have nothing to run. A shard
-the variable is named to runs its share from that file and builds
-nothing.
+A BUILD PACKED FOR ITS PLATFORM'S TEST TASKS (#3384, #4014): with
+ORG_SHARD_ARCHIVE naming a file and ORG_SHARD no shard, a nextest run is
+not run: `cargo nextest archive` builds it, measured as the run would be,
+and packs it there, and what it was built with is written beside it: the
+command's cargo options, and every value set on it by `env`, whatever its
+name, since a build script may read any. A run handed both variables, 1/1
+included, runs its share from that file and builds nothing, once its own
+options and values are found to be those. Any command but a nextest run is
+refused in either place, since there is no build of it to pack.
 
 A PYTEST RUN'S ENVIRONMENT LAST (#2498): a pytest run (`pytest …`),
 floor or none, stays as the repository wrote it until it is run, then
@@ -550,13 +553,14 @@ def measuring(env: dict[str, str]) -> tuple[Path, str] | None:
     return run, root
 
 
-def alone(command: list[str]) -> list[str]:
-    """Set the values a command is written behind, in this process (#3620).
+def alone(command: list[str]) -> tuple[list[str], dict[str, str]]:
+    """Part a command from the values it is written behind (#3620).
 
     `env` is read by its name, whatever path it is written with.
 
     Returns:
-        The command, no `env` in front of it. An `env` with no command
+        The command, no `env` in front of it, and each value by its name,
+        the last one where a name is set twice. An `env` with no command
         starts nothing, and is the command itself.
 
     Raises:
@@ -564,7 +568,8 @@ def alone(command: list[str]) -> list[str]:
 
     """
     if Path(command[0]).name != "env":
-        return command
+        return command, {}
+    values: dict[str, str] = {}
     for at, word in enumerate(command[1:], 1):
         if word.startswith("-"):
             msg = f"{word} is an option of the test command's env"
@@ -573,13 +578,19 @@ def alone(command: list[str]) -> list[str]:
             )
         name, given, value = word.partition("=")
         if not given:
-            return alone(command[at:])
-        os.environ[name] = value
-    return command
+            inner, within = alone(command[at:])
+            return inner, values | within
+        values[name] = value
+    return command, values
 
 
-def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path | None]:
+def prepared(
+    command: list[str], values: dict[str, str], env: dict[str, str]
+) -> tuple[list[str], Path | None]:
     """Read the command, in order: Rust, shard, measurement, pytest's environment.
+
+    `values` are the ones set on the command, which `env` holds already: a
+    packed build is told from another by them too (#4014).
 
     Rust's measurement is before the shard: dealing a nextest run lists
     it, which builds every test, and the run then finds them built (#3390).
@@ -591,17 +602,20 @@ def prepared(command: list[str], env: dict[str, str]) -> tuple[list[str], Path |
         reader writes, for a sharded `go test` whose row records.
 
     """
-    named = shard.read()
+    archive = env.get(shard.ARCHIVE)
+    named = shard.given() if archive else shard.read()
     into = measuring(env)
     if into is not None and tracked.has("Cargo.toml", root=Path(into[1])):
         measure_rust(command, env, into[0])
     reader = None
     if named is not None:
+        if archive:
+            shard_runner.hold_build(command, values, archive)
         handed = shard_runner.share(command, *named, env)
         command, reader = handed.command, handed.reader
         env |= handed.env
-    elif archive := env.get(shard.ARCHIVE):
-        command = shard_runner.pack(command, archive)
+    elif archive:
+        command = shard_runner.pack(command, values, archive)
     if into is not None:
         command = measure(command, env, *into)
     elif run_of("pytest", command) is not None:
@@ -654,9 +668,10 @@ def main(argv: list[str]) -> NoReturn:
     ).command
     if not command:
         parser.error("no command")
-    command = alone(command)
+    command, values = alone(command)
+    os.environ.update(values)
     env = os.environ | NO_DEBUG | INCREMENTAL | NO_REPOSITORY
-    command, times = prepared(command, env)
+    command, times = prepared(command, values, env)
     command = pinned.resolved(command)
     if times is not None:
         follow_go(times)

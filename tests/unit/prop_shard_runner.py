@@ -72,8 +72,49 @@ def test_a_nextest_command_is_parted_by_whose_word_it_is(
     cargo = [word for whose, group in drawn if whose == "cargo" for word in group]
     rest = [word for whose, group in drawn if whose == "nextest" for word in group]
     assert shard_runner.nextest_parted([*words, *names]) == (cargo, [*rest, *names])
-    packed = shard_runner.pack(["cargo", "nextest", "run", *words, *names], "a.tar")
-    assert packed == ["cargo", "nextest", "archive", *cargo, "--archive-file", "a.tar"]
+    with tempfile.TemporaryDirectory() as scratch:
+        archive = str(Path(scratch, "a.tar"))
+        command = ["cargo", "nextest", "run", *words, *names]
+        packed = shard_runner.pack(command, {}, archive)
+        written = decoded.json_file(shard_runner.build_file(archive))
+    assert written == {"cargo": cargo, "values": {}}
+    assert packed == ["cargo", "nextest", "archive", *cargo, "--archive-file", archive]
+
+
+# R: a build, and the command that would run from it.
+OPTIONS = st.lists(CARGO_SWITCH | CARGO_VALUED, max_size=3).map(
+    lambda groups: [word for group in groups for word in group]
+)
+
+
+VALUES = st.dictionaries(st.sampled_from(["RUSTFLAGS", "A"]), NAME, max_size=2)
+BUILDS = st.builds(shard_runner.Build, OPTIONS, VALUES)
+
+
+@given(BUILDS, BUILDS)
+@example(shard_runner.Build([], {}), shard_runner.Build([], {}))
+@example(
+    shard_runner.Build(["-p", "a"], {"A": "1"}),
+    shard_runner.Build(["-p=a"], {"A": "1"}),
+)
+@example(shard_runner.Build([], {}), shard_runner.Build([], {"RUSTFLAGS": "-Cx"}))
+def test_a_build_is_run_by_the_commands_that_name_it(
+    built: shard_runner.Build, asked: shard_runner.Build
+) -> None:
+    """The same options and the same values, or a refusal that shows both."""
+    run = ["cargo", "nextest", "run"]
+    with tempfile.TemporaryDirectory() as scratch:
+        archive = str(Path(scratch, "a.tar"))
+        shard_runner.pack([*run, *built.cargo, "-E", "all()"], built.values, archive)
+        refused = outcome(
+            lambda: shard_runner.hold_build([*run, *asked.cargo], asked.values, archive)
+        )
+    if asked == built:
+        assert refused is None
+        return
+    assert isinstance(refused, findings.RefusedError)
+    for build in (asked, built):
+        assert f"`{build.shown()}`" in str(refused)
 
 
 # T: a filterset, read as nextest's own grammar reads one name: up to the
@@ -324,8 +365,8 @@ def test_the_shards_of_a_command_are_its_population(
     with tempfile.TemporaryDirectory() as scratch:
         reports = Path(scratch, "reports")
         kept = {shard.REPORTS: str(reports)} if recorded else {}
-        if "archive" in beside:
-            env[shard.ARCHIVE] = "build.tar"
+        if name == "nextest" and "archive" in beside:
+            env[shard.ARCHIVE] = str(Path(scratch, "build.tar"))
         ran: list[str] = []
         for k in range(1, n + 1):
             named = {shard.VARIABLE: f"{k}/{n}", shard.TASK: "t", "TMPDIR": scratch}
@@ -406,7 +447,9 @@ def test_a_command_no_runner_shares_is_refused(command: list[str]) -> None:
     with pytest.raises(findings.RefusedError, match="runs no runner"):
         shard_runner.share(command, 1, 2, {})
     with pytest.raises(findings.RefusedError, match="only one the belt can pack"):
-        shard_runner.pack(command, "build.tar")
+        shard_runner.pack(command, {}, "build.tar")
+    with pytest.raises(findings.RefusedError, match="only one the belt can pack"):
+        shard_runner.hold_build(command, {}, "build.tar")
 
 
 @given(st.lists(PATH, max_size=3))

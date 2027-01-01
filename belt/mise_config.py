@@ -128,6 +128,9 @@ HEADER = re.compile(r"#\s*(?:MISE|\[MISE\])\s(.*)")
 # dependencies (#3550). The gate starts such a task through the repository's
 # config, and every other under one of its own (belt/gate_config.py).
 TOOLCHAIN = "# gate: repository-toolchain"
+# The line a repository's own test task carries in its file where it is a
+# nextest run that takes its platform's one build (#4014, belt/gate_shard.py).
+PLATFORM_BUILD = "# gate: platform-build"
 # An `include` of a file of the belt's: which file of `mise/include/`.
 BELT_INCLUDE = re.compile(r"git::https://[^?]+\.git//mise/include/([^/?]+)\?ref=")
 # Where a config sits under its root: `mise/config.toml` and
@@ -433,7 +436,7 @@ def task_table(files: list[str], root: Path) -> dict[str, Task]:
     """
     layers = (
         read(root / ROOT_CONFIG).tasks if ROOT_CONFIG in files else {},
-        directory_tasks([f for f in files if f.startswith(ROOT_TASKS)], root),
+        root_tasks(files, root),
         belt_tasks(),
     )
     return dict(collections.ChainMap(*layers))
@@ -504,11 +507,44 @@ def toolchain_tasks() -> set[str]:
         The names.
 
     """
+    return carrying(TOOLCHAIN, belt_tasks(), ROOT)
+
+
+def platform_build_tasks(files: list[str], root: Path) -> set[str]:
+    """Name the tasks of the tree at `root` that run from a platform's build.
+
+    Said by PLATFORM_BUILD in the task's own file (#4014). `files` are the
+    tree's tracked files.
+
+    Returns:
+        The names.
+
+    """
+    return carrying(PLATFORM_BUILD, root_tasks(files, root), root)
+
+
+def carrying(line: str, tasks: dict[str, Task], root: Path) -> set[str]:
+    """Name the file tasks whose own file carries a line, `root` their tree.
+
+    Returns:
+        The names.
+
+    """
     return {
         name
-        for name, task in belt_tasks().items()
-        if TOOLCHAIN in decoded.lines(decoded.text_file(ROOT / str(task["file"])))
+        for name, task in tasks.items()
+        if line in decoded.lines(decoded.text_file(root / str(task["file"])))
     }
+
+
+def root_tasks(files: list[str], root: Path) -> dict[str, Task]:
+    """Read the tasks the files of ROOT_TASKS are, of the tree's tracked files.
+
+    Returns:
+        Each as a file task, by the name mise lists it under.
+
+    """
+    return directory_tasks([f for f in files if f.startswith(ROOT_TASKS)], root)
 
 
 def directory_tasks(files: list[str], root: Path) -> dict[str, Task]:

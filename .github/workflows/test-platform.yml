@@ -1,8 +1,9 @@
 ---
-# One platform's packed Rust test tasks (#3384): the build of each, and the
-# shards that run it. ci.yml calls it once for each platform that has one,
-# from the matrix its plan job lays out (belt/gate_shard.py), so a
-# platform's shards wait for that platform's build and for no other's.
+# One platform's packed Rust test tasks (#3384, #4014): the one build they
+# run from, and the shards that run it. ci.yml calls it once for each
+# platform that has one, from the matrix its plan job lays out
+# (belt/gate_shard.py), so a platform's shards wait for that platform's
+# build and for no other's.
 #
 # The two jobs are the `gate` job's test rows in ci.yml, split where the
 # compiler stops: a comment here that says "as the `gate` job's" means that
@@ -21,12 +22,12 @@ name: test platform
         required: true
       builds:
         # forwarding: universal
-        description: The matrix of tasks to build and pack, as JSON
+        description: The matrix of the one row that builds and packs, as JSON
         type: string
         required: true
       shards:
         # forwarding: universal
-        description: The matrix of shards that run those builds, as JSON
+        description: The matrix of the packed tasks' shards, which run that build, as JSON
         type: string
         required: true
       majors:
@@ -58,14 +59,15 @@ defaults:
     shell: bash
 
 jobs:
-  # What a task's nextest run would build, packed. `measured` does it, in the
-  # environment that run is measured in, because ORG_SHARD_ARCHIVE names a
-  # file and the row is no shard (belt/shard_runner.py's `pack`).
+  # What the platform's packed tasks run, built by the first of them: what its
+  # nextest run would build, packed. `measured` does it, in the environment
+  # that run is measured in, because ORG_SHARD_ARCHIVE names a file and the
+  # row names no shard (belt/shard_runner.py's `pack`).
   #
-  # The row is its leg's first where its task is (`first`), and holds the
-  # plan to mise then, as the `gate` job's first row does. It keeps the cargo
-  # caches the task has on one runner, under the same name: what it compiles
-  # is the same.
+  # The row is its leg's first where that task is (`first`), and holds the
+  # plan to mise then, as the `gate` job's first row does. It keeps the one
+  # cargo cache and the one tool cache the packed tasks have on the platform
+  # (#4014).
   build:
     name: ${{ matrix.label }}
     runs-on: ${{ matrix.image }}
@@ -170,8 +172,9 @@ jobs:
         if: ${{ hashFiles('Cargo.lock') != '' }}
         run: mise run belt -- fresh-sources
 
-      # A run that is no shard, with the file named, packs its build there.
-      - name: Build and pack the task's tests
+      # A run that names no shard, with the file named, packs its build there,
+      # and writes what was built beside it.
+      - name: Build and pack the platform's tests
         id: build
         env:
           TASK: ${{ matrix.task }}
@@ -184,7 +187,7 @@ jobs:
           # figure there, and no artifact keeps it.
           ORG_COVERAGE_RUN: ${{ runner.temp }}/coverage-run
           ORG_GATE_PLATFORM: ${{ inputs.platform }}
-        run: mise run belt -- gate-shard run test "${TASK}" 1 1 "${FIRST}"
+        run: mise run belt -- gate-shard build "${TASK}" "${FIRST}"
 
       # An entry holds what a compiler built and no download (#3460), so a
       # row that built nothing has none to save.
@@ -209,12 +212,16 @@ jobs:
           SAVED: ${{ steps.tool-cache.outputs.cache-primary-key }}
         run: mise run belt -- gate-cache-prune "${SAVED}"
 
-      # The archive is compressed already.
+      # The archive, which is compressed already, and what it was built with,
+      # the cargo options and the values of the command, which each shard holds
+      # its own command to (#4014).
       - name: Hand the build to its shards
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.archive }}
-          path: ${{ runner.temp }}/test-build.tar.zst
+          path: |
+            ${{ runner.temp }}/test-build.tar.zst
+            ${{ runner.temp }}/test-build.tar.zst.json
           compression-level: 0
           if-no-files-found: error
           retention-days: 1
@@ -269,10 +276,11 @@ jobs:
           SAVED: partial-${{ steps.cargo-cache.outputs.cache-primary-key }}
         run: mise run belt -- gate-cache-prune "${SAVED}"
 
-  # Each shard unpacks the build where the build job made it, and runs its
-  # share from it (belt/shard_runner.py's `nextest`). It compiles nothing, so
-  # it restores no cargo cache and saves none. What it keeps is what a shard
-  # of the `gate` job keeps, for the same readers.
+  # Each shard of each packed task, one on one runner among them, unpacks the
+  # build where the build job made it, and runs its share from it
+  # (belt/shard_runner.py's `nextest`). It compiles nothing, so it restores
+  # no cargo cache and saves none. What it keeps is what a shard of the `gate`
+  # job keeps, for the same readers.
   shards:
     name: ${{ matrix.label }}
     needs: build
@@ -315,8 +323,9 @@ jobs:
           cache: false
           install_args: python
 
-      # The entry this shard's build row saves (#3460): the plan gives the two
-      # one slot, and this row runs the same task.
+      # The entry the platform's build row saves (#3460): the plan gives every
+      # packed row that row's slot (#4014). A tool only this row's task starts
+      # is not in it, and mise installs it.
       - name: Name the tool cache
         id: tool-key
         env:

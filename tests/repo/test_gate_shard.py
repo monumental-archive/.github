@@ -6,13 +6,28 @@ platform (#3952), the canon's `test` takes a count of its own, and
 Renovate's pattern reads every image out of the delivered table (#2940).
 """
 
+import re
+from typing import TYPE_CHECKING
+
 import pytest
 
-from belt import coverage_run, decoded, gate_shard, gate_table, workflow_yaml
+from belt import (
+    coverage_run,
+    decoded,
+    gate_shard,
+    gate_table,
+    shard_runner,
+    workflow_yaml,
+)
 from belt.tracked import tracked
 from tests.repo import support as repo_support
 from tests.support.gate_shard import legs
 from tests.support.renovate_preset import compiled
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from tests.support import shared as support
 
 HERE = repo_support.MISE
 WORKFLOWS = HERE.parent / ".github" / "workflows"
@@ -86,7 +101,7 @@ def test_each_row_is_told_its_platform(workflow: str, job: str, platform: str) -
     [handed] = [
         decoded.as_object(step["env"], "env")
         for step in workflow_yaml.steps(jobs[job])
-        if " gate-shard run " in str(step.get("run"))
+        if re.search(r" gate-shard (run|build) ", str(step.get("run")))
     ]
     assert handed[coverage_run.PLATFORM] == f"${{{{ {platform} }}}}"
 
@@ -110,6 +125,53 @@ def test_the_canons_tests_take_a_count(monkeypatch: pytest.MonkeyPatch) -> None:
     rows = legs(gate_shard.plan(gate_shard.load(), counts, files, HERE.parent))
     assert [("test", "test", k, 8) for k in range(1, 9)] == [
         r for r in rows if r[0] == "test"
+    ]
+
+
+def test_a_planted_trees_marked_task_is_packed(
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Read from the tracked file, and the one beside it is as it was (#4014)."""
+    shell = "#!/usr/bin/env bash\n{}set -euo pipefail\nmise run belt -- measured x\n"
+    files = {
+        "mise.toml": '[tasks.test]\ndepends = ["test:doc", "test:suite"]\n',
+        "mise.lock": "",
+        "Cargo.toml": '[package]\nname = "x"\n',
+        "mise-tasks/test/doc": shell.format(""),
+        "mise-tasks/test/suite": shell.format("# gate: platform-build\n"),
+    }
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    track(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    rows = gate_shard.plan(gate_shard.load(), "", tracked(root=tmp_path), tmp_path)
+    assert [(r["job"], r["task"]) for r in rows if r["leg"] == "test"] == [
+        ("legs", "test:doc"),
+        ("builds", "test:suite"),
+        ("shards", "test:suite"),
+    ]
+
+
+def test_a_platforms_build_is_kept_with_what_it_is_a_build_of() -> None:
+    """Each shard holds its command to what is beside the archive (#4014)."""
+    document = workflow_yaml.document(WORKFLOWS / "test-platform.yml")
+    build, shards = (workflow_yaml.jobs(document)[job] for job in ("build", "shards"))
+    [archive] = {
+        decoded.as_object(step["env"], "env")["ORG_SHARD_ARCHIVE"]
+        for job in (build, shards)
+        for step in workflow_yaml.steps(job)
+        if " gate-shard " in str(step.get("run"))
+    }
+    [kept] = [
+        decoded.as_object(step["with"], "with")["path"]
+        for step in workflow_yaml.steps(build)
+        if str(step.get("uses")).startswith("actions/upload-artifact@")
+    ]
+    assert str(kept).split("\n") == [
+        f"{archive}",
+        str(shard_runner.build_file(str(archive))),
+        "",
     ]
 
 
