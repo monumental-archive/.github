@@ -159,10 +159,24 @@ class Planted(pytest.Item):
         """Run nothing: the plugin reads an item and never runs one."""
 
 
+@pytest.fixture(scope="module")
+def session(request: pytest.FixtureRequest) -> pytest.Session:
+    """Name the run a planted item belongs to.
+
+    A fixture, since the search by coverage gives a test its fixtures and not
+    `request` itself (#3881).
+
+    Returns:
+        The session.
+
+    """
+    return request.session
+
+
 # The plugin's judgment of what was collected, by the hook pytest calls.
 @given(data=st.data(), name=st.sampled_from(["gate", "audit", "fuzz"]))
 def test_exactly_the_files_and_tests_that_break_the_rules(
-    request: pytest.FixtureRequest, data: st.DataObject, name: str
+    session: pytest.Session, data: st.DataObject, name: str
 ) -> None:
     """V: each file with no property, each restated bound, each address."""
     profile = settings.get_profile(name)
@@ -170,7 +184,7 @@ def test_exactly_the_files_and_tests_that_break_the_rules(
     items: list[pytest.Item] = []
     for i, (path, func, *_) in enumerate(tests):
         nodeid = f"{path}::t{i}"
-        item = Planted.from_parent(request.session, name=f"t{i}", nodeid=nodeid)
+        item = Planted.from_parent(session, name=f"t{i}", nodeid=nodeid)
         if func is not None:
             item.obj = func
         items.append(item)

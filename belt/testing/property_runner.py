@@ -266,18 +266,16 @@ def fuzzer(files: list[Path]) -> list[str]:
 def environment() -> dict[str, str]:
     """Give what the search runs in, and the reading of its record.
 
-    HypoFuzz sets up a test's fixtures and runs none of pytest's hooks, so
-    a repository's hook that clears the job's environment does not run: the
-    belt's own variables, the findings record among them, are taken out
-    here. The tree goes on the path because pytest imports a `-p` plugin
-    before it reads `pythonpath`.
+    The tree goes on the path because pytest imports a `-p` plugin before it
+    reads `pythonpath`. What a test sees of the job is the repository's to
+    say, in a fixture: HypoFuzz sets those up, and runs none of pytest's
+    hooks around a test (#3881).
 
     Returns:
-        This process's environment, so changed.
+        This process's environment, with the tree on the path.
 
     """
-    env = {n: v for n, v in os.environ.items() if not n.startswith("ORG_")}
-    return env | {"PYTHONPATH": str(ROOT)}
+    return os.environ | {"PYTHONPATH": str(ROOT)}
 
 
 def searched(argv: list[str], seconds: int, output: Path) -> int | None:

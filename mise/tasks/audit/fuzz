@@ -24,6 +24,10 @@
 # cargo's own release profile, never the repository's (#3163): one that
 # asks for link-time optimisation leaves the sanitized target unlinked.
 # On macOS each also names the coverage hooks to Apple's linker (#3353).
+# The search gives libFuzzer one limit for one input (#3909), the belt's
+# own figure (INPUT_SECONDS, belt/fuzz_search_rust.py) and no setting of a
+# repository, which would set it to what its slowest input takes: an input
+# past it is a finding, as a crash is.
 # A search that fails with no crash staged keeps nothing.
 #
 # WHAT THIS IS AND IS NOT. A bounded run from a committed corpus is a
