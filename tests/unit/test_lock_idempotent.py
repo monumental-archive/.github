@@ -806,7 +806,6 @@ def test_an_include_from_outside_the_repository_is_refused(
     """Named as this audit's limit; the file is not touched, and mise not asked."""
     beside = tree.dir.parent / "beside.toml"
     beside.write_text("[tools]\n")
-    beside.chmod(0o444)
     entry = f"{above or beside.parent}/beside.toml"
     tree.add("a/mise.lock", LOCK)
     tree.add("a/mise.toml", f'include = ["{entry}"]\n')
@@ -820,7 +819,7 @@ def test_an_include_from_outside_the_repository_is_refused(
             "  an entry that is absolute or leaves the repository is none.\n"
         ),
     )
-    assert tree.calls() == []
+    assert (beside.read_text(), tree.calls()) == ("[tools]\n", [])
 
 
 def test_a_file_included_after_a_remote_one_is_named(tree: Tree) -> None:

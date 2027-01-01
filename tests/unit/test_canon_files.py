@@ -57,6 +57,7 @@ MASTERS = {
 }
 # The files the canon writes that are no workflow.
 OTHERS = [
+    canon_files.ATTRIBUTION,
     canon_files.SETTINGS,
     ".editorconfig",
     ".github/CODEOWNERS",
@@ -230,7 +231,7 @@ def test_a_workflow_with_no_inputs_is_its_master(tree: Tree, name: str) -> None:
     assert "---\n" + text.removeprefix(head) == kept.replace("$default-branch", "trunk")
     assert tree.run("lint") == (
         0,
-        f"{LINT}: 10 file(s) are the canon's rendering\n",
+        f"{LINT}: 11 file(s) are the canon's rendering\n",
         "",
     )
 
@@ -335,7 +336,7 @@ def test_a_tracked_stub_gone_from_disk_is_passed_over(tree: Tree) -> None:
 def test_a_repository_with_none_of_them_gets_each(tree: Tree) -> None:
     """Every file written and named, the second run writing none."""
     tree.plant(VALUES, EMPTY)
-    last = f"{FIX}: 9 file(s) are the canon's rendering\n"
+    last = f"{FIX}: 10 file(s) are the canon's rendering\n"
     wrote = "".join(f"{FIX}: wrote {name}\n" for name in OTHERS)
     assert tree.run("fix") == (0, wrote + last, "")
     assert tree.run("fix") == (0, last, "")
@@ -380,9 +381,10 @@ def test_an_editorconfig_with_no_marker_is_left_and_the_others_written(
     )
     tree.plant(VALUES, EMPTY)
     tree.plant(".editorconfig", held)
-    first, _, *others = (f"{FIX}: wrote {name}\n" for name in OTHERS)
-    last = f"{FIX}: 8 file(s) are the canon's rendering\n"
-    said = "".join([first, f"{FIX}: {why}", *others, last])
+    wrote = [f"{FIX}: wrote {name}\n" for name in OTHERS]
+    wrote[OTHERS.index(".editorconfig")] = f"{FIX}: {why}"
+    last = f"{FIX}: 9 file(s) are the canon's rendering\n"
+    said = "".join([*wrote, last])
     assert tree.run("fix") == (0, said, "")
     assert tree.read(".editorconfig") == held
     tree.git("add", "-A")
@@ -603,7 +605,7 @@ def test_a_renovate_json_without_the_canons_preset_is_refused_by_name(
     tree.plant(VALUES, EMPTY)
     status, out, err = tree.run("fix")
     assert (status, err) == (0, "")
-    assert f"{FIX}: {why}{FIX}: 8 file(s) are the canon's rendering\n" in out
+    assert f"{FIX}: {why}{FIX}: 9 file(s) are the canon's rendering\n" in out
     assert tree.read("renovate.json") == held
     tree.git("add", "-A")
     assert tree.run("lint") == (1, "", f"{LINT}: {why}")
@@ -834,7 +836,7 @@ def test_the_security_statement_names_the_repository(tree: Tree) -> None:
     assert "<" not in text
     assert tree.run("lint") == (
         0,
-        f"{LINT}: 11 file(s) are the canon's rendering\n",
+        f"{LINT}: 12 file(s) are the canon's rendering\n",
         "",
     )
     (tree.root / STATEMENT).unlink()
@@ -900,7 +902,7 @@ def test_an_undecided_statement_is_left_and_the_others_written(
     tree.plant(VALUES, EMPTY)
     said = f"{STATEMENT}: cannot be rendered: {why}"
     wrote = "".join(f"{FIX}: wrote {name}\n" for name in OTHERS)
-    last = f"{FIX}: 9 file(s) are the canon's rendering\n"
+    last = f"{FIX}: 10 file(s) are the canon's rendering\n"
     assert tree.run("fix") == (0, f"{wrote}{FIX}: {said}{last}", "")
     assert not (tree.root / STATEMENT).exists()
     tree.git("add", "-A")
@@ -931,7 +933,7 @@ def test_a_stale_comment_in_a_stub_is_red_and_the_fixer_rewrites_it(
     ]
     assert tree.run("fix") == (
         0,
-        f"{FIX}: wrote {path}\n{FIX}: 10 file(s) are the canon's rendering\n",
+        f"{FIX}: wrote {path}\n{FIX}: 11 file(s) are the canon's rendering\n",
         "",
     )
     assert tree.read(path) == rendered
@@ -1033,7 +1035,11 @@ def test_a_workflow_with_no_master_is_left_alone(tree: Tree, text: str) -> None:
     tree.plant(".github/workflows/own.yml", text)
     tree.adopt(EMPTY)
     assert tree.read(".github/workflows/own.yml") == text
-    assert tree.run("lint") == (0, f"{LINT}: 9 file(s) are the canon's rendering\n", "")
+    assert tree.run("lint") == (
+        0,
+        f"{LINT}: 10 file(s) are the canon's rendering\n",
+        "",
+    )
 
 
 # The values file, refused by name.
@@ -1141,7 +1147,7 @@ def test_a_file_that_is_not_text_is_refused(tree: Tree) -> None:
 
 
 # The command.
-def test_the_fixer_writes_the_mise_config_alone_in_the_canons_own_tree(
+def test_the_fixer_writes_what_the_canon_takes_alone_in_its_own_tree(
     tree: Tree,
 ) -> None:
     """The tree that tracks the identity holds the other files' masters."""
@@ -1149,10 +1155,11 @@ def test_the_fixer_writes_the_mise_config_alone_in_the_canons_own_tree(
     assert tree.run("fix") == (
         0,
         (
+            f"{FIX}: wrote {canon_files.ATTRIBUTION}\n"
             f"{FIX}: wrote {canon_files.SETTINGS}\n"
             f"{FIX}: wrote .miserc.toml\n"
             f"{FIX}: wrote mise.linux.toml\n"
-            f"{FIX}: 3 file(s) are the canon's rendering\n"
+            f"{FIX}: 4 file(s) are the canon's rendering\n"
         ),
         "",
     )
@@ -1161,10 +1168,10 @@ def test_the_fixer_writes_the_mise_config_alone_in_the_canons_own_tree(
     assert not Path("lefthook.yml").exists()
 
 
-@pytest.mark.parametrize("name", [".miserc.toml", "mise.linux.toml"])
-def test_the_canons_own_mise_config_is_held_to_its_master(
-    tree: Tree, name: str
-) -> None:
+@pytest.mark.parametrize(
+    "name", [canon_files.ATTRIBUTION, ".miserc.toml", "mise.linux.toml"]
+)
+def test_what_the_canon_takes_is_held_to_its_master(tree: Tree, name: str) -> None:
     """One that differs is red by its file, and the fixer writes it back."""
     as_canon(tree)
     tree.plant(name, scaffold(name) + "x = 1\n")
@@ -1189,13 +1196,13 @@ def green(masters: int) -> str:
 
     """
     return (
-        f"{LINT}: 3 file(s) are the canon's rendering\n"
+        f"{LINT}: 4 file(s) are the canon's rendering\n"
         f"{LINT}: {masters} master(s) pass what they use takes\n"
     )
 
 
 def as_canon(tree: Tree) -> None:
-    """Make the tree the canon's own, its mise config written."""
+    """Make the tree the canon's own, what it takes of its own files written."""
     tree.plant(identity.DECLARATION, "")
     for name in canon_files.CANONS:
         tree.plant(name, scaffold(name))

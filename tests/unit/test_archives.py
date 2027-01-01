@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import archives, findings
+from tests.support import machine
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -221,6 +222,17 @@ def test_the_parents_of_the_destination_are_made(tmp_path: Path) -> None:
     assert held.read_bytes() == b"\x7fELF"
 
 
+def refused_by_the_archive(
+    tmp_path: Path, members: tuple[tarfile.TarInfo, ...], said: str
+) -> None:
+    """Hold that empty members are refused in these words, the archive named."""
+    source = tmp_path / "a.tar.gz"
+    source.write_bytes(packed(*((member, b"") for member in members)))
+    with pytest.raises(findings.RefusedError, match=said) as refused:
+        archives.extract(source, tmp_path / "into")
+    assert refused.value.subject == str(source)
+
+
 @pytest.mark.parametrize(
     ("members", "said"),
     [
@@ -230,10 +242,6 @@ def test_the_parents_of_the_destination_are_made(tmp_path: Path) -> None:
         ((symlink("a", "a"), regular("a/b")), "Too many levels of symbolic links"),
         ((symlink("a", "b"), regular("a/b/c")), "No such file or directory"),
         ((regular("a/b"), symlink("a", "a")), "maximum recursion depth exceeded"),
-        (
-            (directory("a", 0o555), hard_link("b", "a"), regular("b/c")),
-            "Permission denied",
-        ),
     ],
     ids=[
         "a file then under it",
@@ -242,18 +250,22 @@ def test_the_parents_of_the_destination_are_made(tmp_path: Path) -> None:
         "a loop",
         "under a link to nothing",
         "a directory then a link to itself",
-        "under a hard link to a read-only directory",
     ],
 )
 def test_members_that_conflict_are_refused_by_the_archive(
     members: tuple[tarfile.TarInfo, ...], said: str, tmp_path: Path
 ) -> None:
     """In a directory just made only the archive can cause it (#3651)."""
-    source = tmp_path / "a.tar.gz"
-    source.write_bytes(packed(*((member, b"") for member in members)))
-    with pytest.raises(findings.RefusedError, match=said) as refused:
-        archives.extract(source, tmp_path / "into")
-    assert refused.value.subject == str(source)
+    refused_by_the_archive(tmp_path, members, said)
+
+
+def test_a_member_under_a_link_to_a_read_only_directory_is_refused(
+    tmp_path: Path,
+) -> None:
+    """A copy of the directory, its mode with it, takes no file (#3651)."""
+    machine.unprivileged()
+    members = (directory("a", 0o555), hard_link("b", "a"), regular("b/c"))
+    refused_by_the_archive(tmp_path, members, "Permission denied")
 
 
 def test_a_name_the_filesystem_cannot_hold_is_refused_by_the_archive(

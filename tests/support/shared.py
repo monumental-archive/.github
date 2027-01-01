@@ -44,7 +44,8 @@ where the path is itself a value (#1684):
 stubs alone, a path compared, linked or planted; a missing one is red by
 name at the lookup. No row skips for what a lookup did not find (#3633):
 what one system alone has is skipped by the system, `pytest.mark.skipif`
-on `sys.platform`, and required there.
+on `sys.platform`, and required there. What a row needs of its machine that
+is no tool is tests/support/machine.py's, refused by name too (#4022).
 
 A row that runs a coverage script gets a stand-in compiler (#1877):
 

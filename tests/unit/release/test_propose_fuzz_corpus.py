@@ -29,6 +29,7 @@ import pytest
 from belt import commits, decoded
 from belt.release import forge as release_forge
 from belt.release import proposal, propose_fuzz_corpus
+from tests.support import machine
 from tests.support import shared as support
 from tests.unit.release import stub_forge
 
@@ -308,11 +309,8 @@ def test_an_artifact_that_cannot_be_listed_is_refused(forge: Forge) -> None:
     """A directory the reader cannot open fails by name, never as empty."""
     sealed = forge.artifact / "fuzz"
     sealed.mkdir()
-    sealed.chmod(0)
-    try:
+    with machine.sealed(sealed):
         status, out, err = forge.run("plan")
-    finally:
-        sealed.chmod(0o755)
     assert status == 1, out
     assert err == f"{COMMAND}: could not list {forge.artifact}\n"
 
@@ -907,7 +905,7 @@ def test_a_summary_that_is_no_file_is_refused(forge: Forge) -> None:
 def test_a_summary_that_cannot_be_read_is_refused(forge: Forge) -> None:
     """Named before any call; it ended in a `PermissionError` (#3650)."""
     sealed = forge.summaries / "fuzz-parse-marker.md"
-    sealed.chmod(0)
+    machine.seal(sealed)
     said = f"{COMMAND}: {sealed} cannot be read; nothing is committed\n"
     assert forge.run("plan") == (1, "", said)
     assert forge.calls() == []

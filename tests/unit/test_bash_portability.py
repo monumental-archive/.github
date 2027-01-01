@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import bash_portability, findings, launcher, tool_run
+from tests.support import machine
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -316,7 +317,7 @@ def test_a_shfmt_that_fails_is_refused_in_its_words(
     planted: Planted, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A script it may not open: its status, and the reason it gives."""
-    (planted.tree / planted.plant("task", SCRIPT)).chmod(0)
+    machine.seal(planted.tree / planted.plant("task", SCRIPT))
     assert (planted.run(), capfd.readouterr()) == (
         1,
         (

@@ -24,7 +24,7 @@ written for two moments: wiring a repository in, and a release going wrong.
    for each workflow the repository runs (step 2). `git add` them, run
    `MISE_LOCKED=0 mise run belt -- lock-follow` and the once-per-clone
    lines of `CONTRIBUTING.md`, requirement 1, then `mise run fix`:
-   it writes every workflow,
+   it writes every workflow, `.claude/settings.json`,
    `.config/mise/conf.d/canon.toml`, `.editorconfig`,
    `.github/CODEOWNERS`, `.miserc.toml`, `mise.linux.toml`,
    `lefthook.yml`, `renovate.json`, `mise.toml` and each environment's

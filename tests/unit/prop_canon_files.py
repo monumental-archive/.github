@@ -622,9 +622,7 @@ def test_settings_of_any_shape_are_read_or_refused(table: dict[str, object]) -> 
     st.dictionaries(st.sampled_from(canon_files.CANONS), st.text(max_size=20)),
     st.text(max_size=20),
 )
-def test_the_canons_own_tree_takes_its_mise_config_alone(
-    held: dict[str, str], own: str
-) -> None:
+def test_the_canons_own_tree_takes_canons_alone(held: dict[str, str], own: str) -> None:
     """Whatever it held of those files; its other files are its own."""
     with trees.standing({
         identity.DECLARATION: "",
@@ -637,7 +635,7 @@ def test_the_canons_own_tree_takes_its_mise_config_alone(
         for name in canon_files.CANONS:
             assert (root / name).read_text() == scaffold(name)
     assert said.status == 0
-    last = "fix:canon-files: 3 file(s) are the canon's rendering\n"
+    last = "fix:canon-files: 4 file(s) are the canon's rendering\n"
     assert said.out.endswith(last)
     assert again == (0, last, "")
 
@@ -819,7 +817,7 @@ def test_a_master_is_held_to_what_it_uses(master: Workflow) -> None:
         for each in wrong(call)
     ]
     held = (
-        "lint:canon-files: 3 file(s) are the canon's rendering\n"
+        "lint:canon-files: 4 file(s) are the canon's rendering\n"
         "lint:canon-files: 1 master(s) pass what they use takes\n"
     )
     assert said == (int(bool(want)), "" if want else held, "".join(want))

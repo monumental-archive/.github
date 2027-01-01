@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, pinned
-from tests.support import standins
+from tests.support import machine, standins
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -75,6 +75,7 @@ def test_a_planted_program_refuses_a_write(
     store: standins.Store, tmp_path: Path
 ) -> None:
     """A row cannot change the program every other row runs."""
+    machine.unprivileged()
     path = store.plant(tmp_path / "cargo", HELLO)
     with pytest.raises(PermissionError):
         path.write_text(GOODBYE)

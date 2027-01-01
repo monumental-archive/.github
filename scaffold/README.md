@@ -6,7 +6,8 @@ a trailing `.stub` stripped. With the workflows in
 governance stack, and they are of two kinds (#3344).
 
 **The canon's, written by `mise run fix`** and held by
-`lint:canon-files`: `.config/mise/conf.d/canon.toml`, `.editorconfig`,
+`lint:canon-files`: `.claude/settings.json`,
+`.config/mise/conf.d/canon.toml`, `.editorconfig`,
 `.github/CODEOWNERS`, `.miserc.toml`, `mise.linux.toml`, `lefthook.yml`,
 `mise.toml` and each `mise.<env>.toml` the repository tracks, down to
 their marker line, `CLAUDE.md`'s code-standard section,
@@ -159,6 +160,12 @@ it and never will; see the entry below.
   own repository's `CLAUDE.md`, not the canon's, so the pointer is how
   it learns the standard. That section is written; the repository's own
   guidance is everything outside it
+
+- `.claude/settings.json` — written. Claude Code's settings for everyone
+  who runs it in the repository. It takes away the line Claude Code adds
+  at the end of a pull request's description, which becomes the squash
+  commit's body (#4022). What one person sets for this repository goes in
+  `.claude/settings.local.json`, which is not tracked.
 
 - `.config/mise/conf.d/canon.toml` — written. The settings the canon
   decides for mise, and the template the belt's cached lints extend,

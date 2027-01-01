@@ -51,6 +51,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import textwrap
 from dataclasses import dataclass
 from pathlib import Path
@@ -68,7 +69,7 @@ from belt import (
 from belt.release.pgrx import generate_pgrx_upgrade as generate
 from belt.release.pgrx import previous_release
 from belt.tree import MISE, RELEASE
-from tests.support import archives
+from tests.support import archives, machine
 from tests.support import shared as support
 from tests.unit.release import stubs
 
@@ -1529,6 +1530,19 @@ class PgServer:
     num: int
     version: str
 
+    def needs(self, major: int, what: str) -> None:
+        """Refuse a row that asks the server for what a later major brought.
+
+        Raises:
+            LackingError: the machine's Postgres is older than `major`.
+
+        """
+        if self.num < major * 10000:
+            raise machine.LackingError(
+                f"{what} came with Postgres {major}, and this row needs it: this"
+                f" machine has {self.version}"
+            )
+
     def psql(
         self, sql: str, database: str = "postgres"
     ) -> subprocess.CompletedProcess[str]:
@@ -1560,32 +1574,72 @@ def psql(bindir: Path, sock: Path, *args: str) -> subprocess.CompletedProcess[st
     )
 
 
+# The user Debian's packages make, which a server runs as where the row is
+# root's: initdb and the server refuse root.
+OWNER = "postgres"
+
+
+def server_command(program: Path, home: Path, *args: str) -> list[str]:
+    """Spell a command on the server whose files are in `home`.
+
+    Returns:
+        initdb or pg_ctl, as a user it does not refuse.
+
+    """
+    as_owner = ["runuser", "-u", OWNER, "--"] if machine.is_root() else []
+    return [*as_owner, str(program), "-D", str(home / "data"), *args]
+
+
+@pytest.mark.parametrize("program", ["initdb", "pg_ctl"])
+@pytest.mark.parametrize(
+    ("root", "owner"), [(True, ["runuser", "-u", "postgres", "--"]), (False, [])]
+)
+def test_a_server_is_never_started_as_root(
+    program: str, owner: list[str], monkeypatch: pytest.MonkeyPatch, *, root: bool
+) -> None:
+    """Root hands both programs to the user Debian made; any other runs them."""
+    monkeypatch.setattr(machine, "is_root", lambda: root)
+    command = server_command(Path("/pg/bin") / program, Path("/pg/home"), "-w")
+    assert command == [*owner, f"/pg/bin/{program}", "-D", "/pg/home/data", "-w"]
+
+
 @pytest.fixture(scope="module")
-def live_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[PgServer]:
+def live_server() -> Iterator[PgServer]:
     """Start a throwaway server on a private socket, no TCP; stop it after.
 
     One per module, as its rows share it. Its databases are UTF8 and of
     the C locale, which every encoding goes with, whatever the machine's.
+    Its directory is no `tmp_path`: pytest keeps those in one that only the
+    user who runs the rows may enter.
 
     Yields:
         The running server.
 
     """
     bindir = postgres_bindir(DEBIAN)
-    tmp = tmp_path_factory.mktemp("pg")
-    data = tmp / "data"
-    run = [str(bindir / "initdb"), "-D", str(data), "-A", "trust"]
-    run += ["-U", "postgres", "-N", "--encoding", "UTF8", "--no-locale"]
-    subprocess.run(run, check=True, capture_output=True)
+    with tempfile.TemporaryDirectory(prefix="pg-") as made:
+        tmp = Path(made)
+        if machine.is_root():
+            shutil.chown(tmp, OWNER)
+        yield from served(bindir, tmp)
+
+
+def served(bindir: Path, tmp: Path) -> Iterator[PgServer]:
+    """Run a server whose files and socket are in `tmp`.
+
+    Yields:
+        The running server.
+
+    """
+    initdb, pg_ctl = bindir / "initdb", bindir / "pg_ctl"
+    how = ("-A", "trust", "-U", "postgres", "-N", "--encoding", "UTF8", "--no-locale")
     opts = f"-c listen_addresses= -k {tmp}"
-    subprocess.run(
-        [
-            *(str(bindir / "pg_ctl"), "-D", str(data), "-o", opts),
-            *("-w", "-l", str(tmp / "log"), "start"),
-        ],
-        check=True,
-        capture_output=True,
-    )
+    start = ("-o", opts, "-w", "-l", str(tmp / "log"), "start")
+    for command in (
+        server_command(initdb, tmp, *how),
+        server_command(pg_ctl, tmp, *start),
+    ):
+        subprocess.run(command, cwd=tmp, check=True, capture_output=True)
     try:
         shown = psql(
             *(bindir, tmp, "-d", "postgres"),
@@ -1595,7 +1649,8 @@ def live_server(tmp_path_factory: pytest.TempPathFactory) -> Iterator[PgServer]:
         yield PgServer(bindir, tmp, int(num), version)
     finally:
         subprocess.run(
-            [str(bindir / "pg_ctl"), "-D", str(data), "-m", "immediate", "stop"],
+            server_command(pg_ctl, tmp, "-m", "immediate", "stop"),
+            cwd=tmp,
             capture_output=True,
         )
 
@@ -1945,8 +2000,11 @@ def compare(
         The completed phase.
 
     """
-    extension = rig.root / "extension"
-    extension.mkdir()
+    server.needs(18, "extension_control_path")
+    # The server reads these, so they are where its own user may.
+    control = server.sock / rig.root.name
+    extension = control / "extension"
+    extension.mkdir(parents=True)
     for name, text in (
         ("probe.control", "relocatable = true\n"),
         ("probe--1.sql", old),
@@ -1958,7 +2016,7 @@ def compare(
         PATH=f"{server.bindir}{os.pathsep}{os.environ['PATH']}",
         PGHOST=str(server.sock),
         PGUSER="postgres",
-        PGOPTIONS=f"-c extension_control_path=$system:{rig.root}",
+        PGOPTIONS=f"-c extension_control_path=$system:{control}",
         PG=server.version.split(".")[0],
         NAME="probe",
         PREV="1",
@@ -1989,6 +2047,17 @@ def differing(printed: str) -> list[str]:
         for line in printed.splitlines()
         if line[:1] in {"-", "+"} and line[:3] not in {"---", "+++"} and line[1:]
     ]
+
+
+def test_a_server_too_old_for_the_proof_is_red_by_name(rig: Rig) -> None:
+    """The major it needs and the machine's, before anything is asked of it."""
+    sixteen = PgServer(Path("/pg/bin"), rig.root, 160015, "16.15 (Ubuntu)")
+    with pytest.raises(machine.LackingError) as raised:
+        compare(sixteen, rig, OPEN, OPEN, "")
+    assert str(raised.value) == (
+        "extension_control_path came with Postgres 18, and this row needs it:"
+        " this machine has 16.15 (Ubuntu)"
+    )
 
 
 @LINUX

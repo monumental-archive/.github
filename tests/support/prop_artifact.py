@@ -26,6 +26,8 @@ from typing import Literal
 from hypothesis import given
 from hypothesis import strategies as st
 
+from tests.support import machine
+
 type Kind = Literal["file", "sealed", "link", "pipe", "directory", "closed"]
 
 
@@ -92,7 +94,8 @@ def write(where: Path, entry: Entry) -> None:
         case "directory":
             where.mkdir()
         case "closed":
-            where.mkdir(0)
+            where.mkdir()
+            machine.seal(where)
         case "pipe":
             os.mkfifo(where)
         case "link":
@@ -101,7 +104,7 @@ def write(where: Path, entry: Entry) -> None:
             with where.open("xb") as out:
                 out.write(entry.text)
             if entry.kind == "sealed":
-                where.chmod(0)
+                machine.seal(where)
 
 
 def lay(root: Path, drawn: list[Entry]) -> list[Entry]:

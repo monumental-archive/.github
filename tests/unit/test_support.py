@@ -6,7 +6,9 @@ always does, and the home is the row's or the suite's. A mise that a row
 starts writes its shims in the run's directory, never the machine's
 (#3815). A tool is found on the search path as an absolute path, its
 link kept, and a missing one is red by name; a git-only path starts git
-and nothing else; the `rustc` stand-in answers for its toolchain. The
+and nothing else; the `rustc` stand-in answers for its toolchain. What a
+machine lacks, a user that is refused or a git with an option, is red by
+name (#4022). The
 law's readers, each on planted source: every way to plant a tree or ask
 git for a plain listing is found, and what the law allows is not. The
 rows that need the canon's tree (the environment's whole allow list,
@@ -16,6 +18,7 @@ and the law over the tracked test files) are tests/repo/test_support.py's.
 
 import contextlib
 import os
+import stat
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -23,6 +26,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import decoded
+from tests.support import machine
 from tests.support import shared as support
 from tests.support.laws import (
     PLANTED,
@@ -31,9 +35,11 @@ from tests.support.laws import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
 
     from tests.support import standins
+
+    type GitOf = Callable[[str], dict[str, str]]
 
 
 # What support.environment lets through.
@@ -195,6 +201,132 @@ def test_a_git_only_path_starts_git_and_nothing_else(tmp_path: Path) -> None:
         ["git", "--version"], env={"PATH": path}, capture_output=True, check=True
     )
     assert done.stdout.startswith(b"git version ")
+
+
+# tests/support/machine.py (#4022).
+@pytest.fixture
+def given(tmp_path: Path) -> Path:
+    """Write a file anyone may read.
+
+    Returns:
+        The file.
+
+    """
+    path = tmp_path / "given"
+    path.write_text("x")
+    path.chmod(0o644)
+    return path
+
+
+def held(path: Path) -> int:
+    """Read a path's permissions.
+
+    Returns:
+        The mode, the file's type left out.
+
+    """
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+def test_a_sealed_file_is_refused_to_the_row(
+    given: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It has no permission left, or those named; whoever runs the suite."""
+    monkeypatch.setattr(os, "geteuid", lambda: 501)
+    machine.seal(given)
+    assert held(given) == 0
+    machine.seal(given, 0o500)
+    assert held(given) == 0o500
+
+
+def test_a_path_is_sealed_for_a_block_and_given_back(
+    given: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No permission unless one is named, and what it had after."""
+    monkeypatch.setattr(os, "geteuid", lambda: 501)
+    with machine.sealed(given):
+        assert held(given) == 0
+    assert held(given) == 0o644
+    with machine.sealed(given, 0o400):
+        assert held(given) == 0o400
+    assert held(given) == 0o644
+
+
+def test_a_path_is_given_back_where_the_block_raises(
+    given: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The row's own error is what is raised."""
+    monkeypatch.setattr(os, "geteuid", lambda: 501)
+    with pytest.raises(LookupError, match=r"^the row's$"), machine.sealed(given):
+        raise LookupError("the row's")
+    assert held(given) == 0o644
+
+
+def test_nothing_is_sealed_from_root(
+    given: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Root is refused nothing: the row is red by name, and the file untouched."""
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    said = r"^root reads every file, so this row cannot run as root$"
+    with pytest.raises(machine.LackingError, match=said):
+        machine.seal(given)
+    with pytest.raises(machine.LackingError, match=said), machine.sealed(given):
+        pytest.fail("the block ran")
+    assert held(given) == 0o644
+
+
+@pytest.fixture
+def standing_git(tmp_path: Path, env: support.Env, store: standins.Store) -> GitOf:
+    """Give a row a git of a version, which writes down how it was called.
+
+    Returns:
+        A function from what `git version` prints to the environment that has
+        it, its calls to go in `calls` beside it.
+
+    """
+
+    def standing(version: str) -> dict[str, str]:
+        text = '#!/bin/sh\n[ "$1" = version ] && echo "${SAID}" && exit\n'
+        store.plant(tmp_path / "bin" / "git", f'{text}echo "$PWD $*" >> "${{CALLS}}"\n')
+        return env(
+            PATH=f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+            SAID=version,
+            CALLS=str(tmp_path / "calls"),
+        )
+
+    return standing
+
+
+@pytest.mark.parametrize(
+    "version", ["git version 2.48.0", "git version 3.0.1 (Apple Git-1)"]
+)
+def test_a_worktree_is_added_with_its_link_as_named(
+    version: str, tmp_path: Path, standing_git: GitOf
+) -> None:
+    """In the repository, by a git that has the option."""
+    linked = tmp_path / "linked"
+    machine.linked_worktree(
+        tmp_path, linked, standing_git(version), "--no-relative-paths"
+    )
+    assert (tmp_path / "calls").read_text() == (
+        f"{tmp_path.resolve()} worktree add -q --no-relative-paths {linked}\n"
+    )
+
+
+@pytest.mark.parametrize("version", ["git version 2.43.0", "no version"])
+def test_a_git_that_cannot_write_a_relative_link_is_red_by_name(
+    version: str, tmp_path: Path, standing_git: GitOf
+) -> None:
+    """The git it needs and the machine's, and no worktree is asked for."""
+    with pytest.raises(machine.LackingError) as raised:
+        machine.linked_worktree(
+            tmp_path, tmp_path / "linked", standing_git(version), "--relative-paths"
+        )
+    assert str(raised.value) == (
+        "git worktree add takes --relative-paths from git 2.48 on, and this row"
+        f" needs it: this machine has {version}"
+    )
+    assert not (tmp_path / "calls").exists()
 
 
 # support.rustc prints support.rustc_verbose (#1877).

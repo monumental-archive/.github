@@ -26,6 +26,7 @@ import pytest
 
 from belt import decoded
 from belt.rekor_monitor import gain
+from tests.support import machine
 from tests.support import shared as support
 from tests.support.findings_adapter import records
 
@@ -622,7 +623,7 @@ def test_a_checkpoint_the_system_cannot_read_is_its_error(tmp_path: Path) -> Non
     """Never "no checkpoint", which a founding run passes on (#3116)."""
     path = tmp_path / "checkpoint.json"
     path.write_text("{}")
-    path.chmod(0)
+    machine.seal(path)
     with pytest.raises(decoded.UnreadableError) as refused:
         gain.read_checkpoint(path)
     assert isinstance(refused.value.why, PermissionError)

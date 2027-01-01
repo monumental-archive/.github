@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import findings, tracked_copy
+from tests.support import machine
 from tests.support import shared as support
 
 if TYPE_CHECKING:
@@ -111,12 +112,10 @@ def test_a_file_that_cannot_be_read_is_refused_by_name(
     (tree / "sub").mkdir()
     (tree / "sub" / "a.txt").write_text("a\n")
     track(tree)
-    mode = (tree / sealed).stat().st_mode
-    (tree / sealed).chmod(0)
-    try:
-        with pytest.raises(findings.RefusedError) as refused:
-            tracked_copy.copied(scratch)
-    finally:
-        (tree / sealed).chmod(mode)
+    with (
+        machine.sealed(tree / sealed),
+        pytest.raises(findings.RefusedError) as refused,
+    ):
+        tracked_copy.copied(scratch)
     assert refused.value.subject == "sub/a.txt"
     assert str(refused.value) == "could not be copied: Permission denied"

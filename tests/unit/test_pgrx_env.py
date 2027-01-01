@@ -37,8 +37,8 @@ from pathlib import Path
 import pytest
 
 from belt import decoded, findings, gate_surface, launcher, pgrx_env, pinned
+from tests.support import machine, standins
 from tests.support import shared as support
-from tests.support import standins
 
 # The task a finding names: here test:pgrx.
 TASK = "test:pgrx"
@@ -520,6 +520,7 @@ def test_no_home_and_no_xdg_is_the_root_s_cache(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Neither set: `/.cache`, which no task may write, and red by name."""
+    machine.unprivileged()
     monkeypatch.delenv("XDG_CACHE_HOME")
     monkeypatch.delenv("HOME", raising=False)
     refused(built)
@@ -544,11 +545,8 @@ def test_remove_takes_what_is_there_and_nothing_else(tmp_path: Path) -> None:
     tree = tmp_path / "tree"
     (tree / "held").mkdir(parents=True)
     (tree / "held" / "file").touch()
-    (tree / "held").chmod(0o500)
-    try:
+    with machine.sealed(tree / "held", 0o500):
         pgrx_env.remove(tree)
-    finally:
-        (tree / "held").chmod(0o700)
     assert (tree / "held" / "file").exists()
     (tmp_path / "file").touch()
     pgrx_env.remove(tmp_path / "file")
