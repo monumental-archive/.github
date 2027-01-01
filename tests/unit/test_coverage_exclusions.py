@@ -3,7 +3,7 @@
 One row per marker the lint refuses, each asserting the finding's
 file, line and rule, not just the status. A Rust attribute is found
 wherever it stands and however it is laid out (#3838), and a marker in a
-script or in Go by its words on the line, a comment or not (#3863). Then
+script or in Go by its words, a comment or not (#3863). Then
 where a marker does NOT count: quoted in a string literal of Python or
 Rust it is text, by the belt's reader of each, a file git does not track and a tracked
 `vendor/` tree are never read, and a tree with none of the languages
@@ -360,7 +360,7 @@ def test_a_finding_names_the_standard_in_full(
             '  can be bought"): an excluded line is a bought number. Test the\n'
             "  code, or delete code no test can reach. There is no allow-list.\n"
             "  Where the words in a script or in Go are no marker, write the\n"
-            "  text so that the line does not hold them.\n"
+            "  text so that the file does not hold them.\n"
         ),
     )
 
@@ -395,6 +395,20 @@ def test_python_that_does_not_tokenize_is_read_by_the_line(tmp_path: Path) -> No
             2,
             "script: v8 ignore",
             id="a block comment's later line",
+        ),
+        pytest.param(
+            "a.ts",
+            "f();\n/* v8\nignore next */\n",
+            2,
+            "script: v8 ignore",
+            id="a hint over two lines",
+        ),
+        pytest.param(
+            "a.ts",
+            "/* istanbul\ufeffignore next */\n",
+            1,
+            "script: istanbul ignore",
+            id="a hint spaced by U+FEFF",
         ),
         pytest.param(
             "a.ts",
@@ -443,10 +457,21 @@ def test_python_that_does_not_tokenize_is_read_by_the_line(tmp_path: Path) -> No
 def test_a_script_or_go_marker_is_refused_by_its_words(
     tmp_path: Path, name: str, body: str, line: int, rule: str
 ) -> None:
-    """On the line that holds them, a comment or not (#3863)."""
+    """On the line they start on, a comment or not (#3863)."""
     path = tmp_path / name
     path.write_text(body)
     assert ce.scan(str(path)) == [ce.Finding(str(path), line, rule)]
+
+
+def test_every_hint_of_a_script_is_a_finding(tmp_path: Path) -> None:
+    """Two on one line, and one below them, in order."""
+    path = tmp_path / "a.ts"
+    path.write_text("/* v8 ignore start */ f(); /* c8 ignore next */\n// v8 ignore\n")
+    assert ce.scan(str(path)) == [
+        ce.Finding(str(path), 1, "script: v8 ignore"),
+        ce.Finding(str(path), 1, "script: c8 ignore"),
+        ce.Finding(str(path), 2, "script: v8 ignore"),
+    ]
 
 
 @pytest.mark.parametrize(

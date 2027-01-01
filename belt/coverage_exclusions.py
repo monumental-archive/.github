@@ -18,11 +18,16 @@ How each language is read:
 - Rust: its attributes, `#[...]` or `#![...]`, by belt/rust_source.py,
   without the comments and literals inside them, so one is found wherever
   it stands and however it is laid out, on the line it opens (#3838).
-- TypeScript, JavaScript and Go: by the line, as it is. The belt has no
-  parser to tell a comment there from a string, a regex or JSX text, and a
-  reader written by hand loses a marker the tool obeys (#3863). So a
-  marker's words are a finding wherever they stand, and text that is no
-  marker is written so that the line does not hold them.
+- TypeScript and JavaScript: the whole text, as it is, since a hint's words
+  may stand on two lines of one comment. A finding is on the line its words
+  start on.
+- Go: by the line, as it is. Neither of its markers spans two.
+
+The belt has no parser to tell a comment in a script or in Go from a
+string, a regex or JSX text, and a reader written by hand loses a marker
+the tool obeys (#3863). So a marker's words are a finding there wherever
+they stand, and text that is no marker is written so that the file does
+not hold them.
 """
 
 import argparse
@@ -95,12 +100,9 @@ RUST_RULES = (
         ),
     ),
 )
-SCRIPT_RULES = (
-    Rule("script: istanbul ignore", re.compile(r"istanbul\s+ignore\b")),
-    Rule("script: c8 ignore", re.compile(r"c8\s+ignore\b")),
-    Rule("script: v8 ignore", re.compile(r"v8\s+ignore\b")),
-    Rule("script: node:coverage ignore", re.compile(r"node:coverage\s+ignore\b")),
-)
+# A hint, by the tool it names. U+FEFF is white space to JavaScript's `\s`,
+# which the tools read it by, and not to Python's.
+SCRIPT_HINT = re.compile(r"(?P<tool>istanbul|c8|v8|node:coverage)[\s\ufeff]+ignore\b")
 # A build constraint is a line of its own to Go, which opens at its `//`.
 GO_RULES = (
     Rule(
@@ -158,6 +160,23 @@ def by_line(path: str, text: str, rules: tuple[Rule, ...]) -> list[Finding]:
     return named(path, rules, enumerate(decoded.lines(text), start=1))
 
 
+def script(path: str, text: str) -> list[Finding]:
+    """Match a script's whole text, as it is.
+
+    Returns:
+        A finding for each hint, on the line it starts on, in order.
+
+    """
+    return [
+        Finding(
+            path,
+            text.count("\n", 0, hint.start()) + 1,
+            f"script: {hint['tool']} ignore",
+        )
+        for hint in SCRIPT_HINT.finditer(text)
+    ]
+
+
 def python(path: str, text: str) -> list[Finding]:
     """Match Python comments only.
 
@@ -197,7 +216,7 @@ def scan(path: str) -> list[Finding]:
     if suffix in RUST:
         return rust(path, text)
     if suffix in SCRIPT:
-        return by_line(path, text, SCRIPT_RULES)
+        return script(path, text)
     if suffix in GO:
         return by_line(path, text, GO_RULES)
     return []
@@ -229,7 +248,7 @@ def main(argv: list[str]) -> int:
                 'can be bought"): an excluded line is a bought number. Test the',
                 "code, or delete code no test can reach. There is no allow-list.",
                 "Where the words in a script or in Go are no marker, write the",
-                "text so that the line does not hold them.",
+                "text so that the file does not hold them.",
             ],
         )
         return 1

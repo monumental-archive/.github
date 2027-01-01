@@ -15,8 +15,8 @@
 # hints, and Go's coverage build constraint and coverage:ignore. How
 # each language is read is the helper's docstring
 # (belt/coverage_exclusions.py): a marker quoted in a string is text in
-# Python and Rust, and refused in a script and in Go, which are read by
-# the line (#3863).
+# Python and Rust, and refused in a script and in Go, where the words are
+# a finding wherever they stand (#3863).
 #
 # No allow-list and no per-site escape: the standard has none, and an
 # excused line is a bought number. Vendored trees are outside it, as for

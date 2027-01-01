@@ -8,8 +8,9 @@ over generated sources in each language it reads:
   spelt; the same text inside a string literal never is, and a
   character that ends a line for Python's own split and not for git
   moves no line.
-- Invariance (V): a script or a Go file is refused exactly where a line of
-  it holds a marker's words, for any text around them (#3863).
+- Invariance (V): a script or a Go file is refused exactly where it holds a
+  marker's words, for any text around them and, in a script's hint, any
+  white space between them (#3863).
 - Invariance (V): a Rust attribute that holds a marker is a finding
   wherever it stands in the code and however it is laid out, on the line
   it opens (#3838); quoted, it is none.
@@ -79,43 +80,55 @@ def test_comments_count_strings_do_not(rows: list[tuple[str, str]]) -> None:
     assert found_lines == expected, lines
 
 
-# The words of each marker read by the line, and the rule they break.
-WORDS = {
-    ".ts": [
-        ("istanbul ignore", "script: istanbul ignore"),
-        ("c8 \t ignore", "script: c8 ignore"),
-        ("v8 ignore", "script: v8 ignore"),
-        ("node:coverage ignore", "script: node:coverage ignore"),
-    ],
-    ".go": [("coverage:ignore", "go: coverage:ignore")],
-}
-# What may stand around them: no letter, so that no text here holds or
-# breaks a word, and every mark that opens or closes a literal or a comment.
+# What may stand around a marker's words: no letter, so that no text here
+# holds or breaks a word, and every mark that opens or closes a literal or a
+# comment.
 AROUND = st.text("/*'\"`\\<>{}()$;1 \t\f\x85\u2028\r", max_size=12)
-# A line: the text before the words, which words if any, the text after.
-LINE = st.tuples(AROUND, st.none() | st.integers(0, 3), AROUND)
-type Line = tuple[str, int | None, str]
-IN_A_STRING: list[Line] = [("1", None, ""), ('"', 0, '"')]
+# What may stand between a hint's two words: any white space of JavaScript's.
+BETWEEN = st.text(" \t\n\v\f\r\xa0\u2028\u2029\u3000\ufeff", min_size=1, max_size=4)
+TOOLS = st.sampled_from(["istanbul", "c8", "v8", "node:coverage"])
+# A piece of a script: the text before, the tool and the space of a hint if it
+# holds one, the text after.
+type Piece = tuple[str, tuple[str, str] | None, str]
+SPLIT: list[Piece] = [
+    ("1", None, ""),
+    ("/*", ("v8", "\n"), "*/"),
+    ('"', ("c8", " "), '"'),
+]
 
 
-# The languages read by the line: the words are the marker.
-@given(st.sampled_from(sorted(WORDS)), st.lists(LINE, max_size=8))
-@example(".ts", IN_A_STRING)
-@example(".go", IN_A_STRING)
-def test_a_line_is_refused_exactly_where_it_holds_the_words(
-    suffix: str, drawn: list[Line]
+@given(st.lists(st.tuples(AROUND, st.none() | st.tuples(TOOLS, BETWEEN), AROUND)))
+@example(SPLIT)
+def test_a_script_is_refused_exactly_where_it_holds_a_hint(drawn: list[Piece]) -> None:
+    """On the line its words start on, whatever they stand in."""
+    text = ""
+    expected: list[ce.Finding] = []
+    for before, hint, after in drawn:
+        text += before
+        if hint is not None:
+            tool, between = hint
+            line = text.count("\n") + 1
+            expected.append(ce.Finding("m.ts", line, f"script: {tool} ignore"))
+            text += f"{tool}{between}ignore "
+        text += f"{after};\n"
+    assert ce.script("m.ts", text) == expected
+
+
+@given(st.lists(st.tuples(AROUND, st.booleans(), AROUND)))
+@example([("1", False, ""), ('"', True, '"')])
+def test_a_go_line_is_refused_exactly_where_it_holds_the_words(
+    drawn: list[tuple[str, bool, str]],
 ) -> None:
     """Whatever the words stand in, and nothing where there are none."""
-    rules = {".ts": ce.SCRIPT_RULES, ".go": ce.GO_RULES}[suffix]
-    lines: list[str] = []
-    expected: list[ce.Finding] = []
-    for number, (before, pick, after) in enumerate(drawn, start=1):
-        words = rule = ""
-        if pick is not None:
-            words, rule = WORDS[suffix][pick % len(WORDS[suffix])]
-            expected.append(ce.Finding("m", number, rule))
-        lines.append(f"{before}{words} {after};")
-    assert ce.by_line("m", "\n".join(lines), rules) == expected
+    text = "".join(
+        f"{before}{'coverage:ignore ' if marked else ''}{after};\n"
+        for before, marked, after in drawn
+    )
+    assert ce.by_line("m.go", text, ce.GO_RULES) == [
+        ce.Finding("m.go", number, "go: coverage:ignore")
+        for number, (_, marked, _) in enumerate(drawn, start=1)
+        if marked
+    ]
 
 
 # The tokens of a marker, by the rule it breaks. A space is where Rust
