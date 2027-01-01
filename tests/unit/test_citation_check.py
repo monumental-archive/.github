@@ -5,7 +5,8 @@ Each row plants a tracked tree, stands in it, and calls the command's
 exit status and every line of the message: with no CITATION.cff, a
 tracked workflow requesting DOI minting (red, each named) or none (a
 named skip, a request only in a comment, or to a workflow that is not
-publish.yml, included); a CITATION.cff with no REUSE.toml; one that
+publish.yml, included); a CITATION.cff where nothing requests it (red,
+#3886); where something does, one with no REUSE.toml; one that
 agrees with its render or drifts from it; a render refused; and a
 workflow that is not UTF-8, or not YAML. The workflows read
 are the tracked ones the command selects itself, as the task once
@@ -23,6 +24,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from belt import citation, citation_check, findings, launcher
+from tests.support.citation import MINT, PUBLISHING, WORKFLOW
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -32,11 +34,6 @@ if TYPE_CHECKING:
 
 # The task that runs the helper, whose name its findings carry (#1934).
 TASK = "lint:citation"
-PUBLISHING = (
-    "jobs:\n  r:\n"
-    "    uses: monumental-archive/.github/.github/workflows/publish.yml@v1\n"
-)
-MINT = f"{PUBLISHING}    with:\n      mint-doi: true\n"
 SKIPPED = "lint:citation: no CITATION.cff and no mint-doi request, skipped\n"
 REUSE = (
     "version = 1\n"
@@ -46,6 +43,11 @@ REUSE = (
 )
 NO_SOURCE = (
     "lint:citation: CITATION.cff exists but REUSE.toml (its source of truth) does not\n"
+)
+NOT_MINTED = (
+    "lint:citation: CITATION.cff: no workflow of this tree mints a DOI"
+    " (`mint-doi: true` to publish.yml), and a citation belongs only where one"
+    " does: delete the file\n"
 )
 AGREES = "lint:citation: CITATION.cff agrees with REUSE.toml\n"
 DRIFT = (
@@ -92,13 +94,13 @@ class Tree:
             self.git("add", "--", *files)
 
     def rendered(self) -> str:
-        """Plant the sources and track the citation they render.
+        """Plant the sources and a DOI to mint, and track the render.
 
         Returns:
             The render's text.
 
         """
-        self.plant({"REUSE.toml": REUSE})
+        self.plant({"REUSE.toml": REUSE, WORKFLOW: MINT})
         text = citation.derive().text
         self.plant({"CITATION.cff": text})
         return text
@@ -139,7 +141,7 @@ def _elsewhere(
     monkeypatch.setenv("GIT_DIR", str(other / ".git"))
 
 
-# With no CITATION.cff: the tracked workflows are read (#2706).
+# With no CITATION.cff.
 def test_an_untracked_minting_workflow_is_skipped_by_name(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -278,19 +280,32 @@ def test_a_workflow_that_cannot_be_opened_is_an_error(
     )
 
 
-def test_the_read_error_is_refused_with_its_file_as_subject(tree: Tree) -> None:
-    """The loader's words, the workflow its subject, exit 2 (fails before)."""
+# With a CITATION.cff nothing mints for (#3886).
+@pytest.mark.parametrize("workflow", [{}, {WORKFLOW: PUBLISHING}], ids=["none", "no"])
+def test_a_citation_nothing_mints_for_is_red(
+    workflow: dict[str, str | bytes], tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """The file named, though it is its sources' own render (fails before)."""
+    tree.rendered()
+    tree.git("rm", "-q", "-f", "--", WORKFLOW)
+    tree.plant({"README.md": "x\n"} | workflow)
+    assert run(capfd) == (1, "", NOT_MINTED)
+
+
+def test_a_workflow_that_does_not_read_is_an_error_with_a_citation_too(
+    tree: Tree, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """Whether the citation belongs cannot be said: exit 2, no verdict."""
+    tree.rendered()
     tree.plant({".github/workflows/bad.yml": b"\xff"})
-    with pytest.raises(findings.RefusedError) as refused:
-        citation_check.uncited([".github/workflows/bad.yml"])
-    assert (
-        refused.value.subject,
-        str(refused.value),
-        refused.value.status,
-    ) == (".github/workflows/bad.yml", "not UTF-8: byte 0 cannot be decoded", 2)
+    assert run(capfd) == (
+        2,
+        "",
+        f"{TASK}: .github/workflows/bad.yml: not UTF-8: byte 0 cannot be decoded\n",
+    )
 
 
-# With a CITATION.cff: its sources, and its render.
+# With a CITATION.cff and a DOI to mint: its sources, and its render.
 def test_an_untracked_citation_is_no_citation(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
@@ -307,7 +322,7 @@ def test_no_reuse_is_red(
     untracked: dict[str, str | bytes], tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A citation with no source, or one git does not track: red, by name."""
-    tree.plant({"CITATION.cff": "x\n"})
+    tree.plant({"CITATION.cff": "x\n", WORKFLOW: MINT})
     tree.plant(untracked, tracked=False)
     assert run(capfd) == (1, "", NO_SOURCE)
 
@@ -351,7 +366,7 @@ def test_a_failed_render_is_its_own_refusal(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """The render refuses: its message, its status, no verdict, no diff."""
-    tree.plant({"REUSE.toml": "x = 1\n", "CITATION.cff": "x\n"})
+    tree.plant({"REUSE.toml": "x = 1\n", "CITATION.cff": "x\n", WORKFLOW: MINT})
     assert run(capfd) == (
         1,
         "",
@@ -366,7 +381,8 @@ def test_a_reuse_that_does_not_parse_is_red(
     tree: Tree, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """REUSE.toml that is not TOML: the reader's refusal, red."""
-    tree.plant({"REUSE.toml": "[[annotations]\n", "CITATION.cff": "x\n"})
+    broken = "[[annotations]\n"
+    tree.plant({"REUSE.toml": broken, "CITATION.cff": "x\n", WORKFLOW: MINT})
     status, out, err = run(capfd)
     assert (status, out) == (1, "")
     assert err.startswith("lint:citation: REUSE.toml: Expected ']]' "), err
@@ -374,7 +390,7 @@ def test_a_reuse_that_does_not_parse_is_red(
 
 def test_the_absence_of_a_source_is_a_refusal(tree: Tree) -> None:
     """Its words, no subject, status 1 (fails before)."""
-    tree.plant({"CITATION.cff": "x\n"})
+    tree.plant({"CITATION.cff": "x\n", WORKFLOW: MINT})
     with pytest.raises(findings.RefusedError) as refused:
         citation_check.main([])
     assert (refused.value.subject, str(refused.value), refused.value.status) == (

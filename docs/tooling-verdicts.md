@@ -2825,6 +2825,16 @@ above. The file selection is still tsc's: the belt parses no
 monumental-archive: `biome ci` reports the same counts at every
 severity under either config.
 
+**Amended 2027-01-01 (#3976): the rule is off for a smoke file too.** A
+release of the `wasm-npm` class starts `tests/smoke.mjs` under its
+`crate-dir` with node (#3962), so the canon holds the fact a tsconfig
+would state, and the two repositories of the class track no tsconfig.
+The generator reads each such crate from the publish stub and puts its
+tracked smoke file beside the Node projects' files, in the one override.
+A project of another kind that lists the file keeps the rule on it, so
+tsc is asked for every project's files where there is a smoke file, as
+where there is a Node project.
+
 **Amended 2026-11-26 (#2137): a file-wide or range ignore is refused
 outright.** biome reports a one-line `biome-ignore` that suppresses
 nothing (`suppressions/unused`) and never a `biome-ignore-all`,
@@ -3050,8 +3060,9 @@ Two mechanics worth recording, both measured rather than assumed:
   TS18003 when asked directly) and a type package that is not installed
   stay `lint:types`' to report. A project's own files are asked apart,
   of the config itself, by the biome generator alone: of every project
-  where any is Node, since a file another project lists keeps
-  `noNodejsModules` (#2490), and of none where none is.
+  where any is Node or a `wasm-npm` smoke file is tracked (#3976), since
+  a file another project lists keeps `noNodejsModules` (#2490), and of
+  none otherwise.
   v7.1.2 also adds `--runExternalCode`, which loads plugins that execute
   code during compilation. No belt command passes it, and a config that
   states it is refused by tsc itself: `TS6266`, "can only be specified
@@ -6800,11 +6811,11 @@ otherwise easy to over-read:
   there and the check prints that exclusion on every run.
 - **Helper inputs the scaffold deliberately does not carry.**
   `REUSE.toml.stub` is declined by the assembly on purpose (its holes
-  are the licence identity only the repo can choose, #214), so
-  `fix:citation` returns at its first guard and #911's three sites were
-  never entered. Its workflows are the six tables of
-  `scaffold/.github/canon.toml`, so no level stub reaches the badge
-  derivation (#905).
+  are the licence identity only the repo can choose, #214), and its
+  workflows are the six tables of `scaffold/.github/canon.toml`, none of
+  which mints a DOI. So `fix:citation` returns at its first guard
+  (#3886) and #911's three sites were never entered, and no level stub
+  reaches the badge derivation (#905).
 - **Shapes a stub cannot have.** A repo with a Cargo workspace whose
   Rust is not yet canonical, a repo with no level stub, a repo whose
   `REUSE.toml` is half-filled — these are states of a real consumer

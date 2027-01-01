@@ -52,7 +52,6 @@ class TaskPlanted(Planted):
         """Plant the tree and the stub, and name the belt the task starts."""
         super().__init__(tmp_path, env=env, store=store)
         self.task_run = task_run
-        self.env |= {}
 
     def task(self, name: str = TASK) -> subprocess.CompletedProcess[str]:
         """Run a task's file in the planted tree, audit:attestations' by default.

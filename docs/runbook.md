@@ -50,8 +50,9 @@ written for two moments: wiring a repository in, and a release going wrong.
    `canon`, the scopes the canon writes, itself, so a list need not name
    them. If the repository is citable (its release stub passes
    `mint-doi: true`), render `CITATION.cff` with `mise run fix:citation`
-   — derived from `REUSE.toml`, enforced by `lint:citation`, never
-   hand-filled (#316). Copy `CHANGELOG.md` to the root too: the release
+   once that stub is tracked — derived from `REUSE.toml`, enforced by
+   `lint:citation`, never hand-filled (#316), and refused in a repository
+   that mints none (#3886). Copy `CHANGELOG.md` to the root too: the release
    path derives its notes into a root changelog and refuses when there
    is none, on `main`, after the merge (#742). Take the stub
    **verbatim** rather than writing a preamble — the deriver reads a
@@ -302,8 +303,11 @@ commits. After a change, everyone else is asked again at their next one.
   organisation repositories — one production token (scopes
   `deposit:write` and `deposit:actions`), never per-repo tokens and no
   per-repo grant step. State `mint-doi = true`
-  in `canon.toml`'s `publish.yml` table, and render `CITATION.cff` first
-  (`fix:citation` — the record's licence and creators come from it).
+  in `canon.toml`'s `publish.yml` table, `git add` the `publish.yml` that
+  `mise run fix:canon-files` writes, and render `CITATION.cff` in the
+  same change (`mise run fix:citation`, which writes one only where a
+  tracked workflow mints — the record's licence and creators come from
+  it).
   The pipeline mints the DOI **after** the release publishes — never
   the flip-switch webhook integration (no token auth). There is no
   sandbox lever (#316): every mint is a real, permanent record, the

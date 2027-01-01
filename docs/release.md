@@ -1758,7 +1758,9 @@ caller imports is wasm-bindgen's output, the exported names and the glue,
 which the crate's Rust tests never load. So the crate holds a smoke file,
 `tests/smoke.mjs` under `crate-dir`. It takes the package's entry as its
 one argument, an absolute path, imports it, and exits non-zero on the
-first thing wrong. The file is the repository's own, and has two callers:
+first thing wrong. It may import Node's own modules, and no tsconfig has to
+say so: `lint:biome` reads from the publish stub that it runs in Node
+(#3976). The file is the repository's own, and has two callers:
 the repository's gate runs it against the package it builds from source,
 and the release against the bytes that will publish. The pack step
 installs the tarball in an empty directory, with no registry and no

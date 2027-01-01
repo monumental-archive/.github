@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Render CITATION.cff from REUSE.toml (licence, authors, repository) plus the preserved human fields"
 #MISE dir="{{cwd}}"
+#MISE depends=["fix:canon-files"]
 #MISE lock="worktree {{config_root}}"
 #
 # CFF has no extends:, so shared has to mean DERIVED (#316 findings 1+6,
@@ -16,6 +17,11 @@
 # The render is belt/citation.py; lint:citation derives through it in
 # its own process to prove the committed file agrees without writing
 # the tree.
+#
+# A citation belongs where a release mints a DOI, and nowhere else
+# (#3886): a tree with no workflow that hands publish.yml `mint-doi:
+# true` is skipped, as lint:citation skips it. fix:canon-files writes
+# that workflow, so it runs first.
 #
 # authors is the one field that is a claim about people rather than a
 # fact about a tree: derived from SPDX-PackageSupplier, honest at one

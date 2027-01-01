@@ -32,31 +32,6 @@ def scaffold() -> str:
     return (repo_support.CANON / "scaffold" / "tsconfig.json").read_text()
 
 
-@pytest.fixture
-def planted(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    as_task: Callable[[str], None],
-    track: support.Track,
-) -> Callable[[dict[str, str]], None]:
-    """Stand each row in a tracked tree of its files, as the task does.
-
-    Returns:
-        A function that plants and tracks `files`, then steps in.
-
-    """
-
-    def plant(files: dict[str, str]) -> None:
-        as_task(TASK)
-        for name, text in files.items():
-            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
-            (tmp_path / name).write_text(text)
-        track(tmp_path)
-        monkeypatch.chdir(tmp_path)
-
-    return plant
-
-
 def test_the_scaffold_stub_passes_its_own_check(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
@@ -71,13 +46,13 @@ def test_the_scaffold_stub_passes_its_own_check(
 
 def test_tsc_missing_is_a_finding(
     capfd: pytest.CaptureFixture[str],
-    planted: Callable[[dict[str, str]], None],
+    tsc_projects: Callable[[dict[str, str]], None],
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     scaffold: str,
 ) -> None:
     """Named, before any config is read."""
-    planted({"tsconfig.json": scaffold})
+    tsc_projects({"tsconfig.json": scaffold})
     monkeypatch.setenv("PATH", support.git_only(tmp_path / "nothing"))
     status = command()
     out, err = capfd.readouterr()
@@ -88,11 +63,11 @@ def test_tsc_missing_is_a_finding(
 
 def test_every_project_at_the_level_passes(
     capfd: pytest.CaptureFixture[str],
-    planted: Callable[[dict[str, str]], None],
+    tsc_projects: Callable[[dict[str, str]], None],
     scaffold: str,
 ) -> None:
     """One line per project, nothing on stderr."""
-    planted({"tsconfig.json": scaffold, "apps/a/tsconfig.json": scaffold})
+    tsc_projects({"tsconfig.json": scaffold, "apps/a/tsconfig.json": scaffold})
     status = command()
     out, err = capfd.readouterr()
     nested = passed().replace("tsconfig.json", "apps/a/tsconfig.json")
@@ -102,7 +77,7 @@ def test_every_project_at_the_level_passes(
 
 def test_a_refused_project_does_not_stop_the_others(
     capfd: pytest.CaptureFixture[str],
-    planted: Callable[[dict[str, str]], None],
+    tsc_projects: Callable[[dict[str, str]], None],
     scaffold: str,
 ) -> None:
     """The refusal, the other's pass, then the count: red."""
@@ -110,7 +85,7 @@ def test_a_refused_project_does_not_stop_the_others(
     unknown = scaffold.replace(
         '"compilerOptions": {', '"compilerOptions": {\n    "nonsense": true,', 1
     )
-    planted({"tsconfig.json": scaffold, "apps/a/tsconfig.json": unknown})
+    tsc_projects({"tsconfig.json": scaffold, "apps/a/tsconfig.json": unknown})
     status = command()
     out, err = capfd.readouterr()
     lines = err.splitlines()
