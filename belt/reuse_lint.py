@@ -9,8 +9,8 @@ Usage:
   belt reuse-lint
 
 Exit 0 on a skip; otherwise reuse's own status, its report its own
-words; 1 for a tracked file that cannot be copied, naming it, and with no
-reuse of the belt's (belt/pinned.py).
+words; 1 for a tracked file on disk that cannot be copied, naming it, and
+with no reuse of the belt's (belt/pinned.py).
 """
 
 import argparse

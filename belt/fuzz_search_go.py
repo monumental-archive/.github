@@ -27,18 +27,19 @@ it fails: it prints per seed.
 
 Go replays a target's seeds from its package's testdata alone, and
 writes a failing input there, so each target is searched in a copy of
-its own (#3085): every tracked file as it stands on disk, in a scratch
-directory that goes when the target ends. The proposed seeds, the
-candidates and Go's failing inputs are written in the copy, never in the
-repository, and nothing is put back. The run's Go cache is its own too,
-in its scratch, so the machine's is neither read nor emptied.
+its own (#3085): every tracked file as it stands on disk, one gone from it
+left out (belt/tracked_copy.py), in a scratch directory that goes when the
+target ends. A file that cannot be copied is a finding naming it, and the
+target is not searched. The proposed seeds, the candidates and Go's
+failing inputs are written in the copy, never in the repository, and
+nothing is put back. The run's Go cache is its own too, in its scratch,
+so the machine's is neither read nor emptied.
 """
 
 import argparse
 import contextlib
 import os
 import posixpath
-import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -51,7 +52,7 @@ from belt import (
     fuzz_search,
     pinned,
     selections,
-    tracked,
+    tracked_copy,
     workflow_command,
 )
 from belt.no_repository import NO_REPOSITORY
@@ -159,7 +160,7 @@ class Search:
         with tempfile.TemporaryDirectory() as scratch:
             copy = Path(scratch)
             try:
-                copied(copy)
+                tracked_copy.copied(copy)
             except findings.RefusedError as refused:
                 refused.write()
                 self.failed.append(f"{target.where}(copy)")
@@ -303,34 +304,6 @@ class Search:
             f" {self.half}s raced, clean"
         )
         return 0
-
-
-def copied(dest: Path) -> None:
-    """Copy every tracked file into `dest`, as it stands on disk.
-
-    Uncommitted edits are in the copy, and a link is copied as a link. A
-    tracked file missing from disk is left out.
-
-    Raises:
-        findings.RefusedError: a file cannot be copied.
-
-    """
-    for name in tracked.tracked():
-        file = Path(name)
-        if not file.exists(
-            follow_symlinks=False,  # pragma: no mutate -- pathlib reads it only for its truth, and None is false
-        ):
-            continue
-        to = dest / file
-        try:
-            to.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(
-                file,
-                to,
-                follow_symlinks=False,  # pragma: no mutate -- shutil reads it only for its truth, and None is false
-            )
-        except OSError as err:
-            raise findings.RefusedError(f"could not copy {file} to search it") from err
 
 
 def targets(modules: list[str], root: Path) -> tuple[list[Target], list[str]]:

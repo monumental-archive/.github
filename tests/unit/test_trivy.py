@@ -213,19 +213,17 @@ def test_a_file_that_cannot_be_copied_is_refused_naming_it(
     track: support.Track,
     as_task: Callable[[str], None],
 ) -> None:
-    """A tracked file gone from disk: the copy's one finding, trivy never started."""
+    """A directory in a tracked file's place: one finding, trivy never started."""
     as_task("lint:trivy")
-    (tmp_path / "gone.txt").write_text("g\n")
+    (tmp_path / "held").write_text("a file\n")
     track(tmp_path)
-    (tmp_path / "gone.txt").unlink()
+    (tmp_path / "held").unlink()
+    (tmp_path / "held").mkdir()
     monkeypatch.setenv("PATH", support.git_only(tmp_path / "bin"))
     monkeypatch.chdir(tmp_path)
     assert (launcher.ended(lambda: trivy.main([])), capfd.readouterr()) == (
         1,
-        (
-            "",
-            "lint:trivy: gone.txt: could not be copied: No such file or directory\n",
-        ),
+        ("", "lint:trivy: held: could not be copied: Is a directory\n"),
     )
 
 
