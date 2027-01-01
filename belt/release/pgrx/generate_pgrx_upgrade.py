@@ -119,7 +119,7 @@ def pins() -> dict[str, str]:
 
     """
     try:
-        read = caller_pins.read_keys(Path.cwd(), ["rust", "cargo:cargo-pgrx"], INPUT_OF)
+        read = caller_pins.read_keys(["rust", "cargo:cargo-pgrx"], INPUT_OF)
     except* findings.RefusedError as refused:
         unpinned = findings.RefusedError(
             "rust and cargo:cargo-pgrx must be pinned in this repository's mise config"

@@ -7,6 +7,7 @@ git never produces. A refusal (a shallow clone, a git that cannot
 read) is ended as the launcher ends it (#2706).
 """
 
+import contextlib
 import os
 import pathlib
 import subprocess
@@ -109,17 +110,23 @@ class Repo:
         self.git("commit", "--quiet", "--allow-empty", "-m", subject)
         return self.git("rev-parse", "HEAD").strip()
 
-    def verdicts(self, **window: str) -> dict[str, tuple[str, str]]:
-        """Classify every fix in the window.
 
-        Returns:
-            Subject -> (class, reason).
+def verdicts(**window: str) -> dict[str, tuple[str, str]]:
+    """Classify every fix in the window, of the repository the row stands in.
 
-        """
-        return {
-            c.subject: (c.verdict, c.reason)
-            for c in rc.measure(self.root, since=window.get("since"))
-        }
+    Returns:
+        Subject -> (class, reason).
+
+    """
+    return {
+        c.subject: (c.verdict, c.reason) for c in rc.measure(since=window.get("since"))
+    }
+
+
+def assert_class(subject: str, want: str) -> None:
+    """Assert the commit with `subject` landed in class `want`."""
+    got = verdicts()[subject]
+    assert got[0] == want, f"{subject!r}: {got}"
 
 
 class RepoCase:
@@ -128,7 +135,7 @@ class RepoCase:
     def __init__(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, env: support.Env
     ) -> None:
-        """Isolate git's config, then build the repository."""
+        """Isolate git's config, build the repository, and stand in it."""
         self.make_env = env
         clean = self.make_env(MISE_TASK_NAME=TASK)
         isolated: dict[str, str] = {**clean, **_GIT_ENV}
@@ -137,11 +144,7 @@ class RepoCase:
         for name, value in isolated.items():
             monkeypatch.setenv(name, value)
         self.repo = Repo(pathlib.Path(str(tmp_path)))
-
-    def assert_class(self, subject: str, want: str) -> None:
-        """Assert the commit with `subject` landed in class `want`."""
-        got = self.repo.verdicts()[subject]
-        assert got[0] == want, f"{subject!r}: {got}"
+        monkeypatch.chdir(tmp_path)
 
 
 @pytest.fixture
@@ -207,9 +210,7 @@ def test_each_class_in_each_language(repo_case: RepoCase) -> None:
         )
         repo_case.repo.commit(f"fix: {lang} without test", {code: body + "# again\n"})
         repo_case.repo.commit(f"fix: {lang} lockfile", data)
-    got = {
-        subject: verdict for subject, (verdict, _) in repo_case.repo.verdicts().items()
-    }
+    got = {subject: verdict for subject, (verdict, _) in verdicts().items()}
     for lang in LANGUAGES:
         assert got[f"fix: {lang} with test"] == rc.TEST_ADDED
         assert got[f"fix: {lang} without test"] == rc.NO_TEST
@@ -228,7 +229,7 @@ def test_test_directories(repo_case: RepoCase, directory: str) -> None:
             f"tool/{directory}/case.txt": "x\n",
         },
     )
-    repo_case.assert_class(subject, rc.TEST_ADDED)
+    assert_class(subject, rc.TEST_ADDED)
 
 
 def test_fixtures_alone_is_not_a_test(repo_case: RepoCase) -> None:
@@ -239,7 +240,7 @@ def test_fixtures_alone_is_not_a_test(repo_case: RepoCase) -> None:
     """
     repo_case.repo.commit("feat: tools", {"tools/fixtures/x.toml": "a = 1\n"})
     repo_case.repo.commit("fix: tool config", {"tools/fixtures/x.toml": "a = 2\n"})
-    repo_case.assert_class("fix: tool config", rc.NO_TEST)
+    assert_class("fix: tool config", rc.NO_TEST)
 
 
 @pytest.mark.parametrize("attr", ["#[test]", "#[pg_test]", "#[tokio::test]"])
@@ -249,7 +250,7 @@ def test_rust_test_attribute_in_source(repo_case: RepoCase, attr: str) -> None:
     subject = f"fix: f, held by {attr}"
     body = f"pub fn f() -> u8 {{ 2 }}\n{attr}\nfn t_{len(attr)}() {{}}\n"
     repo_case.repo.commit(subject, {"src/lib.rs": body})
-    repo_case.assert_class(subject, rc.TEST_ADDED)
+    assert_class(subject, rc.TEST_ADDED)
 
 
 def test_rust_attribute_removed_is_not_a_test(repo_case: RepoCase) -> None:
@@ -258,7 +259,7 @@ def test_rust_attribute_removed_is_not_a_test(repo_case: RepoCase) -> None:
         "feat: lib", {"src/lib.rs": "pub fn f() {}\n#[test]\nfn t() {}\n"}
     )
     repo_case.repo.commit("fix: drop the test", {"src/lib.rs": "pub fn f() { () }\n"})
-    repo_case.assert_class("fix: drop the test", rc.NO_TEST)
+    assert_class("fix: drop the test", rc.NO_TEST)
 
 
 def test_deleted_test_is_not_a_test_added(repo_case: RepoCase) -> None:
@@ -269,7 +270,7 @@ def test_deleted_test_is_not_a_test_added(repo_case: RepoCase) -> None:
     repo_case.repo.commit(
         "fix: f, test dropped", {"a.py": "x = 2\n"}, delete=("test_a.py",)
     )
-    repo_case.assert_class("fix: f, test dropped", rc.NO_TEST)
+    assert_class("fix: f, test dropped", rc.NO_TEST)
 
 
 @pytest.mark.usefixtures("repo_case")
@@ -283,7 +284,7 @@ def test_renovate_scopes(repo_case: RepoCase) -> None:
     """fix(deps) and fix(canon) are Renovate's, whatever they touch."""
     repo_case.repo.commit("fix(deps): update x", {"src/a.py": "x = 2\n"})
     repo_case.repo.commit("fix(canon): update canon", {"src/b.py": "y = 2\n"})
-    got = repo_case.repo.verdicts()
+    got = verdicts()
     assert got["fix(deps): update x"] == (rc.NOT_CODE, "Renovate scope fix(deps)")
     assert got["fix(canon): update canon"][0] == rc.NOT_CODE
 
@@ -291,7 +292,7 @@ def test_renovate_scopes(repo_case: RepoCase) -> None:
 def test_other_scopes_are_not_renovate(repo_case: RepoCase) -> None:
     """A scope that only contains `deps` is an ordinary fix."""
     repo_case.repo.commit("fix(depsolver): x", {"src/a.py": "x = 2\n"})
-    repo_case.assert_class("fix(depsolver): x", rc.NO_TEST)
+    assert_class("fix(depsolver): x", rc.NO_TEST)
 
 
 def test_pin_only_change_to_code_file(repo_case: RepoCase) -> None:
@@ -300,20 +301,20 @@ def test_pin_only_change_to_code_file(repo_case: RepoCase) -> None:
     new = "    uses: a/b@" + "2" * 40 + " # v1.3.0\n"
     repo_case.repo.commit("ci: add", {"wf.yml": "steps:\n" + old})
     repo_case.repo.commit("fix: bump the action", {"wf.yml": "steps:\n" + new})
-    repo_case.assert_class("fix: bump the action", rc.NOT_CODE)
+    assert_class("fix: bump the action", rc.NOT_CODE)
 
 
 def test_pin_and_logic_is_code(repo_case: RepoCase) -> None:
     """A pin moved together with a changed line is a code change."""
     repo_case.repo.commit("ci: add", {"wf.yml": "a: v1.0.0\nb: on\n"})
     repo_case.repo.commit("fix: bump and change", {"wf.yml": "a: v1.1.0\nb: off\n"})
-    repo_case.assert_class("fix: bump and change", rc.NO_TEST)
+    assert_class("fix: bump and change", rc.NO_TEST)
 
 
 def test_docs_only(repo_case: RepoCase) -> None:
     """Prose is not code."""
     repo_case.repo.commit("fix: typo", {"README.md": "started\n"})
-    assert repo_case.repo.verdicts()["fix: typo"] == (
+    assert verdicts()["fix: typo"] == (
         rc.NOT_CODE,
         "docs, lockfiles, data or pins only",
     )
@@ -325,7 +326,7 @@ def test_non_fix_types_are_not_counted(repo_case: RepoCase) -> None:
     repo_case.repo.commit("test: f", {"test_a.py": "1\n"})
     repo_case.repo.commit('Revert "fix: f"', {"a.py": "2\n"})
     repo_case.repo.commit("fixup: f", {"a.py": "3\n"})
-    assert repo_case.repo.verdicts() == {}
+    assert verdicts() == {}
 
 
 def test_merge_of_mixed_paths(repo_case: RepoCase) -> None:
@@ -339,7 +340,7 @@ def test_merge_of_mixed_paths(repo_case: RepoCase) -> None:
     repo_case.repo.git(
         "merge", "--quiet", "--no-ff", "-m", "fix: merge the topic", "topic"
     )
-    got = repo_case.repo.verdicts()
+    got = verdicts()
     subjects = set(got)
     want = {"fix: merge the topic"}
     assert subjects == want
@@ -355,13 +356,13 @@ def test_merge_without_a_test(repo_case: RepoCase) -> None:
     repo_case.repo.git(
         "merge", "--quiet", "--no-ff", "-m", "fix: merge the topic", "topic"
     )
-    assert repo_case.repo.verdicts()["fix: merge the topic"] == (rc.NO_TEST, "src/a.go")
+    assert verdicts()["fix: merge the topic"] == (rc.NO_TEST, "src/a.go")
 
 
 def test_empty_commit_is_listed(repo_case: RepoCase) -> None:
     """A fix with no diff is listed as unclassifiable, not dropped."""
     repo_case.repo.commit("fix: nothing at all")
-    assert repo_case.repo.verdicts()["fix: nothing at all"] == (
+    assert verdicts()["fix: nothing at all"] == (
         rc.UNCLASSIFIABLE,
         "empty diff",
     )
@@ -373,7 +374,7 @@ def test_unknown_path_is_listed(repo_case: RepoCase) -> None:
         "fix: the mystery",
         {"bin/frobnicate": "?\n", "bin/twiddle": "?\n", "NOTES.md": "n\n"},
     )
-    assert repo_case.repo.verdicts()["fix: the mystery"] == (
+    assert verdicts()["fix: the mystery"] == (
         rc.UNCLASSIFIABLE,
         "no rule places bin/frobnicate, bin/twiddle",
     )
@@ -382,19 +383,19 @@ def test_unknown_path_is_listed(repo_case: RepoCase) -> None:
 def test_unknown_beside_code_is_no_test(repo_case: RepoCase) -> None:
     """Code is enough to say "no test"; an unknown path ahead of it hides nothing."""
     repo_case.repo.commit("fix: both", {"bin/frobnicate": "?\n", "src/a.py": "x = 1\n"})
-    assert repo_case.repo.verdicts()["fix: both"] == (rc.NO_TEST, "src/a.py")
+    assert verdicts()["fix: both"] == (rc.NO_TEST, "src/a.py")
 
 
 @pytest.mark.usefixtures("repo_case")
 def test_root_commit_is_classified() -> None:
     """A fix-typed first commit diffs against the empty tree."""
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
         root = pathlib.Path(tmp)
         run_git(tmp, "init", "--quiet")
         (root / "a.py").write_text("x = 1\n")
         run_git(tmp, "add", "a.py")
         run_git(tmp, "commit", "--quiet", "-m", "fix: first")
-        got = rc.measure(root)
+        got = rc.measure()
     found = [(c.subject, c.verdict) for c in got]
     want = [("fix: first", rc.NO_TEST)]
     assert found == want
@@ -420,7 +421,7 @@ def test_empty_range_prints_no_fixes(
 ) -> None:
     """A window with no fix commits says so and exits 0."""
     report.repo.commit("feat: something", {"a.py": "1\n"})
-    status = rc.main(["--repo", str(report.repo.root), "--since", "2999-01-01"])
+    status = rc.main(["--since", "2999-01-01"])
     out = capfd.readouterr().out
     assert status == 0
     assert "test added / (test added + no test) = no fixes" in out
@@ -429,9 +430,9 @@ def test_empty_range_prints_no_fixes(
 @pytest.mark.usefixtures("report")
 def test_branch_with_no_commits(capfd: pytest.CaptureFixture[str]) -> None:
     """A repository whose branch has no commits yet has no fixes."""
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
         run_git(tmp, "init", "--quiet")
-        status = rc.main(["--repo", tmp])
+        status = rc.main([])
         out = capfd.readouterr().out
     assert status == 0
     assert "= no fixes" in out
@@ -443,7 +444,7 @@ def test_lists_and_ratio(report: Report, capfd: pytest.CaptureFixture[str]) -> N
     report.repo.commit("fix: b", {"b.py": "1\n"})
     report.repo.commit("fix: c", {"c.py": "1\n"})
     report.repo.commit("fix: d", {"d.md": "1\n"})
-    status = rc.main(["--repo", str(report.repo.root)])
+    status = rc.main([])
     out = capfd.readouterr().out
     assert status == 0
     assert "== test added: 1\n" in out
@@ -465,8 +466,6 @@ def test_summary_lists_only_recent_no_test(
     with tempfile.TemporaryDirectory() as tmp:
         summary = pathlib.Path(tmp) / "summary.md"
         status = rc.main([
-            "--repo",
-            str(report.repo.root),
             "--since",
             "2019-01-01",
             "--recent",
@@ -488,9 +487,9 @@ def test_shallow_clone_is_refused(
     """A shallow clone cuts the window short; the ratio is not measured."""
     for i in range(3):
         report.repo.commit(f"fix: {i}", {f"{i}.py": "1\n"})
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
         run_git(tmp, "clone", "--quiet", "--depth=1", f"file://{report.repo.root}", ".")
-        status = launcher.ended(lambda: rc.main(["--repo", tmp]))
+        status = launcher.ended(lambda: rc.main([]))
         err = capfd.readouterr().err
     assert status == 1
     assert err == (
@@ -504,8 +503,8 @@ def test_a_directory_that_is_no_repository_is_ended_at_1(
     capfd: pytest.CaptureFixture[str],
 ) -> None:
     """No git repository: git's words and 1, never a skip or "no fixes"."""
-    with tempfile.TemporaryDirectory() as tmp:
-        status = launcher.ended(lambda: rc.main(["--repo", tmp]))
+    with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
+        status = launcher.ended(lambda: rc.main([]))
         said = capfd.readouterr()
     assert (status, *said) == (
         1,
@@ -522,7 +521,7 @@ def test_a_repository_git_refuses_to_read_is_ended_at_1(
 ) -> None:
     """A repository is there and git will not read it: git's words and 1."""
     (report.repo.root / ".git" / "config").write_text("[core\n")
-    status = launcher.ended(lambda: rc.main(["--repo", str(report.repo.root)]))
+    status = launcher.ended(lambda: rc.main([]))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err.startswith(
@@ -543,7 +542,7 @@ def test_a_broken_branch_is_ended_at_1(
 ) -> None:
     """A branch git cannot follow is not one with no commits."""
     (report.repo.root / ".git" / "refs" / "heads" / "main").write_text(ref)
-    status = launcher.ended(lambda: rc.main(["--repo", str(report.repo.root)]))
+    status = launcher.ended(lambda: rc.main([]))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err.startswith(f"{TASK}: git could not {said} (exit 128): fatal: ")
@@ -553,17 +552,16 @@ def test_a_detached_head_is_walked(repo_case: RepoCase) -> None:
     """HEAD on no branch names a commit: its history is the window's."""
     repo_case.repo.commit("fix: a", {"a.py": "1\n"})
     repo_case.repo.git("switch", "--quiet", "--detach")
-    assert repo_case.repo.verdicts() == {"fix: a": (rc.NO_TEST, "a.py")}
+    assert verdicts() == {"fix: a": (rc.NO_TEST, "a.py")}
 
 
 def test_each_question_of_a_commit_is_refused_by_name(report: Report) -> None:
     """A git that will not read the repository: which question it left unanswered."""
-    root = report.repo.root
-    (root / ".git" / "config").write_text("[core\n")
+    (report.repo.root / ".git" / "config").write_text("[core\n")
     for ask, what in (
-        (lambda: rc.empty_tree(root), "name the empty tree"),
-        (lambda: rc.changes(root, "a", "b"), "list what b changed"),
-        (lambda: rc.patch_of(root, "a", "b", "c.py"), "diff c.py in b"),
+        (rc.empty_tree, "name the empty tree"),
+        (lambda: rc.changes("a", "b"), "list what b changed"),
+        (lambda: rc.patch_of("a", "b", "c.py"), "diff c.py in b"),
     ):
         with pytest.raises(
             tracked.GitUnanswerableError,
@@ -572,56 +570,29 @@ def test_each_question_of_a_commit_is_refused_by_name(report: Report) -> None:
             ask()
 
 
-def test_the_working_directory_is_read_whatever_git_inherits(
-    report: Report,
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capfd: pytest.CaptureFixture[str],
-) -> None:
-    """No `--repo`: the directory's own repository, not GIT_DIR's (#857)."""
-    monkeypatch.setenv("GIT_DIR", str(tmp_path / "no-repository"))
-    monkeypatch.chdir(report.repo.root)
-    assert launcher.ended(lambda: rc.main([])) == 0
-    assert not capfd.readouterr().err
-
-
 @pytest.mark.usefixtures("repo_case")
 def test_a_root_commit_is_judged_in_its_own_repository_format(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """SHA-256: the empty tree is that repository's, wherever git is run from."""
-    monkeypatch.chdir(tmp_path)
+    """SHA-256: the empty tree is that repository's."""
     root = tmp_path / "sha256"
     root.mkdir()
+    monkeypatch.chdir(root)
     run_git(root, "init", "--quiet", "--object-format=sha256")
     (root / "a.py").write_text("1\n")
     run_git(root, "add", "--", "a.py")
     run_git(root, "commit", "--quiet", "-m", "fix: a")
-    (found,) = rc.measure(root)
+    (found,) = rc.measure()
     assert (found.verdict, found.reason) == (rc.NO_TEST, "a.py")
 
 
-def test_an_inherited_git_dir_does_not_outrank_the_repository_named(
-    report: Report,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path_factory: pytest.TempPathFactory,
-) -> None:
-    """GIT_DIR at another repository, as a hook exports it: `--repo` is read (#857)."""
-    report.repo.commit("fix: here", {"a.py": "1\n"})
-    other = Repo(tmp_path_factory.mktemp("other"))
-    other.commit("fix: elsewhere", {"b.py": "1\n"})
-    monkeypatch.setenv("GIT_DIR", str(other.root / ".git"))
-    assert report.repo.verdicts() == {"fix: here": (rc.NO_TEST, "a.py")}
-
-
+@pytest.mark.usefixtures("report")
 @pytest.mark.parametrize("rev", ["nowhere", "", "--all", "-1"])
 def test_a_branch_git_cannot_walk_is_ended_at_1(
-    rev: str, report: Report, capfd: pytest.CaptureFixture[str]
+    rev: str, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """A tip that names no commit: git's words as the one finding, status 1."""
-    status = launcher.ended(
-        lambda: rc.main(["--repo", str(report.repo.root), f"--rev={rev}"])
-    )
+    status = launcher.ended(lambda: rc.main([f"--rev={rev}"]))
     out, err = capfd.readouterr()
     assert (status, out) == (1, "")
     assert err.startswith(f"{TASK}: git could not walk '{rev}' (exit 128): ")
@@ -635,7 +606,7 @@ def test_the_summary_is_the_runner_s_when_none_is_named(
     report.repo.commit("fix: a", {"a.py": "1\n"})
     summary = tmp_path / "summary.md"
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
-    assert rc.main(["--repo", str(report.repo.root)]) == 0
+    assert rc.main([]) == 0
     assert summary.read_text().startswith("## Regression tests\n")
 
 
@@ -653,7 +624,7 @@ def test_a_name_or_suffix_places_a_path(
 ) -> None:
     """A name in the table places a path before its suffix does."""
     repo_case.repo.commit(f"fix: {path}", {path: "x\n"})
-    repo_case.assert_class(f"fix: {path}", verdict)
+    assert_class(f"fix: {path}", verdict)
 
 
 @pytest.mark.usefixtures("repo_case")
@@ -705,7 +676,7 @@ def test_a_pin_in_a_dash_comment_is_not_a_code_fix(repo_case: RepoCase) -> None:
     repo_case.repo.commit(
         "fix: move the pin", {"a.sql": "select 1;\n-- pinned postgres 16.2\n"}
     )
-    assert repo_case.repo.verdicts()["fix: move the pin"] == (
+    assert verdicts()["fix: move the pin"] == (
         rc.NOT_CODE,
         "docs, lockfiles, data or pins only",
     )
@@ -727,7 +698,7 @@ def test_a_merge_is_judged_on_its_diff_against_the_first_parent(
     repo_case.repo.git(
         "merge", "--quiet", "--no-ff", "-m", "fix: merge the bump", "topic"
     )
-    assert repo_case.repo.verdicts()["fix: merge the bump"] == (
+    assert verdicts()["fix: merge the bump"] == (
         rc.NOT_CODE,
         "docs, lockfiles, data or pins only",
     )
@@ -738,7 +709,7 @@ def test_a_pin_bump_is_judged_on_its_own_diff(repo_case: RepoCase) -> None:
     repo_case.repo.commit("ci: add", {"wf.yml": "a: v1.0.0\nb: on\n"})
     repo_case.repo.commit("fix: bump", {"wf.yml": "a: v1.1.0\nb: on\n"})
     repo_case.repo.commit("ci: change", {"wf.yml": "a: v1.1.0\nb: off\n"})
-    assert repo_case.repo.verdicts()["fix: bump"] == (
+    assert verdicts()["fix: bump"] == (
         rc.NOT_CODE,
         "docs, lockfiles, data or pins only",
     )
@@ -750,14 +721,14 @@ def test_each_path_is_judged_on_its_own_patch(repo_case: RepoCase) -> None:
     repo_case.repo.commit(
         "fix: bump and add", {"wf.yml": "a: v1.1.0\n", "b.py": "x = 1\n"}
     )
-    assert repo_case.repo.verdicts()["fix: bump and add"] == (rc.NO_TEST, "b.py")
+    assert verdicts()["fix: bump and add"] == (rc.NO_TEST, "b.py")
 
 
 def test_every_path_is_named(repo_case: RepoCase) -> None:
     """A reason lists each path that put the commit in its class."""
     repo_case.repo.commit("fix: code", {"a.py": "1\n", "b.py": "1\n"})
     repo_case.repo.commit("fix: tests", {"a_test.go": "1\n", "b_test.go": "1\n"})
-    got = repo_case.repo.verdicts()
+    got = verdicts()
     assert got["fix: code"] == (rc.NO_TEST, "a.py, b.py")
     assert got["fix: tests"] == (rc.TEST_ADDED, "a_test.go, b_test.go")
 
@@ -786,7 +757,7 @@ def test_a_path_that_is_not_utf8_is_named_with_an_escape(
         check=True,
     )
     repo_case.repo.git("commit", "--quiet", "-m", "fix: bytes")
-    assert repo_case.repo.verdicts()["fix: bytes"] == (rc.NO_TEST, "name\\xff.py")
+    assert verdicts()["fix: bytes"] == (rc.NO_TEST, "name\\xff.py")
 
 
 def test_a_patch_that_is_not_utf8_is_read(repo_case: RepoCase) -> None:
@@ -798,7 +769,7 @@ def test_a_patch_that_is_not_utf8_is_read(repo_case: RepoCase) -> None:
     script.write_bytes(b"# \xe9 1.2.4\n")
     repo_case.repo.git("add", "a.py")
     repo_case.repo.commit("fix: move the pin")
-    assert repo_case.repo.verdicts()["fix: move the pin"][0] == rc.NOT_CODE
+    assert verdicts()["fix: move the pin"][0] == rc.NOT_CODE
 
 
 def test_a_subject_that_is_not_utf8_is_read_with_an_escape(
@@ -818,13 +789,13 @@ def test_a_subject_that_is_not_utf8_is_read_with_an_escape(
         check=True,
     )
     repo_case.repo.git("reset", "--quiet", "--hard", made.stdout.decode().strip())
-    assert list(repo_case.repo.verdicts()) == ["fix: \\xff"]
+    assert list(verdicts()) == ["fix: \\xff"]
 
 
 def test_a_subject_is_read_whole(repo_case: RepoCase) -> None:
     """A subject holding git's field separator is not cut at it."""
     repo_case.repo.commit("fix: a\x1fb", {"a.py": "1\n"})
-    assert list(repo_case.repo.verdicts()) == ["fix: a\x1fb"]
+    assert list(verdicts()) == ["fix: a\x1fb"]
 
 
 def test_the_window_and_the_branch_are_git_s(
@@ -842,9 +813,7 @@ def test_the_window_and_the_branch_are_git_s(
     mid = repo_case.repo.git("rev-parse", "HEAD~1").strip()
     repo_case.repo.git("switch", "--quiet", "main")
     repo_case.repo.commit("chore: a file named like the branch", {"topic": "t\n"})
-    got = rc.measure(
-        repo_case.repo.root, "topic", since="2020-06-01", until="2021-06-01"
-    )
+    got = rc.measure("topic", since="2020-06-01", until="2021-06-01")
     assert got == [
         rc.Commit(mid, "2021-01-01", "fix: 2021-01-01", rc.NO_TEST, "2021-01-01.py")
     ]
@@ -913,11 +882,10 @@ def test_the_summary_report() -> None:
 
 
 def test_the_whole_history_of_the_working_directory(
-    report: Report, capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    report: Report, capfd: pytest.CaptureFixture[str]
 ) -> None:
     """With no options, the repository is the working directory's."""
     report.repo.commit("fix: a", {"a.py": "1\n"})
-    monkeypatch.chdir(report.repo.root)
     status = rc.main([])
     out = capfd.readouterr().out
     assert status == 0
@@ -938,7 +906,7 @@ def test_the_summary_reads_the_window_when_no_recent_is_named(
     monkeypatch.setenv("GIT_COMMITTER_DATE", "2024-01-01T00:00:00Z")
     report.repo.commit("fix: later", {"later.py": "1\n"})
     summary = tmp_path / "summary.md"
-    argv = ["--repo", str(report.repo.root), "--since", "2021-01-01"]
+    argv = ["--since", "2021-01-01"]
     argv += ["--until", "2023-01-01", "--summary", str(summary)]
     assert rc.main(argv) == 0
     text = summary.read_text()
@@ -956,7 +924,7 @@ def test_the_recent_fixes_keep_the_window_s_end(
     monkeypatch.setenv("GIT_COMMITTER_DATE", "2024-01-01T00:00:00Z")
     report.repo.commit("fix: later", {"later.py": "1\n"})
     summary = tmp_path / "summary.md"
-    argv = ["--repo", str(report.repo.root), "--recent", "2021-01-01"]
+    argv = ["--recent", "2021-01-01"]
     argv += ["--until", "2023-01-01", "--summary", str(summary)]
     assert rc.main(argv) == 0
     text = summary.read_text()
@@ -981,21 +949,21 @@ def test_a_change_beside_a_pin_is_code_wherever_it_is(
         script.write_bytes(text)
         repo_case.repo.git("add", "a.py")
         repo_case.repo.commit(subject)
-    assert repo_case.repo.verdicts()["fix: a"] == (rc.NO_TEST, "a.py")
+    assert verdicts()["fix: a"] == (rc.NO_TEST, "a.py")
 
 
 def test_a_pin_alone_moves_in_an_indented_line(repo_case: RepoCase) -> None:
     """The indentation stands, and the pin beside it is blanked."""
     repo_case.repo.commit("feat: a", {"a.yml": "a:\n    b: 1.2.3\n"})
     repo_case.repo.commit("fix: a", {"a.yml": "a:\n    b: 1.2.4\n"})
-    repo_case.assert_class("fix: a", rc.NOT_CODE)
+    assert_class("fix: a", rc.NOT_CODE)
 
 
 def test_an_attribute_in_a_line_adds_no_test(repo_case: RepoCase) -> None:
     """A form feed ends no line: the `+#[test]` after it is text."""
     repo_case.repo.commit("feat: a", {"a.rs": "// a\n"})
     repo_case.repo.commit("fix: a", {"a.rs": "// a\f+#[test]\n"})
-    repo_case.assert_class("fix: a", rc.NO_TEST)
+    assert_class("fix: a", rc.NO_TEST)
 
 
 def test_a_pin_moved_in_a_file_whose_name_is_not_utf8_is_not_code(
@@ -1017,7 +985,7 @@ def test_a_pin_moved_in_a_file_whose_name_is_not_utf8_is_not_code(
             check=True,
         )
         repo_case.repo.git("commit", "--quiet", "-m", subject)
-    repo_case.assert_class("fix: a", rc.NOT_CODE)
+    assert_class("fix: a", rc.NOT_CODE)
 
 
 def test_an_empty_tree_whose_id_is_not_utf8_is_refused() -> None:
@@ -1026,4 +994,4 @@ def test_an_empty_tree_whose_id_is_not_utf8_is_refused() -> None:
         answering(lambda _: Answer(out=b"\xff")),
         pytest.raises(decoded.UndecodableError, match=r"^not UTF-8: byte 0 "),
     ):
-        rc.empty_tree(pathlib.Path())
+        rc.empty_tree()

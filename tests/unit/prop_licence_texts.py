@@ -101,8 +101,7 @@ def listing(files: list[str]) -> object:
 
     """
 
-    def tracks(*specs: str, root: Path) -> list[str]:
-        assert root == Path.cwd()
+    def tracks(*specs: str) -> list[str]:
         if specs == licence_texts.LICENCES:
             return [
                 file

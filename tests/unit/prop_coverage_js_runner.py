@@ -21,6 +21,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import contextlib
 import tempfile
 from pathlib import Path
 
@@ -98,15 +99,16 @@ def test_the_provider_pinned_beside_vitest(
     )
     with (
         tempfile.TemporaryDirectory() as scratch,
+        contextlib.chdir(scratch),
         answering(lambda call: git_lists.holds(call, tracked=not untracked)),
     ):
-        Path(scratch, "pnpm-lock.yaml").write_bytes((text + entry).encode() + tail)
+        Path("pnpm-lock.yaml").write_bytes((text + entry).encode() + tail)
         if tail and not untracked:
             with pytest.raises(findings.RefusedError, match="not UTF-8") as refused:
-                cj.provider(Path(scratch))
+                cj.provider()
             assert refused.value.subject == "pnpm-lock.yaml"
             return
-        got = cj.provider(Path(scratch))
+        got = cj.provider()
     one = {0: "none", 2: "both"}.get(len(found)) or next(iter(found))
     assert got == (one if pinned and not untracked else None)
 

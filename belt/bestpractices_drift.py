@@ -278,11 +278,10 @@ def entry() -> str | Skip:
         no live shield names an entry.
 
     """
-    here = Path.cwd()
-    if not tracked.has(FILE, root=here):
+    if not tracked.has(FILE):
         return Skip(f"no tracked {FILE}")
     repo = repository()
-    readme = next(iter(tracked.tracked(*READMES, root=here)), None)
+    readme = next(iter(tracked.tracked(*READMES)), None)
     ident = project(decoded.text_file(Path(readme)), repo) if readme else None
     return ident or Skip(f"{repo}: README carries no bestpractices.dev shield")
 

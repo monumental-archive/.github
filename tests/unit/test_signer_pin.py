@@ -257,21 +257,6 @@ def test_the_pin_file_is_red(
     assert pin_file_message() == err.splitlines()
 
 
-def test_the_pin_file_is_asked_of_the_tree_not_the_environment(
-    branches: Branches,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A GIT_DIR set elsewhere, as a hook sets one, does not hide the pin."""
-    branches.plant(f"{FLOWS}/a.yml", workflow())
-    branches.plant(signer_pin.PIN_FILE, f"{SHA}\n")
-    monkeypatch.setenv("GIT_DIR", str(branches.tree / "nowhere"))
-    status = signer_pin.main([])
-    _out, err = capfd.readouterr()
-    assert status == 1
-    assert pin_file_message() == err.splitlines()
-
-
 def test_an_untracked_pin_file_is_no_second_copy(
     branches: Branches,
     capfd: pytest.CaptureFixture[str],

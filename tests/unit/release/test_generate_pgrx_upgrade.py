@@ -36,9 +36,10 @@ that wants the containers gets a `docker` that plays them.
 
 WHAT IT MAY NOT TOUCH. The fixture's own git runs take
 `hermetic_env()`, because this harness shells out to `git`, and the
-command lists the tracked control files in the tree it stands in with
-no `GIT_*` variable reaching git (belt/tracked.py). #857 records what
-inheriting the caller's git environment cost.
+command lists the tracked control files of the tree it stands in by the
+environment it runs in (belt/tracked.py), which the suite clears of
+every `GIT_*` variable. #857 records what inheriting the caller's git
+environment cost.
 
 Run through the gate as `mise run test`, which `ci` collects.
 """
@@ -139,8 +140,8 @@ exit 0
 # `cwd=` is no defence: `GIT_DIR` is an absolute override git obeys
 # wherever it is standing. Only an explicit `env=` is, and it belongs
 # HERE rather than at the call sites. The command's own `git ls-files
-# '*.control'` is belt/tracked.py's, which hands git no `GIT_*` variable
-# when it names the tree it lists.
+# '*.control'` is belt/tracked.py's, by the environment the command runs
+# in, which the suite has cleared of every `GIT_*` variable.
 #
 # HOME is redirected with it so no global git config reaches a fixture,
 # and an identity is set because a redirected HOME leaves git without one

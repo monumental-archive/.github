@@ -292,7 +292,6 @@ def test_a_commit_is_judged_by_each_path_it_changed(
     repos: dict[str, histories.History], name: str, edits: list[Edit]
 ) -> None:
     """The paths as drawn, and the class by what each is and what moved."""
-    repo = repos[name].root
     base, sha = repos[name].commit(
         histories.Commit(
             files={e.path: e.before for e in edits if e.before is not None}
@@ -303,9 +302,11 @@ def test_a_commit_is_judged_by_each_path_it_changed(
             executable=frozenset(e.path for e in edits if e.mode),
         ),
     )
-    changed = rc.changes(repo, base, sha)
+    with contextlib.chdir(repos[name].root):
+        changed = rc.changes(base, sha)
+        classed = rc.judge_paths(base, sha, changed)
     assert changed == [rc.Change(e.status, e.path) for e in edits]
-    assert rc.judge_paths(repo, base, sha, changed) == judged(edits)
+    assert classed == judged(edits)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -490,14 +491,15 @@ def test_the_window_s_fixes_come_back_whole(
     repos: dict[str, histories.History], name: str, window: Window, tip: str | None
 ) -> None:
     """Each fix with its base, date, subject and scope; no other commit."""
-    repo = repos[name].root
     shas = repos[name].commit(*window.made())
     repos[name].refs({BRANCH: shas[-1]})
     since, until = (
         None if day is None else moment(day) for day in (window.since, window.until)
     )
-    found = list(rc.fix_commits(repo, tip or shas[-1], since, until))
-    assert rc.empty_tree(repo) == EMPTY_TREES[name]
+    with contextlib.chdir(repos[name].root):
+        found = list(rc.fix_commits(tip or shas[-1], since, until))
+        empty = rc.empty_tree()
+    assert empty == EMPTY_TREES[name]
     assert found == window.fixes(shas, EMPTY_TREES[name])
 
 
@@ -510,8 +512,11 @@ def test_a_tip_that_names_no_commit_is_refused(
     """A refusal of git's, never a window: an option's spelling is a tip too."""
     (sha,) = repos["sha1"].commit(histories.Commit(b"fix: x"))
     repos["sha1"].refs({BRANCH: sha})
-    with pytest.raises(tracked.GitUnanswerableError, match=r"^git could not walk "):
-        list(rc.fix_commits(repos["sha1"].root, tip, None, None))
+    with (
+        contextlib.chdir(repos["sha1"].root),
+        pytest.raises(tracked.GitUnanswerableError, match=r"^git could not walk "),
+    ):
+        list(rc.fix_commits(tip, None, None))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -523,7 +528,7 @@ class Asked:
     state: str  # "born", "unborn" or "shallow"
     page: str  # who names the summary: "option", "runner", "empty" or "none"
 
-    def argv(self, repo: Path, summary: Path) -> list[str]:
+    def argv(self, summary: Path) -> list[str]:
         """Write the command line.
 
         Returns:
@@ -536,7 +541,6 @@ class Asked:
             "--recent": self.recent,
         }
         return [
-            *("--repo", str(repo)),
             *(
                 word
                 for option, day in days.items()
@@ -630,12 +634,13 @@ def test_the_command_reports_the_window(
     with (
         tempfile.TemporaryDirectory() as scratch,
         pytest.MonkeyPatch.context() as patched,
+        contextlib.chdir(repos[name].root),
         left(repos[name], asked, shas[0]),
     ):
         summary = Path(scratch) / "summary.md"
         if (page := asked.named(summary)) is not None:
             patched.setenv("GITHUB_STEP_SUMMARY", page)
-        argv = asked.argv(repos[name].root, summary)
+        argv = asked.argv(summary)
         said = ended("audit:x", lambda: rc.main(argv))
         written = summary.read_bytes().decode() if summary.exists() else None
     if asked.state == "shallow":

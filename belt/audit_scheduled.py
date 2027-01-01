@@ -227,12 +227,12 @@ def main(argv: list[str]) -> int:
         prog="belt audit-scheduled", description=__doc__.splitlines()[0]
     )
     parser.parse_args(argv)
-    names = selections.selected("workflows", root=Path.cwd())
+    names = selections.selected("workflows")
     own = own_audits.tasks()
     canon = identity.repository() if own and names else None
     workflows = [read(Path(name)) for name in names]
     # The belt half applies where git tracks the belt (#2013).
-    if tracked.has(BELT, root=Path.cwd()):
+    if tracked.has(BELT):
         belt_half(belt_starts(), workflows)
     if not own:
         workflow_command.say(f"{NAME}: this repository defines no audit:* of its own")

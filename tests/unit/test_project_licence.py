@@ -150,25 +150,6 @@ def test_a_choice_the_tree_makes_stands(
     assert pl.decide(names, declaration) == chosen
 
 
-def test_the_declaration_is_the_working_tree_s_whatever_git_dir_says(
-    tmp_path_factory: pytest.TempPathFactory,
-    monkeypatch: pytest.MonkeyPatch,
-    env: support.Env,
-    repo: Callable[[dict[str, str]], None],
-) -> None:
-    """A hook's GIT_DIR names another repository; the tree's own is read."""
-    other = tmp_path_factory.mktemp("other")
-    subprocess.run(
-        ["git", "init", "-q"], cwd=other, env=env(other / ".home"), check=True
-    )
-    repo({".badge-states": "licence MIT\n"})
-    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
-    config: dict[str, object] = {
-        "annotations": [{"SPDX-License-Identifier": ["0BSD", "MIT"]}]
-    }
-    assert pl.licence(config) == "MIT"
-
-
 def test_a_declaration_that_is_not_utf8_is_refused(
     repo: Callable[[dict[str, str]], None],
 ) -> None:

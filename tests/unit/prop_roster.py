@@ -15,6 +15,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import contextlib
 import tempfile
 from pathlib import Path
 
@@ -84,17 +85,18 @@ def test_the_members_are_the_names_listed(status: int, content: bytes | None) ->
     held = {0: True, 1: False}.get(status)
     with (
         tempfile.TemporaryDirectory() as scratch,
+        contextlib.chdir(scratch),
         answering(lambda call: git_lists.holds(call, tracked=held)),
     ):
-        path = Path(scratch) / POLICY
+        path = Path(POLICY)
         path.parent.mkdir()
         if content is not None:
             path.write_bytes(content)
         if status == 128:
             with pytest.raises(tracked.GitUnanswerableError):
-                roster.members(Path(scratch))
+                roster.members()
             return
-        named = outcome(lambda: roster.members(Path(scratch)))
+        named = outcome(roster.members)
     expected = None if status else listed(content)
     found = named.status if isinstance(named, findings.RefusedError) else named
     assert found == (roster.REFUSED if expected is None else expected)
@@ -109,13 +111,12 @@ def test_a_listing_reconciles_by_name(names: set[str], data: st.DataObject) -> N
     )
     members: list[object] = [{"repo": name} for name in sorted(names)]
     document = data.draw(prop_gh.single(st.just(policy(members))))
-    with tempfile.TemporaryDirectory() as scratch:
-        root = Path(scratch)
-        (root / POLICY).parent.mkdir()
-        (root / POLICY).write_bytes(document)
+    with tempfile.TemporaryDirectory() as scratch, contextlib.chdir(scratch):
+        Path(POLICY).parent.mkdir()
+        Path(POLICY).write_bytes(document)
         with answering(lambda call: git_lists.holds(call, tracked=True)):
             before = findings.written()
-            status, _, _ = ended("t", lambda: roster.reconcile(listing, root))
+            status, _, _ = ended("t", lambda: roster.reconcile(listing))
             written = findings.written() - before
     seen = {name for name in listing if name.strip()}
     assert written == len(seen ^ names)

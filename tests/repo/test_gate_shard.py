@@ -16,6 +16,7 @@ from belt import (
     decoded,
     gate_shard,
     gate_table,
+    mise_config,
     shard_runner,
     workflow_yaml,
 )
@@ -113,16 +114,18 @@ def test_every_rows_steps_run_in_one_shell() -> None:
     assert "defaults" not in workflow_yaml.jobs(document)["gate"]
 
 
-def test_the_belts_lock_covers_every_platform() -> None:
+def test_the_belts_lock_covers_every_platform(monkeypatch: pytest.MonkeyPatch) -> None:
     """Each platform a repository may name installs from the belt's lock (#2932)."""
-    assert gate_shard.unlocked([*gate_table.images()], HERE.parent) == []
+    monkeypatch.chdir(HERE.parent)
+    configs = mise_config.tree_configs()
+    assert gate_shard.unlocked([*gate_table.images()], configs) == []
 
 
 def test_the_canons_tests_take_a_count(monkeypatch: pytest.MonkeyPatch) -> None:
     """`[test] test = 8` handed to the canon's own tree: eight runners (#3245)."""
     monkeypatch.chdir(HERE.parent)
-    counts, files = "[test]\ntest = 8\n", tracked(root=HERE.parent)
-    rows = legs(gate_shard.plan(gate_shard.load(), counts, files, HERE.parent))
+    counts, files = "[test]\ntest = 8\n", tracked()
+    rows = legs(gate_shard.plan(gate_shard.load(), counts, files))
     assert [("test", "test", k, 8) for k in range(1, 9)] == [
         r for r in rows if r[0] == "test"
     ]
@@ -145,7 +148,7 @@ def test_a_planted_trees_marked_task_is_packed(
         (tmp_path / name).write_text(text)
     track(tmp_path)
     monkeypatch.chdir(tmp_path)
-    rows = gate_shard.plan(gate_shard.load(), "", tracked(root=tmp_path), tmp_path)
+    rows = gate_shard.plan(gate_shard.load(), "", tracked())
     assert [(r["job"], r["task"]) for r in rows if r["leg"] == "test"] == [
         ("legs", "test:doc"),
         ("builds", "test:suite"),

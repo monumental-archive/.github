@@ -60,12 +60,14 @@ def test_the_provider_a_tree_pins(
     provider: str | None,
     tmp_path: Path,
     track: support.Track,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Each provider pnpm's lockfile pins, and each tree that pins no vitest."""
     for name, text in files.items():
         (tmp_path / name).write_text(text)
     track(tmp_path)
-    assert cj.provider(tmp_path) == provider
+    monkeypatch.chdir(tmp_path)
+    assert cj.provider() == provider
 
 
 FLAGS = [

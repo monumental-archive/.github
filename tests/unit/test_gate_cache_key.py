@@ -747,14 +747,15 @@ def test_a_canon_bump_that_moves_no_tool_keeps_the_cache(
 
 
 def test_what_is_left_out_of_a_config_is_the_commit_alone(
-    tmp_path: Path, env: support.Env
+    tmp_path: Path, env: support.Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every other byte of the include is in the digest (#3459)."""
     entry = 'include = ["git::https://github.com/o/c.git//mise/tasks?ref={}"]\n'
-    root = git_tree(tmp_path / "caller", {"mise.toml": entry.format("a" * 40)}, env())
+    files = {"mise.toml": entry.format("a" * 40)}
+    monkeypatch.chdir(git_tree(tmp_path / "caller", files, env()))
     text = hashlib.sha256(entry.format("").encode()).hexdigest().encode()
     want = hashlib.sha256(b"mise.toml\0" + text + b"\n").hexdigest()
-    assert gate_cache_key.config_digest(root) == want
+    assert gate_cache_key.config_digest() == want
 
 
 @pytest.mark.usefixtures("runner")
@@ -1310,16 +1311,6 @@ def test_content_is_the_inputs_and_the_sources(named: Named) -> None:
     assert "-" not in got["content"]
 
 
-@pytest.mark.usefixtures("machine_pins")
-def test_the_sources_are_read_where_the_tree_is(
-    named: Named, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The root is the argument, for cargo and git alike."""
-    here = gate_cache_key.crate_sources(named.root)
-    monkeypatch.chdir(tmp_path)
-    assert gate_cache_key.crate_sources(named.root) == here
-
-
 @pytest.mark.parametrize(
     ("account", "said"),
     [
@@ -1448,16 +1439,6 @@ def test_a_module_below_the_root_is_read_where_it_is(
 
 
 @pytest.mark.usefixtures("machine_pins")
-def test_the_go_sources_are_read_where_the_tree_is(
-    module: Named, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The root is the argument, for Go and git alike."""
-    here = gate_cache_key.go_sources(module.root)
-    monkeypatch.chdir(tmp_path)
-    assert gate_cache_key.go_sources(module.root) == here
-
-
-@pytest.mark.usefixtures("machine_pins")
 def test_a_go_that_cannot_list_the_packages_is_a_refusal(module: Named) -> None:
     """A `go.mod` that is none: Go's words, and no key."""
     module.write("go.mod", "not a module\n")
@@ -1532,21 +1513,19 @@ def test_no_output_file_is_refused(monkeypatch: pytest.MonkeyPatch, data: Path) 
 
 
 def test_the_inputs_are_their_documented_digest(
-    cargo: Cargo, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    cargo: Cargo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The image, the toolchain, then each tracked input in order.
 
-    Run from outside the tree: the root is the argument, not the working
-    directory. No compiler and no `ldd` on PATH: each entry is absent.
+    No compiler and no `ldd` on PATH: each entry is absent.
     """
-    tree = cargo.tree()
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.chdir(cargo.tree())
     tools = "".join(f"{name}\0absent\n" for name in ("cc", "c++", "clang", "libc"))
     want = hashlib.sha256(f"ubuntu26\0{tools}".encode())
     for name in sorted(TREE):
         content = hashlib.sha256(TREE[name].encode()).hexdigest()
         want.update(f"{name}\0{content}\n".encode())
-    got = gate_cache_key.cargo_inputs(tree, {"ImageOS": "ubuntu26"})
+    got = gate_cache_key.cargo_inputs({"ImageOS": "ubuntu26"})
     assert got == want.hexdigest()
 
 

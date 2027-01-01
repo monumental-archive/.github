@@ -149,7 +149,7 @@ class Planted:
             The plan's rows.
 
         """
-        return gate_shard.plan(COSTS, self.counts, files, self.tree)
+        return gate_shard.plan(COSTS, self.counts, files)
 
     def red(
         self,
@@ -577,7 +577,7 @@ def test_naming_windows_plans_a_test_row_on_windows(plan_state: Plan) -> None:
     files = plan_state.plant(
         '[tasks.test]\nrun = "echo t"\n', file='platforms = ["windows-x64"]'
     )
-    rows = gate_shard.plan(gate_shard.load(), "", files, plan_state.tree)
+    rows = gate_shard.plan(gate_shard.load(), "", files)
     assert [
         (r["task"], r["platform"], r["image"]) for r in rows if r["leg"] == "test"
     ] == [("ci:test", "windows-x64", "windows-2025")]
@@ -619,7 +619,7 @@ def test_a_rust_tree_gets_a_clippy_row_on_each_other_platform(
     files = plan_state.plant(THREE, file=f"platforms = {json.dumps(FOUR)}")
     plan_state.hold(CRATE)
     costs = gate_shard.load()
-    rows = gate_shard.plan(costs, "lint = 2", files, plan_state.tree)
+    rows = gate_shard.plan(costs, "lint = 2", files)
     task = "lint-platform:rust"
     assert clippy_rows(rows) == [
         {
@@ -771,7 +771,7 @@ def test_a_platform_the_lock_does_not_cover(planted_state: Planted) -> None:
 
 
 def test_a_platform_an_environments_lock_does_not_cover(
-    tmp_path: Path, track: support.Track
+    tmp_path: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every lock is held, each named; an environment with none owes none (#3460)."""
     lock = '[[tools.{0}]]\nversion = "1.0.0"\n[tools.{0}."platforms.{1}"]\nurl = "u"\n'
@@ -786,7 +786,8 @@ def test_a_platform_an_environments_lock_does_not_cover(
     }.items():
         (tmp_path / name).write_text(text)
     track(tmp_path)
-    assert gate_shard.unlocked([ARM], tmp_path) == [
+    monkeypatch.chdir(tmp_path)
+    assert gate_shard.unlocked([ARM], mise_config.tree_configs()) == [
         f"shards.toml: platforms: {ARM}: {held} has no entry there for {tool}@1.0.0"
         for held, tool in (("mise.rust.lock", "rust"), ("mise.sql.lock", "sqlfluff"))
     ]

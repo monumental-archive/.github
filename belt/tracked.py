@@ -4,12 +4,8 @@
   match, git's default pathspec meaning, in git's order. No pathspec is
   the whole index. Read NUL-separated and unquoted, so a name with a
   space, a newline or a non-ASCII letter is one entry, spelled as on
-  disk (`os.fsdecode`). With `root`, the listing is that tree's, and no
-  `GIT_*` variable that could name another reaches git: git exports
-  GIT_DIR to hooks in a linked worktree, and `-C` does not outrank it
-  (#857). GIT_CONFIG_GLOBAL does: it names no repository, and in a cached
-  lint's sandbox git ends where it opens the user's own (#3462). Raises
-  `GitUnanswerableError` on any git status but 0.
+  disk (`os.fsdecode`). Raises `GitUnanswerableError` on any git status
+  but 0.
 - `files(*pathspecs, root=None)`: which files to read (#3704). `tracked`
   is which names git holds, and a name is not always a file: a tracked
   file can be gone from the working tree, and a submodule or a link is
@@ -48,6 +44,16 @@
 - `stdin_paths()`: the list a task body piped in, as `git ls-files -z`
   prints it, NUL-separated on standard input (`typed_std.stdin_bytes`), decoded
   the same way.
+
+`root` names another tree than the run's (#4019): the canon's own, a
+scratch repository, a directory a caller was handed. So no `GIT_*`
+variable that names a repository reaches git with it: git exports GIT_DIR
+to hooks in a linked worktree, and `-C` does not outrank it (#857).
+GIT_CONFIG_GLOBAL does: it names no repository, and in a cached lint's
+sandbox git ends where it opens the user's own (#3462). The run's own
+tree is asked with no root, never with the working directory as one: git
+then reads the repository and the index it named for the run, and at
+`pre-commit` that index holds what the commit does.
 
 Every question the belt asks of the repository it runs in is asked here,
 and what a git that failed means is decided here, once (#3063). Another

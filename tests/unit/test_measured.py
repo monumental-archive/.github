@@ -851,13 +851,18 @@ def test_two_go_calls_in_one_run_share_its_directory(row: Measured) -> None:
     assert str(row.run_dir / "go") == seen.env["GOCOVERDIR"]
 
 
-def test_a_go_tree_is_read_from_the_root(row: Measured) -> None:
-    """Called from a subdirectory, go.mod is the root's."""
-    tree = row.plant(GO_TREE)
-    (tree / "cmd").mkdir()
-    row.monkeypatch.chdir(tree / "cmd")
+@pytest.mark.parametrize("tracked", [True, False], ids=["tracked", "untracked"])
+def test_the_roots_go_mod_is_asked_about_from_below_it(
+    row: Measured, *, tracked: bool
+) -> None:
+    """Two directories down: a Go tree where git tracks the root's (#4019)."""
+    tree = row.plant(GO_TREE if tracked else None)
+    (tree / "go.mod").write_text(GO_TREE["go.mod"])
+    (tree / "cmd" / "x").mkdir(parents=True)
+    row.monkeypatch.chdir(tree / "cmd" / "x")
     row.in_run()
-    assert reached(["go", "test", "./..."]).env["GOFLAGS"] == go_cover()
+    seen = reached(["go", "test", "./..."])
+    assert seen.env.get("GOFLAGS") == (go_cover() if tracked else None)
 
 
 def test_no_go_mod_leaves_goflags_alone(row: Measured) -> None:

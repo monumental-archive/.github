@@ -39,8 +39,6 @@ from typing import TYPE_CHECKING
 from belt import findings, pnpm_lock, typed_std
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from belt.shard_runner import Run
 
 VITEST = re.compile(pnpm_lock.ENTRY.format(name="vitest"))
@@ -59,17 +57,18 @@ def providers(lock: str) -> set[str]:
     return {typed_std.required(match, 1) for match in PROVIDER.finditer(lock)}
 
 
-def provider(root: Path | None = None) -> str | None:
+def provider(lockfile: str = pnpm_lock.LOCKFILE) -> str | None:
     """Name the coverage provider the tree's lockfile pins beside vitest.
 
-    A lockfile that does not read refuses through pnpm_lock.py.
+    `lockfile` is its path from the working directory. A lockfile
+    that does not read refuses through pnpm_lock.py.
 
     Returns:
         `v8`, `istanbul`, `none` or `both`; None where the lockfile is
         untracked or pins no vitest.
 
     """
-    lock = pnpm_lock.read(root)
+    lock = pnpm_lock.read(lockfile)
     if lock is None or not VITEST.search(lock):
         return None
     found = providers(lock)

@@ -1605,22 +1605,6 @@ def test_a_static_message_keeps_its_equals_signs(render: Render) -> None:
     assert "[![k](https://img.shields.io/badge/k-a=b-blue)](docs/size.md)" in block
 
 
-def test_the_workflows_are_listed_from_the_working_tree(
-    render: Render, tmp_path: Path, planted: Planted, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A GIT_DIR naming another repository does not hide the level stub."""
-    other = tmp_path / "other"
-    other.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=other, env=planted.env, check=True)
-    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
-    stub = (
-        "jobs:\n  l:\n    uses: x/workflows/level.yml@v1\n"
-        "    with:\n      tracks: build\n"
-    )
-    block = clean(render({".github/workflows/l.yml": stub}))
-    assert len([line for line in block if line.startswith("[![SLSA build]")]) == 1
-
-
 def test_a_pending_checklist_leaves_its_dot_empty(render: Render) -> None:
     """`bestpractices pending` is no checklist: the fair dot stays empty."""
     block = clean(render({".badge-states": "bestpractices pending\n"}))
@@ -1680,17 +1664,6 @@ def test_lint_flushes_each_line_as_it_is_printed(
 
 
 # The readers one by one, the refusals as raised, and the command line.
-
-
-def test_tracked_is_asked_of_the_working_tree(
-    planted: Planted, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A GIT_DIR naming another repository does not hide the tree's files."""
-    other = tmp_path / "other"
-    other.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=other, env=planted.env, check=True)
-    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
-    assert badges.has("REUSE.toml")
 
 
 @pytest.mark.usefixtures("planted")

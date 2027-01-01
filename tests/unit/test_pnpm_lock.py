@@ -74,14 +74,15 @@ def test_a_lockfile_that_is_a_directory_is_refused(
     )
 
 
-def test_another_root_is_read_there(
-    tree: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_a_path_from_below_the_top_is_read_there(
+    tree: Path, track: support.Track, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A root that is not the working directory: git and the read both use it."""
+    """Two directories down: git and the read both take the path."""
     (tree / "pnpm-lock.yaml").write_text(LOCK)
     track(tree)
-    monkeypatch.chdir(tmp_path)
-    assert pnpm_lock.read(tree) == LOCK
+    (tree / "a" / "b").mkdir(parents=True)
+    monkeypatch.chdir(tree / "a" / "b")
+    assert pnpm_lock.read("../../pnpm-lock.yaml") == LOCK
 
 
 @pytest.mark.parametrize(

@@ -8,7 +8,6 @@ words sends a repository to the wrong remedy.
 
 import itertools
 import sys
-from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import pytest
@@ -18,6 +17,8 @@ from belt.release import caller_pins
 from tests.support import shared as support
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from tests.support.workflow_command import Runner
 
 INPUT_OF = "every class that ships a Rust binary"
@@ -720,7 +721,7 @@ def test_each_missing_key_is_its_own_refusal(repo: Repo) -> None:
         findings.RefusedError,
         match=r"^keys the caller does not pin$",
     ) as group:
-        caller_pins.read_keys(Path.cwd(), ["go", "rust", "node"], INPUT_OF)
+        caller_pins.read_keys(["go", "rust", "node"], INPUT_OF)
     said = [
         (str(each), each.subject, each.status, each.annotate)
         for each in group.value.exceptions
@@ -748,7 +749,7 @@ def test_each_missing_tool_is_its_own_refusal(repo: Repo) -> None:
         findings.RefusedError,
         match=r"^tools the caller does not pin as needed$",
     ) as group:
-        caller_pins.read_pins(Path.cwd(), ["go", "rust", "node"], ["deno"], INPUT_OF)
+        caller_pins.read_pins(["go", "rust", "node"], ["deno"], INPUT_OF)
     assert [
         (str(each), each.subject, each.status, each.annotate)
         for each in group.value.exceptions
@@ -756,22 +757,11 @@ def test_each_missing_tool_is_its_own_refusal(repo: Repo) -> None:
     ] == [(caller_pins.missing(tool, INPUT_OF), "", 1, True) for tool in ("go", "node")]
 
 
-def test_the_tree_named_is_the_one_read(repo: Repo) -> None:
-    """The root's configs, though the caller stands in another repository."""
-    repo('[tools]\nrust = "1.97.1"\n', go='[tools]\ngo = "1.27.0"\n')
-    named = Path.cwd()
-    repo('[tools]\nnode = "26.5.1"\n')
-    assert caller_pins.read_keys(named, ["rust", "go"], INPUT_OF) == {
-        "rust": "1.97.1",
-        "go": "1.27.0",
-    }
-
-
 def test_no_config_is_one_refusal(repo: Repo) -> None:
     """A repository with no config is refused once, annotated, naming the tools."""
     repo(None)
     with pytest.raises(findings.RefusedError) as refused:
-        caller_pins.read_keys(Path.cwd(), ["rust"], INPUT_OF)
+        caller_pins.read_keys(["rust"], INPUT_OF)
     assert (
         str(refused.value),
         refused.value.subject,

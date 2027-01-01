@@ -481,30 +481,6 @@ def test_no_own_task_never_asks_for_the_canon(
     assert out.splitlines() == [NONE_OWN]
 
 
-def test_the_tree_asked_about_is_the_working_one(
-    helper_state: Helper,
-    capfd: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A GIT_DIR naming another repository hides neither config nor workflow."""
-    helper_state.belt(monkeypatch)
-    helper_state.plant(
-        "x.yml", running("mise run audit:fuzz", "mise run audit:fuzz-long")
-    )
-    other = helper_state.tmp / "other"
-    other.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=other, env=helper_state.env, check=True)
-    helper_state.enter(monkeypatch)
-    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
-    status = checked()
-    out, err = capfd.readouterr()
-    assert (status, err) == (0, "")
-    assert out.splitlines() == [
-        "lint:audit-scheduled: 2 belt audit task(s), every one scheduled",
-        NONE_OWN,
-    ]
-
-
 def test_a_bad_call_names_the_command(
     capfd: pytest.CaptureFixture[str],
 ) -> None:

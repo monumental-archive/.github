@@ -156,7 +156,7 @@ def main(argv: list[str]) -> int:
     argparse.ArgumentParser(
         prog="belt bestpractices-lint", description=__doc__.splitlines()[0]
     ).parse_args(argv)
-    files = tracked.tracked(*FILES, root=Path.cwd())
+    files = tracked.tracked(*FILES)
     if not files:
         return skipped("no .bestpractices.json")
     canon_url = (

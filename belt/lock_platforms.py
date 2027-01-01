@@ -254,13 +254,12 @@ def located() -> list[tuple[pathlib.Path, pathlib.Path]]:
     """
     # Asked of git, never the directory: an untracked config or lock is
     # not the tree's (#2013).
-    here = pathlib.Path.cwd()
-    configs = mise_config.tree_configs(here)
+    configs = mise_config.tree_configs()
     if not configs:
         skipped("no mise config")
         return []
     pairs = [(config, mise_config.lock_of(config)) for config in configs]
-    if not any(has(lock, root=here) for _, lock in pairs):
+    if not any(has(lock) for _, lock in pairs):
         skipped("no mise.lock")
         return []
     return [(pathlib.Path(config), pathlib.Path(lock)) for config, lock in pairs]
@@ -317,10 +316,9 @@ def covered(
         0 when every entry covers them, 1 when one does not.
 
     """
-    here = pathlib.Path.cwd()
     red = 0
     for config, lock in pairs:
-        if not has(str(lock), root=here):
+        if not has(str(lock)):
             continue
         tools, entries = installed(config, lock)
         missing = lacking(tools, entries, platforms)
@@ -349,7 +347,7 @@ def main(argv: list[str]) -> int:
     if not pairs:
         return 0
     # The workflows are the tree's too, asked of git there (#2013).
-    listed = selections.selected("workflows", root=pathlib.Path.cwd())
+    listed = selections.selected("workflows")
     workflows = [pathlib.Path(path) for path in listed]
     platforms, stubs = declared(workflows, targets.canon_defaults(PUBLISH))
     if not stubs:
