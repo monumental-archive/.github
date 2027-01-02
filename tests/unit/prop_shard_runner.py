@@ -103,22 +103,37 @@ def test_a_nextest_command_is_parted_by_what_a_word_decides(
     assert packed == ["cargo", "nextest", "archive", *cargo, "--archive-file", archive]
 
 
+# Each short switch the sets hold, with what it decides.
+SHORT = [
+    (part, name)
+    for part, names in (
+        (shard_runner.Part.BUILD, shard_runner.CARGO_SWITCHES),
+        (shard_runner.Part.RUN, shard_runner.RUN_SWITCHES),
+        (shard_runner.Part.TESTS, shard_runner.SHARED_SWITCHES),
+    )
+    for name in sorted(names)
+    if not name.startswith("--")
+]
+
+
 @given(
-    st.integers(1, 3),
+    st.lists(st.sampled_from(SHORT), min_size=1, max_size=3),
     st.tuples(st.just(shard_runner.Part.BUILD), CARGO)
     | st.tuples(st.just(shard_runner.Part.RUN), RUNNING)
     | st.just((shard_runner.Part.TESTS, ["-Eall()"])),
 )
-@example(1, (shard_runner.Part.RUN, ["-j2"]))
+@example([(shard_runner.Part.BUILD, "-r")], (shard_runner.Part.RUN, ["-j2"]))
 def test_short_options_in_one_word_are_parted_as_if_written_apart(
-    switched: int, drawn: tuple[shard_runner.Part, list[str]]
+    switched: list[tuple[shard_runner.Part, str]],
+    drawn: tuple[shard_runner.Part, list[str]],
 ) -> None:
     """Switches and one option more, its value on or next, whatever its set."""
     part, [option, *value] = drawn
     assume(not option.startswith("--"))
-    joined = [f"-{'r' * switched}{option[1:]}", *value]
+    letters = "".join(name[1:] for _, name in switched)
+    joined = [f"-{letters}{option[1:]}", *value]
     assert shard_runner.nextest_parted(joined) == [
-        *[(shard_runner.Part.BUILD, "-r")] * switched,
+        *switched,
         *((part, word) for word in [option, *value]),
     ]
 

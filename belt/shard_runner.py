@@ -341,6 +341,10 @@ RUN_SWITCHES = frozenset({
     "--hide-progress-bar",
     "--no-input-handler",
 })
+# The short switches `list` and `run` both take (nextest 0.9.154, `cargo nextest
+# list --help`): `-v` is `--verbose`. Its long spelling decides nothing here, and
+# neither does any other option of both: each is left where it stands.
+SHARED_SWITCHES = frozenset({"-v"})
 # What a Rust test's name is written in, besides letters and digits.
 PLAIN = "_:-"
 
@@ -610,8 +614,9 @@ def short_options(word: str) -> list[str]:
         The words, or the one word where it is no such word.
 
     """
+    switches = CARGO_SWITCHES | RUN_SWITCHES | SHARED_SWITCHES
     apart: list[str] = []
-    while word[:2] in CARGO_SWITCHES | RUN_SWITCHES and word[2:3] not in {"", "-"}:
+    while word[:2] in switches and word[2:3] not in {"", "-"}:
         apart.append(word[:2])
         word = f"-{word[2:]}"
     return [*apart, word]

@@ -846,6 +846,8 @@ def test_a_shard_dealt_nothing_runs_true(
         ("-Fx y", "-Fx", "y", ""),
         ("-Eall() y", "", "-Eall() y", ""),
         ("-", "", "-", ""),
+        ("-r y", "-r", "y", ""),
+        ("-v y", "", "-v y", ""),
         ("-r-release", "-r-release", "", ""),
         ("-- -pname -rj2", "", "-- -pname -rj2", ""),
         (
@@ -876,6 +878,8 @@ def test_a_nextest_commands_words_are_told_apart(
             [("BUILD", "-r"), ("BUILD", "-p"), ("BUILD", "name"), ("TESTS", "y")],
         ),
         ("-rj2 y", [("BUILD", "-r"), ("RUN", "-j2"), ("TESTS", "y")]),
+        ("-vpname y", [("TESTS", "-v"), ("BUILD", "-pname"), ("TESTS", "y")]),
+        ("-vrpname", [("TESTS", "-v"), ("BUILD", "-r"), ("BUILD", "-pname")]),
         ("-rrj2", [("BUILD", "-r"), ("BUILD", "-r"), ("RUN", "-j2")]),
         ("-rEall()", [("BUILD", "-r"), ("TESTS", "-Eall()")]),
     ],
