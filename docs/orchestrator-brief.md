@@ -62,8 +62,8 @@ One row per lane:
 A lane that uses what another lane adds (code, a pin, a shared piece)
 builds on that lane, whether or not the lane map said so. No lane builds
 on another because the two share a file, a function or a heading: only
-the same lines conflict, and that is measured when the pull requests
-open ("Stacks"). The plan holds no list of them.
+the same lines conflict, and that is measured when a lane sends its
+branch ("Stacks"). The plan holds no list of them.
 
 Where the batch takes over pull requests that are already open, the
 first act, before the plan, is to take the arm off every one of them
@@ -79,9 +79,9 @@ A block is one of three, and no other wording is sent to a lane: "open
 on main and wait for X" and "after X lands" are none of them. Each is a
 blocked-by link on the issue, and the plan's words say which kind.
 
-- **Builds on** a lane of this batch, or another batch's pull request
-  in the same repository, whose work the lane needs, and for no other
-  reason: editing the same file, function or heading is not a need.
+- **Builds on** a lane of this batch whose work the lane needs, and for
+  no other reason: editing the same file, function or heading is not a
+  need.
   The lane starts at once and branches from that branch. It never
   waits to start, nor for that branch to be green, final or on main.
 - **Starts after**, between batches: this batch uses what another
@@ -97,49 +97,70 @@ blocked-by link on the issue, and the plan's words say which kind.
 You stack and a lane builds: a base and a stack are never asked of a
 lane.
 
-Open pull requests, another batch's included, are measured, not judged:
+A base is settled before its pull request opens. Auto-fix holds a pull
+request whose base changes while it watches, for the owner's own word,
+so a lane sends its branch's name when its work is ready and opens no
+pull request until you have answered with its base (#4051). The branch
+is measured against the batch's open pull requests, not judged:
 
 ```sh
+git fetch
+git diff --name-only origin/<what it builds on>...origin/<its branch>
 gh pr list --state open --limit 200 --json headRefName,files \
-  -q '.[] | .headRefName as $b | .files[].path | "\(.)\t\($b)"' |
-  sort | awk -F'\t' '{b[$1] = b[$1] " " $2; n[$1]++}
-    END {for (p in n) if (n[p] > 1) print p ":" b[p]}'
+  -q '.[] | .headRefName as $b | .files[].path | "\(.)\t\($b)"'
 ```
 
-It prints each path that more than one open pull request changes, with
-their branches. A shared path is no block, whatever the two edit in
-it: it names a pair to test.
+The first prints the branch's paths, and the second each open pull
+request's paths with its branch. A path of the branch's that a pull
+request of the batch changes is no block, whatever the two edit in it:
+it names a pair to test.
 
-- A lane's base is chosen when its pull request is ready. If what it
-  builds on has landed, it rebases onto main (below) and opens on
-  main, in no stack; if that is still open, it opens on that branch.
+- A lane's base is chosen when it sends its branch, and you answer in
+  one message that names it. The lane rebases onto it, opens its pull
+  request on it, and only then turns Auto-fix on.
 - Two pull requests are stacked for one of two reasons, and for no
   other: the upper one uses what the lower one adds, or the two
   conflict. Sharing a file is neither.
-- When a pull request opens, run the command above. For each open
-  pull request it shares a path with, after a `git fetch`:
+- When a lane sends its branch, run the commands above. For each open
+  pull request of the batch it shares a path with:
   `git merge-tree --write-tree origin/<its branch> origin/<the
   other's>`.
-  - Exit 0: no stack. Its base stays what it builds on.
-  - Exit 1: the two conflict. Stack it on the other, and send its lane
-    one message, to rebase onto the branch below.
+  - Exit 0: no stack. Its base is what it builds on, or main where
+    that has landed.
+  - Exit 1: the two conflict. Its base is the other's branch.
   - Any other exit: the command failed. Put the command right and run
     it again.
-- To stack: set the base (`gh api -X PATCH
-  repos/<owner>/<repo>/pulls/<n> -f base=<branch>`), and join the two,
-  bottom first: `gh api -X POST repos/<owner>/<repo>/stacks` with the
-  pull request numbers in order, `…/stacks/<n>/add` for a later layer,
-  `…/stacks/<n>/unstack` to dissolve one.
-- The test is run once for a pair, when the second of the two opens,
-  and never again. Of two pull requests that come to conflict after
-  it, the one that lands second rebases onto main: the merge queue marks
-  it `UNMERGEABLE` ("Review, then merge"), and runs the gate on every
-  merged result, so a break with no conflict in the text is red there.
+- To stack, when the pull request has opened on its base, join the
+  two, bottom first: `gh api -X POST repos/<owner>/<repo>/stacks` with
+  the pull request numbers in order, `…/stacks/<n>/add` for a later
+  layer, `…/stacks/<n>/unstack` to dissolve one.
+- The test is run once for a pair, when the second of the two sends
+  its branch, and never again. Of two pull requests that come to
+  conflict after it, the one that lands second rebases onto main: the
+  merge queue marks it `UNMERGEABLE` ("Review, then merge"), and runs
+  the gate on every merged result, so a break with no conflict in the
+  text is red there.
+- A stack holds this batch's pull requests alone. One of yours that
+  conflicts with another batch's is not stacked on it: no orchestrator
+  could review and arm a stack of two batches, so the one that lands
+  second rebases onto main.
 - A need found after a pull request has opened is stacked in that
-  turn: the base, the join, and one message to the upper lane to
-  rebase onto the branch below. It is not weighed against a gate that starts
-  again or an armed pull request. GitHub refuses to change a stack
-  with an armed layer (HTTP 422): disarm, stack, arm again.
+  turn, in this order, because its base changes: tell the upper lane
+  to turn Auto-fix off; when it has, set the base (`gh api -X PATCH
+  repos/<owner>/<repo>/pulls/<n> -f base=<branch>`) and join the two;
+  the lane rebases onto the branch below, pushes, and turns Auto-fix
+  on again, which then watches the new base. It is not weighed against
+  a gate that starts again or an armed pull request. GitHub refuses to
+  change a stack with an armed layer (HTTP 422): disarm, stack, arm
+  again.
+- A lane is held when Auto-fix holds its base back, and gone when its
+  session has ended or its cloud machine is reclaimed. A rebase of its
+  branch that is clean you make yourself: in a worktree at the
+  branch's head, signed, pushed with `git push --no-verify
+  --force-with-lease=<branch>:<the head you read>`. One that conflicts
+  goes by message to a lane of the batch that has finished, which owns
+  the branch from then. A held lane takes the rebased branch before it
+  commits again. Every other conflicting rebase is its own lane's.
 - A stack is one line. Of two lanes on one open branch, one is its
   layer and the other only names it as its base: GitHub moves that one
   onto main when the branch lands, and its lane rebases it onto main
@@ -190,9 +211,9 @@ Send one only when it changes what its reader does next.
   the decision is sent as the fork was; one that changes none, a
   corrected detail among them, is neither sent nor written.
 - To another orchestrator: nothing. Batches that need each other's
-  work do not run side by side (the triage brief, step 5); where a pull
-  request of yours needs another batch's all the same, or conflicts
-  with it ("Stacks"), you stack on it.
+  work, or edit the same function, do not run side by side (the triage
+  brief, step 5); a pull request of yours that conflicts with another
+  batch's all the same is no stack ("Stacks").
 - To nobody: an acknowledgement, thanks, status, anything "for the
   record", or news of a pull request opening or merging. GitHub holds
   it.
@@ -251,10 +272,12 @@ a stopped turn. When your turn is stopped, the orchestrator stopped
 it: do what its next message says, and wait for nobody else.
 
 Your issue is <owner/repo#n>. You build on: <main | the branch of
-lane k | the branch <name>>. Branch from it. When your pull request
-is ready: if that branch has landed, rebase onto main (Commits,
-below) and open on main; if it is still open, open on it. The
-orchestrator sets bases and stacks. You never do.
+lane k | the branch <name>>. Branch from it. When your work is ready,
+push your branch and send the orchestrator its name:
+open no pull request yet. It answers with your base. Rebase onto that
+base (Commits, below), open the pull request on it, and only then
+turn Auto-fix on. The orchestrator sets bases and stacks. You never
+do.
 
 First, read CONTRIBUTING.md in full, the Code standard and the
 Testing standard, every line, before you read or edit any file the
@@ -345,11 +368,16 @@ run, what you checked) goes on the pull request as an artifact
 (`gh api -X PUT repos/<owner>/<repo>/pulls/<n>/artifacts/<name> -f
 body=<text>`), not into the body: a body edit starts the gate again.
 
-Reporting: you report once, by message to the orchestrator session,
-when your pull request is open: its number, and that you have read
-CONTRIBUTING.md. After that you message it only for a fork, a
-blocker, a new defect, each with what you measured, or to say you
-have pushed after a review. No acknowledgement, no thanks and no
+Reporting: you message the orchestrator session twice: when your
+branch is pushed and ready, with its name, and when your pull request
+is open, with its number and that you have read CONTRIBUTING.md.
+Beyond those you message it only for a fork, a blocker, a new defect,
+each with what you measured, or to say you have pushed after a
+review. What an Auto-fix event says it holds back is a blocker: send
+it to the orchestrator, and do not wait on the user. When the
+orchestrator tells you to turn Auto-fix off or on, do it: the base of
+your pull request is about to change, or has. No acknowledgement, no
+thanks and no
 progress: each message wakes it. Never report in your own session,
 never ask the user anything, never end a turn waiting on a human, and
 never file an issue.
@@ -426,9 +454,10 @@ is not pushed is lost with it.
 Auto-fix: right after opening the pull request, subscribe to its
 activity.
 
-Reporting: you cannot message the orchestrator. Your report, a fork,
-a blocker or a new defect is the last message of your turn, in your
-own session, and you end the turn there: the orchestrator reads it.
+Reporting: you cannot message the orchestrator. Your branch's name
+when it is ready, your report, a fork, a blocker or a new defect is
+the last message of your turn, in your own session, and you end the
+turn there: the orchestrator reads it.
 Ask the user nothing.
 ```
 
@@ -464,7 +493,8 @@ Ask the user nothing.
   layer below ("Stacks"), and is brought up to date by a rebase onto
   it. The lane that owns the branch pushes the rebase with
   `--force-with-lease`. No branch holds a merge commit, and nobody
-  force-pushes a branch that is not theirs.
+  force-pushes a branch that is not theirs, but for the clean rebase
+  you make for a lane that is held or gone ("Stacks").
 - The pull request's title and body are the squash commit, and
   `commits:check` holds them to the commit canon, as the lane prompt
   gives it; a fence is hard-wrapped as prose is.
