@@ -37,7 +37,11 @@ write (belt/shard_times.py reads each). Each runner in its own terms:
               profile, from a tool config the adapter writes, whose
               `default-filter` names each test of its share exactly,
               `binary_id(=<b>) & test(=<t>)`, and whose JUnit report
-              records each test's time where the row records. The share
+              records each test's time where the row records. The
+              filter is nested in halves, `((a | b) | (c | d))`: nextest
+              reads a flat chain of `|` to a depth of one for each test,
+              and a few thousand overflow the one megabyte Windows gives
+              a program's first thread (#4040). The share
               is in the config and not on the command line, whose length
               Windows bounds, and a `-E` of the command's own narrows it
               (#3303). The profile inherits the repository's default one.
@@ -778,17 +782,21 @@ def quoted(text: str) -> str:
 
 
 def filterset(share: list[str]) -> str:
-    """Spell the filterset that selects exactly these tests.
+    """Spell the filterset that selects exactly these tests, one at least.
+
+    Its depth is the logarithm of their number, not the number: nextest
+    reads it by recursion (#4040).
 
     Returns:
-        One exact pair of binary and test for each, any of them.
+        One test's exact pair of binary and test; for more, either half of
+        them, each written the same way.
 
     """
-    pairs = (unit.partition(" ") for unit in share)
-    return " | ".join(
-        f"(binary_id(={escaped(binary)}) & test(={escaped(test)}))"
-        for binary, _, test in pairs
-    )
+    if len(share) == 1:
+        binary, _, test = share[0].partition(" ")
+        return f"(binary_id(={escaped(binary)}) & test(={escaped(test)}))"
+    half = len(share) // 2
+    return f"({filterset(share[:half])} | {filterset(share[half:])})"
 
 
 def escaped(name: str) -> str:

@@ -151,17 +151,43 @@ def unescaped(name: str) -> str:
     return re.sub(r"\\u\{([0-9a-f]+)\}", lambda m: chr(int(m[1], 16)), name)
 
 
+def nesting(said: str) -> int:
+    """Read how deep a filterset's parentheses nest, none joining over two terms.
+
+    Returns:
+        The depth of the deepest.
+
+    """
+    deepest = 0
+    # The `|` seen in each parenthesis open so far, the whole text outermost.
+    joins = [0]
+    for char in said:
+        if char == "(":
+            joins.append(0)
+            deepest = max(deepest, len(joins) - 1)
+        elif char == ")":
+            joins.pop()
+        elif char == "|":
+            joins[-1] += 1
+            assert joins[-1] == 1
+    return deepest
+
+
 BINARY = st.from_regex(r"[a-z]{1,4}(::[a-z]{1,4})?", fullmatch=True)
 
 
-@given(st.lists(st.tuples(BINARY, NAME), min_size=1, max_size=4))
+@given(st.lists(st.tuples(BINARY, NAME), min_size=1, max_size=20))
 @example([("b", " a,)\\\U0001f600 ")])
+@example([("b", "(|")] * 3)
+@example([("b", "t")] * 1025)
 def test_a_filterset_names_exactly_the_tests(units: list[tuple[str, str]]) -> None:
-    """Every name comes back, and nothing in one ends it early."""
+    """Every name comes back once, in order, nested as deep as halves are."""
     said = shard_runner.filterset([f"{binary} {test}" for binary, test in units])
     names = [unescaped(found) for found in re.findall(EXACT, said)]
     assert names == [name for unit in units for name in unit]
     assert said.count(" | ") == len(units) - 1
+    # A binary digit of the share's size for each halving, and a term's own two.
+    assert nesting(said) <= len(units).bit_length() + 2
     # What the profile's config holds is that same text.
     line = f"default-filter = {shard_runner.quoted(said)}"
     assert decoded.load_toml(line.encode()) == {"default-filter": said}
