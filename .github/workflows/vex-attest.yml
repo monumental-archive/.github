@@ -174,7 +174,7 @@ jobs:
       # rest — base-attest.yml's rule, for the same reason.
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    uses: monumental-archive/signer/.github/workflows/sign.yml@9771963ab187647d6380aa22093a25f5e4da7384 # main
+    uses: monumental-archive/signer/.github/workflows/sign.yml@6d82ab3356bd5b8afddb5edc6b72b8166650399f # main
     with:
       subjects: ${{ matrix.subjects }}
       predicate-type: https://openvex.dev/ns/v0.2.0
