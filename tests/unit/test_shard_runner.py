@@ -67,6 +67,7 @@ from belt import (
 )
 from belt.tree import MISE
 from tests.support import shared as support
+from tests.support.answering import Answer, Call, answering
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -817,22 +818,45 @@ def test_a_shard_dealt_nothing_runs_true(
 
 
 @pytest.mark.parametrize(
-    ("line", "cargo", "own"),
+    ("line", "build", "tests", "run"),
     [
-        ("", "", ""),
-        ("--workspace -E all()", "--workspace", "-E all()"),
-        ("--no-fail-fast -p a --locked", "-p a --locked", "--no-fail-fast"),
-        ("--features=x y", "--features=x", "y"),
-        ("--timings=html y", "--timings=html", "y"),
-        ("--release y -p", "--release -p", "y"),
-        ("--exclude a -- --release -p b", "--exclude a", "-- --release -p b"),
-        ("--no-fail-fast -- --release", "", "--no-fail-fast -- --release"),
+        ("", "", "", ""),
+        ("--workspace -E all()", "--workspace", "-E all()", ""),
+        ("--no-fail-fast -p a --locked", "-p a --locked", "", "--no-fail-fast"),
+        ("--features=x y", "--features=x", "y", ""),
+        ("--timings=html y", "--timings=html", "y", ""),
+        ("--release y -p", "--release -p", "y", ""),
+        ("--exclude a -- --release -p b", "--exclude a", "-- --release -p b", ""),
+        ("--no-fail-fast -- --release", "", "-- --release", "--no-fail-fast"),
+        ("--retries 2 y", "", "y", "--retries 2"),
+        ("--retries=2 y", "", "y", "--retries=2"),
+        ("y --retries", "", "y", "--retries"),
+        ("-j 2 y", "", "y", "-j 2"),
+        ("-j=2 y", "", "y", "-j=2"),
+        ("-j2 y", "", "y", "-j2"),
+        ("--jobs 2 y", "", "y", "--jobs 2"),
+        ("--ff y", "", "y", "--ff"),
+        ("--nff y", "", "y", "--nff"),
+        ("--nocapture y", "", "y", "--nocapture"),
+        ("--message-format human y", "", "y", "--message-format human"),
+        ("-R latest y", "", "-R latest y", ""),
+        (
+            "--no-capture -- --no-capture -j 2",
+            "",
+            "-- --no-capture -j 2",
+            "--no-capture",
+        ),
     ],
 )
-def test_cargos_options_are_told_from_nextests(line: str, cargo: str, own: str) -> None:
-    """What is built and what is run, each word on one side, in order (#3384)."""
+def test_a_nextest_commands_words_are_told_apart(
+    line: str, build: str, tests: str, run: str
+) -> None:
+    """What is built, which tests there are, how they are run (#3384, #4033)."""
     parted = shard_runner.nextest_parted(line.split())
-    assert parted == (cargo.split(), own.split())
+    assert [word for _, word in parted] == line.split()
+    part = shard_runner.Part
+    for which, want in ((part.BUILD, build), (part.TESTS, tests), (part.RUN, run)):
+        assert [word for whose, word in parted if whose is which] == want.split()
 
 
 @pytest.mark.parametrize("line", ["cargo test --workspace", "pytest tests"])
@@ -905,11 +929,14 @@ def test_a_command_of_another_build_is_refused_by_what_both_ask(
     )
 
 
-def test_a_command_of_the_same_build_is_held_and_let_go(tmp_path: Path) -> None:
-    """Its own tests and another order of its values ask for no other build."""
+@pytest.mark.parametrize("line", ["", "--success-output final -j2 --no-fail-fast"])
+def test_a_command_of_the_same_build_is_held_and_let_go(
+    line: str, tmp_path: Path
+) -> None:
+    """Its own tests, its values in another order and how it runs ask for no other."""
     archive = str(tmp_path / "build.tar.zst")
     shard_runner.pack([*RUN, "--locked"], {"A": "1", "B": ""}, archive)
-    asked = [*RUN, "-E", "all()", "--locked"]
+    asked = [*RUN, "-E", "all()", "--locked", *line.split()]
     shard_runner.hold_build(asked, {"B": "", "A": "1"}, archive)
 
 
@@ -935,6 +962,57 @@ def test_a_builds_file_off_its_shape_is_refused_by_its_name(
     assert str(refused.value) == f"{path}{why}"
 
 
+@pytest.mark.parametrize(
+    ("k", "n", "packed"),
+    [
+        pytest.param(1, 1, True, id="a whole task, from its platform's build"),
+        pytest.param(2, 3, False, id="a shard that builds"),
+    ],
+)
+def test_a_listing_is_not_handed_what_the_run_alone_takes(
+    tmp_path: Path, k: int, n: int, *, packed: bool
+) -> None:
+    """`list` refuses it, so the listing leaves it out and the run has it (#4033)."""
+    choice = ["-E", "binary(=a)"]
+    reporting = ["--success-output", "final", "-j", "2", "--no-fail-fast"]
+    archive = str(tmp_path / "build.tar.zst")
+    target = json.dumps({"target_directory": str(tmp_path / "target")})
+    case = {"filter-match": {"status": "matches"}}
+    suites = {"a": {"testcases": dict.fromkeys(["one", "three", "two"], case)}}
+
+    def answer(call: Call) -> Answer:
+        said = (
+            target if "metadata" in call.argv else json.dumps({"rust-suites": suites})
+        )
+        return Answer(out=said.encode())
+
+    names = {
+        shard.VARIABLE: f"{k}/{n}",
+        shard.TASK: "test:suite",
+        shard.REPORTS: str(tmp_path / "reports"),
+    }
+    with answering(answer, **names) as tools:
+        handed = shard_runner.share(
+            [*RUN, "--workspace", *choice, *reporting],
+            k,
+            n,
+            os.environ | ({shard.ARCHIVE: archive} if packed else {}),
+        )
+    build = (
+        [
+            *("--archive-file", archive),
+            *("--extract-to", str(tmp_path), "--extract-overwrite"),
+        ]
+        if packed
+        else ["--workspace"]
+    )
+    assert tools.calls[-1].argv == [
+        *("cargo", "nextest", "list", *build, *choice, "--message-format", "json")
+    ]
+    at = handed.command.index("--tool-config-file")
+    assert handed.command[:at] == [*RUN, *build, *choice, *reporting]
+
+
 @pytest.mark.usefixtures("machine_pins")
 @pytest.mark.parametrize("n", [1, 3])
 def test_a_shard_lists_and_runs_the_packed_build(
@@ -945,11 +1023,11 @@ def test_a_shard_lists_and_runs_the_packed_build(
     That is the environment's the command will run in, which `measured`
     makes, and never this process's. nextest refuses cargo's own options
     beside the archive, so they go to the build alone, and the command's own
-    filter stays (#3384). A task on one runner runs all of its tests so
-    (#4014).
+    filter stays (#3384), and so do the options `list` refuses (#4033). A
+    task on one runner runs all of its tests so (#4014).
     """
     archive = str(tmp_path / "build.tar.zst")
-    asked = ["cargo", "nextest", "run", "--workspace", "-E", "package(beta)"]
+    asked = [*RUN, "--workspace", "-E", "package(beta)", "--success-output", "final"]
     packing = shard_runner.pack(asked, {}, archive)
     assert packing == [
         *("cargo", "nextest", "archive", "--workspace", "--archive-file", archive)

@@ -45,6 +45,11 @@ write (belt/shard_times.py reads each). Each runner in its own terms:
               (`--ignore-default-filter`) is refused on several shards.
               A shard dealt none runs `true`: nextest's default
               --no-tests=auto is exit 4.
+              The listing is handed the command's words that decide
+              which tests there are, and the run all of them: `list`
+              refuses the options that say how tests are run and
+              reported, which `run` alone takes (RUN_VALUED,
+              RUN_SWITCHES; #4033).
               Where ORG_SHARD_ARCHIVE names a packed build (#3384), the
               listing and the run both read it (`--archive-file`),
               unpacked where it was built, and nothing is compiled. The
@@ -103,6 +108,7 @@ which is a task that never reached `measured`.
 stdlib only.
 """
 
+import enum
 import itertools
 import json
 import os
@@ -294,6 +300,43 @@ CARGO_SWITCHES = frozenset({
     "--cargo-verbose",
     "--ignore-rust-version",
     "--future-incompat-report",
+})
+# The options that say how nextest runs tests and reports them, which its
+# `run` takes and its `list` refuses (nextest 0.9.154, the runner, stress
+# testing and reporter options of `cargo nextest run --help`, and the older
+# spelling `--nocapture`, which it takes and does not name). `-R` is none of
+# them: it says which tests are run, so a listing without it would be wrong.
+RUN_VALUED = frozenset({
+    "-j",
+    "--test-threads",
+    "--jobs",
+    "--retries",
+    "--flaky-result",
+    "--max-fail",
+    "--debugger",
+    "--tracer",
+    "--no-tests",
+    "--stress-count",
+    "--stress-duration",
+    "--failure-output",
+    "--success-output",
+    "--status-level",
+    "--final-status-level",
+    "--max-progress-running",
+    "--message-format",
+    "--message-format-version",
+})
+RUN_SWITCHES = frozenset({
+    "--no-run",
+    "--fail-fast",
+    "--ff",
+    "--no-fail-fast",
+    "--nff",
+    "--no-capture",
+    "--nocapture",
+    "--no-output-indent",
+    "--hide-progress-bar",
+    "--no-input-handler",
 })
 # What a Rust test's name is written in, besides letters and digits.
 PLAIN = "_:-"
@@ -499,42 +542,71 @@ def nextest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
             f" {IGNORING}, and a shard's tests are that filter, so every shard"
             " would run all of them"
         )
-    words = run.rest
+    words = nextest_parted(run.rest)
+    build: list[str] = []
     if archive := env.get(shard.ARCHIVE):
-        words = [*unpacked(archive, env), *nextest_parted(run.rest)[1]]
-    listing = [*run.head, "list", *words, "--message-format", "json"]
+        build = unpacked(archive, env)
+        words = [(part, word) for part, word in words if part is not Part.BUILD]
+    chosen = [word for part, word in words if part is not Part.RUN]
+    listing = [*run.head, "list", *build, *chosen, "--message-format", "json"]
     every = matching(run_out(listing, env))
     mine = shard.dealt(every, k, n)
     shard.report("nextest", " ".join(run.rest), every, mine)
     if not mine:
         return Handed(["true"])
-    return Handed([*run.head, "run", *words, *profile(mine)])
+    given = [word for _, word in words]
+    return Handed([*run.head, "run", *build, *given, *profile(mine)])
 
 
-def nextest_parted(words: Sequence[str]) -> tuple[list[str], list[str]]:
-    """Split a nextest command's words into cargo's own options and the rest.
+class Part(enum.Enum):
+    """What a word of a nextest command decides, and so which commands take it."""
 
-    What follows `--` names tests, whatever it is spelled like.
+    # cargo's own: what is built.
+    BUILD = enum.auto()
+    # Which tests there are: `cargo nextest list` and `run` both take it.
+    TESTS = enum.auto()
+    # How they are run and reported: `run` alone takes it.
+    RUN = enum.auto()
+
+
+def nextest_parted(words: Sequence[str]) -> list[tuple[Part, str]]:
+    """Say of each word of a nextest command what it decides.
+
+    An option's value goes with its option. What follows `--` names tests,
+    whatever it is spelled like.
 
     Returns:
-        The options that say what is built, each with its value, and the
-        words that say what is run, both in order.
+        Every word with its part, in the command's order.
 
     """
-    cargo: list[str] = []
-    own: list[str] = []
+    parted: list[tuple[Part, str]] = []
     rest = iter(words)
     for word in rest:
-        name, given, _ = word.partition("=")
+        taken = [word]
         if word == "--":
-            own += [word, *rest]
-        elif name in CARGO_SWITCHES or (name in CARGO_VALUED and given):
-            cargo.append(word)
-        elif name in CARGO_VALUED:
-            cargo += [word, *itertools.islice(rest, 1)]
-        else:
-            own.append(word)
-    return cargo, own
+            taken += rest
+        elif word in CARGO_VALUED or word in RUN_VALUED:
+            taken += itertools.islice(rest, 1)
+        part = option_part(word)
+        parted += [(part, each) for each in taken]
+    return parted
+
+
+def option_part(word: str) -> Part:
+    """Say what one word decides, a value written into it or not.
+
+    Returns:
+        The part of the option it is, or TESTS where it is none the belt
+        knows: a filter, or an option `list` and `run` both take.
+
+    """
+    name = word.partition("=")[0]
+    if name in CARGO_VALUED or name in CARGO_SWITCHES:
+        return Part.BUILD
+    # A short option's value may follow its letter at once, as in `-j2`.
+    if name in RUN_VALUED or name in RUN_SWITCHES or word[:2] in RUN_VALUED:
+        return Part.RUN
+    return Part.TESTS
 
 
 def packable(command: Sequence[str]) -> Run:
@@ -583,7 +655,8 @@ def build_of(run: Run, values: dict[str, str]) -> Build:
         The build.
 
     """
-    return Build(nextest_parted(run.rest)[0], values)
+    parted = nextest_parted(run.rest)
+    return Build([word for part, word in parted if part is Part.BUILD], values)
 
 
 def build_file(archive: str) -> Path:
