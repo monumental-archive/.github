@@ -23,7 +23,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from hypothesis import example, given
+from hypothesis import assume, example, given
 from hypothesis import strategies as st
 
 from belt import decoded, findings, pytest_env, shard, shard_runner
@@ -50,18 +50,21 @@ def switches(names: frozenset[str]) -> st.SearchStrategy[list[str]]:
 
 
 def valued(names: frozenset[str]) -> st.SearchStrategy[list[str]]:
-    """Draw an option with its value, in its own word or the next.
+    """Draw an option with its value: in the next word, or in its own.
+
+    A short option's is written on to its letter too.
 
     Returns:
         Its words.
 
     """
+    short = sorted(name for name in names if not name.startswith("--"))
     return st.builds(
         lambda name, value, joined: [f"{name}={value}"] if joined else [name, value],
         st.sampled_from(sorted(names)),
         PATH,
         st.booleans(),
-    )
+    ) | st.builds(lambda name, value: [f"{name}{value}"], st.sampled_from(short), PATH)
 
 
 CARGO = switches(shard_runner.CARGO_SWITCHES) | valued(shard_runner.CARGO_VALUED)
@@ -98,6 +101,26 @@ def test_a_nextest_command_is_parted_by_what_a_word_decides(
         written = decoded.json_file(shard_runner.build_file(archive))
     assert written == {"cargo": cargo, "values": {}}
     assert packed == ["cargo", "nextest", "archive", *cargo, "--archive-file", archive]
+
+
+@given(
+    st.integers(1, 3),
+    st.tuples(st.just(shard_runner.Part.BUILD), CARGO)
+    | st.tuples(st.just(shard_runner.Part.RUN), RUNNING)
+    | st.just((shard_runner.Part.TESTS, ["-Eall()"])),
+)
+@example(1, (shard_runner.Part.RUN, ["-j2"]))
+def test_short_options_in_one_word_are_parted_as_if_written_apart(
+    switched: int, drawn: tuple[shard_runner.Part, list[str]]
+) -> None:
+    """Switches and one option more, its value on or next, whatever its set."""
+    part, [option, *value] = drawn
+    assume(not option.startswith("--"))
+    joined = [f"-{'r' * switched}{option[1:]}", *value]
+    assert shard_runner.nextest_parted(joined) == [
+        *[(shard_runner.Part.BUILD, "-r")] * switched,
+        *((part, word) for word in [option, *value]),
+    ]
 
 
 # R: a build, and the command that would run from it.

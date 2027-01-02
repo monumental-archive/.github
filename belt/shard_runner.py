@@ -49,7 +49,10 @@ write (belt/shard_times.py reads each). Each runner in its own terms:
               which tests there are, and the run all of them: `list`
               refuses the options that say how tests are run and
               reported, which `run` alone takes (RUN_VALUED,
-              RUN_SWITCHES; #4033).
+              RUN_SWITCHES; #4033). A short option is read as nextest
+              reads it, its value written on (`-pname`) or several in
+              one word (`-rpname`), which is handed on as a word for
+              each (#4038).
               Where ORG_SHARD_ARCHIVE names a packed build (#3384), the
               listing and the run both read it (`--archive-file`),
               unpacked where it was built, and nothing is compiled. The
@@ -576,35 +579,57 @@ def nextest_parted(words: Sequence[str]) -> list[tuple[Part, str]]:
     whatever it is spelled like.
 
     Returns:
-        Every word with its part, in the command's order.
+        Every word with its part, in the command's order, a word of several
+        short options as a word for each.
 
     """
     parted: list[tuple[Part, str]] = []
     rest = iter(words)
     for word in rest:
-        taken = [word]
-        if word == "--":
+        *switches, last = short_options(word)
+        parted += [(option_part(switch), switch) for switch in switches]
+        taken = [last]
+        if last == "--":
             taken += rest
-        elif word in CARGO_VALUED or word in RUN_VALUED:
+        elif last in CARGO_VALUED or last in RUN_VALUED:
             taken += itertools.islice(rest, 1)
-        part = option_part(word)
+        part = option_part(last)
         parted += [(part, each) for each in taken]
     return parted
 
 
+def short_options(word: str) -> list[str]:
+    """Write a word of several short options as a word for each (#4038).
+
+    It is read letter by letter, as nextest's own parser reads it: a switch
+    is an option alone, and any other letter has the rest of the word. No
+    option's letter is a dash, so a word with one after a switch is left for
+    nextest to refuse: written apart, `-r-release` would be `--release`.
+
+    Returns:
+        The words, or the one word where it is no such word.
+
+    """
+    apart: list[str] = []
+    while word[:2] in CARGO_SWITCHES | RUN_SWITCHES and word[2:3] not in {"", "-"}:
+        apart.append(word[:2])
+        word = f"-{word[2:]}"
+    return [*apart, word]
+
+
 def option_part(word: str) -> Part:
-    """Say what one word decides, a value written into it or not.
+    """Say what one option decides, a value written into its word or not.
 
     Returns:
         The part of the option it is, or TESTS where it is none the belt
         knows: a filter, or an option `list` and `run` both take.
 
     """
-    name = word.partition("=")[0]
+    # A short option's value may follow its letter at once, as in `-j2`.
+    name = word.partition("=")[0] if word.startswith("--") else word[:2]
     if name in CARGO_VALUED or name in CARGO_SWITCHES:
         return Part.BUILD
-    # A short option's value may follow its letter at once, as in `-j2`.
-    if name in RUN_VALUED or name in RUN_SWITCHES or word[:2] in RUN_VALUED:
+    if name in RUN_VALUED or name in RUN_SWITCHES:
         return Part.RUN
     return Part.TESTS
 
@@ -632,7 +657,7 @@ def packable(command: Sequence[str]) -> Run:
 class Build(NamedTuple):
     """What a nextest command asks to have built (#4014)."""
 
-    # cargo's own options, as they are written.
+    # cargo's own options, as `nextest_parted` gives them.
     cargo: list[str]
     # Every value set on the command, read by cargo or not: a build script
     # may read any name, so no list says which decide a build.
