@@ -48,34 +48,22 @@ main or it blocks a lane.
 ## The plan
 
 The plan is made from the issues you have just read: that read is where
-an overlap is cheapest to see, and once the lanes are building, two of
-them have already written the same helper. One row per lane:
+a piece two lanes would both write is cheapest to see, and once the
+lanes are building, two of them have already written the same helper.
+One row per lane:
 
 - its issue, and its effort where the lane map raises it;
-- its files, as literal paths. "Each module the fix moves" is not a
-  list. Two lanes that edit one file, one function or one heading
-  both build on main: only the same lines conflict, and that is
-  measured when the second pull request opens ("Stacks");
+- its files, as literal paths: the list its prompt gives it. "Each
+  module the fix moves" is not a list;
 - each shared piece it builds (a helper, a generator, a reader or a
   fixture another lane uses) and each it uses. A piece has one builder;
 - its block (below).
 
 A lane that uses what another lane adds (code, a pin, a shared piece)
 builds on that lane, whether or not the lane map said so. No lane builds
-on another because the two share a file. Open pull requests, another
-batch's included, are measured, not judged:
-
-```sh
-gh pr list --state open --limit 200 --json headRefName,files \
-  -q '.[] | .headRefName as $b | .files[].path | "\(.)\t\($b)"' |
-  sort | awk -F'\t' '{b[$1] = b[$1] " " $2; n[$1]++}
-    END {for (p in n) if (n[p] > 1) print p ":" b[p]}'
-```
-
-It prints each path that more than one open pull request changes, with
-their branches. A shared path is no block, whatever the two edit in
-it: it names a pair to test when the lane's pull request opens
-("Stacks").
+on another because the two share a file, a function or a heading: only
+the same lines conflict, and that is measured when the pull requests
+open ("Stacks"). The plan holds no list of them.
 
 Where the batch takes over pull requests that are already open, the
 first act, before the plan, is to take the arm off every one of them
@@ -109,14 +97,27 @@ blocked-by link on the issue, and the plan's words say which kind.
 You stack and a lane builds: a base and a stack are never asked of a
 lane.
 
+Open pull requests, another batch's included, are measured, not judged:
+
+```sh
+gh pr list --state open --limit 200 --json headRefName,files \
+  -q '.[] | .headRefName as $b | .files[].path | "\(.)\t\($b)"' |
+  sort | awk -F'\t' '{b[$1] = b[$1] " " $2; n[$1]++}
+    END {for (p in n) if (n[p] > 1) print p ":" b[p]}'
+```
+
+It prints each path that more than one open pull request changes, with
+their branches. A shared path is no block, whatever the two edit in
+it: it names a pair to test.
+
 - A lane's base is chosen when its pull request is ready. If what it
   builds on has landed, it rebases onto main (below) and opens on
   main, in no stack; if that is still open, it opens on that branch.
 - Two pull requests are stacked for one of two reasons, and for no
   other: the upper one uses what the lower one adds, or the two
   conflict. Sharing a file is neither.
-- When a pull request opens, run the plan's command again. For each
-  open pull request it shares a path with, after a `git fetch`:
+- When a pull request opens, run the command above. For each open
+  pull request it shares a path with, after a `git fetch`:
   `git merge-tree --write-tree origin/<its branch> origin/<the
   other's>`.
   - Exit 0: no stack. Its base stays what it builds on.

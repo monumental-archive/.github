@@ -320,13 +320,13 @@ each with the reason recorded.
   pieces. The list is its sub-issues and nothing else. The parent's body
   holds the Decided build and no checkbox. Each sub-issue is what one
   lane lands in one pull request: it names its sites and its files,
-  and in a file another sub-issue names, the headings or functions it
-  edits, each in exactly one sub-issue. It is sized so one lane
-  finishes it and grouped by shared shape or file region. The triage
-  pass files the sub-issues with the parent and attaches each (`gh
-  issue edit <n> --parent <m>`). The parent's Done when is the end
-  state: every
-  sub-issue is closed, and the measurement the list came from is empty.
+  each site in exactly one sub-issue. Two sub-issues may name one
+  file: a conflict between their pull requests is the orchestrator's
+  to measure. It is sized so one lane finishes it and grouped by
+  shared shape or file region. The triage pass files the sub-issues
+  with the parent and attaches each (`gh issue edit <n> --parent
+  <m>`). The parent's Done when is the end state: every sub-issue is
+  closed, and the measurement the list came from is empty.
   A piece that needs its own design is a sub-issue all the same, with
   its own Decided build. A list issue belongs to an orchestrator, not
   one session. Step 4's lists are the same shape. A list issue filed
@@ -512,11 +512,11 @@ what. A batch that is already running gets no block.
   block, where it is not `builds on main`: `builds on` another lane's
   branch or `holds for` what is outside the batch; an effort level
   only where it warrants more than the default, with the reason; and
-  each owner click it waits on. Nothing else is on the line: no files,
-  no headings or functions, no shared pieces. Those rows are the
-  orchestrator's, made in its plan from the issues, and a file list
-  here is its work done twice. The session queues its own pull request
-  where a merge queue exists.
+  each owner click it waits on. Nothing else is on the line: no files
+  and no shared pieces. Those rows are the orchestrator's, made in
+  its plan from the issues, and a file list here is its work done
+  twice. The session queues its own pull request where a merge queue
+  exists.
 - A batch that takes over pull requests already open names each lane's
   pull request and branch, and says which of them, and which layers
   above them, are armed or queued: its orchestrator takes those arms
