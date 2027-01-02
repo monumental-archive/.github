@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [13.0.1](https://github.com/monumental-archive/.github/compare/v13.0.0...v13.0.1) - 2027-01-02
+
+### Fixed
+
+- a nextest test task may say on its command how its tests are run and reported (`--success-output final`, `--retries 2`, `-j 2`) and still be split, or run from its platform's build. It was red with "`cargo nextest list … --success-output final --message-format json` failed (exit 2), so the share cannot be listed". ([#4034](https://github.com/monumental-archive/.github/pull/4034))
+
+### Documentation
+
+- drop the conflict lists a pull request's opening measures ([#4028](https://github.com/monumental-archive/.github/pull/4028))
+
+### Dependencies
+
+- update monumental-archive/signer to 9771963 ([#4030](https://github.com/monumental-archive/.github/pull/4030))
+
 ## [13.0.0](https://github.com/monumental-archive/.github/compare/v12.0.0...v13.0.0) - 2027-01-01
 
 ### Breaking
