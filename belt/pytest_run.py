@@ -3,18 +3,19 @@
     belt pytest-run [<argument>…]
 
 becomes pytest on the belt's environment (pytest_env.py) with the
-arguments given and then the belt's own, and measures nothing: a
-repository's `test` goes through `measured`, which under a `mise run`
-measures wherever there is a floor. `command` is the one copy of that
+arguments given and the belt's own after their options, and measures
+nothing: a repository's `test` goes through `measured`, which under a
+`mise run` measures wherever there is a floor. `command` is the one copy of that
 line, which `measured` and a shard's listing take too. As `measured` does,
 it gives pytest git's variables naming no repository
 (belt/no_repository.py, #3943).
 
 The belt's own arguments are one list, taken by each of the belt's
-pytest runs: a repository's `test` through `measured` (appended after
-the command's own, so the belt's `-c` is the one pytest reads whatever
-the command names; pytest reads the last), a shard's collection listing
-(shard_runner.py) and the properties (belt/testing/property_runner.py).
+pytest runs: a repository's `test` through `measured` (after the
+command's own options, belt/own_words.py, so the belt's `-c` is the one
+pytest reads whatever the command names; pytest reads the last), a
+shard's collection listing (shard_runner.py) and the properties
+(belt/testing/property_runner.py).
 
 - `-c`: the belt's one pytest configuration, `mise/pytest.toml`,
   delivered (#2177), so pytest reads no other config file;
@@ -34,7 +35,7 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from belt import pytest_env, tool_run
+from belt import own_words, pytest_env, tool_run
 from belt.no_repository import NO_REPOSITORY
 from belt.tree import MISE
 
@@ -60,10 +61,10 @@ def command(given: Sequence[str], *under: str) -> list[str]:
     """Put a `pytest …` command on the belt's pytest environment (#2498).
 
     The arguments every belt pytest run carries (#2401) go after the
-    command's own, so the belt's `-c` is the one pytest reads (the last)
-    whatever the command names. No argument of the command's is read or
-    refused. `under` is the interpreter's own arguments before the
-    module, coverage's run of it.
+    command's own options, so the belt's `-c` is the one pytest reads (the
+    last) whatever the command names. No argument of the command's but a
+    `--` is read, and none is refused. `under` is the interpreter's own
+    arguments before the module, coverage's run of it.
 
     Returns:
         The environment's interpreter running the command as a module.
@@ -72,7 +73,7 @@ def command(given: Sequence[str], *under: str) -> list[str]:
 
     """
     python = [pytest_env.python(), *under]
-    return [*python, "-m", *given, *arguments()]
+    return [*python, "-m", *own_words.with_words(given, arguments())]
 
 
 def main(argv: list[str]) -> NoReturn:

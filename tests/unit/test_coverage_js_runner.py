@@ -86,6 +86,13 @@ def test_a_run_gains_the_flags() -> None:
     assert got == ["pnpm", "exec", "vitest", "run", "--silent", "x", *FLAGS]
 
 
+def test_the_flags_go_before_the_terminator() -> None:
+    """Vitest reads no option after `--`, so none of the flags is there (#4037)."""
+    run = Run("vitest", ["vitest"], ["--silent", "--", "x"])
+    got = cj.measured_run("v8", "/run/typescript", run)
+    assert got == ["vitest", "run", "--silent", *FLAGS, "--", "x"]
+
+
 def test_a_coverage_flag_of_its_own_is_refused() -> None:
     """The leg owns the coverage flags: refused, named."""
     with pytest.raises(findings.RefusedError) as refused:

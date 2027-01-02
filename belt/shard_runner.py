@@ -15,15 +15,8 @@ writes the shard's report (what it chose from, what it kept) for the
 gate's union check. The listing runs in the environment the command will
 run in (#3390). Where the row records (ORG_SHARD_REPORTS), it also asks
 the runner for each unit's time, in the report the runner is designed to
-write (belt/shard_times.py reads each).
-
-The words the belt adds after a command's own options go where those
-options end: before the command's `--`, or at its end where it has none
-(`with_words`, #4037). A runner reads what follows `--` as test names,
-paths or arguments. `go test` ends its flags with `-args` instead, and
-its packages go before that.
-
-Each runner in its own terms:
+write (belt/shard_times.py reads each). Where the words it adds go in the
+command is belt/own_words.py's. Each runner in its own terms:
 
     vitest    the population is vitest's own `list --filesOnly
               --json`, with the run's own arguments, each file named
@@ -140,6 +133,7 @@ from belt import (
     decoded,
     findings,
     mise_config,
+    own_words,
     pinned,
     pytest_run,
     shard,
@@ -499,7 +493,7 @@ def vitest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
     durations = shard.recording("vitest", ".vitest.json")
     if durations is not None:
         gains[DURATIONS] = str(durations)
-    sliced = with_words([(Part.TESTS, word) for word in run.rest], [f"--shard={k}/{n}"])
+    sliced = own_words.with_words(run.rest, [f"--shard={k}/{n}"])
     kept = vitest_files(run_out([*lists, *sliced], {**env, **gains}))
     differ = sorted(set(kept) ^ set(mine))
     if differ:
@@ -568,13 +562,13 @@ def nextest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
         build = unpacked(archive, env)
         words = [(part, word) for part, word in words if part is not Part.BUILD]
     chosen = [(part, word) for part, word in words if part is not Part.RUN]
-    listing = with_words(chosen, ["--message-format", "json"])
+    listing = nextest_with(chosen, ["--message-format", "json"])
     every = matching(run_out([*run.head, "list", *build, *listing], env))
     mine = shard.dealt(every, k, n)
     shard.report("nextest", " ".join(run.rest), every, mine)
     if not mine:
         return Handed(["true"])
-    return Handed([*run.head, "run", *build, *with_words(words, profile(mine))])
+    return Handed([*run.head, "run", *build, *nextest_with(words, profile(mine))])
 
 
 class Part(enum.Enum):
@@ -588,25 +582,21 @@ class Part(enum.Enum):
     RUN = enum.auto()
 
 
-# The word that ends a command's options, as `with_words` reads it.
-ENDING = (Part.TESTS, "--")
+def nextest_with(given: Sequence[tuple[Part, str]], added: Sequence[str]) -> list[str]:
+    """Add the belt's words to a nextest command's, by its parts.
 
-
-def with_words(given: Sequence[tuple[Part, str]], added: Sequence[str]) -> list[str]:
-    """Add the belt's words to a command's, where the command's options end.
-
-    That is before its `--`, or at its end where it has none (#4037). A
-    `--` of another part than TESTS is an option's value, and ends nothing.
-    No option of pytest's or vitest's takes `--` as its value, so every word
-    of theirs is given as TESTS.
+    Only a word that is no option's of cargo's or of the run's may be the
+    `--` that ends them.
 
     Returns:
         The words, the command's own in their order.
 
     """
-    end = given.index(ENDING) if ENDING in given else len(given)
-    words = [word for _, word in given]
-    return [*words[:end], *added, *words[end:]]
+    return own_words.with_words(
+        [word for _, word in given],
+        added,
+        {at for at, (part, _) in enumerate(given) if part is not Part.TESTS},
+    )
 
 
 def nextest_parted(words: Sequence[str]) -> list[tuple[Part, str]]:
@@ -1001,9 +991,9 @@ def pytest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
         `true` for a shard that holds none.
 
     """
-    given = [(Part.TESTS, word) for word in run.rest]
+    command = [*run.head, *run.rest]
     collecting = ["--collect-only", "--verbosity=-1", "-o", "verbosity_test_cases=-1"]
-    listing = pytest_run.command([*run.head, *with_words(given, collecting)])
+    listing = pytest_run.command(own_words.with_words(command, collecting))
     lines = decoded.lines(run_text(listing, env))
     every = sorted({listed(line) for line in lines} - {""})
     mine = shard.dealt(every, k, n)
@@ -1017,7 +1007,7 @@ def pytest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
         else ["--junitxml", str(report), "-o", "junit_family=xunit1"]
     )
     others = [f"--deselect={file}::" for file in every if file not in mine]
-    return Handed([*run.head, *with_words(given, [*recorded, *others])])
+    return Handed(own_words.with_words(command, [*recorded, *others]))
 
 
 # What hands each runner its share, by the name `runner` gives it.

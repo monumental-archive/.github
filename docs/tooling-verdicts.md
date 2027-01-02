@@ -4594,8 +4594,8 @@ and mutation, and that command's code is tested in process too
 - **Arguments.** Every pytest run the belt makes carries one list
   (`belt/pytest_run.py`, #2401): `-c` the belt's `pytest.toml`,
   `--rootdir` the working directory, `-o pythonpath=` the tree the
-  belt package sits in. `measured` appends it after the command's own,
-  floor or none, so a repository's `test` names only its own
+  belt package sits in. `measured` adds it after the command's own
+  options, floor or none, so a repository's `test` names only its own
   arguments and its test files import the belt's typed `fixture`.
   mutmut's runs take the config alone, through `PYTEST_ADDOPTS`, and
   nothing on their path (#2706): pytest's `pythonpath` goes to the

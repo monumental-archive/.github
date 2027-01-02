@@ -1132,17 +1132,17 @@ def test_a_listing_and_a_run_are_each_handed_what_they_take(
     ("line", "want"),
     [
         ("", "+"),
-        ("-p a y", "-p a y +"),
-        ("-p a -- y", "-p a + -- y"),
-        ("-- y -- z", "+ -- y -- z"),
+        ("-p a -j 2 -- y", "-p a -j 2 + -- y"),
         ("--features -- y", "--features -- y +"),
         ("-j -- y -- z", "-j -- y + -- z"),
     ],
 )
-def test_the_belts_words_go_where_a_commands_options_end(line: str, want: str) -> None:
-    """Before the first `--` that is no option's value, or last (#4037)."""
+def test_the_belts_words_go_where_a_nextest_commands_options_end(
+    line: str, want: str
+) -> None:
+    """Before the first `--` that is no value of cargo's or the run's (#4037)."""
     given = shard_runner.nextest_parted(line.split())
-    assert shard_runner.with_words(given, ["+"]) == want.split()
+    assert shard_runner.nextest_with(given, ["+"]) == want.split()
 
 
 @pytest.mark.usefixtures("machine_pins")
@@ -1385,7 +1385,8 @@ def test_the_pytest_listings_own_words_go_before_the_terminator(
     runner.enter(monkeypatch, "1/2", fixture)
     shard_runner.share(["pytest", "-q", "--", "-odd.py"], 1, 2)
     asked = ["-q", "--collect-only", "--verbosity=-1", "-o", "verbosity_test_cases=-1"]
-    assert listed.read_text().split("\0")[:7] == [*asked, "--", "-odd.py"]
+    belts = ["-c", str(MISE / "pytest.toml"), "--rootdir", str(runner.base)]
+    assert listed.read_text().split("\0") == [*asked, *belts, "--", "-odd.py"]
 
 
 def test_pytest_records_nothing_where_the_row_does_not(
