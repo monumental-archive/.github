@@ -38,51 +38,70 @@ SHARDS = st.integers(1, 4)
 BROKEN = b"a\xffb\n"
 
 
-# T: a nextest command's words: what cargo reads, and what nextest does.
-CARGO_SWITCH = st.sampled_from(sorted(shard_runner.CARGO_SWITCHES)).map(lambda w: [w])
-CARGO_VALUED = st.builds(
-    lambda name, value, joined: [f"{name}={value}"] if joined else [name, value],
-    st.sampled_from(sorted(shard_runner.CARGO_VALUED)),
-    PATH,
-    st.booleans(),
-)
-RUN_WORD = st.sampled_from([
-    ["--no-fail-fast"],
-    ["-E", "all()"],
-    ["name"],
-    ["--retries=2"],
-])
+# T: a nextest command's words: what is built, what is chosen, how it is run.
+def switches(names: frozenset[str]) -> st.SearchStrategy[list[str]]:
+    """Draw an option that takes no value.
+
+    Returns:
+        Its one word.
+
+    """
+    return st.sampled_from(sorted(names)).map(lambda word: [word])
+
+
+def valued(names: frozenset[str]) -> st.SearchStrategy[list[str]]:
+    """Draw an option with its value, in its own word or the next.
+
+    Returns:
+        Its words.
+
+    """
+    return st.builds(
+        lambda name, value, joined: [f"{name}={value}"] if joined else [name, value],
+        st.sampled_from(sorted(names)),
+        PATH,
+        st.booleans(),
+    )
+
+
+CARGO = switches(shard_runner.CARGO_SWITCHES) | valued(shard_runner.CARGO_VALUED)
+RUNNING = switches(shard_runner.RUN_SWITCHES) | valued(shard_runner.RUN_VALUED)
+CHOICE = st.sampled_from([["-E", "all()"], ["name"], ["--run-ignored=all"]])
 
 
 @given(
     st.lists(
-        st.tuples(st.just("cargo"), CARGO_SWITCH | CARGO_VALUED)
-        | st.tuples(st.just("nextest"), RUN_WORD),
+        st.tuples(st.just(shard_runner.Part.BUILD), CARGO)
+        | st.tuples(st.just(shard_runner.Part.RUN), RUNNING)
+        | st.tuples(st.just(shard_runner.Part.TESTS), CHOICE),
         max_size=6,
     ),
-    st.none() | st.lists(st.sampled_from(["--release", "-p", "name"]), max_size=3),
+    st.none()
+    | st.lists(st.sampled_from(["--release", "-p", "-j", "--ff", "name"]), max_size=3),
 )
-@example([("cargo", ["-p", "core"])], ["-p"])
-def test_a_nextest_command_is_parted_by_whose_word_it_is(
-    drawn: list[tuple[str, list[str]]], after: list[str] | None
+@example([(shard_runner.Part.BUILD, ["-p", "core"])], ["-p"])
+def test_a_nextest_command_is_parted_by_what_a_word_decides(
+    drawn: list[tuple[shard_runner.Part, list[str]]], after: list[str] | None
 ) -> None:
-    """Each option of cargo's with its value, the rest, and all after `--`."""
-    words = [word for _, group in drawn for word in group]
+    """Each option with its value, in order, and all after `--` names tests."""
     names = [] if after is None else ["--", *after]
-    cargo = [word for whose, group in drawn if whose == "cargo" for word in group]
-    rest = [word for whose, group in drawn if whose == "nextest" for word in group]
-    assert shard_runner.nextest_parted([*words, *names]) == (cargo, [*rest, *names])
+    parted = [(part, word) for part, group in drawn for word in group]
+    words = [*(word for _, word in parted), *names]
+    assert shard_runner.nextest_parted(words) == [
+        *parted,
+        *((shard_runner.Part.TESTS, name) for name in names),
+    ]
+    cargo = [word for part, word in parted if part is shard_runner.Part.BUILD]
     with tempfile.TemporaryDirectory() as scratch:
         archive = str(Path(scratch, "a.tar"))
-        command = ["cargo", "nextest", "run", *words, *names]
-        packed = shard_runner.pack(command, {}, archive)
+        packed = shard_runner.pack(["cargo", "nextest", "run", *words], {}, archive)
         written = decoded.json_file(shard_runner.build_file(archive))
     assert written == {"cargo": cargo, "values": {}}
     assert packed == ["cargo", "nextest", "archive", *cargo, "--archive-file", archive]
 
 
 # R: a build, and the command that would run from it.
-OPTIONS = st.lists(CARGO_SWITCH | CARGO_VALUED, max_size=3).map(
+OPTIONS = st.lists(CARGO, max_size=3).map(
     lambda groups: [word for group in groups for word in group]
 )
 
