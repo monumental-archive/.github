@@ -4,7 +4,8 @@ The properties beside `test_shard_runner.py`'s fixed rows (#3663):
 
 - Partition (P): whatever a runner lists, the shards 1/n to n/n of a
   command are its whole population, each unit on one, and the command
-  handed on is the one given, with its share in the runner's own terms.
+  handed on is the one given, with its share in the runner's own terms,
+  before the `--` that ends its options where it has one.
 - Round trip (T): a command's words are split and none is lost, and the
   names a filterset escapes are the names it selects.
 - Refusal (R): a listing that is not the runner's, a runner that fails or
@@ -16,6 +17,7 @@ Run by `test:python-properties` under the belt's Hypothesis profile;
 the ordinary suite (`mise run test`) never imports this file.
 """
 
+import itertools
 import json
 import os
 import re
@@ -340,6 +342,17 @@ FLAG = st.sampled_from([
 ])
 
 
+def parted(words: list[str]) -> tuple[list[str], list[str]]:
+    """Split a command as its runner does, at its first `--`.
+
+    Returns:
+        The words before it, which alone may be options, and the rest.
+
+    """
+    options = list(itertools.takewhile(lambda word: word != "--", words))
+    return options, words[len(options) :]
+
+
 class Listed:
     """The runners, answering what each one would list of a population."""
 
@@ -364,7 +377,8 @@ class Listed:
             return Answer(out=json.dumps(listing(suites)).encode())
         if call.program == "vitest":
             files = self.population
-            if any(word.startswith("--shard=") for word in call.argv) and self.keeps:
+            options, _ = parted(call.argv)
+            if any(word.startswith("--shard=") for word in options) and self.keeps:
                 share = Path(call.env[shard_runner.SHARE]).read_text()
                 files = share.split("\n") if share else []
             named = [{"file": str(Path.cwd() / file)} for file in files]
@@ -379,6 +393,15 @@ COMMANDS = {
     "nextest": ["cargo", "nextest", "run"],
     "go test": ["go", "test"],
 }
+# A runner, and the words its command gives it: go's flags, or names after
+# the `--` that ends another's options.
+NAMES = st.lists(PATH, max_size=2).map(lambda names: ["--", *names])
+GIVEN = st.tuples(
+    st.just("go test"),
+    st.lists(FLAG, max_size=2).map(lambda flags: [w for flag in flags for w in flag]),
+) | st.tuples(
+    st.sampled_from(["nextest", "pytest", "vitest"]), st.just(list[str]()) | NAMES
+)
 
 
 def interpreter() -> str:
@@ -407,13 +430,15 @@ def handed(
     if name == "go test":
         assert (done.reader is None) is (shard.REPORTS not in os.environ)
         return [word for word in done.command if word.startswith("m/")]
+    options, after = parted(done.command)
+    assert after == parted(command)[1]
     if name == "vitest":
-        assert done.command[-1] == f"--shard={k}/{n}"
+        assert options[-1] == f"--shard={k}/{n}"
         assert (shard_runner.DURATIONS in done.env) is (shard.REPORTS in os.environ)
         # A share of no file is an empty one, as the sequencer reads it.
         return Path(done.env[shard_runner.SHARE]).read_text().splitlines()
     if name == "nextest":
-        config = done.command[done.command.index("--tool-config-file") + 1]
+        config = options[options.index("--tool-config-file") + 1]
         written = decoded.toml_file(Path(config.removeprefix("org:")))
         profiles = decoded.as_object(written["profile"], "profile")
         org = decoded.as_object(profiles["org"], "the profile")
@@ -421,29 +446,27 @@ def handed(
         selected = decoded.as_str(org["default-filter"], "the filter")
         found = re.findall(rf"& test{EXACT}", selected)
         return [unescaped(test) for test in found]
-    out = {w.removeprefix("--deselect=") for w in done.command if "deselect" in w}
-    assert ("--junitxml" in done.command) is (shard.REPORTS in os.environ)
+    out = {w.removeprefix("--deselect=") for w in options if "deselect" in w}
+    assert ("--junitxml" in options) is (shard.REPORTS in os.environ)
     return [file for file in given_["POPULATION"].split(",") if f"{file}::" not in out]
 
 
 @given(
-    name=st.sampled_from(sorted(COMMANDS)),
+    asked=GIVEN,
     population=st.lists(PATH.map("m/{}".format), unique=True, min_size=1, max_size=6),
     n=SHARDS,
     beside=st.sets(st.sampled_from(["reports", "archive"])),
-    flags=st.lists(FLAG, max_size=2),
 )
 def test_the_shards_of_a_command_are_its_population(
     *,
-    name: str,
+    asked: tuple[str, list[str]],
     population: list[str],
     n: int,
     beside: set[str],
-    flags: list[list[str]],
 ) -> None:
     """Each unit on one shard, and the reports a whole union."""
+    name, words = asked
     recorded = "reports" in beside
-    words = [w for flag in flags for w in flag] if name == "go test" else []
     env = {"POPULATION": ",".join(population)}
     with tempfile.TemporaryDirectory() as scratch:
         reports = Path(scratch, "reports")

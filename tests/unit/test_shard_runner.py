@@ -1049,22 +1049,35 @@ def test_a_builds_file_off_its_shape_is_refused_by_its_name(
 
 
 @pytest.mark.parametrize(
-    ("cargo", "k", "n", "packed"),
+    ("cargo", "dealt", "packed"),
     [
         pytest.param(
-            "--workspace", 1, 1, True, id="a whole task, from its platform's build"
+            "--workspace", (1, 1), True, id="a whole task, from its platform's build"
         ),
-        pytest.param("-pname", 1, 1, True, id="a package written on to its letter"),
-        pytest.param("--workspace", 2, 3, False, id="a shard that builds"),
+        pytest.param("-pname", (1, 1), True, id="a package written on to its letter"),
+        pytest.param("--workspace", (2, 3), False, id="a shard that builds"),
     ],
 )
-def test_a_listing_is_handed_what_it_takes(
-    tmp_path: Path, cargo: str, k: int, n: int, *, packed: bool
+@pytest.mark.parametrize(
+    "after",
+    [
+        pytest.param([], id="no terminator"),
+        pytest.param(["--", "--skip", "slow"], id="a terminator"),
+    ],
+)
+def test_a_listing_and_a_run_are_each_handed_what_they_take(
+    tmp_path: Path,
+    cargo: str,
+    dealt: tuple[int, int],
+    after: list[str],
+    *,
+    packed: bool,
 ) -> None:
     """`list` refuses an option of the run's, which the run alone has (#4033).
 
     Beside a packed build both refuse cargo's, which the build alone has,
-    however it is written (#4038).
+    however it is written (#4038). The belt's own words go before the
+    command's `--`: what follows it is the test binary's (#4037).
     """
     choice = ["-E", "binary(=a)"]
     reporting = ["--success-output", "final", "-j", "2", "--no-fail-fast"]
@@ -1079,7 +1092,8 @@ def test_a_listing_is_handed_what_it_takes(
         )
         return Answer(out=said.encode())
 
-    command = [*RUN, cargo, *choice, *reporting]
+    k, n = dealt
+    command = [*RUN, cargo, *choice, *reporting, *after]
     assert shard_runner.pack(command, {}, archive) == [
         *("cargo", "nextest", "archive", cargo, "--archive-file", archive)
     ]
@@ -1106,10 +1120,29 @@ def test_a_listing_is_handed_what_it_takes(
         else [cargo]
     )
     assert tools.calls[-1].argv == [
-        *("cargo", "nextest", "list", *build, *choice, "--message-format", "json")
+        *("cargo", "nextest", "list", *build, *choice),
+        *("--message-format", "json", *after),
     ]
     at = handed.command.index("--tool-config-file")
     assert handed.command[:at] == [*RUN, *build, *choice, *reporting]
+    assert handed.command[at + 2 :] == ["--profile", shard_runner.PROFILE, *after]
+
+
+@pytest.mark.parametrize(
+    ("line", "want"),
+    [
+        ("", "+"),
+        ("-p a y", "-p a y +"),
+        ("-p a -- y", "-p a + -- y"),
+        ("-- y -- z", "+ -- y -- z"),
+        ("--features -- y", "--features -- y +"),
+        ("-j -- y -- z", "-j -- y + -- z"),
+    ],
+)
+def test_the_belts_words_go_where_a_commands_options_end(line: str, want: str) -> None:
+    """Before the first `--` that is no option's value, or last (#4037)."""
+    given = shard_runner.nextest_parted(line.split())
+    assert shard_runner.with_words(given, ["+"]) == want.split()
 
 
 @pytest.mark.usefixtures("machine_pins")
@@ -1123,10 +1156,13 @@ def test_a_shard_lists_and_runs_the_packed_build(
     makes, and never this process's. nextest refuses cargo's own options
     beside the archive, so they go to the build alone, and the command's own
     filter stays (#3384), and so do the options `list` refuses (#4033). A
-    task on one runner runs all of its tests so (#4014).
+    task on one runner runs all of its tests so (#4014). What the command
+    hands the test binary after `--` holds too: the test it skips is in no
+    share and does not run (#4037).
     """
     archive = str(tmp_path / "build.tar.zst")
     asked = [*RUN, "--workspace", "-E", "package(beta)", "--success-output", "final"]
+    asked += ["--", "--skip", "t_four"]
     packing = shard_runner.pack(asked, {}, archive)
     assert packing == [
         *("cargo", "nextest", "archive", "--workspace", "--archive-file", archive)
@@ -1151,8 +1187,8 @@ def test_a_shard_lists_and_runs_the_packed_build(
             "-E",
         ]
         shares.append(nextest.share(handed))
-    beta = [unit for unit in TESTS if unit.startswith("beta")]
-    assert shares == shard.deal(beta, n, {})
+    chosen = [u for u in TESTS if u.startswith("beta") and "t_four" not in u]
+    assert shares == shard.deal(chosen, n, {})
 
 
 def test_a_workspace_that_names_no_target_directory_is_said(
@@ -1338,6 +1374,18 @@ def test_the_pytest_listing_carries_every_belt_runs_arguments(
         *("-c", str(MISE / "pytest.toml")),
         *("--rootdir", str(runner.base)),
     ]
+
+
+def test_the_pytest_listings_own_words_go_before_the_terminator(
+    runner: Runner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After `--` pytest reads each as a path (#4037)."""
+    listed = runner.base / "listed"
+    fixture = {"STUB_FILES": "-odd.py", "STUB_LISTED": str(listed)}
+    runner.enter(monkeypatch, "1/2", fixture)
+    shard_runner.share(["pytest", "-q", "--", "-odd.py"], 1, 2)
+    asked = ["-q", "--collect-only", "--verbosity=-1", "-o", "verbosity_test_cases=-1"]
+    assert listed.read_text().split("\0")[:7] == [*asked, "--", "-odd.py"]
 
 
 def test_pytest_records_nothing_where_the_row_does_not(
@@ -1620,6 +1668,22 @@ REPORTED_ROWS = [
         ),
         id="vitest",
     ),
+    # What follows `--` is no option to vitest, a share among it (#4037).
+    pytest.param(
+        ["vitest", "run", "--project", "unit", "--", "src"],
+        Handed(
+            ["vitest", "run", "--project", "unit", "--shard=1/2", "--", "src"],
+            ("vitest", "--project unit -- src"),
+            [
+                ["list", "--filesOnly", "--json", "--project", "unit", "--", "src"],
+                [
+                    *("list", "--filesOnly", "--json", "--project", "unit"),
+                    *("--shard=1/2", "--", "src"),
+                ],
+            ],
+        ),
+        id="vitest-terminator",
+    ),
     pytest.param(
         ["go", "test", "-tags", "pg", "--tags=x", "-v", "./a", "./b"],
         Handed(
@@ -1706,6 +1770,20 @@ REPORTED_ROWS = [
             [],
         ),
         id="pytest-paths",
+    ),
+    # What follows `--` is a path to pytest, whatever it is spelled like
+    # (#4037).
+    pytest.param(
+        ["pytest", "-k", "x", "--", "tests/test_a.py", "tests/test_b.py"],
+        Handed(
+            [
+                *("pytest", "-k", "x", *JUNIT, "--deselect=tests/test_b.py::"),
+                *("--", "tests/test_a.py", "tests/test_b.py"),
+            ],
+            ("pytest", "-k x -- tests/test_a.py tests/test_b.py"),
+            [],
+        ),
+        id="pytest-terminator",
     ),
 ]
 
