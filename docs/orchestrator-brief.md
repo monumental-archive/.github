@@ -405,8 +405,10 @@ GitHub shows it verified. Commit with `git commit -s`, and rebase,
 with no `-S` and no identity of your own set: a commit made as anyone else is
 unverified. Never create, copy or register a key. The squash commit
 is the owner's, and the merge queue refuses it without his sign-off,
-so the pull request's body ends with this line, after a blank one:
+so the pull request's body carries this line, after a blank one:
 Signed-off-by: <name> <email>
+The footer this machine adds after it (`---` and a line that names
+Claude Code) is left there: the sign-off is read wherever it stands.
 
 Checks: this machine is yours alone, so the limits above that spare a
 shared machine do not hold here. Run a suite, a leg or a whole
@@ -450,9 +452,14 @@ Ask the user nothing.
   them to the lane, or make them in a local signed commit.
 - A cloud lane's commits are signed by its machine, as that machine's
   identity, each with the one sign-off identical to its author. The
-  squash commit is the owner's, so the pull request's body ends with
+  squash commit is the owner's, so the pull request's body carries
   his `Signed-off-by:` line: without it the merge queue refuses the
   squash, and the pull request's own run does not.
+- The footer a cloud lane's machine adds to a body after that line
+  (`---` and a line that names Claude Code) is no defect. The sign-off
+  is read wherever it stands in the message (`belt/dco.py`), so the
+  footer is never edited out of a body, which would start its gate
+  again, and never reported or filed.
 - A branch is one line of commits on what it builds on, main or the
   layer below ("Stacks"), and is brought up to date by a rebase onto
   it. The lane that owns the branch pushes the rebase with
