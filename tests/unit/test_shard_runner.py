@@ -671,12 +671,12 @@ def test_a_shards_tests_are_the_profiles_default_filter(
     report = shard.recording("nextest", ".nextest.xml")
     assert handed_config(handed.command) == {
         "default-filter": (
-            "(binary_id(=alpha) & test(=tests::t_one))"
-            " | (binary_id(=alpha) & test(=tests::t_two))"
-            " | (binary_id(=beta) & test(=tests::t_one))"
-            " | (binary_id(=beta::it) & test(=t_three))"
+            "(((binary_id(=alpha) & test(=tests::t_one))"
+            " | (binary_id(=alpha) & test(=tests::t_two)))"
+            " | ((binary_id(=beta) & test(=tests::t_one))"
+            " | ((binary_id(=beta::it) & test(=t_three))"
             " | (binary_id(=beta::named) & test(=a\\u{29}\\u{20}name\\u{2c}\\u{20}in"
-            "\\u{20}words))"
+            "\\u{20}words)))))"
         ),
         "junit": {"path": str(report)},
     }
@@ -742,6 +742,46 @@ def test_a_default_profile_of_the_repository_still_holds(
         assert done.returncode == 0, done.stderr
         said.append("PASS" in done.stderr)
     assert said == [True, False]
+
+
+@pytest.mark.parametrize(
+    ("names", "tree"),
+    [
+        ("a", "a"),
+        ("ab", "(a | b)"),
+        ("abc", "(a | (b | c))"),
+        ("abcdefgh", "(((a | b) | (c | d)) | ((e | f) | (g | h)))"),
+    ],
+)
+def test_a_shares_filter_is_a_tree_of_halves(names: str, tree: str) -> None:
+    """Each letter of the tree is that test's term (#4040)."""
+    terms = {ord(name): f"(binary_id(=nx) & test(={name}))" for name in names}
+    share = [f"nx {name}" for name in names]
+    assert shard_runner.filterset(share) == tree.translate(terms)
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows has no limit to set: its own stack is the megabyte",
+)
+@pytest.mark.usefixtures("machine_pins")
+def test_a_share_of_thousands_is_read_on_a_one_megabyte_stack(
+    nextest: Nextest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """8,000 names, the first and the last of them tests there are (#4040)."""
+    nextest.enter(monkeypatch, "1/1")
+    others = [f"alpha tests::gone_{i}" for i in range(7998)]
+    listing = [
+        *("cargo", "nextest", "list", "--workspace", "--message-format", "json"),
+        *shard_runner.profile([TESTS[0], *others, TESTS[-1]]),
+    ]
+    done = subprocess.run(
+        ["/bin/sh", "-c", 'ulimit -s 1024 && exec "$@"', "sh", *listing],
+        env=nextest.env(),
+        capture_output=True,
+    )
+    assert done.returncode == 0, done.stderr
+    assert shard_runner.matching(done.stdout) == [TESTS[0], TESTS[-1]]
 
 
 @pytest.mark.parametrize(
