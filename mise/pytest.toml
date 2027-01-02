@@ -2,7 +2,7 @@
 # configuration, DELIVERED and never copied, like ruff.toml. Every
 # pytest run the belt makes passes it with `-c` (belt/pytest_run.py,
 # #2401: a repository's `test`, the canon's included, through
-# `measured`, after the command's own arguments so it is the `-c` pytest
+# `measured`, after the command's own options so it is the `-c` pytest
 # reads; a shard's listing; the properties through property_runner.py;
 # mutmut's runs through PYTEST_ADDOPTS, belt/mutants_python.py), so
 # pytest reads no other config file and a repository's own one weakens

@@ -15,7 +15,8 @@ writes the shard's report (what it chose from, what it kept) for the
 gate's union check. The listing runs in the environment the command will
 run in (#3390). Where the row records (ORG_SHARD_REPORTS), it also asks
 the runner for each unit's time, in the report the runner is designed to
-write (belt/shard_times.py reads each). Each runner in its own terms:
+write (belt/shard_times.py reads each). Where the words it adds go in the
+command is belt/own_words.py's. Each runner in its own terms:
 
     vitest    the population is vitest's own `list --filesOnly
               --json`, with the run's own arguments, each file named
@@ -78,9 +79,10 @@ write (belt/shard_times.py reads each). Each runner in its own terms:
               settings shape the listing: the number `--verbosity` sets
               and `-v` and `-q` count on, and `verbosity_test_cases`,
               which outranks it for the test lines. The listing's own
-              come last, so it prints `<file>::<test>` whatever the
-              command sets either to (#3074). The command is never
-              re-read (#3066): the run is the command as given, with an
+              come after the command's options, so it prints
+              `<file>::<test>` whatever the command sets either to
+              (#3074). No option of the command is read (#3066), only
+              its `--`: the run is the command as given, with an
               xunit1 JUnit report (`--junitxml … -o
               junit_family=xunit1`) and one `--deselect=<file>::` per
               listed file outside the share, which holds for a file the
@@ -131,6 +133,7 @@ from belt import (
     decoded,
     findings,
     mise_config,
+    own_words,
     pinned,
     pytest_run,
     shard,
@@ -483,15 +486,15 @@ def vitest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
         findings.RefusedError: vitest's sharded listing is not the share.
 
     """
-    listing = [*run.head, "list", "--filesOnly", "--json", *run.rest]
-    every = vitest_files(run_out(listing, env))
+    lists = [*run.head, "list", "--filesOnly", "--json"]
+    every = vitest_files(run_out([*lists, *run.rest], env))
     mine = shard.dealt(every, k, n)
     gains = handing(mine)
     durations = shard.recording("vitest", ".vitest.json")
     if durations is not None:
         gains[DURATIONS] = str(durations)
-    sliced = [*listing, f"--shard={k}/{n}"]
-    kept = vitest_files(run_out(sliced, {**env, **gains}))
+    sliced = own_words.with_words(run.rest, [f"--shard={k}/{n}"])
+    kept = vitest_files(run_out([*lists, *sliced], {**env, **gains}))
     differ = sorted(set(kept) ^ set(mine))
     if differ:
         raise findings.RefusedError(
@@ -500,7 +503,7 @@ def vitest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
             f" {', '.join(differ)}"
         )
     shard.report("vitest", " ".join(run.rest), every, mine)
-    return Handed([*run.head, "run", *run.rest, f"--shard={k}/{n}"], gains)
+    return Handed([*run.head, "run", *sliced], gains)
 
 
 def vitest_files(listing: bytes) -> list[str]:
@@ -558,15 +561,14 @@ def nextest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
     if archive := env.get(shard.ARCHIVE):
         build = unpacked(archive, env)
         words = [(part, word) for part, word in words if part is not Part.BUILD]
-    chosen = [word for part, word in words if part is not Part.RUN]
-    listing = [*run.head, "list", *build, *chosen, "--message-format", "json"]
-    every = matching(run_out(listing, env))
+    chosen = [(part, word) for part, word in words if part is not Part.RUN]
+    listing = nextest_with(chosen, ["--message-format", "json"])
+    every = matching(run_out([*run.head, "list", *build, *listing], env))
     mine = shard.dealt(every, k, n)
     shard.report("nextest", " ".join(run.rest), every, mine)
     if not mine:
         return Handed(["true"])
-    given = [word for _, word in words]
-    return Handed([*run.head, "run", *build, *given, *profile(mine)])
+    return Handed([*run.head, "run", *build, *nextest_with(words, profile(mine))])
 
 
 class Part(enum.Enum):
@@ -578,6 +580,23 @@ class Part(enum.Enum):
     TESTS = enum.auto()
     # How they are run and reported: `run` alone takes it.
     RUN = enum.auto()
+
+
+def nextest_with(given: Sequence[tuple[Part, str]], added: Sequence[str]) -> list[str]:
+    """Add the belt's words to a nextest command's, by its parts.
+
+    Only a word that is no option's of cargo's or of the run's may be the
+    `--` that ends them.
+
+    Returns:
+        The words, the command's own in their order.
+
+    """
+    return own_words.with_words(
+        [word for _, word in given],
+        added,
+        {at for at, (part, _) in enumerate(given) if part is not Part.TESTS},
+    )
 
 
 def nextest_parted(words: Sequence[str]) -> list[tuple[Part, str]]:
@@ -973,12 +992,8 @@ def pytest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
 
     """
     command = [*run.head, *run.rest]
-    listing = pytest_run.command([
-        *command,
-        "--collect-only",
-        "--verbosity=-1",
-        *("-o", "verbosity_test_cases=-1"),
-    ])
+    collecting = ["--collect-only", "--verbosity=-1", "-o", "verbosity_test_cases=-1"]
+    listing = pytest_run.command(own_words.with_words(command, collecting))
     lines = decoded.lines(run_text(listing, env))
     every = sorted({listed(line) for line in lines} - {""})
     mine = shard.dealt(every, k, n)
@@ -992,7 +1007,7 @@ def pytest(run: Run, k: int, n: int, env: Mapping[str, str]) -> Handed:
         else ["--junitxml", str(report), "-o", "junit_family=xunit1"]
     )
     others = [f"--deselect={file}::" for file in every if file not in mine]
-    return Handed([*command, *recorded, *others])
+    return Handed(own_words.with_words(command, [*recorded, *others]))
 
 
 # What hands each runner its share, by the name `runner` gives it.

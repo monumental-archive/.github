@@ -11,7 +11,8 @@ over generated lockfile entries and `measured` command lines:
 - Invariance (V): the run shard_runner.runner reads off a command keeps,
   through `measured_run`, every word behind any launcher it knows, in
   order, `run` inserted only where there is no subcommand, and the
-  coverage flags last (#2105).
+  coverage flags after its options: before any `--`, or last (#2105,
+  #4037).
 - Refusal (R): a run that carries a `--coverage` option of its own is
   refused by the first it carries, and by no other option (#3662).
 - Refusal (R): vitest behind any other command, or no vitest at all, is
@@ -137,6 +138,8 @@ MEASURING = st.sampled_from([
 ARGS = st.lists(
     st.one_of(WORD.filter(not_subcommand), OPTION, OPTION, MEASURING), max_size=4
 )
+# Names after the `--` that ends the options, or no such word.
+NAMES = st.just(list[str]()) | st.lists(WORD, max_size=2).map(lambda w: ["--", *w])
 # `run` given, or no subcommand at all.
 RUN: list[str] = ["run"]
 NONE: list[str] = []
@@ -145,16 +148,24 @@ SUBCOMMAND = (RUN, NONE)
 
 # Known launchers measured; any other command left as it is.
 @given(
-    st.sampled_from(shard_runner.LAUNCHERS), BINARY, st.sampled_from(SUBCOMMAND), ARGS
+    st.sampled_from(shard_runner.LAUNCHERS),
+    BINARY,
+    st.sampled_from(SUBCOMMAND),
+    ARGS,
+    NAMES,
 )
 def test_a_known_launcher_keeps_its_words(
-    launcher: tuple[str, ...], binary: str, run: list[str], args: list[str]
+    launcher: tuple[str, ...],
+    binary: str,
+    run: list[str],
+    args: list[str],
+    names: list[str],
 ) -> None:
-    """Every word kept in order, `run` once, the flags appended, or refused."""
+    """Every word kept in order, `run` once, the flags added, or refused."""
     head = [*launcher, binary]
     given_words = [*run, *args]
     rest = given_words if given_words[:1] == ["run"] else ["run", *given_words]
-    vitest = shard_runner.runner([*head, *given_words])
+    vitest = shard_runner.runner([*head, *given_words, *names])
     if vitest is None:
         pytest.fail("a vitest run behind a known launcher went unmeasured")
     assert vitest.name == "vitest"
@@ -167,7 +178,9 @@ def test_a_known_launcher_keeps_its_words(
     got = cj.measured_run("v8", "/d", vitest)
     assert got[: len(head)] == head
     assert got[len(head) : len(head) + len(rest)] == rest
-    tail = got[len(head) + len(rest) :]
+    after = len(got) - len(names)
+    assert got[after:] == names
+    tail = got[len(head) + len(rest) : after]
     # The enabling flag, the provider, the two reporters, the directory.
     assert len(tail) == 5
     assert all(w.startswith("--coverage.") for w in tail), tail

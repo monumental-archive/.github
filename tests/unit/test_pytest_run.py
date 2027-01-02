@@ -1,9 +1,12 @@
 """Rows for pytest_run.py: the line every pytest run of the belt's is (#2401).
 
-The environment is stood in: pytest_env.py's own rows build it.
+The environment is stood in: pytest_env.py's own rows build it. The row
+that runs pytest runs it on the environment this suite runs in.
 """
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -39,6 +42,28 @@ def test_a_command_is_a_module_of_the_environment() -> None:
         *(VENV, "-m", "coverage", "-m", "pytest", "-q"),
         *own(),
     ]
+
+
+def test_the_belts_arguments_go_before_the_terminator() -> None:
+    """After `--` pytest would read each as a path (#4037)."""
+    assert pytest_run.command(["pytest", "-q", "--", "-odd.py"]) == [
+        *(VENV, "-m", "pytest", "-q"),
+        *own(),
+        *("--", "-odd.py"),
+    ]
+
+
+def test_the_real_pytest_collects_a_file_after_the_terminator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A path that begins with a dash is a path there, and its test is found."""
+    (tmp_path / "-odd.py").write_text("def test_it():\n    pass\n")
+    monkeypatch.setattr(pytest_env, "python", lambda: sys.executable)
+    monkeypatch.chdir(tmp_path)
+    command = pytest_run.command(["pytest", "--collect-only", "-q", "--", "-odd.py"])
+    done = subprocess.run(command, capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout.splitlines()[0] == "-odd.py::test_it"
 
 
 def test_pytest_run_becomes_pytest_with_the_belts_arguments_last(

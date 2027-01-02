@@ -50,7 +50,7 @@ floor or none, stays as the repository wrote it until it is run, then
 runs as `-m pytest` on the belt's pytest environment's interpreter
 (belt/pytest_env.py), the pytest a shard lists the run's files with. It
 has the arguments every belt pytest run carries (belt/pytest_run.py,
-#2401) appended after its own: the belt's `pytest.toml` with `-c`, the
+#2401) after its own options: the belt's `pytest.toml` with `-c`, the
 last one pytest reads, and the working directory as its root. A
 repository's `test` names only its own arguments.
 
@@ -109,7 +109,7 @@ measurement is a few flags on the run's own command line.
              (shard_runner.py reads the command): `run` is inserted
              where it has no subcommand, and the provider, the
              json-summary and lcov reporters and a reports directory in
-             the run's directory are appended (coverage_js_runner.py).
+             the run's directory are added (coverage_js_runner.py).
              Any other command goes unchanged. A `--coverage` argument
              of the command's own is refused by name. The reports
              directory is the task's own, under the run's `typescript`
