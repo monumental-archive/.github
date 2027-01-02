@@ -423,8 +423,8 @@ each with the reason recorded.
   orchestrator brief's words ("Blocks"). `Builds on X`: X is open work
   in the same repository that the issue needs. Sharing a file, a
   function or a heading with X is not a need: only the same lines
-  conflict, and the orchestrator measures that when the pull requests
-  open. Its
+  conflict, and the orchestrator measures that when a lane sends its
+  branch. Its
   lane starts with the batch, branches from X's branch, and is
   stacked on it while X is open. `Starts after X`: said of a batch
   alone, which is not pasted until X is on main. `Holds for X`: X is
@@ -497,12 +497,17 @@ what. A batch that is already running gets no block.
   on. A shared piece found by the lanes, mid-batch, is the sign that
   this step was skipped.
 - Two batches run at the same time only where neither uses a piece
-  the other builds. One that uses a piece another builds `starts
-  after` it: its heading line says so, and it is pasted when that work
-  is on main. Two that edit the same file, function or heading run
-  side by side: a real conflict is stacked when the pull requests open
-  (the orchestrator brief, "Stacks"). Orchestrators do not message
-  each other, so nothing else keeps two of them apart.
+  the other builds, and no issue of one names a site in a function an
+  issue of the other names (in a file that has no functions, the same
+  block). One that uses a piece another builds `starts after` it: its
+  heading line says so, and it is pasted when that work is on main.
+  Issues whose sites share a function are one batch; past six lanes,
+  the rest is the next batch, which `starts after` it. Two that edit
+  the same file in different functions run side by side.
+  Orchestrators do not message each other, so
+  no stack crosses two batches: of two pull requests from two batches
+  that conflict all the same, the one that lands second rebases onto
+  main (the orchestrator brief, "Stacks").
 - Lanes: one lane per issue. A list issue's lanes are its sub-issues,
   one lane each, and its end-state Done when is the batch's Goal. A list
   issue that still carries checkboxes is cut into slices, one lane a
