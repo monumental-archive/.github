@@ -880,6 +880,16 @@ def test_a_shard_dealt_nothing_runs_true(
         ("--nocapture y", "", "y", "--nocapture"),
         ("--message-format human y", "", "y", "--message-format human"),
         ("-R latest y", "", "-R latest y", ""),
+        ("-pname y", "-pname", "y", ""),
+        ("-p name y", "-p name", "y", ""),
+        ("-p=name y", "-p=name", "y", ""),
+        ("-Fx y", "-Fx", "y", ""),
+        ("-Eall() y", "", "-Eall() y", ""),
+        ("-", "", "-", ""),
+        ("-r y", "-r", "y", ""),
+        ("-v y", "", "-v y", ""),
+        ("-r-release", "-r-release", "", ""),
+        ("-- -pname -rj2", "", "-- -pname -rj2", ""),
         (
             "--no-capture -- --no-capture -j 2",
             "",
@@ -897,6 +907,30 @@ def test_a_nextest_commands_words_are_told_apart(
     part = shard_runner.Part
     for which, want in ((part.BUILD, build), (part.TESTS, tests), (part.RUN, run)):
         assert [word for whose, word in parted if whose is which] == want.split()
+
+
+@pytest.mark.parametrize(
+    ("line", "parted"),
+    [
+        ("-rpname y", [("BUILD", "-r"), ("BUILD", "-pname"), ("TESTS", "y")]),
+        (
+            "-rp name y",
+            [("BUILD", "-r"), ("BUILD", "-p"), ("BUILD", "name"), ("TESTS", "y")],
+        ),
+        ("-rj2 y", [("BUILD", "-r"), ("RUN", "-j2"), ("TESTS", "y")]),
+        ("-vpname y", [("TESTS", "-v"), ("BUILD", "-pname"), ("TESTS", "y")]),
+        ("-vrpname", [("TESTS", "-v"), ("BUILD", "-r"), ("BUILD", "-pname")]),
+        ("-rrj2", [("BUILD", "-r"), ("BUILD", "-r"), ("RUN", "-j2")]),
+        ("-rEall()", [("BUILD", "-r"), ("TESTS", "-Eall()")]),
+    ],
+)
+def test_short_options_in_one_word_are_a_word_each(
+    line: str, parted: list[tuple[str, str]]
+) -> None:
+    """Letter by letter, as nextest reads them, each with its own part (#4038)."""
+    assert shard_runner.nextest_parted(line.split()) == [
+        (shard_runner.Part[part], word) for part, word in parted
+    ]
 
 
 @pytest.mark.parametrize("line", ["cargo test --workspace", "pytest tests"])
@@ -969,6 +1003,18 @@ def test_a_command_of_another_build_is_refused_by_what_both_ask(
     )
 
 
+def test_a_short_option_with_its_value_on_names_another_build(tmp_path: Path) -> None:
+    """`-pa` is no run of the build `-pb` made (#4038)."""
+    archive = str(tmp_path / "build.tar.zst")
+    shard_runner.pack([*RUN, "-pb"], {}, archive)
+    with pytest.raises(findings.RefusedError, match=r".") as refused:
+        shard_runner.hold_build([*RUN, "-pa"], {}, archive)
+    assert str(refused.value) == (
+        "the command asks for the build `-pa`, and the one it is handed was made with"
+        " `-pb`"
+    )
+
+
 @pytest.mark.parametrize("line", ["", "--success-output final -j2 --no-fail-fast"])
 def test_a_command_of_the_same_build_is_held_and_let_go(
     line: str, tmp_path: Path
@@ -1003,16 +1049,23 @@ def test_a_builds_file_off_its_shape_is_refused_by_its_name(
 
 
 @pytest.mark.parametrize(
-    ("k", "n", "packed"),
+    ("cargo", "k", "n", "packed"),
     [
-        pytest.param(1, 1, True, id="a whole task, from its platform's build"),
-        pytest.param(2, 3, False, id="a shard that builds"),
+        pytest.param(
+            "--workspace", 1, 1, True, id="a whole task, from its platform's build"
+        ),
+        pytest.param("-pname", 1, 1, True, id="a package written on to its letter"),
+        pytest.param("--workspace", 2, 3, False, id="a shard that builds"),
     ],
 )
-def test_a_listing_is_not_handed_what_the_run_alone_takes(
-    tmp_path: Path, k: int, n: int, *, packed: bool
+def test_a_listing_is_handed_what_it_takes(
+    tmp_path: Path, cargo: str, k: int, n: int, *, packed: bool
 ) -> None:
-    """`list` refuses it, so the listing leaves it out and the run has it (#4033)."""
+    """`list` refuses an option of the run's, which the run alone has (#4033).
+
+    Beside a packed build both refuse cargo's, which the build alone has,
+    however it is written (#4038).
+    """
     choice = ["-E", "binary(=a)"]
     reporting = ["--success-output", "final", "-j", "2", "--no-fail-fast"]
     archive = str(tmp_path / "build.tar.zst")
@@ -1026,6 +1079,12 @@ def test_a_listing_is_not_handed_what_the_run_alone_takes(
         )
         return Answer(out=said.encode())
 
+    command = [*RUN, cargo, *choice, *reporting]
+    assert shard_runner.pack(command, {}, archive) == [
+        *("cargo", "nextest", "archive", cargo, "--archive-file", archive)
+    ]
+    written = decoded.json_file(shard_runner.build_file(archive))
+    assert written == {"cargo": [cargo], "values": {}}
     names = {
         shard.VARIABLE: f"{k}/{n}",
         shard.TASK: "test:suite",
@@ -1033,7 +1092,7 @@ def test_a_listing_is_not_handed_what_the_run_alone_takes(
     }
     with answering(answer, **names) as tools:
         handed = shard_runner.share(
-            [*RUN, "--workspace", *choice, *reporting],
+            command,
             k,
             n,
             os.environ | ({shard.ARCHIVE: archive} if packed else {}),
@@ -1044,7 +1103,7 @@ def test_a_listing_is_not_handed_what_the_run_alone_takes(
             *("--extract-to", str(tmp_path), "--extract-overwrite"),
         ]
         if packed
-        else ["--workspace"]
+        else [cargo]
     )
     assert tools.calls[-1].argv == [
         *("cargo", "nextest", "list", *build, *choice, "--message-format", "json")
