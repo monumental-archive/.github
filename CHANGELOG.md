@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 over the surface named in [MAINTENANCE.md](MAINTENANCE.md).
 
+## [13.0.2](https://github.com/monumental-archive/.github/compare/v13.0.1...v13.0.2) - 2027-01-02
+
+### Fixed
+
+- a nextest test task of a few thousand tests can run from its platform's build, or in shards that large, on Windows. It was red before a test ran, with nextest's `thread 'main' has overflowed its stack`. ([#4042](https://github.com/monumental-archive/.github/pull/4042))
+- a nextest test task that runs from its platform's build may write a short cargo option with its value on (`-pname`, `-Fname`), or several short options as one word (`-rpname`, `-vpname`). It was red at its listing with nextest's usage text, exit 2. ([#4041](https://github.com/monumental-archive/.github/pull/4041))
+- a nextest, pytest or vitest test task may write `--` on its command (`cargo nextest run --workspace -- --skip slow`, `pytest -- -odd.py`). nextest's was red where the task is split or runs from its platform's build, with "failed to parse test binary arguments `--message-format`: arguments are unsupported"; pytest's was red in every run, with "file or directory not found: -c"; and vitest's coverage was not measured. ([#4043](https://github.com/monumental-archive/.github/pull/4043))
+
+### Documentation
+
+- leave the footer a cloud machine adds after the sign-off ([#4039](https://github.com/monumental-archive/.github/pull/4039))
+
 ## [13.0.1](https://github.com/monumental-archive/.github/compare/v13.0.0...v13.0.1) - 2027-01-02
 
 ### Fixed
